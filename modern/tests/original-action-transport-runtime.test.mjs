@@ -74,6 +74,12 @@ for(const [stage,action,limit,actionId='fixture#save'] of [
  ['transport',false,12000],['receipt',false,12000],
  ['transport',true,12000,'lib/actions/guestlist.ts#updateGuestlistEntry'],
  ['receipt',true,12000,'lib/actions/guestlist.ts#removeGuestlistEntry'],
+ ['transport',true,16000,'app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#saveTerms'],
+ ['receipt',true,16000,'app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#snapshotAgreement'],
+ ['receipt',true,16000,'app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#approveAgreement'],
+ ['transport',true,16000,'app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#prepareSignature'],
+ ['receipt',true,16000,'app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#cancelSignaturePreparation'],
+ ['receipt',true,8500,'app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#refreshSigning'],
 ])test('original '+(action?'action':'view')+' handles a held '+stage+' without accepting a late receipt ('+actionId+')',async t=>{
  const events=new EventTarget(),previousWindow=Object.getOwnPropertyDescriptor(globalThis,'window')
  Object.defineProperty(globalThis,'window',{value:events,configurable:true})

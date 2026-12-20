@@ -17,6 +17,7 @@ const termsCopy={
 }
 const enteredTerms='Synthetic verified payment terms'
 const draftOnly=approvalOnly||signatureOnly||termsOnly||process.env.UPT_AGREEMENT_DRAFT_RECOVERY_ONLY==='1'
+const stalledAgreementTransport=draftOnly&&process.env.UPT_AGREEMENT_STALLED_TRANSPORT==='1'
 const approvalCopy={
  nl:['Intern goedkeuren','Goedkeuring niet bevestigd. Herlaad de contractversies om de status te controleren.','Intern goedgekeurd'],
  fr:['Approuver en interne','Approbation non confirmée. Rechargez les versions du contrat pour vérifier le statut.','Approuvé en interne'],
@@ -221,6 +222,7 @@ try {
       if(draftRequests===1){
        draftEntered.resolve()
        await draftRelease.promise
+       if(stalledAgreementTransport)return r.fulfill({json:{redirect:'/events?lateContractFixture=1'}}).catch(()=>{})
        return r.fulfill({status:503,json:{error:'fixture confirmation lost',code:termsOnly?'agreement_terms_unavailable':signatureOnly?'signature_preparation_unavailable':approvalOnly?'agreement_approval_unavailable':'agreement_snapshot_unavailable'}})
       }
       if(signatureOnly){
@@ -343,6 +345,7 @@ try {
     return r.fulfill({status:200,json,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
+   if(stalledAgreementTransport)await page.clock.install()
    const click=locator=>mobile?locator.tap():locator.click()
    if(bookingReadOnly){
     const [warning,retry]=bookingReadCopy[locale]
@@ -392,9 +395,11 @@ try {
       await draftEntered.promise
       assert.equal(await button.isDisabled(),true)
       await button.locator('xpath=ancestor::form').evaluate(form=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
-      draftRelease.resolve()
+      if(stalledAgreementTransport)await page.clock.fastForward(16_001)
+      else draftRelease.resolve()
       const alert=page.getByRole('alert').filter({hasText:warning})
       await alert.waitFor()
+      if(stalledAgreementTransport)draftRelease.resolve()
       assert.equal(await button.isDisabled(),true)
       assert.equal(draftRequests,1)
       assert.equal(page.url(),origin+target)
@@ -436,9 +441,11 @@ try {
      assert.equal(await button.locator('xpath=ancestor::form').getAttribute('aria-busy'),'true')
      // A second submit while pending must not issue another action.
      await button.locator('xpath=ancestor::form').evaluate(form=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
-     draftRelease.resolve()
+     if(stalledAgreementTransport)await page.clock.fastForward(16_001)
+     else draftRelease.resolve()
      const alert=page.getByRole('alert').filter({hasText:warning})
      await alert.waitFor()
+     if(stalledAgreementTransport)draftRelease.resolve()
      assert.equal(await button.isDisabled(),true)
      if(termsOnly){assert.equal(await input.inputValue(),enteredTerms);assert.equal(await input.isDisabled(),true)}
      assert.equal(draftRequests,1)

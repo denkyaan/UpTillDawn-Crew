@@ -14,6 +14,7 @@ export async function invokeOriginalAction(id:string,args:unknown[]):Promise<unk
  try{
   const timeout=/^lib\/actions\/guestlist\.ts#(?:add|update|remove)GuestlistEntry$/.test(id)?GUESTLIST_CREATE_TRANSPORT_MS:
    id==='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#refreshSigning'?signingStatusTransportMs:
+   /^app\/\(app\)\/portals\/administration\/modules\/artists\/\[id\]\/agreement\/page\.tsx#(?:saveTerms|snapshotAgreement|approveAgreement|prepareSignature|cancelSignaturePreparation)$/.test(id)?16_000:
    [...body.values()].some(value=>typeof value!=='string')?120_000:45_000
   const receipt=await withRequestDeadline(timeout,async signal=>{
    const pending=await fetch('/api/migration/actions',{method:'POST',body,headers:{'X-UpTillDawn-Action-Hint':id},credentials:'same-origin',redirect:'error',signal})
