@@ -40,7 +40,7 @@ function post(key,fields={},opt={}){
  fd.set("_id",opt.actualId??key)
  fd.set("_args",opt.raw??JSON.stringify(encode(opt.args??[form(fields)],fd)))
  return new Request(origin+"/api/migration/actions",{
-  method:"POST",headers:{
+  method:"POST",signal:opt.signal,headers:{
    Origin:opt.origin??origin,"Sec-Fetch-Site":opt.site??"same-origin",
    "X-UpTillDawn-Action-Hint":key,"Accept-Language":opt.locale??"nl"
   },body:fd
@@ -282,3 +282,36 @@ test("a delayed shift confirmation, cancellation or reassignment expires without
   assert.deepEqual(calls,[wanted])
  }
 })
+
+for(const [stage,indices] of [
+ ["upt_is_approved",[0,1,2]],["upt_is_admin",[3,4,5]],["upt_current_profile",[6,7,8,9,10,11]],
+]){
+ for(const i of indices){
+  const [name,fields,rpc]=cases[i]
+  test(`Shift and event action ${name} ends a dropped access check without writing`,async()=>{
+   const state=fixture(),original=state.db.rpc
+   const controller=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+   let active,attempts=0
+   state.db.rpc=(resource,args)=>{
+    const answer=original(resource,args)
+    if(resource!==stage)return answer
+    attempts++
+    const q={retry(enabled){assert.equal(enabled,false);return q},
+     abortSignal(signal){active=signal;return q},
+     then(resolve,reject){started.resolve();return reply.promise.then(()=>answer).then(resolve,reject)},
+    }
+    return q
+   }
+   const pending=nativeWaveThreeActionResponse(post(id(name),fields,{signal:controller.signal}),state.db,id(name))
+   await started.promise
+   controller.abort()
+   const outcome=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+   reply.resolve()
+   await pending
+   assert.equal(outcome?.status,503)
+   assert.ok(active?.aborted)
+   assert.equal(attempts,1)
+   assert.equal(state.calls.some(([resource])=>resource===rpc),false)
+  })
+ }
+}

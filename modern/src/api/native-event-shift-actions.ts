@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {confirmShiftDecision,confirmShiftPlan,confirmShiftRequest,ShiftPlanUnconfirmed,shiftPlanUnconfirmedResponse,ShiftRequestUnconfirmed,shiftRequestUnconfirmedResponse} from '../../../lib/crew/shift-change-request-receipt.ts'
 import {confirmEventLifecycle,EventConfigurationUnconfirmed,eventConfigurationUnconfirmedResponse} from '../../../lib/events/event-configuration-receipt.ts'
 // Third independent, disabled-by-default server-action wave: event lifecycle
@@ -6,7 +7,7 @@ import {confirmEventLifecycle,EventConfigurationUnconfirmed,eventConfigurationUn
 import {z} from "zod"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {capacityActionFailure} from "./native-mega-helpers.ts"
 
 export const nativeEventAdminActionIds=[
@@ -139,22 +140,33 @@ export async function nativeWaveThreeActionResponse(
  catch{return failure(400,"invalid_arguments")}
  if(!Array.isArray(args)||args.length!==1||!(args[0] instanceof FormData))
   return failure(400,"invalid_arguments")
- try{
+ const access=await withRequestDeadline(6500,async signal=>{
   const {data:{user},error:authError}=await db.auth.getUser()
-  if(authError||!user)return failure(401,"authentication_required")
-  // The original admin action checks both approved and upt_is_admin.
-  // The original employee action checks approved AND account_blocked=false.
+  signal.throwIfAborted()
+  if(authError||!user)return {status:401} as const
+  // Authorize every event/shift action before issuing a write. If a browser
+  // abandons the request, never resume from a late approval or profile read.
   if(adminIds.has(selected)){
-   const {data:approved,error:approvalError}=await db.rpc("upt_is_approved")
-   if(approvalError||approved!==true)return failure(422,"action_failed")
-   const {data:admin,error:adminError}=await db.rpc("upt_is_admin",{uid:user.id})
-   if(adminError||admin!==true)return failure(422,"action_failed")
+   const {data:approved,error:approvalError}=await platformRpcOnce(db,"upt_is_approved",undefined,signal)
+   signal.throwIfAborted()
+   if(approvalError||approved!==true)return {status:422} as const
+   const {data:admin,error:adminError}=await platformRpcOnce(db,"upt_is_admin",{uid:user.id},signal)
+   signal.throwIfAborted()
+   if(adminError||admin!==true)return {status:422} as const
   }else{
-   const {data:profiles,error:profileError}=await db.rpc("upt_current_profile")
+   const {data:profiles,error:profileError}=await platformRpcOnce(db,"upt_current_profile",undefined,signal)
+   signal.throwIfAborted()
    const profile=Array.isArray(profiles)?profiles[0]:null
    if(profileError||profile?.approved!==true||profile?.account_blocked!==false)
-    return failure(422,"action_failed")
+    return {status:422} as const
   }
+  return {status:200,user} as const
+ },request.signal).catch(()=>({status:503} as const))
+ if(access.status===503)return failure(503,"action_unavailable")
+ if(access.status===401)return failure(401,"authentication_required")
+ if(access.status===422)return failure(422,"action_failed")
+ const {user}=access
+ try{
   const command=originalWaveThreeCommand(selected,args[0])
   if(selected.startsWith("lib/actions/events.ts#")){
    const result=await confirmEventLifecycle(()=>db.rpc(command.rpc,command.args),{signal:request.signal})

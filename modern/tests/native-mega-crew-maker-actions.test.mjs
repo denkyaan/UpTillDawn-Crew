@@ -736,3 +736,33 @@ test("returning from God Mode does not wait forever for cleanup after a confirme
  assert.equal(f.calls.filter(([,operation])=>operation==="upt_set_admin_role_mode").length,1)
  assert.equal(f.calls.filter(([,operation])=>operation==="upt_god_logout").length,1)
 })
+
+for(const [name,fields] of [cases[0],cases[4],cases[8]]) {
+ for(const stage of ['session','role'])test(`Worker ${name} ends an abandoned ${stage} check without starting the event action`,async()=>{
+  const state=fixture(),original=state.db.rpc
+  const controller=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+  const lookup=stage==='session'?'upt_current_session_context':'upt_is_admin'
+  let active,attempts=0
+  state.db.rpc=(resource,args)=>{
+   const answer=original(resource,args)
+   if(resource!==lookup)return answer
+   attempts++
+   const q={
+    retry(enabled){assert.equal(enabled,false);return q},
+    abortSignal(signal){active=signal;return q},
+    then(resolve,reject){started.resolve();return reply.promise.then(()=>answer).then(resolve,reject)},
+   }
+   return q
+  }
+  const pending=megaCrewEventResponse(post(name,fields,{signal:controller.signal}),state.db,id(name))
+  await started.promise
+  controller.abort()
+  const outcome=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+  reply.resolve()
+  await pending
+  assert.ok(active?.aborted)
+  assert.equal(outcome?.status,503)
+  assert.equal(attempts,1)
+  assert.deepEqual(state.calls.filter(([kind,resource])=>['insert','update','upsert'].includes(kind)||resource==='upt_assign_available_crew_shift'),[])
+ })
+}

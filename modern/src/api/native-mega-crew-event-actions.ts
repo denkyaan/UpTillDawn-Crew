@@ -12,8 +12,8 @@ import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {confirmShiftPlan,ShiftPlanUnconfirmed,shiftPlanUnconfirmedResponse} from '../../../lib/crew/shift-change-request-receipt.ts'
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
-import {approvedAdmin,parseMegaRequest,uuid,done,failure,redirect,capacityActionFailure} from "./native-mega-helpers.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
+import {hasAdminRole,parseMegaRequest,uuid,done,failure,redirect,capacityActionFailure} from "./native-mega-helpers.ts"
 
 export const megaCrewEventActionIds=[
  "lib/actions/events.ts#createEvent",
@@ -125,10 +125,14 @@ export async function megaCrewEventResponse(
  req:Request,db:NativeAdminActionDb,selected:MegaCrewEventId
 ):Promise<Response>{
  const state=selected.endsWith("WithState")?1:0
- const parsed=await parseMegaRequest(req,db,selected,state as 0|1)
+ const parsed=await parseMegaRequest(req,db,selected,state as 0|1,undefined,req.signal,async (client,actor,signal)=>{
+  if(!hasAdminRole(actor))return false
+  const {data,error}=await platformRpcOnce(client,"upt_is_admin",{uid:actor.id},signal)
+  if(error)throw Error("Event permissions unavailable")
+  return data===true
+ })
  if(!parsed.ok)return parsed.response
  const {fd,db:client,actor}=parsed
- if(!await approvedAdmin(client,actor))return fail()
  const action=selected.split("#")[1]
  try{
   switch(action){
