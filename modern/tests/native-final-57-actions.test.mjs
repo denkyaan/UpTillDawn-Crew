@@ -659,13 +659,13 @@ test('task drafting waits for actual crew availability or a corrected selection'
    if(!['event_members','event_availability'].includes(table))return f.db.from(table)
    const unlisted=kind==='member-not-listed'&&table==='event_members'||kind==='not-available'&&table==='event_availability'
    const error=kind==='members-unavailable'&&table==='event_members'||kind==='availability-unavailable'&&table==='event_availability'
-   const body={data:unlisted||error?null:[{user_id:actorId}],error:error?{message:'Fixture connection unavailable'}:null}
+   const body={data:error?null:unlisted?[]:[{user_id:actorId}],error:error?{message:'Fixture connection unavailable'}:null}
    const q={select:()=>q,eq:()=>q,in:()=>q,then:(resolve,reject)=>Promise.resolve(body).then(resolve,reject)}
    return q
   }}
   const response=await finalCrewActionResponse(post(id,kind==='no-selection'?fields:{...fields,user_id:actorId}),db,id)
   const confirmed=kind==='confirmed'
-  assert.equal(response.status,confirmed?200:422,kind)
+  assert.equal(response.status,confirmed?200:kind.endsWith('-unavailable')?503:422,kind)
   assert.equal(f.calls.filter(([,name])=>name==='upt_create_assigned_task').length,confirmed?1:0)
   if(confirmed)assert.deepEqual(decode((await response.json()).value,new FormData()),{saved:true})
  }

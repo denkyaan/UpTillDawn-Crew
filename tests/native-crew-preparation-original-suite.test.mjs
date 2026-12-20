@@ -242,7 +242,7 @@ test('native event-wide admin task does not need a workplace roster but still ne
  for(const options of [{availability:'read-error'},{member:false}]){
   const f=fixture({role:'admin',...options})
   const rejected=await submit(f,'createTask',fields)
-  assert.equal(rejected.status,422)
+  assert.equal(rejected.status,options.availability==='read-error'?503:422)
   assert.equal((await rejected.json()).code,'action_failed')
   assert.deepEqual(f.writes,[])
   assert.deepEqual(f.reads.map(r=>r.table).sort(),['event_availability','event_members'])
@@ -311,11 +311,11 @@ test('native task never uploads when existing attachment capacity is full or can
 
 test('Original native task recipients must have complete available event and assigned-shift reads before any mutation',async()=>{
  for(const [role,options,edit,status] of [
-  ['admin',{member:'unknown'},{},422],['admin',{member:'read-error'},{},422],
-  ['admin',{availability:'unknown'},{},422],['admin',{availability:'read-error'},{},422],
-  ['responsible_lead',{member:'unknown'},{},422],['responsible_lead',{member:false},{},422],
-  ['responsible_lead',{availability:'unknown'},{},422],['responsible_lead',{availability:'read-error'},{},422],
-  ['responsible_lead',{shifts:'unknown'},{},422],['responsible_lead',{shifts:'read-error'},{},422],
+  ['admin',{member:'unknown'},{},503],['admin',{member:'read-error'},{},503],
+  ['admin',{availability:'unknown'},{},503],['admin',{availability:'read-error'},{},503],
+  ['responsible_lead',{member:'unknown'},{},503],['responsible_lead',{member:false},{},422],
+  ['responsible_lead',{availability:'unknown'},{},503],['responsible_lead',{availability:'read-error'},{},503],
+  ['responsible_lead',{shifts:'unknown'},{},503],['responsible_lead',{shifts:'read-error'},{},503],
   ['staff',{},{},422],
   ['admin',{},{event_id:key(234)},422],
   ['responsible_lead',{},{event_id:key(234)},422],
@@ -467,4 +467,32 @@ test('manual driver planning requires proof of a real assigned trip before prese
    p_estimated_drive_minutes:40,p_notify_at:'2035-09-10T17:35:00.000Z',p_expected_km:35.5,
    p_guestlist_entry:row.fields?.guestlist_entry_id??null},row.name)
  }
+})
+
+test('native planner refuses an unacknowledged roster snapshot or a partial row and accepts a fresh complete selection',async()=>{
+ for(const relation of ['event_members','event_availability','shifts'])for(const receipt of [
+  {data:[{user_id:recipient},{user_id:other}]},{data:null,error:null},{data:[{user_id:recipient},null],error:null},
+  {data:[{user_id:recipient},{other_id:other}],error:null},
+ ]){
+  const desk=fixture({role:'responsible_lead'})
+  const read=desk.db.from
+  desk.db.from=name=>{
+   if(name!==relation)return read(name)
+   const query={select:()=>query,eq:()=>query,neq:()=>query,in:()=>query,
+    retry(value){assert.equal(value,false);return query},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve(receipt)},
+   }
+   return query
+  }
+  const response=await submit(desk,'createTask',taskFields)
+  assert.equal(response.status,503,relation)
+  assert.equal((await response.json()).refresh,undefined)
+  assert.deepEqual(desk.writes,[])
+  assert.deepEqual(desk.storage,[])
+ }
+ const ready=fixture({role:'responsible_lead'})
+ const result=await submit(ready,'createTask',taskFields)
+ assert.equal(result.status,200)
+ assert.equal((await result.json()).refresh,true)
+ assert.deepEqual(ready.writes.map(({table})=>table),['upt_create_assigned_task','upt_assign_task'])
 })

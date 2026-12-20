@@ -271,3 +271,60 @@ test('Main finance contact create and edit retain the submitting portal and dist
   }
  }
 })
+
+test('Main routes negotiated artist terms with exact revision and reports save only on the correct booking',async t=>{
+ const id='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#saveTerms'
+ const revision='2026-12-19T20:00:00.123Z'
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const eventContext of [false,true])for(const [mode,status,code] of [
+  ['saved',200,null],['stale',422,'action_failed'],['different',503,'agreement_terms_unavailable'],
+  ['rejected',422,'action_failed'],['unavailable',503,'agreement_terms_unavailable'],['invalid',422,'action_failed'],
+ ]){
+  const writes=[],scopeReads=[]
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin)
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   if(url.pathname==='/auth/v1/user')return Response.json(user)
+   if(url.pathname.endsWith('/upt_current_session_context'))return Response.json([
+    {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+   ])
+   if(url.pathname.endsWith('/upt_is_admin'))return Response.json(true)
+   assert.equal(url.pathname,'/rest/v1/admin_artist_bookings')
+   assert.equal(url.searchParams.get('id'),'eq.'+workplace)
+   assert.equal(url.searchParams.get('event_id'),eventContext?'eq.'+event:null)
+   if(req.method==='GET'){
+    scopeReads.push(url.searchParams.get('select'))
+    return Response.json([{id:workplace,event_id:event}])
+   }
+   assert.equal(req.method,'PATCH')
+   assert.equal(url.searchParams.get('updated_at'),'eq.'+revision)
+   assert.equal(url.searchParams.get('status'),'in.(enquiry,negotiating)')
+   assert.equal(url.searchParams.get('select'),'id')
+   const patch=await req.json()
+   const {updated_at,...terms}=patch
+   assert.ok(Date.parse(updated_at)>Date.parse(revision))
+   assert.deepEqual(terms,{agreement_payment_terms:'Net 30',agreement_cancellation_terms:null,
+    agreement_liability_terms:'Supplier clause',agreement_governing_law:'Belgium'})
+   writes.push(patch)
+   if(mode==='rejected'||mode==='unavailable')return Response.json({code:mode==='rejected'?'23514':'57014'},{status:400})
+   return Response.json(mode==='stale'?[]:[{id:mode==='different'?other:workplace}])
+  }
+  const fields={id:workplace,terms_revision:mode==='invalid'?'':revision,agreement_payment_terms:' Net 30 ',
+   agreement_cancellation_terms:' ',agreement_liability_terms:'Supplier clause',agreement_governing_law:'Belgium'}
+  if(eventContext)fields.admin_artist_event=event
+  const fd=new FormData(),body=new FormData()
+  for(const [k,v] of Object.entries(fields))fd.set(k,v)
+  body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+  const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+  const result=await res.json()
+  assert.equal(res.status,status,mode+' '+JSON.stringify(result))
+  assert.deepEqual(scopeReads,eventContext&&mode!=='invalid'?['id,event_id']:[])
+  assert.equal(writes.length,mode==='invalid'?0:1,mode)
+  if(code)assert.equal(result.code,code)
+  else assert.equal(result.redirect,eventContext?'/events/'+event+'/command?artists=agreement&booking='+workplace:
+   '/portals/administration/modules/artists/'+workplace+'/agreement')
+ }
+})

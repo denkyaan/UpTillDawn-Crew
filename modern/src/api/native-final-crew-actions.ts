@@ -192,6 +192,12 @@ async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string,signal
    .eq("id",id).select("id,title,body").retry(false).abortSignal(signal).maybeSingle(),()=>cleanup(db,paths),signal)
  }
 }
+type TaskRecipientList={user_id:string}[]
+function observedTaskRecipients(reply:CrewRead<TaskRecipientList>){
+ if(reply.error!==null||!Array.isArray(reply.data)||reply.data.some(row=>typeof row?.user_id!=="string"||!row.user_id))
+  throw new CrewPreflightUnavailable()
+ return new Set(reply.data.map(row=>row.user_id))
+}
 async function task(fd:FormData,db:MegaDb,a:AuthContext,signal:AbortSignal){
  const files=await attachments(fd)
  const {event,workplace,users}=await crewPreflight(signal,async active=>{
@@ -206,20 +212,17 @@ async function task(fd:FormData,db:MegaDb,a:AuthContext,signal:AbortSignal){
   await feature(db,a,"tasks",event,workplace,active)
   const users=[...new Set(fd.getAll("user_id").map(uuid))]
   if(!users.length||users.length>100)throw Error("Invalid task recipients")
-  type Recipients={user_id:string}[]
   const [members,available]=await Promise.all([
-   scopedRead<Recipients>(active,()=>db.from("event_members").select("user_id").eq("event_id",event).in("user_id",users)),
-   scopedRead<Recipients>(active,()=>db.from("event_availability").select("user_id").eq("event_id",event).eq("response","can").in("user_id",users))
+   scopedRead<TaskRecipientList>(active,()=>db.from("event_members").select("user_id").eq("event_id",event).in("user_id",users)),
+   scopedRead<TaskRecipientList>(active,()=>db.from("event_availability").select("user_id").eq("event_id",event).eq("response","can").in("user_id",users))
   ])
-  if(members.error||available.error)throw Error("Membership lookup failed")
-  const memberIds=new Set((members.data||[]).map(r=>r.user_id))
-  const availableIds=new Set((available.data||[]).map(r=>r.user_id))
+  const memberIds=observedTaskRecipients(members),availableIds=observedTaskRecipients(available)
   if(users.some(id=>!memberIds.has(id)||!availableIds.has(id)))throw Error("Unavailable task recipient")
   if(role==="responsible_lead"){
-   const {data,error}=await scopedRead<Recipients>(active,()=>db.from("shifts").select("user_id").eq("event_id",event)
+   const membership=await scopedRead<TaskRecipientList>(active,()=>db.from("shifts").select("user_id").eq("event_id",event)
     .eq("workplace_id",workplace).neq("status","cancelled").in("user_id",users))
-   const shiftIds=new Set((data||[]).map(r=>r.user_id))
-   if(error||users.some(id=>!shiftIds.has(id)))throw Error("Recipient outside workplace")
+   const shiftIds=observedTaskRecipients(membership)
+   if(users.some(id=>!shiftIds.has(id)))throw Error("Recipient outside workplace")
   }
   return {event,workplace,users}
  })

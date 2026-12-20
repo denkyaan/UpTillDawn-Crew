@@ -136,7 +136,7 @@ try{
     await page.goto(origin+path)
     if(platform)await click(page.getByText(template.name,{exact:true}))
     const form=page.locator(platform?'form':'#eventbeheer form').filter({has:page.locator(platform?'input[name=template_id]':apply?'select[name=template_id]':'input[name=template_name]')})
-    const name=form.locator(apply?'input[name=name]':'input[name=template_name]'), submit=form.locator('button[type=submit]')
+    const name=form.locator(apply?'input[name=name]:not([type=hidden])':'input[name=template_name]:not([type=hidden])'), submit=form.locator('button[type=submit]')
     const response=()=>page.waitForResponse(r=>new URL(r.url()).pathname==='/api/migration/actions')
     if(apply){
      if(!platform){
