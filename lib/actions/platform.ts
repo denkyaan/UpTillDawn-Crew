@@ -4,7 +4,7 @@ import {registerOperationalQr,QrRegistrationFailure,type QrCreateRpc} from '@/li
 import {confirmPlatformInsert,knowledgeArticleEvent,platformOperationReceipt,platformTemplateSections,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
 import {knowledgeArticleInput} from '../administration/knowledge-article-input.ts'
 import {parseFeatureRolloutPercentage} from '../administration/platform-settings-input.ts'
-import {salesEuroToCents} from '@/lib/sales/euro-amount'
+import {payRateForm} from '../administration/pay-rate-form.ts'
 import {automationRuleFields} from '@/lib/administration/automation-rule-fields'
 import {inventoryAssetFormFields} from '@/lib/administration/inventory-asset-form'
 import { revalidatePath } from '@/lib/save-success'
@@ -68,19 +68,9 @@ async function platformFormWrite(write:()=>Promise<unknown>){
 
 export async function savePayRate(fd:FormData){
   const {s,user}=await adminClient()
-  const userId=uuid.parse(fd.get('user_id'))
-  const hourly=salesEuroToCents(fd.get('hourly_rate'))
-  const multiplier=z.coerce.number().min(1).max(5).parse(fd.get('employer_multiplier')||1)
-  const effectiveFrom=z.string().date().parse(fd.get('effective_from'))
-  const notes=String(fd.get('notes')||'').trim().slice(0,1000)||null
+  const values=payRateForm(fd)
   const result=await platformFormWrite(()=>confirmPlatformInsert((id,signal)=>s.from('staff_pay_rates').insert({
-    id,
-    user_id:userId,
-    hourly_rate_cents:hourly,
-    employer_cost_multiplier_bps:Math.round(multiplier*10000),
-    currency:'EUR',
-    effective_from:effectiveFrom,
-    notes,
+    id,...values,
     created_by:user.id,
   }).select('id').retry(false).abortSignal(signal).maybeSingle()))
   if(!result.saved)return result

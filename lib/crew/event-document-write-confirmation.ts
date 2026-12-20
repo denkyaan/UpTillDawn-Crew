@@ -112,19 +112,22 @@ export function eventDocumentArchiveUnconfirmedResponse(request:Request,error:Ev
 // An archive receipt must be the private path issued by the signed RPC.
 // Never repeat archiving or remove anything if that receipt is unconfirmed.
 export async function archiveEventDocumentAndCleanup(
- archive:()=>CancellableQuery<CreateResult>,cleanup:(path:string)=>PromiseLike<{error:unknown}>,
+ archive:()=>CancellableQuery<CreateResult>,cleanup:(path:string)=>PromiseLike<CreateResult>,
  parent?:AbortSignal,
 ):Promise<void>{
  let result:CreateResult
  try{result=await withRequestDeadline(8000,signal=>requestQueryOnce(archive(),signal),parent)}catch{throw new EventDocumentArchiveUnconfirmed('archive')}
  const path=result?.data
  const parts=typeof path==='string'?path.split('/'):[]
- if(result?.error||typeof path!=='string'||parts.length!==3||!uuid.test(parts[0])||
+ if(result?.error!==null||typeof path!=='string'||parts.length!==3||!isDocumentId(parts[0])||
   parts[1]!=='document'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(pdf|docx|pptx|xlsx|txt|csv|jpg|png|webp)$/i.test(parts[2])){
   throw new EventDocumentArchiveUnconfirmed('archive')
  }
- try{
-  const cleanupResult=await withRequestDeadline(6000,()=>cleanup(path))
-  if(cleanupResult.error)throw new Error('Storage cleanup not confirmed')
- }catch{throw new EventDocumentArchiveUnconfirmed('cleanup')}
+ let cleanupResult:CreateResult
+ try{cleanupResult=await withRequestDeadline(6000,()=>cleanup(path))}
+ catch{throw new EventDocumentArchiveUnconfirmed('cleanup')}
+ // A successful HTTP status alone does not say which object was removed.
+ if(cleanupResult?.error!==null||!Array.isArray(cleanupResult.data)||!cleanupResult.data.some(entry=>entry?.name===path)){
+  throw new EventDocumentArchiveUnconfirmed('cleanup')
+ }
 }

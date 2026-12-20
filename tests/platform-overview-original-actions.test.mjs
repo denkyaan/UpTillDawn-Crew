@@ -279,3 +279,45 @@ for(const [action,table,payload,expected] of [
   }
  })
 }
+
+test('original pay rates preserve blank defaults and reject ambiguous amounts before creating a rate',async t=>{
+ const f=fixture(t,ok(null)),writes=[]
+ globalThis.platformOperationsFixture.db.from=table=>{
+  assert.equal(table,'staff_pay_rates')
+  return {insert(row){
+   writes.push(row)
+   return {select(){return this},retry(){return this},abortSignal(){return this},maybeSingle:async()=>ok({id:row.id})}
+  }}
+ }
+ const valid=()=>{
+  const input=new FormData()
+  for(const [key,value]of Object.entries({user_id:event,hourly_rate:'20,10',effective_from:'2032-02-29'}))input.set(key,value)
+  return input
+ }
+ for(const edit of [
+  form=>form.set('employer_multiplier','0x2'),
+  form=>form.set('employer_multiplier','1e0'),
+  form=>form.set('employer_multiplier','1.00001'),
+  form=>form.set('employer_multiplier','5,0001'),
+  form=>form.append('hourly_rate','12.50'),
+  form=>form.set('effective_from','2031-02-29'),
+  form=>form.set('effective_from','0000-01-01'),
+  form=>form.set('notes',new File(['fixture only'],'notes.txt')),
+ ]){
+  const form=valid();edit(form)
+  await assert.rejects(savePayRate(form))
+ }
+ assert.deepEqual(writes,[])
+ assert.deepEqual(f.revalidated,[])
+ for(const [field,bps] of [[undefined,10000],['',10000],['1,0050',10050],['5',50000]]){
+  const form=valid()
+  if(field!==undefined)form.set('employer_multiplier',field)
+  assert.deepEqual(await savePayRate(form),{saved:true})
+  const row=writes.at(-1)
+  assert.equal(row.hourly_rate_cents,2010)
+  assert.equal(row.employer_cost_multiplier_bps,bps)
+  assert.equal(row.effective_from,'2032-02-29')
+  assert.equal(row.notes,null)
+ }
+ assert.equal(writes.length,4)
+})

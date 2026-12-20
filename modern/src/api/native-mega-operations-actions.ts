@@ -3,7 +3,7 @@ import {parseEventUpdate} from "../shared/event-update-form.ts"
 import {eventConfigurationUnconfirmedResponse} from "../../../lib/events/event-configuration-receipt.ts"
 import {confirmPlatformRow,confirmPlatformInsert,knowledgeArticleEvent,PlatformOperationFailure,platformOperationFailure,platformOperationReceipt} from '../../../lib/administration/platform-operation-receipts.ts'
 import {knowledgeArticleInput} from '../../../lib/administration/knowledge-article-input.ts'
-import {salesEuroToCents} from '../../../lib/sales/euro-amount.ts'
+import {payRateForm} from '../../../lib/administration/pay-rate-form.ts'
 import {ChecklistItemMutationUnconfirmed,checklistItemMutationUnconfirmed,mutateChecklistItem} from "../../../lib/crew/checklist-item-mutation.ts"
 import {confirmTaskAssignmentRemoval,readTaskRemovalScope,TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {registerOperationalQr,QrRegistrationFailure,qrRegistrationFailure,type QrCreateQuery} from "../../../lib/qr-resource-registration.ts"
@@ -12,9 +12,8 @@ import {inventoryAssetFormFields} from '../../../lib/administration/inventory-as
 import {confirmedNotificationInboxCount,notificationInboxIntent,NotificationInboxWriteUnconfirmed,notificationInboxUnconfirmedResponse,requestNotificationInboxUpdate} from "../../../lib/notification-inbox-intent.ts"
 // Wave seven B: ten direct-table and post-RPC original admin/crew operations.
 // Source UI and server-side flag stay unchanged; real Main-QA writes disabled.
-import {z} from "zod"
 import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
-import {parseMegaRequest,hasAdminRole,uuid,option,done,failure} from "./native-mega-helpers.ts"
+import {parseMegaRequest,hasAdminRole,uuid,done,failure} from "./native-mega-helpers.ts"
 
 export const megaOperationsActionIds=[
  "lib/actions/platform.ts#savePayRate",
@@ -59,14 +58,9 @@ export async function megaOperationsResponse(
  try{
   switch(id){
    case "savePayRate":{
-    const hourly=salesEuroToCents(fd.get("hourly_rate"))
-    const multiplier=z.coerce.number().min(1).max(5).parse(fd.get("employer_multiplier")||1)
-    const effective=z.string().date().parse(fd.get("effective_from"))
+    const values=payRateForm(fd)
     await confirmPlatformInsert((id,signal)=>client.from("staff_pay_rates").insert({
-     id,
-     user_id:uuid(fd.get("user_id")),hourly_rate_cents:hourly,
-     employer_cost_multiplier_bps:Math.round(multiplier*10000),
-     currency:"EUR",effective_from:effective,notes:option(fd,"notes",1000)||null,
+     id,...values,
      created_by:actor.id
     }).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
     return done({saved:true})

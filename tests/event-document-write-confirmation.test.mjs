@@ -169,7 +169,11 @@ function fixture(mode,hold){
     const args=JSON.parse(options.body)
     calls.push(['archived-delete',args])
     assert.deepEqual(args.prefixes,[actor+'/document/'+receipt+'.txt'])
-    return mode==='archive-cleanup-error'?Response.json({message:'private storage fixture'},403):Response.json([])
+    if(mode==='archive-cleanup-error')return Response.json({message:'private storage fixture'},403)
+    if(mode==='archive-cleanup-unexpected')return Response.json({ok:true})
+    if(mode==='archive-cleanup-empty')return Response.json([])
+    if(mode==='archive-cleanup-other')return Response.json([{name:actor+'/document/'+foreign+'.txt'}])
+    return Response.json([{name:args.prefixes[0]}])
    }
    calls.push(['delete'])
    for(const p of JSON.parse(options.body).prefixes)uploads.delete(p)
@@ -285,13 +289,13 @@ test('a late upload cannot register, replay or remove a document after timeout o
 test('Both document runtimes distinguish uncertain archival from post-archive cleanup failure',async()=>{
  const h=await loadHandlers()
  const labels={nl:'Het document is gearchiveerd',en:'The document is archived',fr:'Le document est archivé',de:'Das Dokument ist archiviert'}
- for(const mode of ['archive-ok','archive-missing','archive-invalid','archive-cleanup-error']){
+ for(const mode of ['archive-ok','archive-missing','archive-invalid','archive-cleanup-error','archive-cleanup-unexpected','archive-cleanup-empty','archive-cleanup-other']){
   for(const lang of Object.keys(labels)){
    const fd=new FormData()
    fd.set('document_id',receipt)
    const {db,calls}=fixture(mode)
    const [req,id]=request('archiveEventDocument',fd,lang)
-   const phase=mode==='archive-ok'?null:mode==='archive-cleanup-error'?'cleanup':'archive'
+   const phase=mode==='archive-ok'?null:mode.startsWith('archive-cleanup-')?'cleanup':'archive'
    const response=await h.nativeArchive(req,db,id)
    assert.equal(response.status,phase?409:200,mode)
    if(phase){

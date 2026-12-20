@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {confirmUploadedEventDocument,uploadEventDocumentOnce} from '../lib/crew/event-document-write-confirmation.ts'
+import {archiveEventDocumentAndCleanup,confirmUploadedEventDocument,uploadEventDocumentOnce} from '../lib/crew/event-document-write-confirmation.ts'
 
 const id='30000000-0000-4000-8000-000000000001'
 const event='30000000-0000-4000-8000-000000000002'
@@ -59,4 +59,27 @@ test('a disconnected upload is attempted once and a late storage receipt never a
  await new Promise(resolve=>setImmediate(resolve))
  assert.equal(uploads,1)
  await assert.rejects(uploadEventDocumentOnce(async()=>({error:{message:'unconfirmed'}})),{name:'EventDocumentUnconfirmed'})
+})
+
+test('file cleanup times out after one confirmed archive and never repeats either request',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const path=actor+'/document/'+id+'.txt'
+ const entered=Promise.withResolvers(),receipt=Promise.withResolvers()
+ let archives=0,removals=0
+ const pending=archiveEventDocumentAndCleanup(()=>{
+  archives++
+  const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(){return Promise.resolve({data:path,error:null})}}
+  return query
+ },selected=>{
+  assert.equal(selected,path)
+  removals++;entered.resolve()
+  return receipt.promise
+ })
+ const result=assert.rejects(pending,{name:'EventDocumentArchiveUnconfirmed',phase:'cleanup'})
+ await entered.promise
+ t.mock.timers.tick(6000)
+ await result
+ receipt.resolve({data:[{name:path}],error:null})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual([archives,removals],[1,1])
 })

@@ -67,7 +67,7 @@ function request(name,fields={},opts={}){
    "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
  })
 }
-function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event},eventError=error,platformInsert,roleSignals,leadScope,knowledgeWorkplace,operationWrite}={}){
+function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,removalResult,assignment,checklistRow,eventReceipt={id:event},eventError=error,platformInsert,roleSignals,leadScope,knowledgeWorkplace,operationWrite}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:effectiveRole}
  function query(table){
@@ -151,7 +151,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    })()
   },
   from:table=>{calls.push(["from",table]);return query(table)},
-  storage:{from:bucket=>({remove:async(paths)=>{calls.push(["storage-remove",bucket,paths]);return {error:removalError}}})}
+  storage:{from:bucket=>({remove:async(paths)=>{calls.push(["storage-remove",bucket,paths]);return removalResult??{error:removalError,data:paths.map(name=>({name}))}}})}
  }
  return {db,calls}
 }
@@ -634,8 +634,8 @@ test("Main event edit normalizes optional values without converting absent coord
 
 test("event document archive without a confirmation never reports success or tries storage removal",async()=>{
  const requested={document_id:task}
- for(const data of [null,undefined,"",{path:"unused fixture"}]){
-  const f=fixture({rpcResults:{upt_archive_event_document:{data,error:null}}})
+ for(const [data,error] of [[null,null],[undefined,null],["",null],[{path:"unused fixture"},null],[archiveObject,undefined],[archiveObject,false],[archiveObject.replace(user,"00000000-0000-0000-0000-000000000000"),null]]){
+  const f=fixture({rpcResults:{upt_archive_event_document:{data,error}}})
   const response=await megaOperationsResponse(request("uptilldawn.ts#archiveEventDocument",requested),f.db,id("uptilldawn.ts#archiveEventDocument"))
   assert.equal(response.status,409)
   assert.deepEqual(f.calls.filter(call=>call[0]==="rpc"&&call[1]==="upt_archive_event_document"),
@@ -647,13 +647,17 @@ test("event document archive without a confirmation never reports success or tri
 
 test("confirmed event archive cleans the exact returned object once and describes cleanup failure separately",async()=>{
  const requested={document_id:task}
- for(const error of [null,{message:"private fixture"}]){
-  const f=fixture({removalError:error})
+ for(const [error,removalResult,confirmed] of [
+  [null,undefined,true],[{message:"private fixture"},undefined,false],
+  [null,{},false],[null,{error:null},false],
+  [null,{error:null,data:[{name:"other object"}]},false]
+ ]){
+  const f=fixture({removalError:error,removalResult})
   const response=await megaOperationsResponse(request("uptilldawn.ts#archiveEventDocument",requested),f.db,id("uptilldawn.ts#archiveEventDocument"))
-  assert.equal(response.status,error?409:200)
+  assert.equal(response.status,confirmed?200:409)
   assert.deepEqual(f.calls.filter(call=>call[0]==="storage-remove"),[["storage-remove","work-media",[archiveObject]]])
   assert.equal(f.calls.filter(call=>call[1]==="upt_archive_event_document").length,1)
-  if(error){
+  if(!confirmed){
    const value=await response.json()
    assert.equal(value.code,"document_cleanup_unconfirmed")
    assert.doesNotMatch(value.error,/private fixture/)
@@ -1154,4 +1158,22 @@ test('Worker bulk inventory requires one explicit action and unique invoice line
  const fixed=await peopleResult(name,fields)
  assert.deepEqual(decode(fixed.body.value,new FormData()),{ok:true,count:1,code:null})
  assert.equal(fixed.calls.filter(x=>x[1]===rpc).length,1)
+})
+
+test("Worker wage configuration rejects exponent, repeated controls and impossible dates before saving",async()=>{
+ const [name,fields]=operations[0]
+ for(const [changes,expected] of [
+  [{employer_multiplier:"0x2"},null],[{employer_multiplier:"2e0"},null],
+  [{employer_multiplier:"5.0001"},null],[{employer_multiplier:"1.01234"},null],
+  [{employer_multiplier:["1.50","2.50"]},null],[{effective_from:"2026-02-29"},null],
+  [{notes:["note A","note B"]},null],[{employer_multiplier:" "},10000],
+  [{employer_multiplier:"1,0123"},10123],[{employer_multiplier:"5.0000"},50000],
+ ]){
+  const f=fixture()
+  const res=await megaOperationsResponse(request(name,{...fields,...changes}),f.db,id(name))
+  const writes=f.calls.filter(x=>x[0]==="insert")
+  assert.equal(res.status,expected===null?422:200)
+  assert.equal(writes.length,expected===null?0:1)
+  if(expected!==null)assert.equal(writes[0][2].employer_cost_multiplier_bps,expected)
+ }
 })
