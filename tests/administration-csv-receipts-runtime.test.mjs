@@ -302,3 +302,30 @@ for(const [runtime,run] of [
   assert.deepEqual(f.writes,[])
  })
 }
+
+for(const [runtime,run] of [
+ ['Next',(_f,r)=>ticket.POST(r)],['Main Worker',(f,r)=>nativeTicketSalesImport(f.db,r)],
+])test(runtime+' refuses an undecodable local ticket export before changing any external sale ID',async t=>{
+ const f=fixture(t,{receipt:{id:importId,inserted:1,skipped:0,replayed:false}})
+ const windows1252=Uint8Array.from(csv.ticket.replace('\nA,','\nCafé,'),char=>char.charCodeAt(0))
+ const result=await run(f,request('ticket',windows1252))
+ assert.deepEqual(f.writes,[])
+ assert.equal(result.status,422)
+ assert.deepEqual(await result.json(),{error:'invalid_file_encoding'})
+})
+
+for(const [runtime,run] of [
+ ['Next',(_f,r)=>ticket.POST(r)],['Main Worker',(f,r)=>nativeTicketSalesImport(f.db,r)],
+])test(runtime+' preserves UTF-8 accented ticket identities and the same replay hash after a BOM',async t=>{
+ const content=csv.ticket.replace('\nA,','\nCafé,')
+ const expected=createHash('sha256').update(content).digest('hex')
+ for(const input of [content,'\uFEFF'+content]){
+  const receipt={id:importId,inserted:1,skipped:0,replayed:false}
+  const f=fixture(t,{receipt})
+  const response=await run(f,request('ticket',input))
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),{result:receipt})
+  assert.deepEqual(f.writes,[['upt_import_ticket_sales',{p_event:eventId,p_source:'manual_csv',
+   p_sha256:expected,p_rows:[{...rows.ticket[0],externalId:'Café'}]}]])
+ }
+})

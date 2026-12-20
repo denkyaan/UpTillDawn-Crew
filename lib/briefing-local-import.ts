@@ -32,9 +32,13 @@ function decodedXml(value:string){
 }
 function textNodes(xml:string){
  const result:string[]=[]
- const pattern=/<(w:t|a:t|t)\b[^>]*?(?:\/>|>([\s\S]*?)<\/\1>)/g
+ // Word stores visual breaks as run elements, not as characters in w:t.
+ // A tab stop definition has attributes, unlike a tab in the text itself.
+ const pattern=/<(w:t|a:t|t)\b[^>]*?(?:\/>|>([\s\S]*?)<\/\1>)|<w:(br|cr)(?=[\s/>])[^>]*?(?:\/>|>\s*<\/w:\3>)|<(w:tab)\s*(?:\/>|>\s*<\/\4>)/g
  for(const match of xml.matchAll(pattern)){
   if(match[2]!==undefined)result.push(decodedXml(match[2]))
+  else if(match[3])result.push("\n")
+  else if(match[4])result.push("\t")
  }
  return result.join("")
 }

@@ -35,7 +35,11 @@ export async function POST(request:Request){
     .retry(false).abortSignal(signal).maybeSingle(),request.signal)
   if(mapping!=="confirmed")return fail(mapping,mapping==="mapping_unavailable"?503:409)
  }
- const csv=await file.text()
+ // Never replace undecodable bytes in external sale identifiers. Keep the
+ // same decoded text (and replay hash) as before for valid UTF-8 / UTF-8 BOM.
+ let csv:string
+ try{csv=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer())}
+ catch{return fail("invalid_file_encoding",422)}
  const validation=validateTicketSalesCsv(csv,eventId,10000,mappedAttempt?externalEventId:undefined)
  if(validation.errors.length)return NextResponse.json({error:"invalid_rows",errors:validation.errors.slice(0,20)},{status:422})
  const sha=createHash("sha256").update(csv).digest("hex")

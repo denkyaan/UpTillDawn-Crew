@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {registerHooks} from 'node:module'
+import {createRequire,registerHooks} from 'node:module'
 import {readFile} from 'node:fs/promises'
 import ExcelJS from 'exceljs'
 import {verifiedOcrFileType} from '../lib/administration/cloudmersive-ocr.ts'
@@ -342,4 +342,19 @@ test('Original local spreadsheet briefing keeps rich text, cached calculations a
   })
  }
  assert.deepEqual(calls,[],'normal workbook import stays offline and needs no camera or OCR')
+})
+
+
+test('Word briefing drafts preserve intentional line breaks and tabs inside a paragraph',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const archive=new Zip()
+ archive.file('word/document.xml',`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+ <w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="1800"/></w:tabs></w:pPr><w:r><w:t>Opening checklist</w:t><w:br/><w:t>Collect the radio</w:t><w:cr/><w:t>Gate</w:t><w:tab/><w:t>East</w:t></w:r></w:p>
+ <w:p><w:r><w:t>Check &amp; confirm exits</w:t></w:r></w:p>
+ </w:body></w:document>`)
+ const bytes=await archive.generateAsync({type:'uint8array',compression:'DEFLATE'})
+ const input=new File([bytes],'opening-briefing.docx',{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})
+ assert.deepEqual(await importBriefingLocally(input,'en'),{
+  title:'Opening checklist',instructions:'Opening checklist\nCollect the radio\nGate\tEast\nCheck & confirm exits',images:[],
+ })
 })

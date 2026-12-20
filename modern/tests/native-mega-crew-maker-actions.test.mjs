@@ -877,3 +877,41 @@ test('temporary workplace lookup and update refusal are distinct from an unknown
   assert.equal(f.calls.filter(([op,table])=>op==='update'&&table==='workplaces').length,count)
  }
 })
+
+for(const [locale,conflictCopy,rejectedCopy,unknownCopy] of [
+ ['nl','al verantwoordelijk','niet worden aangepast','niet bevestigd'],
+ ['en','already responsible','could not be changed','is unconfirmed'],
+ ['fr','déjà responsable','pas pu être modifié','pas confirmée'],
+ ['de','bereits für einen anderen','nicht geändert werden','nicht bestätigt'],
+]){
+ test(`Worker workplace change distinguishes an occupied shift, rejection and missing confirmation in ${locale}`,async()=>{
+  for(const [suffix,assign] of [['assignResponsible',true],['demoteResponsibleToStaff',false]]){
+   const name='uptilldawn.ts#'+suffix
+   const params={workplace_id:workplace,user_id:target}
+   const transportCases=[
+    ...(assign?[[{data:null,error:{code:'P0001',message:'Deze persoon is al verantwoordelijk op een andere werkplek'}},
+     422,'responsible_assignment_conflict',conflictCopy]]:[]),
+    [{data:null,error:{code:'22023',message:'fixture unavailable shift'}},422,'responsible_assignment_rejected',rejectedCopy],
+    [{data:null},409,'responsible_assignment_unknown',unknownCopy],
+    [{data:{acknowledged:true},error:null},409,'responsible_assignment_unknown',unknownCopy],
+    [{data:null,error:null},200,null,null],
+   ]
+   for(const [responsibleReply,status,code,copy] of transportCases){
+    const f=fixture({responsibleReply})
+    const response=await megaCrewEventResponse(post(name,params,{cookie:'uptilldawn-language='+locale}),f.db,id(name))
+    assert.equal(response.status,status)
+    const result=await response.json()
+    assert.equal(result.refresh,status===200?true:undefined)
+    assert.equal(result.code,code??undefined)
+    if(copy){
+     assert.ok(result.error.includes(copy))
+     assert.doesNotMatch(result.error,/fixture unavailable shift/)
+    }
+    assert.deepEqual(f.calls.filter(([,operation])=>operation==='upt_admin_set_responsible_assignment'),[
+     ['rpc','upt_admin_set_responsible_assignment',{p_workplace:workplace,p_user:target,p_assign:assign}],
+    ])
+    assert.deepEqual(f.calls.filter(([operation])=>operation==='responsibility retry'),[['responsibility retry',false]])
+   }
+  }
+ })
+}
