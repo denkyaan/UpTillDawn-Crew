@@ -45,3 +45,30 @@ export async function readOperationalSource<T>(
   Boolean(data&&typeof data==='object'&&!Array.isArray(data))
  return valid?result:unavailableResult
 }
+
+
+const artistSampleLimit=100
+type CandidateArtist={id?:unknown,event_id?:unknown,name?:unknown,entry_type?:unknown,spots_total?:unknown,spots_checked_in?:unknown}
+type CandidateBackstage={event_id?:unknown,guestlist_entry_id?:unknown,artist_received?:unknown}
+const wholeNumber=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)
+
+/** Only derive attendance from approved whole counts; unknown is not absent. */
+export function operationalArtistSample(artists:readonly CandidateArtist[]|null,backstage:readonly CandidateBackstage[],eventId?:string){
+ const items:Array<{eventId:string;name:string;present:boolean;checkedIn:number;totalSpots:number;backstage:boolean|null}>=[]
+ if(!artists)return {items,metadata:null}
+ let incomplete=false
+ for(const {id,event_id,name,entry_type,spots_total,spots_checked_in} of artists){
+  if(typeof event_id==='string'&&event_id&&eventId&&event_id!==eventId)continue
+  if(typeof id!=='string'||!id||typeof event_id!=='string'||!event_id||
+    entry_type!=='artist'||typeof name!=='string'||!name.trim()||
+    !wholeNumber(spots_total)||spots_total<1||spots_total>100||
+    !wholeNumber(spots_checked_in)||spots_checked_in<0||spots_checked_in>spots_total){
+   incomplete=true;continue
+  }
+  if(items.length>=artistSampleLimit)continue
+  const received=backstage.find(row=>row.event_id===event_id&&row.guestlist_entry_id===id)?.artist_received
+  items.push({eventId:event_id,name,present:spots_checked_in>0,checkedIn:spots_checked_in,totalSpots:spots_total,
+   backstage:typeof received==='boolean'?received:null})
+ }
+ return {items,metadata:incomplete?null:{limit:artistSampleLimit,truncated:artists.length>artistSampleLimit}}
+}

@@ -2983,6 +2983,7 @@
 {"file":"lib/administration/assistant-evidence.ts","line":22,"kind":"functie","label":"readAssistantDatabaseQuery","handler":"readAssistantDatabaseQuery"},
 {"file":"lib/administration/assistant-evidence.ts","line":29,"kind":"functie","label":"hasAssistantEvidence","handler":"hasAssistantEvidence"},
 {"file":"lib/administration/assistant-evidence.ts","line":35,"kind":"functie","label":"readOperationalSource","handler":"readOperationalSource"},
+{"file":"lib/administration/assistant-evidence.ts","line":56,"kind":"functie","label":"operationalArtistSample","handler":"operationalArtistSample"},
 {"file":"lib/administration/automation-observations.ts","line":24,"kind":"functie","label":"readAutomationRuns","handler":"readAutomationRuns"},
 {"file":"lib/administration/automation-observations.ts","line":32,"kind":"functie","label":"readAutomationTasks","handler":"readAutomationTasks"},
 {"file":"lib/administration/bank-payment-observation.ts","line":23,"kind":"functie","label":"confirmedBankPayments","handler":"confirmedBankPayments"},

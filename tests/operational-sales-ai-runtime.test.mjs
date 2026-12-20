@@ -39,7 +39,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    events:[20,selectedEvent],incidents:[50,selectedIncident],inventory_items:[100,selectedInventory],
    event_guestlist_entries:[500,selectedArtist],artist_backstage_checklists:[500,selectedBackstage],
   }
-  let modelAnswer='local fixture only',rejectModel=false,failedSource=null,failedWithRows=false,crowdedGuestlist=false,manyArtists=false,ignoreSourceScope=false,unconfirmedSource=null
+  let modelAnswer='local fixture only',rejectModel=false,failedSource=null,failedWithRows=false,crowdedGuestlist=false,manyArtists=false,ignoreSourceScope=false,unconfirmedSource=null,extraArtist=null
   const calls=[]
   let adminReceipt={data:true,error:null}
   const ai={run:async(_model,input)=>{posted=JSON.parse(input.messages[1].content);if(rejectModel)throw Error('local provider failure');return {response:modelAnswer}}}
@@ -57,6 +57,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
       const fixture=manyArtists&&table==='event_guestlist_entries'?Array.from({length:101},(_,i)=>({...selectedArtist,id:'artist-'+i})):crowdedGuestlist&&table==='event_guestlist_entries'?[...Array.from({length:500},(_,i)=>({id:'guest-'+i,event_id:current,name:'Regular guest',entry_type:'guest',spots_total:1,spots_checked_in:0})),selectedArtist]:selling?[...other,...sales]:register?[...otherRegisters,...rows]:scopedSource?
        [...Array.from({length:scopedSource[0]},(_,i)=>({id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer})),scopedSource[1]]:[]
       calls.push({table,event,limit,orders,fields,entryType})
+      if(extraArtist&&table==='event_guestlist_entries')fixture.push(extraArtist)
       const data=error&&!failedWithRows?null:fixture.filter(r=>(!event||r[scopeKey]===event||(selling&&ignoreSalesScope)||(ignoreSourceScope&&['incidents','artist_backstage_checklists'].includes(table)))&&(!entryType||r.entry_type===entryType)).slice(0,limit)
       return done(table===unconfirmedSource?{data}:{data,error:error?{code:'unavailable'}:null})
      }}
@@ -153,6 +154,25 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    assert.equal(largeArtistList.artistPresence.length,100)
    assert.deepEqual(largeArtistList.artistPresenceSample,{limit:100,truncated:true})
    manyArtists=false
+   // An incomplete receipt does not establish that the artist is absent.
+   for(const spots_checked_in of [null,undefined,'1',-1,2,0.5]){
+    contextRows.event_guestlist_entries=[0,{...selectedArtist,spots_checked_in}]
+    const malformed=await read()
+    assert.deepEqual(malformed.artistPresence,[])
+    assert.equal(malformed.artistPresenceSample,null)
+    assert.ok(malformed.unavailableSources.includes('artistPresence'))
+   }
+   contextRows.event_guestlist_entries=[0,selectedArtist]
+   extraArtist={...selectedArtist,id:'unreadable-artist',name:'Unconfirmed fixture artist',spots_checked_in:null}
+   const partial=await read()
+   assert.deepEqual(partial.artistPresence,[{eventId:current,name:selectedArtist.name,present:true,checkedIn:1,totalSpots:1,backstage:true}])
+   assert.ok(partial.unavailableSources.includes('artistPresence'))
+   extraArtist=null
+   contextRows.event_guestlist_entries=[0,{...selectedArtist,spots_checked_in:0}]
+   contextRows.artist_backstage_checklists=[0,{...selectedBackstage,artist_received:'true'}]
+   assert.deepEqual((await read()).artistPresence,[{eventId:current,name:selectedArtist.name,present:false,checkedIn:0,totalSpots:1,backstage:null}])
+   contextRows.event_guestlist_entries=[500,selectedArtist]
+   contextRows.artist_backstage_checklists=[500,selectedBackstage]
    for(const locale of ['nl','fr','en','de']){
     for(const unusable of [undefined,'',' \n ']){
      modelAnswer=unusable

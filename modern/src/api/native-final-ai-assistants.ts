@@ -7,7 +7,7 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {z} from "zod"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
-import {assistantExactCount,assistantSample,hasAssistantEvidence,readAssistantDatabaseQuery,readOperationalSource} from "../../../lib/administration/assistant-evidence.ts"
+import {assistantExactCount,assistantSample,hasAssistantEvidence,readAssistantDatabaseQuery,readOperationalSource,operationalArtistSample} from "../../../lib/administration/assistant-evidence.ts"
 import {operationalSalesFields,operationalRegisterFields,operationalSalesLimit,operationalRegisterLimit,
   operationalSalesSample,operationalRegisterSample,operationalSalesClassification} from '../../../lib/sales/operational-ai-sample.ts'
 import type {NativeTranslationAI} from "./native-push-translation.ts"
@@ -173,16 +173,7 @@ export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:
     return Response.json({error:'AI-assistent is tijdelijk niet beschikbaar.'},{status:503,headers:{'Cache-Control':'no-store'}})
 
   const confirmedRows=<T,>(rows:T[]|null,error:unknown):T[]=>!error&&Array.isArray(rows)?rows:[]
-  const artistPresence=(artistsError?[]:artists||[])
-    .filter(row=>row.entry_type==='artist'&&(!eventId||row.event_id===eventId)).slice(0,100)
-    .map(row=>({
-      eventId:row.event_id,
-      name:row.name,
-      present:row.spots_checked_in>0,
-      checkedIn:row.spots_checked_in,
-      totalSpots:row.spots_total,
-      backstage:confirmedRows(backstage,backstageError).find(item=>item.event_id===row.event_id&&item.guestlist_entry_id===row.id)?.artist_received??null,
-    }))
+  const artistPresence=operationalArtistSample(artistsError?null:artists,confirmedRows(backstage,backstageError),eventId)
 
   const salesSample=operationalSalesSample(sales,salesError,eventId)
   const registerSample=operationalRegisterSample(registers,registersError,eventId)
@@ -194,14 +185,14 @@ export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:
     operationalAlerts:inEvent(confirmedRows(alerts as Array<{event_id?:string}>|null,alertsError)).slice(0,50),
     openIncidents:inEvent(confirmedRows(incidents,incidentsError)),
     inventoryExceptions:inEvent(confirmedRows(inventory,inventoryError)).filter(i=>i.available_quantity<=i.reorder_threshold||i.missing_quantity>0||i.damaged_quantity>0),
-    artistPresence:eventId?artistPresence.filter(row=>row.eventId===eventId):artistPresence,
-    artistPresenceSample:artistsError||!artists?null:{limit:100,truncated:artists.length>100},
+    artistPresence:artistPresence.items,
+    artistPresenceSample:artistPresence.metadata,
     guestlist:inEvent(confirmedRows(guestlist,guestlistError)).slice(0,300),
     backstageHospitality:inEvent(confirmedRows(backstage,backstageError)).slice(0,300),
     sales:salesSample,
     cashRegisters:registerSample,
     recovery:recoveryError?null:recovery,
-    unavailableSources:[['events',eventsError],['operationalAlerts',alertsError],['incidents',incidentsError],['inventory',inventoryError],['recovery',recoveryError],['guestlist',guestlistError],['artistPresence',artistsError||!artists],['backstage',backstageError],['sales',salesSample===null],['registers',registerSample===null]].filter(([,error])=>Boolean(error)).map(([name])=>name),
+    unavailableSources:[['events',eventsError],['operationalAlerts',alertsError],['incidents',incidentsError],['inventory',inventoryError],['recovery',recoveryError],['guestlist',guestlistError],['artistPresence',artistPresence.metadata===null],['backstage',backstageError],['sales',salesSample===null],['registers',registerSample===null]].filter(([,error])=>Boolean(error)).map(([name])=>name),
     salesClassification:operationalSalesClassification,
     dataLimitations:'Operational records and sales are capped samples, not exhaustive totals. Artist presence uses a separate artist-only sample. A missing artist or backstage status in a sample does not establish absence. Do not claim complete revenue, cash balance, inventory, guestlist or incident counts from these samples. Never infer success when a query is unavailable.',
   }
