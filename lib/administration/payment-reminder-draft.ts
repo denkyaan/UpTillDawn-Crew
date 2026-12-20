@@ -1,4 +1,5 @@
 import {withRequestDeadline} from '../request-deadline.ts'
+import {isFinanceCalendarDate} from './finance-draft-links.ts'
 
 export const reminderUnconfirmed={
   nl:'De herinneringswijziging is niet bevestigd. Controleer het factuurdossier voordat je opnieuw probeert.',
@@ -55,7 +56,7 @@ type ReminderInvoice = { kind: string; status: string; due_date: string | null }
 export function overdueCustomerInvoice(invoice: ReminderInvoice, today: string): boolean {
   return invoice.kind === "sales_invoice"
     && (invoice.status === "approved" || invoice.status === "issued")
-    && !!invoice.due_date && invoice.due_date < today
+    && isFinanceCalendarDate(invoice.due_date) && isFinanceCalendarDate(today) && invoice.due_date < today
 }
 
 export function eligiblePaymentReminder(invoice: ReminderInvoice, today: string, outstanding: number): boolean {

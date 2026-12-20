@@ -1,7 +1,7 @@
 import {financialAmountCents,financialPaymentCents,totalFinancialCents,reconcileFinanceInvoice} from '../lib/administration/finance-reconciliation.ts'
 import {withRequestDeadline} from '../lib/request-deadline.ts'
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from '../lib/administration/finance-payment-receipt.ts'
-import {confirmPaymentReminder} from '../lib/administration/payment-reminder-draft.ts'
+import {confirmPaymentReminder,overdueCustomerInvoice} from '../lib/administration/payment-reminder-draft.ts'
 import {adminFinancePath,officeFinancePath} from '../lib/administration/finance-workspace.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -32,7 +32,7 @@ function action(name,next,db,overrides={}){
   loadFinancialSettlement:async()=>({status:'approved',outstandingCents:10000}),
   reminderOutstanding:async()=>100,
   withRequestDeadline,
-  confirmPaymentReminder,financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields,
+  confirmPaymentReminder,overdueCustomerInvoice,financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields,
   belgianToday:()=> '2026-11-07',
   ...overrides,
  })
@@ -114,7 +114,7 @@ test('an unrelated payment insert failure cannot be reported as a successful rep
  await redirectsTo(()=>record(form({document_id:invoiceId,payment_id:paymentId,amount:'10',paid_on:'2026-11-07'})),failure)
 })
 
-function reminderDatabase(){
+function reminderDatabase({dueDate='2026-11-01',selectedInvoice=invoiceId}={}){
  const row={id:reminderId,document_id:invoiceId,status:'draft',revision:2,subject:'Changed since page load'}
  const db={
   auth:{getUser:async()=>({data:{user:{id:invoiceId}}})},
@@ -137,7 +137,7 @@ function reminderDatabase(){
     },
     maybeSingle:async()=>table==='admin_payment_reminders'
      ?{data:filters.every(([key,value])=>row[key]===value)?{document_id:invoiceId}:null,error:null}
-     :{data:{kind:'sales_invoice',status:'approved',due_date:'2026-11-01',gross_amount:100},error:null},
+     :{data:{id:selectedInvoice,kind:'sales_invoice',status:'approved',due_date:dueDate,gross_amount:100},error:null},
    }
    return query
   },
@@ -218,5 +218,17 @@ test('financial settlement binds the selected invoice and returns unavailable fo
    assert.equal(balance.creditedCents,1950)
   }else assert.equal(balance,null)
   assert.ok(reads.every(row=>row.signal.aborted===(mode==='offline')))
+ }
+})
+
+test('approval stops before querying the balance of a wrong invoice or an impossible due date',async()=>{
+ for(const option of [{selectedInvoice:paymentId},{dueDate:'2026-02-31'},{dueDate:'0000-01-01'}]){
+  const {db,row}=reminderDatabase(option)
+  const finalize=action('updatePaymentReminder','loadFinancialSettlement',db,{
+   reminderOutstanding:()=>assert.fail('Unverified invoice must not start a balance read'),
+  })
+  await redirectsTo(()=>finalize(form({reminder_id:reminderId,status:'approved',expected_revision:'2'})),failure)
+  assert.equal(row.status,'draft')
+  assert.equal(row.revision,2)
  }
 })

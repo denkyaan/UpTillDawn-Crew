@@ -513,3 +513,20 @@ test('Worker invoice create and edits calculate real due dates without writing i
   assert.deepEqual(f.changes.map(([, ,payload])=>payload.due_date),due===null?[]:[due],operation+' '+issueDate+' + '+terms)
  }
 })
+
+test('payment reminder drafts and approvals stop before reading the ledger when the invoice reply is invalid',async()=>{
+ for(const option of [{invoiceRowId:key(20),settlementRowId:doc},{dueDate:'2020-02-31'},{dueDate:'0000-01-01'}]){
+  for(const [action,form] of [
+   ['createPaymentReminder',{document_id:doc,recipient_email:'fixture@example.invalid',subject:'Fixture reminder',body:'Fixture body'}],
+   ['updatePaymentReminder',{reminder_id:key(9),expected_revision:'2',status:'approved'}],
+  ]){
+   const f=fixture({status:'issued',dueDate:'2020-03-29',...option})
+   assert.deepEqual(await run(f,action,form),{redirect:base+'?error=1'})
+   assert.deepEqual(f.reads.filter(r=>r[0]==='admin_financial_documents'),[
+    ['admin_financial_documents',[['id',doc]]],
+   ])
+   assert.equal(f.reads.some(r=>r[0]==='admin_financial_payments'),false)
+   assert.deepEqual(f.changes,[])
+  }
+ }
+})

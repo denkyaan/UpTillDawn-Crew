@@ -440,9 +440,9 @@ export async function updatePaymentReminder(formData: FormData) {
         const reminder = lookup.data;
         if (!reminder)
             redirect(location + '?conflict=1');
-        const invoiceRead = await withRequestDeadline(6000, signal => supabase.from('admin_financial_documents').select('kind,status,due_date,gross_amount').eq('id', reminder.document_id).retry(false).abortSignal(signal).maybeSingle()).catch(() => null);
+        const invoiceRead = await withRequestDeadline(6000, signal => supabase.from('admin_financial_documents').select('id,kind,status,due_date,gross_amount').eq('id', reminder.document_id).retry(false).abortSignal(signal).maybeSingle()).catch(() => null);
         const invoice = invoiceRead?.data;
-        if (!invoiceRead || invoiceRead.error || !invoice || invoice.kind !== 'sales_invoice' || !['approved', 'issued'].includes(invoice.status) || !invoice.due_date || invoice.due_date >= belgianToday())
+        if (!invoiceRead || invoiceRead.error !== null || !invoice || invoice.id !== reminder.document_id || !overdueCustomerInvoice(invoice, belgianToday()))
             redirect(location + '?error=1');
         const outstanding = await reminderOutstanding(supabase as unknown as SupabaseClient, reminder.document_id);
         if (outstanding === null || outstanding <= 0.005)

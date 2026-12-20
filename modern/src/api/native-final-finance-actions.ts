@@ -125,9 +125,9 @@ function revision(fd:FormData){
 }
 async function remindable(db:MegaDb,id:string,parent:AbortSignal){
  const {data,error}=await withRequestDeadline(6000,signal=>db.from("admin_financial_documents")
-  .select("kind,status,due_date,gross_amount").eq("id",id).retry(false).abortSignal(signal).maybeSingle(),parent)
+  .select("id,kind,status,due_date,gross_amount").eq("id",id).retry(false).abortSignal(signal).maybeSingle(),parent)
  const today=todayBelgium()
- if(error||!data||!overdueCustomerInvoice(data,today))throw Error("Not overdue")
+ if(error!==null||data?.id!==id||!overdueCustomerInvoice(data,today))throw Error("Not overdue")
  const amount=await outstanding(db,id,parent)
  if(!eligiblePaymentReminder(data,today,amount??0))throw Error("No unpaid balance")
 }
