@@ -556,3 +556,52 @@ test('unexpected automation read failures return recoverable status with no writ
  assert.doesNotMatch(await reply.text(),/fixture-private-backend-diagnostics/)
  assert.deepEqual(f.calls.map(entry=>entry.name),['upt_god_session_valid','upt_current_is_owner'])
 })
+
+test('Worker incident closure distinguishes completed verification, later recurrence and audit-only workflow runs',async t=>{
+ const originalSha='b'.repeat(40)
+ const dateOf=micros=>'2026-11-22T12:00:00.00000'+micros+'Z'
+ const published={id:123,head_sha:sha,head_branch:'main',event:'workflow_run',status:'completed',conclusion:'success',
+  created_at:dateOf(3),updated_at:dateOf(6)}
+ const later={...published,id:124,head_sha:originalSha,created_at:dateOf(7),updated_at:dateOf(9)}
+ const incident={id:uuid,status:'failed',route:'/fixture',error_message:'synthetic only',
+  created_at:dateOf(1),last_reported_at:dateOf(2),reported_count:5}
+ const requestBody={action:'resolve',reportId:uuid,sha,note:'Fictional retest was completed twice after correcting the observed issue.'}
+ let listing,lastJob,requested
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+  const path=new URL(String(url)).pathname
+  requested.push(path)
+  assert.equal(init?.method??'GET','GET')
+  if(path.endsWith('/deploy-main.yml/runs'))return Response.json({workflow_runs:listing})
+  const id=path.endsWith('/124/jobs')?124:123
+  assert.ok(path.endsWith('/'+id+'/jobs'))
+  return Response.json({jobs:[{run_id:id,name:'Publiceer Main',status:'completed',conclusion:id===124?lastJob:'success'}]})
+ })
+ for(const [report,runs,job,status,message] of [
+  [{...incident,last_reported_at:dateOf(3)},[published],null,409,/laatste foutmelding/],
+  [{...incident,last_reported_at:dateOf(4)},[published],null,409,/laatste foutmelding/],
+  [incident,[{...published,updated_at:dateOf(2)}],null,409,/tijdelijk niet controleerbaar/],
+  [incident,[published,later],'success',409,/laatst succesvol gedeployde versie/],
+  [incident,[published,{...later,conclusion:'failure'}],'success',409,/geen succesvol/i],
+  [incident,[published,later],'skipped',200,null],
+ ]){
+  listing=runs
+  lastJob=job
+  requested=[]
+  const f=fixture({reports:[report]})
+  const result=await run(f,'report',request('/api/god/error-reports','POST',requestBody))
+  assert.equal(result.status,status,JSON.stringify([report,runs,job]))
+  const body=await result.json()
+  const writes=f.calls.filter(call=>call.name==='upt_god_error_report_resolve_verified')
+  if(message){
+   assert.match(body.error,message)
+   assert.deepEqual(writes,[])
+  }else{
+   assert.deepEqual(body.evidence,{sha,runId:123,environment:'main'})
+   assert.equal(writes.length,1)
+   assert.equal(writes[0].args.p_expected_last_reported_at,dateOf(2))
+   assert.equal(writes[0].args.p_expected_reported_count,5)
+  }
+  assert.ok(requested[0].endsWith('/deploy-main.yml/runs'))
+  assert.equal(requested.length,runs.length+1)
+ }
+})

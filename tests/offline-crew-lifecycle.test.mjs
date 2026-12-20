@@ -1206,3 +1206,62 @@ test('an unrelated photo interruption does not make an already synced checklist 
   ['upt_sync_operation',{p_id:id,p_type:'checklist_item',p_payload:{item_id:receipt,done:true}}],
  ])
 })
+
+test('older offline photo drafts send without an optional caption, and a disconnection preserves the next photo',async t=>{
+ const x=setup(t)
+ const png=new File(['fixture'],'photo.png',{type:'image/png'})
+ const first=await queue.enqueueChatPhoto(a,'general','Originally entered',png)
+ const second=await queue.enqueueChatPhoto(a,'general','Follow-up',png)
+ const rows=x.db.stores('uptilldawn-operations').get('uploads').rows
+ const draft=rows.get(first.id)
+ delete draft.payload.body
+ delete draft.payload.mention_ids
+ draft.createdAt-=1000
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  if(args.p_operation===first.id)x.net.onLine=false
+  return {...x.ok,data:receipt}
+ }
+ x.net.onLine=true
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(x.calls,[['upt_send_chat_photo_message_operation_v2',{
+  p_operation:first.id,p_channel:'general',p_body:'',p_attachment_path:a+'/'+first.id+'.png',
+  p_reply_to:undefined,p_mention_ids:[],
+ }]])
+ assert.deepEqual((await queue.queuedUploads(a)).map(row=>[row.id,row.attempts]),[[second.id,0]])
+ x.net.onLine=true
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(x.calls.map(([,args])=>[args.p_operation,args.p_body]),[[first.id,''],[second.id,'Follow-up']])
+ assert.deepEqual(await queue.queuedUploads(a),[])
+})
+
+test('queued photo upload stops without recording a failed attempt when its sign-in expires between storage steps',async t=>{
+ const x=setup(t)
+ const {id}=await queue.enqueueChatPhoto(a,'general','Fixture',new File(['fixture'],'photo.png',{type:'image/png'}))
+ let writes=0,lists=0
+ client.rpc=async(name,args)=>{
+  assert.equal(name,'upt_send_chat_photo_message_operation_v2')
+  x.calls.push([name,args])
+  return {...x.ok,data:receipt}
+ }
+ client.storage.from=bucket=>({
+  upload:async path=>{
+   writes++
+   if(writes===1){
+    x.owner(null)
+    return {data:null,error:{message:'Offline acknowledgement lost'}}
+   }
+   return {data:{path,fullPath:bucket+'/'+path},error:null}
+  },
+  list:async()=>{lists++;return {...x.ok,data:[]}},
+ })
+ x.net.onLine=true
+ await assert.rejects(queue.synchronizeUploads(a),/UPLOAD_SESSION_MISMATCH/)
+ assert.deepEqual((await queue.queuedUploads(a)).map(row=>[row.id,row.attempts]),[[id,0]])
+ assert.deepEqual(x.calls,[])
+ assert.equal(lists,0)
+ x.owner(a)
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_operation),[id])
+ assert.deepEqual(await queue.queuedUploads(a),[])
+})
