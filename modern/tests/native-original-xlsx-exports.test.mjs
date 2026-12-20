@@ -288,6 +288,8 @@ test('hours export keeps the shift linked to an early arrival and does not label
  const sheet=parts(new Uint8Array(await res.arrayBuffer())).get('xl/worksheets/sheet1.xml').content
  assert.match(sheet,/<c r="E2"[^>]*><is><t[^>]*>Assigned bar role<\/t>/)
  assert.match(sheet,/<c r="E3"[^>]*><is><t[^>]*>Verified merch role<\/t>/)
+ assert.match(sheet,/<c r="N2"[^>]*><is><t[^>]*>N\.v\.t\.<\/t>/)
+ assert.match(sheet,/<c r="N3"[^>]*><is><t[^>]*>N\.v\.t\.<\/t>/)
  assert.doesNotMatch(sheet,/Other overlapping roster|Cancelled roster/)
 })
 

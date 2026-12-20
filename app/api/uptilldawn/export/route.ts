@@ -113,7 +113,7 @@ async function exportHours(signal:AbortSignal){
         'Onbetaalde pauze': row.excessBreakSeconds / 3600,
         'Netto-uren': row.netSeconds / 3600,
         'Overwerk': 'Niet vastgesteld',
-        'Instructies bevestigd': required.every(b => acks.some(a => a.briefing_id === b.id && a.user_id === row.userId && a.version === b.version)) ? 'Ja' : 'Nee',
+        'Instructies bevestigd': !required.length ? 'N.v.t.' : required.every(b => acks.some(a => a.briefing_id === b.id && a.user_id === row.userId && a.version === b.version)) ? 'Ja' : 'Nee',
         'Taken bevestigd': own.length ? own.every(a => a.status === 'COMPLETED') ? 'Ja' : 'Nee' : 'N.v.t.',
         'Inklokstatus': checkins.some(c => c.user_id === row.userId && c.event_id === row.eventId && c.status === 'approved') ? 'Goedgekeurd' : 'Niet goedgekeurd',
       })

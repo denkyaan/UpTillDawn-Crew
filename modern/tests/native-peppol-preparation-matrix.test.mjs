@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {nativePeppolPreparation} from '../src/api/native-admin-document-routes.ts'
-import {peppolInput,peppolSamples} from '../../tests/fixtures/peppol-input.mjs'
+import {peppolInput,peppolSamples,peppolActionableIssues} from '../../tests/fixtures/peppol-input.mjs'
 
 const source='https://fixture.invalid'
 const invoice='11111111-1111-4111-8111-111111111111'
@@ -106,3 +106,20 @@ for(const [name,mutate,issue] of [
   assert.ok(report.issues.some(entry=>entry.path===issue[0]&&entry.code===issue[1]))
  })
 }
+
+test('Worker invoice preview and export agree across all actionable local data errors',async()=>{
+ for(const [path,code,mutate] of peppolActionableIssues){
+  const input=peppolInput()
+  mutate(input)
+  const f=fixture(input)
+  const preview=await f.run(false)
+  const download=await f.run(true)
+  assert.equal(preview.status,200,path)
+  assert.equal(download.status,422,path)
+  assert.equal(download.headers.get('content-disposition'),null,path)
+  const report=await preview.json()
+  assert.deepEqual(await download.json(),report,path)
+  assert.equal(report.ready,false,path)
+  assert.ok(report.issues.some(entry=>entry.path===path&&entry.code===code),path+': '+code)
+ }
+})

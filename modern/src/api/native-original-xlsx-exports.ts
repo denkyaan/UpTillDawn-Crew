@@ -229,7 +229,7 @@ async function workSessionsXlsx(db:SupabaseClient,userId:string,signal:AbortSign
     shift?format(Date.parse(str(shift.scheduled_end))):"",
     row.grossSeconds/3600,row.regularBreakSeconds/3600,row.excessBreakSeconds/3600,
     row.netSeconds/3600,"Niet vastgesteld",
-    required.every(b=>acks.some(a=>a.briefing_id===b.id&&a.user_id===row.userId&&a.version===b.version))?"Ja":"Nee",
+    !required.length?"N.v.t.":required.every(b=>acks.some(a=>a.briefing_id===b.id&&a.user_id===row.userId&&a.version===b.version))?"Ja":"Nee",
     own.length?(own.every(a=>a.status==="COMPLETED")?"Ja":"Nee"):"N.v.t.",
     checkins.some(c=>c.user_id===row.userId&&c.event_id===row.eventId&&c.status==="approved")?"Goedgekeurd":"Niet goedgekeurd"
    ])

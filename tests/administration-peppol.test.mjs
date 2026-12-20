@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {preparePeppol,peppolDecimal,belgianEnterpriseValid,peppolEndpointValid} from '../lib/administration/peppol.ts'
-import {peppolInput,peppolSamples} from './fixtures/peppol-input.mjs'
+import {peppolInput,peppolSamples,peppolActionableIssues} from './fixtures/peppol-input.mjs'
 
 for(const [name,input] of Object.entries(peppolSamples()))test('Peppol prepares '+name,()=>{
  const result=preparePeppol(input);assert.deepEqual(result.issues,[]);assert.ok(result.xml?.startsWith('<?xml'));const payable=(Number(input.document.gross_amount)-(input.payments??[]).reduce((sum,value)=>sum+Number(value),0)).toFixed(2);assert.ok(result.xml.includes('<cbc:PayableAmount currencyID="EUR">'+payable+'</cbc:PayableAmount>'))
@@ -74,34 +74,8 @@ test('structured values must not silently become invoice amounts or recorded pay
 })
 
 test('invoice preparation keeps invalid dates, classifications and payment details actionable',()=>{
- const cases=[
-  ['document.kind','unsupported',x=>{x.document.kind='purchase_invoice'}],
-  ['document.document_number','required',x=>{x.document.document_number='   '}],
-  ['document.issue_date','invalid',x=>{x.document.issue_date='2026-02-29'}],
-  ['document.due_date','invalid',x=>{x.document.due_date='2026-10-29'}],
-  ['document.buyer_reference','required',x=>{delete x.document.buyer_reference}],
-  ['document.notes','invalid',x=>{x.document.notes='x'.repeat(2001)}],
-  ['document.delivery_date','invalid',x=>{x.document.delivery_date='2026-01-32';x.document.delivery_country='BE'}],
-  ['document.delivery_country','invalid',x=>{x.document.delivery_date='2026-10-30';x.document.delivery_country='ZZ'}],
-  ['document.delivery_date','required',x=>{x.document.delivery_country='BE'}],
-  ['seller.country_code','unsupported',x=>{x.seller.country_code='NL'}],
-  ['seller.iban','invalid',x=>{x.seller.iban='invalid'}],
-  ['seller.iban','invalid',x=>{x.seller.iban='BE69539007547034'}],
-  ['seller.enterprise_number','required',x=>{x.seller.enterprise_number=''}],
-  ['seller.vat_number','mismatch',x=>{x.seller.vat_number='BE0000000295'}],
-  ['seller.vat_number','invalid',x=>{x.seller.vat_number='123'}],
-  ['lines','required',x=>{x.lines=[]}],
-  ['lines.1.description','required',x=>{x.lines[0].description=''}],
-  ['lines.1.amount','invalid',x=>{x.lines[0].quantity='0'}],
-  ['lines.1.amount','invalid',x=>{x.lines[0].vat_rate='100.01'}],
-  ['lines.1.vat_category','invalid',x=>{x.lines[0].vat_category='Q'}],
-  ['lines.1.vat_category','invalid',x=>{x.lines[0].vat_rate='0'}],
-  ['lines.1.vat_exemption_reason','required',x=>{x.lines[0].vat_category='E';x.lines[0].vat_rate='0'}],
-  ['lines.1.vat_exemption_reason','invalid',x=>{x.lines[0].vat_exemption_reason='Not applicable to standard rate'}],
-  ['lines.1.unit_code','invalid',x=>{x.lines[0].unit_code='BAD'}],
-  ['document.totals','invalid',x=>{x.lines[0].unit_price='0';Object.assign(x.document,{net_amount:'0',tax_amount:'0',gross_amount:'0'})}],
- ]
- for(const [path,code,change] of cases){
+
+ for(const [path,code,change] of peppolActionableIssues){
   const example=peppolInput()
   change(example)
   const {issues,xml}=preparePeppol(example)

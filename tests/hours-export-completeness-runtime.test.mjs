@@ -82,6 +82,7 @@ function fixture(mode){
    ?Array.from({length:501},(_,index)=>({...tables.work_sessions[0],id:'fixture-'+index}))
    :(mode==='scope'?scopedRows()[name]:undefined)??tables[name]??[]
   let values=rows.slice(offset,offset+limit),count=rows.length
+  if(name==='briefings'&&mode==='no-required-briefing')values=values.map(row=>({...row,required:false}))
   if(name==='work_sessions'&&mode==='short')values=[]
   if(name==='work_sessions'&&mode==='missing-end')values=values.map(row=>({...row,ended_at:''}))
   if(name==='work_sessions'&&mode==='broken-break')values=values.map(row=>({...row,ended_at:null}))
@@ -222,4 +223,17 @@ for(const runtime of ['Main','Next'])test(runtime+' hours export stops sibling r
   assert.equal(calls.some(c=>c.name==='rpc/upt_audit_export'),false)
   assert.equal(transportSignal.aborted,true)
  }finally{release();delete globalThis.__hoursExportDB}
+})
+
+for(const runtime of ['Main','Next'])test(runtime+' work report never claims a briefing was confirmed when none was required',async()=>{
+ const {db,calls}=fixture('no-required-briefing')
+ globalThis.__hoursExportDB=db
+ try{
+  const result=runtime==='Main'?await main(db,user):await next()
+  assert.equal(result.status,200)
+  assert.equal(calls.filter(c=>c.name==='rpc/upt_audit_export').length,1)
+  const workbook=new ExcelJS.Workbook()
+  await workbook.xlsx.load(Buffer.from(await result.arrayBuffer()))
+  assert.equal(workbook.getWorksheet('Werkpleksegmenten').getCell('N2').value,'N.v.t.')
+ }finally{delete globalThis.__hoursExportDB}
 })
