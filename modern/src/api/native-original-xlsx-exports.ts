@@ -65,7 +65,7 @@ async function salesXlsx(db:SupabaseClient,request:Request,userId:string,signal:
   const query=(workplaceId?scoped.eq("workplace_id",workplaceId):scoped).order(order)
   return (order==="created_at"?query.order("id"):query).retry(false).abortSignal(signal).range(from,to) as unknown as PromiseLike<{data:Row[]|null,error:unknown,count:number|null}>
  },row=>row?.[order==="workplace_id"?"workplace_id":"id"],signal)
- let event:Row,tx:Row[],workplaces:Row[],staff:Map<string,string>,own:Cell[][],corrections:Cell[][],byWorkplace:Cell[][],closeout:NonNullable<ReturnType<typeof legacySalesCloseout>>
+ let event:Row,eventTime:{start:NonNullable<ReturnType<typeof salesExportTime>>;end:NonNullable<ReturnType<typeof salesExportTime>>},tx:Row[],workplaces:Row[],staff:Map<string,string>,own:Cell[][],corrections:Cell[][],byWorkplace:Cell[][],closeout:NonNullable<ReturnType<typeof legacySalesCloseout>>
  try{
   const results=await Promise.all([
    db.from("events").select("id,name,start_at,end_at").eq("id",eventId).retry(false).abortSignal(signal).single(),
@@ -76,18 +76,21 @@ async function salesXlsx(db:SupabaseClient,request:Request,userId:string,signal:
   ])
   signal.throwIfAborted()
   const [evt,transactions,cash,posts,ownResult]=results
-  const ownReport=ownResult.error===null?await ownRegisterExport(ownResult.data,eventId,(after,attempt)=>
-   db.rpc("upt_own_register_admin_review_page",{p_event:eventId,...deskArgs,p_after_case:after}).retry(false).abortSignal(attempt),signal,workplaceId):null
-  if(!ownReport||evt.error||!evt.data)throw Error("data_unavailable")
+  if(evt?.error!==null||evt.data?.id!==eventId)throw Error("data_unavailable")
   if(transactions.length+cash.length+posts.length>MAX_SOURCE_ROWS)throw Error("source_too_large")
+  const calculated=legacySalesCloseout(transactions,cash,eventId,workplaceId)
+  const start=salesExportTime(evt.data.start_at),end=salesExportTime(evt.data.end_at)
+  if(!calculated||!start||!end||start.utc>end.utc)throw Error("data_unavailable")
+  eventTime={start,end}
+  const ownReport=ownResult?.error===null?await ownRegisterExport(ownResult.data,eventId,(after,attempt)=>
+   db.rpc("upt_own_register_admin_review_page",{p_event:eventId,...deskArgs,p_after_case:after}).retry(false).abortSignal(attempt),signal,workplaceId):null
+  if(!ownReport)throw Error("data_unavailable")
   corrections=ownReport.corrections
   byWorkplace=(desk?scopedOwnWorkplaceExportRows(ownReport.report,desk):ownWorkplaceExportRows(ownResult.data,ownReport.report,new Map(posts.map(row=>[str(row.id),str(row.name)]))))
    .map((row,index)=>row.map((cell,column)=>index>=ownWorkplaceHeaderRow&&ownWorkplaceMoneyColumn(column+1)&&
     typeof cell==="number"?{value:cell,style:1}:cell))
   own=ownReport.ledger.map((row,index)=>row.map((cell,column)=>
    index>=4&&index<=7&&typeof cell==="number"&&ownRegisterMoneyColumns.some(i=>i===column+1)?{value:cell,style:1}:cell))
-  const calculated=legacySalesCloseout(transactions,cash,eventId,workplaceId)
-  if(evt.data.id!==eventId||!calculated)throw Error("data_unavailable")
   signal.throwIfAborted()
   staff=await exportSellerNames(transactions,ids=>db.rpc("upt_admin_personnel_details_v2").select("id,full_name").in("id",ids).retry(false).abortSignal(signal),signal)
   closeout=calculated;event=evt.data as Row;tx=transactions;workplaces=posts
@@ -111,8 +114,7 @@ async function salesXlsx(db:SupabaseClient,request:Request,userId:string,signal:
    str(row.notes),time.utc
   ])
  }
- const start=salesExportTime(event.start_at),end=salesExportTime(event.end_at)
- if(!start||!end)return fail("Salesexport kon niet volledig worden geladen.",503)
+ const {start,end}=eventTime
  const summary:Cell[][]=[
   ["Evenement",str(event.name),salesUtcTimeColumn],["Start (Brussel)",start.wallClock,start.utc],["Einde (Brussel)",end.wallClock,end.utc],[ownRegisterSourceNote],
   ["Netto omzet",{value:money(net.event),style:1}],

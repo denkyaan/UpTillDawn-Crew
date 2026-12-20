@@ -45,7 +45,7 @@ const state=(mode='normal')=>{
    let data=scopedReport
    if(mode==='scope_mismatch')data={...data,report:{...data.report,scope:'event',workplaceId:null,outstandingHalfUnits:0}}
    if(mode==='different_case')data={...data,recentCorrections:[{...caseRow,workplaceId:sibling}]}
-   if(mode==='paged_cases'){
+   if(mode==='paged_cases'||mode.startsWith('event_')){
     const rows=Array.from({length:10},(_,i)=>({...caseRow,
      caseId:'7f00aa00-aaaa-4aaa-8aaa-0000000000'+String(60+i),
      receiptId:'7f00aa00-aaaa-4aaa-8aaa-0000000000'+String(80+i),
@@ -69,8 +69,16 @@ const state=(mode='normal')=>{
    const clauses=[]
    let readSignal
    const request={select:()=>request,eq(column,value){clauses.push([column,value]);rows=rows.filter(row=>row[column]===value);return request},
-    order:()=>request,retry(value){assert.equal(value,false);return request},abortSignal(next){readSignal=next;return request},async single(){return {data:rows[0]??null,error:null}},
-    async maybeSingle(){observations.push(['confirm',...clauses]);if(mode==='stall-place')await hold(readSignal);return mode==='place_down'?{data:null,error:{code:'timeout'}}:{data:rows[0]??null,error:null}},
+    order:()=>request,retry(value){assert.equal(value,false);return request},abortSignal(next){readSignal=next;return request},async single(){
+     const row=rows[0]
+     if(table!=='events'||!mode.startsWith('event_'))return {data:row??null,error:null}
+     if(mode==='event_no_receipt')return {data:row}
+     if(mode==='event_wrong')return {data:{...row,id:other},error:null}
+     if(mode==='event_calendar')return {data:{...row,start_at:'2030-02-29T20:01:00Z'},error:null}
+     if(mode==='event_reversed')return {data:{...row,end_at:'2030-01-04T20:00:00Z'},error:null}
+     assert.fail(mode)
+    },
+    async maybeSingle(){observations.push(['confirm',...clauses]);if(mode==='stall-place')await hold(readSignal);if(mode==='place_no_receipt')return {data:rows[0]??null};return mode==='place_down'?{data:null,error:{code:'timeout'}}:{data:rows[0]??null,error:null}},
     async range(from,to){
      observations.push([table,...clauses])
      if(mode==='stall-sales'&&table==='sales_transactions'&&from===0)await hold(readSignal)
@@ -140,19 +148,29 @@ for(const [runtime,read] of Object.entries(readers)){
  test(runtime+' rejects an unverifiable workplace or unexpected source scope without a workbook',async()=>{
   for(const [mode,suffix,expected] of [
    ['denied',undefined,403],['normal','&workplace=',400],['normal','&workplace='+post+'&workplace='+sibling,400],
-   ['normal','&workplace='+other,404],['place_down',undefined,503],['scope_mismatch',undefined,503],
+   ['normal','&workplace='+other,404],['place_down',undefined,503],['place_no_receipt',undefined,503],['scope_mismatch',undefined,503],
    ['bad_sales_scope',undefined,503],['bad_cash_scope',undefined,503],
   ]){
    const {db,observations}=state(mode)
    const result=await read(db,mkRequest(suffix))
    assert.equal(result.status,expected,mode+' '+suffix)
    assert.equal(result.headers.get('content-disposition'),null)
-   if(['denied','place_down'].includes(mode)||suffix)assert.ok(observations.every(row=>row[0]==='confirm'))
+   if(['denied','place_down','place_no_receipt'].includes(mode)||suffix)assert.ok(observations.every(row=>row[0]==='confirm'))
   }
  })
 }
 
 for(const [runtime,read] of Object.entries(readers)){
+ test(runtime+' verifies the selected event and time interval before enriching correction details',async()=>{
+  for(const mode of ['event_no_receipt','event_wrong','event_calendar','event_reversed']){
+   const {db,observations}=state(mode)
+   const result=await read(db,mkRequest())
+   assert.equal(result.status,503,mode)
+   assert.equal(result.headers.get('content-disposition'),null,mode)
+   assert.ok(observations.some(row=>row[0]==='upt_own_register_admin_report'),mode)
+   assert.ok(!observations.some(row=>row[0]==='upt_own_register_admin_review_page'),mode)
+  }
+ })
  test(runtime+' refuses to export receipts with impossible calendar dates',async()=>{
   const {db}=state('bad_calendar_date')
   const result=await read(db,mkRequest())

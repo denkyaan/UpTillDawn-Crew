@@ -32,7 +32,7 @@ for(const reference of [false,true])for(const mode of ['accepted','png','lost','
     if(name==='upt_current_session_context')return {data:[{id:actor,approved:true,role:reference?'admin':'staff',effective_role:reference?'admin':'staff',is_owner:false,account_blocked:false}]}
     if(name==='upt_is_admin')return {data:reference}
     if(name==='upt_my_portal_assignments')return {data:[{portal:'promotion',role:'promoter',approved:true,revoked_at:null}]}
-    if(name==='upt_promotion_is_blocked')return {data:false}
+    if(name==='upt_promotion_is_blocked')return {data:false,error:null}
     assert.equal(name,rpc)
     calls.push(name)
     const path=args.p_storage_path??args.p_path
@@ -45,7 +45,7 @@ for(const reference of [false,true])for(const mode of ['accepted','png','lost','
    },
    from(name){
     if(name==='task_assignments'){
-     const q={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:{id:subject,status:'IN PROGRESS',confirmed_at:'2026-12-13T10:00:00Z',portal_scope:'promotion'}})}
+     const q={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:{id:subject,status:'IN PROGRESS',confirmed_at:'2026-12-13T10:00:00Z',portal_scope:'promotion'},error:null})}
      return q
     }
     assert.equal(name,table)

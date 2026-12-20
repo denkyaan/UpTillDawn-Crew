@@ -35,7 +35,7 @@ test('promotion task actions recheck block state server-side',async()=>{
  const page=await read('app/(app)/portals/promotion/tasks/page.tsx')
  const start=page.slice(page.indexOf('async function changePromotionTaskStatus'),page.indexOf('async function submitPromotionEvidence'))
  assert.match(start,/upt_promotion_is_blocked/)
- assert.match(start,/if\(blockError\|\|blocked!==false\)/)
+ assert.match(start,/if\(restriction\?\.error!==null\|\|typeof restriction\.data!=="boolean"\)/)
 })
 
 test('cancelled promotion assignments cannot submit evidence server-side',async()=>{

@@ -4,7 +4,8 @@ import {promotionTaskWriteFeedback} from "../../../lib/administration/promotion-
 import {promotionPhotoFields,promotionPhotoReceipt,promotionPhotoUpload,promotionReceipt} from "../../../lib/promotion-action-receipt.ts"
 import {confirmRosterAction,readRosterReview,RosterActionUnconfirmed,rosterActionUnconfirmedResponse,RosterReviewUnavailable,rosterReviewUnavailableResponse} from "../../../lib/administration/roster-action-receipt.ts"
 import {confirmAdditionalTaskAssignment,confirmEventTaskEdit,confirmTaskAssignmentRemoval,TaskRemovalUnconfirmed,taskRemovalUnconfirmed,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
-import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {promotionRestrictionRecovery} from "../../../lib/promotion-recovery-copy.ts"
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {administrationDraftLocation} from "../../../lib/administration/event-draft-location.ts"
 import {confirmedDraftReturn,DraftSaveUnconfirmed,draftSaveUnconfirmedResponse} from "../../../lib/administration/event-draft-receipt.ts"
@@ -98,6 +99,17 @@ async function promotionModeration(req:Request,write:Parameters<typeof promotion
  const locale=parseUiLocale(cookie)??parseAcceptLanguage(req.headers.get("accept-language"))??"nl"
  return Response.json({code:"promotion_moderation_unconfirmed",error:promotionModerationCopy[locale].unknown},
   {status:409,headers:{"Cache-Control":"private, no-store"}})
+}
+function promotionTaskReadUnavailable(request:Request){
+ const language=request.headers.get("cookie")?.split(";").map(x=>x.trim())
+  .find(x=>x.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
+ const locale=parseUiLocale(language)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
+ return Response.json({code:"promotion_task_read_unconfirmed",error:promotionRestrictionRecovery[locale].verification},
+  {status:503,headers:{"Cache-Control":"private, no-store"}})
+}
+type PromotionAssignmentReply={
+ data:{id:string;status:string;confirmed_at:string|null;portal_scope:string|null}|null
+ error:unknown
 }
 async function confirmPromotionPhoto(db:MegaDb,actor:string,subject:string,reference:boolean,proof:{path:string;hash:string},signal:AbortSignal){
  const table=reference?"promotion_reference_media":"promotion_evidence"
@@ -230,11 +242,16 @@ export async function finalOperationsActionResponse(
    case "changePromotionTaskStatus":
    case "submitPromotionEvidence":{
     const id=uuid(fd.get("assignment_id"))
-    const {data:blocked,error:blockError}=await client.rpc("upt_promotion_is_blocked")
-    if(blockError||blocked!==false)throw Error("Promotion blocked")
-    const {data:assignment,error}=await client.from("task_assignments")
-     .select("id,status,confirmed_at,portal_scope").eq("id",id).eq("user_id",actor.id).maybeSingle()
-    if(error||assignment?.id!==id||assignment.portal_scope==="event_operations")throw Error("Promotion assignment not owned")
+    const restriction=await withRequestDeadline(3400,signal=>requestQueryOnce(client.rpc("upt_promotion_is_blocked"),signal),req.signal).catch(()=>null)
+    if(restriction?.error!==null||typeof restriction.data!=="boolean")return promotionTaskReadUnavailable(req)
+    if(restriction.data)throw Error("Promotion blocked")
+    const scope=await withRequestDeadline(3400,signal=>requestQueryOnce<PromotionAssignmentReply>(
+     client.from("task_assignments").select("id,status,confirmed_at,portal_scope")
+      .eq("id",id).eq("user_id",actor.id).maybeSingle(),signal
+    ),req.signal).catch(()=>null)
+    if(scope?.error!==null||req.signal.aborted)return promotionTaskReadUnavailable(req)
+    const assignment=scope.data
+    if(assignment?.id!==id||assignment.portal_scope==="event_operations")throw Error("Promotion assignment not owned")
     if(name==="changePromotionTaskStatus"){
      if(fd.get("status")!=="IN PROGRESS"||
        !(assignment.status==="NOT STARTED"||assignment.status==="IN PROGRESS"&&assignment.confirmed_at===null))

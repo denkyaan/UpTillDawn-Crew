@@ -65,18 +65,19 @@ async function exportSales(request:Request,signal:AbortSignal){
     s.rpc('upt_own_register_admin_report',{p_event:eventId,...deskArgs}).retry(false).abortSignal(signal),
   ]).catch(()=>null)
   signal.throwIfAborted()
-  const ownReport=sales&&sales[4].error===null?await ownRegisterExport(sales[4].data,eventId,(after,attempt)=>
-    s.rpc('upt_own_register_admin_review_page',{p_event:eventId,...deskArgs,p_after_case:after}).retry(false).abortSignal(attempt),signal,workplaceId):null
-  if(!ownReport||!sales||sales[0].error||!sales[0].data){
+  if(!sales||sales[0]?.error!==null||sales[0].data?.id!==eventId){
     return fail('Salesexport kon niet volledig worden geladen.',503)
   }
-  const [,transactions,registers,workplaces]=sales
-  const event=sales[0].data
+  const [eventResult,transactions,registers,workplaces,ownResult]=sales
+  const event=eventResult.data
   const closeout=legacySalesCloseout(transactions,registers,eventId,workplaceId)
   const start=salesExportTime(event.start_at),end=salesExportTime(event.end_at)
-  if(event.id!==eventId||!closeout||!start||!end){
+  if(!closeout||!start||!end||start.utc>end.utc){
     return fail('Salesexport kon niet volledig worden geladen.',503)
   }
+  const ownReport=ownResult?.error===null?await ownRegisterExport(ownResult.data,eventId,(after,attempt)=>
+    s.rpc('upt_own_register_admin_review_page',{p_event:eventId,...deskArgs,p_after_case:after}).retry(false).abortSignal(attempt),signal,workplaceId):null
+  if(!ownReport)return fail('Salesexport kon niet volledig worden geladen.',503)
   signal.throwIfAborted()
   const personName=await exportSellerNames(transactions,ids=>s.rpc('upt_admin_personnel_details_v2').select('id,full_name').in('id',ids).retry(false).abortSignal(signal),signal).catch(()=>null)
   if(!personName)return fail('Salesexport kon niet volledig worden geladen.',503)

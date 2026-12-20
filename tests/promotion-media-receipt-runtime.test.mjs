@@ -33,17 +33,28 @@ const hash=createHash('sha256').update(bytes).digest('hex')
 const ok=data=>({data,error:null})
 function fixture({
  status='IN PROGRESS',blocked=false,readId=subject,scope='promotion',
- write='confirm',lookup='exact',admin=true,moderationResult=ok(null),uploadResult,
+ write='confirm',lookup='exact',admin=true,moderationResult=ok(null),uploadResult,preflight,
 }={}){
  const sent=[],queries=[],refresh=[],uploads=[],removed=[]
  const user={id:actor,approved:true,account_blocked:false,isOwner:false,realIsAdmin:admin}
+ function restrictionRead(){
+  let signal
+  const get=()=>preflight?preflight('restriction',signal,ok(blocked)):ok(blocked)
+  const q={
+   retry(enabled){assert.equal(enabled,false);return q},
+   abortSignal(value){signal=value;return q},
+   then(resolve,reject){return Promise.resolve().then(get).then(resolve,reject)},
+  }
+  return q
+ }
  const db={
   auth:{getUser:async()=>ok({user:{id:actor}})},
-  rpc:async(name,args)=>{
+  rpc(name,args){
+   if(name==='upt_promotion_is_blocked')return restrictionRead()
+   return (async()=>{
    if(name==='upt_current_session_context')return ok([{...user,role:admin?'admin':'staff',is_owner:false}])
    if(name==='upt_is_admin')return ok(admin)
    if(name==='upt_my_portal_assignments')return ok([{portal:'promotion',role:'promoter',approved:true,revoked_at:null}])
-   if(name==='upt_promotion_is_blocked')return ok(blocked)
    sent.push([name,args])
    if(name==='upt_admin_unblock_promotion'||name==='upt_admin_review_promotion_evidence'){
     if(moderationResult instanceof Error)throw moderationResult
@@ -53,18 +64,24 @@ function fixture({
    if(write==='lost')return {data:null,error:{code:'FETCH_ERROR'}}
    if(write==='bad')return ok('false')
    return ok(name==='upt_start_promotion_task'?subject:record)
+   })()
   },
   from(table){
    const filters=[]
+   let readSignal
+   const assignmentRead=()=>preflight?preflight('assignment',readSignal,ok({id:readId,status,confirmed_at:null,portal_scope:scope})):ok({id:readId,status,confirmed_at:null,portal_scope:scope})
    const q={select(){return q},eq(...args){filters.push(args);return q},
-    retry(enabled){assert.equal(enabled,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
-    async maybeSingle(){
+    retry(enabled){assert.equal(enabled,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);readSignal=signal;return q},
+    maybeSingle(){return q},
+    then(resolve,reject){return read().then(resolve,reject)},
+   }
+   async function read(){
     queries.push([table,Object.fromEntries(filters)])
-    if(table==='task_assignments')return ok({id:readId,status,confirmed_at:null,portal_scope:scope})
+    if(table==='task_assignments')return assignmentRead()
     if(lookup==='lost')return {data:null,error:{code:'FETCH_ERROR'}}
     if(lookup==='none')return ok(null)
     return ok({id:record,...Object.fromEntries(filters),...(lookup==='wrong'?{storage_path:'different'}:{})})
-   }}
+   }
    return q
   },
   storage:{from(bucket){
@@ -96,14 +113,16 @@ async function execute(runtime,kind,f,outcome='confirmed',invalid=false,signal){
   if(runtime==='Next'){
    if(outcome==='confirmed')await actions[kind](form)
    else await assert.rejects(actions[kind](form),error=>error.name!=='AssertionError'&&
-     (outcome!=='unknown'||/niet bevestigd/.test(error.message)))
+     (outcome!=='unknown'||/niet bevestigd/.test(error.message))&&
+     (outcome!=='unavailable'||error instanceof Error&&/temporarily unavailable/.test(error.message)))
    return
   }
   const r=await install()
-  assert.equal(r.status,outcome==='confirmed'?200:outcome==='unknown'&&kind!=='changePromotionTaskStatus'?409:422)
+  assert.equal(r.status,outcome==='confirmed'?200:outcome==='unavailable'?503:outcome==='unknown'&&kind!=='changePromotionTaskStatus'?409:422)
   const json=await r.json()
   if(outcome==='confirmed')assert.equal(json.refresh,true)
   else assert.equal(json.refresh,undefined)
+  if(outcome==='unavailable'){assert.equal(json.code,'promotion_task_read_unconfirmed');assert.equal(r.headers.get('cache-control'),'private, no-store')}
  }finally{delete globalThis.promoMediaFixture}
 }
 
@@ -137,7 +156,7 @@ for(const runtime of ['Next','Main']){
  test(runtime+' promotion refuses to start a different, blocked, invalid or unconfirmed assignment',async()=>{
   for(const [options,outcome,writes] of [
    [{status:'NOT STARTED'},'confirmed',1],[{status:'NOT STARTED',write:'bad'},'unknown',1],
-   [{readId:other},'denied',0],[{blocked:null},'denied',0],[{blocked:true},'denied',0],
+   [{readId:other},'denied',0],[{blocked:null},'unavailable',0],[{blocked:true},'denied',0],
    [{scope:'event_operations'},'denied',0],[{status:'DONE'},'denied',0],
   ]){
    const f=fixture(options)
@@ -153,9 +172,43 @@ for(const runtime of ['Next','Main']){
    ['registerReference',{admin:false},false],
   ]){
    const f=fixture(options)
-   await execute(runtime,kind,f,'denied',invalid)
+   await execute(runtime,kind,f,options.blocked===null?'unavailable':'denied',invalid)
    assert.deepEqual(f.sent,[]);assert.deepEqual(f.uploads,[]);assert.deepEqual(f.removed,[])
   }
+ })
+}
+
+for(const runtime of ['Next','Main'])for(const kind of ['changePromotionTaskStatus','submitPromotionEvidence'])for(const stalled of ['restriction','assignment']){
+ test(runtime+' '+kind+' stops on stalled '+stalled+' without a late write and allows explicit retry',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  let release,observe,signal
+  const reads=[]
+  const ready=new Promise(resolve=>{observe=resolve})
+  const controller=runtime==='Main'?new AbortController():null
+  const f=fixture({status:kind==='changePromotionTaskStatus'?'NOT STARTED':'IN PROGRESS',
+   preflight(name,observed,result){
+    reads.push(name)
+    if(name!==stalled)return result
+    signal=observed
+    return new Promise(resolve=>{release=()=>resolve(result);observe()})
+   },
+  })
+  const pending=execute(runtime,kind,f,'unavailable',false,controller?.signal)
+  await ready
+  assert.ok(signal instanceof AbortSignal)
+  if(controller)controller.abort()
+  else t.mock.timers.tick(3400)
+  await pending
+  assert.equal(signal.aborted,true)
+  release()
+  await Promise.resolve()
+  assert.deepEqual(reads,stalled==='restriction'?['restriction']:['restriction','assignment'])
+  assert.deepEqual(f.sent,[])
+  assert.deepEqual(f.uploads,[])
+  const next=fixture({status:kind==='changePromotionTaskStatus'?'NOT STARTED':'IN PROGRESS'})
+  await execute(runtime,kind,next)
+  assert.equal(next.sent.length,1)
+  assert.equal(next.uploads.length,kind==='submitPromotionEvidence'?1:0)
  })
 }
 

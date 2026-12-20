@@ -39,11 +39,19 @@ export async function changePromotionTaskStatus(formData: FormData) {
     const status = String(formData.get("status") ?? "");
     if (!validAssignmentId(id) || status !== "IN PROGRESS")
         throw new Error("Invalid promotion task transition");
-    const { data: blocked, error: blockError } = await db.rpc("upt_promotion_is_blocked" as never);
-    if (blockError || blocked !== false)
+    const restriction = await boundedTaskRead<{
+        data: unknown;
+        error: unknown;
+    }>(signal => db.rpc("upt_promotion_is_blocked" as never).retry(false).abortSignal(signal));
+    if (restriction?.error !== null || typeof restriction.data !== "boolean")
+        throw new PromotionAccessUnavailable("Promotion access temporarily unavailable");
+    if (restriction.data)
         throw new Error("Promotion access blocked");
-    const { data: assigned, error: assignmentError } = await db.from("task_assignments").select("id,status,confirmed_at,portal_scope").eq("id", id).eq("user_id", user.id).maybeSingle();
-    if (assignmentError || assigned?.id !== id || assigned.portal_scope === "event_operations" || (assigned.status !== "NOT STARTED" && (assigned.status !== "IN PROGRESS" || assigned.confirmed_at !== null)))
+    const assignment = await boundedTaskRead(signal => db.from("task_assignments").select("id,status,confirmed_at,portal_scope").eq("id", id).eq("user_id", user.id).retry(false).abortSignal(signal).maybeSingle());
+    if (assignment?.error !== null)
+        throw new PromotionAccessUnavailable("Promotion assignment temporarily unavailable");
+    const assigned = assignment.data;
+    if (assigned?.id !== id || assigned.portal_scope === "event_operations" || (assigned.status !== "NOT STARTED" && (assigned.status !== "IN PROGRESS" || assigned.confirmed_at !== null)))
         throw new Error("Only your open assignment can be started or confirmed");
     const receipt = await promotionReceipt(() => db.rpc("upt_start_promotion_task", { p_assignment: id }), id);
     if (receipt !== "confirmed")
@@ -59,11 +67,19 @@ export async function submitPromotionEvidence(formData: FormData) {
         throw new Error("Invalid promotion evidence submission");
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size < 1 || file.size > 10 * 1024 * 1024)
         throw new Error("Invalid image");
-    const { data: blocked, error: blockError } = await db.rpc("upt_promotion_is_blocked" as never);
-    if (blockError || blocked !== false)
+    const restriction = await boundedTaskRead<{
+        data: unknown;
+        error: unknown;
+    }>(signal => db.rpc("upt_promotion_is_blocked" as never).retry(false).abortSignal(signal));
+    if (restriction?.error !== null || typeof restriction.data !== "boolean")
+        throw new PromotionAccessUnavailable("Promotion access temporarily unavailable");
+    if (restriction.data)
         throw new Error("Promotion access blocked");
-    const { data: assigned, error: assignmentError } = await db.from("task_assignments").select("id,status,portal_scope").eq("id", assignment).eq("user_id", user.id).maybeSingle();
-    if (assignmentError || assigned?.id !== assignment || assigned.portal_scope === "event_operations" || assigned.status !== "IN PROGRESS")
+    const scope = await boundedTaskRead(signal => db.from("task_assignments").select("id,status,portal_scope").eq("id", assignment).eq("user_id", user.id).retry(false).abortSignal(signal).maybeSingle());
+    if (scope?.error !== null)
+        throw new PromotionAccessUnavailable("Promotion assignment temporarily unavailable");
+    const assigned = scope.data;
+    if (assigned?.id !== assignment || assigned.portal_scope === "event_operations" || assigned.status !== "IN PROGRESS")
         throw new Error("Assignment must be in progress to submit evidence");
     const bytes = Buffer.from(await file.arrayBuffer());
     if (bytes.length !== file.size || bytes.length > 10 * 1024 * 1024)
