@@ -281,3 +281,18 @@ test('Main work queue does not change unavailable or insufficiently documented c
   noEffects(f)
  }
 })
+
+test('native logistics workflow revises a deadline, then submits, approves and completes the same observed case revision once per action',async()=>{
+ for(const [action,status,payload,admin] of [
+  ['edit','rejected',{title:'Example permit',details:'Van pickup updated',due_at:'2030-07-12T21:59:59.000Z'},false],
+  ['submitted','rejected',{status:'submitted'},false],
+  ['approved','submitted',{status:'approved'},true],
+  ['completed','approved',{status:'completed'},false],
+ ]){
+  const f=fixture({admin})
+  await run('Main',f,{kind:'logistics',action,status,id:selected,deadline:'2030-07-12',details:' Van pickup updated '},200)
+  assert.deepEqual(f.calls,[{payload,conditions:{id:selected,kind:'logistics',status,updated_at:revision}}])
+  assert.deepEqual(f.reads,admin?[{id:selected,kind:'logistics',status:'submitted'}]:[])
+  assert.equal(f.transport.filter(x=>x===false).length,admin?2:1)
+ }
+})

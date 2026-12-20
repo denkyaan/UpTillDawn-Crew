@@ -21,13 +21,14 @@ const actions=await import(generated).finally(()=>hook.deregister())
 const row='635fed14-00f9-4add-ae55-000000000201',other='635fed14-00f9-4add-ae55-000000000202',actor='635fed14-00f9-4add-ae55-000000000203'
 const origin='https://fixture.invalid', actionRoot='app/(app)/portals/administration/counterparties/page.tsx#'
 const directory='/portals/administration/counterparties'
-function fixture(receipt){
+function fixture(receipt,admin=false){
  const calls=[],refresh=[],transport=[]
- const user={id:actor,approved:true,account_blocked:false,isOwner:false,realIsAdmin:false,role:'staff'}
+ const user={id:actor,approved:true,account_blocked:false,isOwner:false,realIsAdmin:admin,role:admin?'admin':'staff'}
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
   async rpc(name){
    if(name==='upt_current_session_context')return {data:[{...user,is_owner:false}],error:null}
+   if(name==='upt_is_admin')return {data:admin,error:null}
    if(name==='upt_my_portal_assignments')return {data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}
    throw Error('Unexpected RPC: '+name)
   },
@@ -47,12 +48,12 @@ function fixture(receipt){
  }
  return {db,user,calls,refresh,transport}
 }
-async function exercise(runtime,fixture,edit,expected,locale='en',inline=false){
+async function exercise(runtime,fixture,edit,expected,locale='en',inline=false,fields={},path){
  const name=edit?'updateCounterparty':'addCounterparty'
  const form=new FormData()
- for(const [k,v] of Object.entries({name:' Example partnership ',kind:'both',email:'info@example.invalid',street_address:' Example 42 ',postal_code:'1000',city:'Brussel',country_code:'be',...(edit?{id:row.toUpperCase(),return_q:'abc',return_kind:'both',return_page:'2'}:{})}))form.set(k,v)
+ for(const [k,v] of Object.entries({name:' Example partnership ',kind:'both',email:'info@example.invalid',street_address:' Example 42 ',postal_code:'1000',city:'Brussel',country_code:'be',...(edit?{id:row.toUpperCase(),return_q:'abc',return_kind:'both',return_page:'2'}:{}),...fields}))form.set(k,v)
  if(inline)form.set('counterparty_save_mode','inline')
- const returnTo=directory+(edit?'?q=abc&kind=both&page=2':'')
+ const returnTo=path??directory+(edit?'?q=abc&kind=both&page=2':'')
  if(runtime==='Next'){
   globalThis.counterpartyTest=fixture
   try{
@@ -239,5 +240,33 @@ test('original contact edits keep a plain directory path when view filters were 
   await withCounterparty(f,'updateCounterparty',fd,expectContactRedirect(directory+suffix))
   assert.equal(f.calls.length,1)
   assert.deepEqual(f.refresh,suffix?[]:[directory,adminDirectory])
+ }
+})
+
+test('native directory keeps a signed Admin in its own workspace when clearing or preserving optional contact and filter fields',async()=>{
+ for(const [admin,fields,path] of [
+  [true,{admin_counterparty_workspace:'admin',return_q:' ',return_kind:'unknown',return_page:''},adminDirectory],
+  [true,{admin_counterparty_workspace:'admin',return_q:' Supplier + stage ',return_kind:'supplier',return_page:'900000'},adminDirectory+'?q=Supplier+%2B+stage&kind=supplier&page=100000'],
+  [false,{return_q:' ',return_kind:' ',return_page:'-2'},directory],
+ ]){
+  const f=fixture(confirmContact,admin)
+  await exercise('Main',f,true,200,'en',false,{...fields,street_address:' ',postal_code:'',
+   city:' ',country_code:' ',email:' ',vat_number:' ',enterprise_number:' '},path)
+  assert.deepEqual(f.calls,[['edit',{name:'Example partnership',kind:'both',email:null,vat_number:null,
+   enterprise_number:null,street_address:null,postal_code:null,city:null,country_code:null}]])
+  assert.equal(f.transport[0],false)
+ }
+})
+
+test('native directory rejects outdated country formatting, a broken contact address, or a label above its ordinary field limit',async()=>{
+ for(const fields of [{country_code:'Belgium'},{street_address:'Line one\nLine two'},
+  {name:' '},{email:'someone at example'},{vat_number:'1'.repeat(41)},
+  {enterprise_number:'1'.repeat(41)},{postal_code:'1'.repeat(33)},
+ ]){
+  const f=fixture(confirmContact)
+  const json=await exercise('Main',f,true,422,'en',false,fields)
+  assert.equal(json.code,'action_failed')
+  assert.deepEqual(f.calls,[])
+  assert.deepEqual(f.transport,[])
  }
 })

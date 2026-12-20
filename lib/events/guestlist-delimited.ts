@@ -87,6 +87,10 @@ export class GuestlistConflictingPeople extends Error{
  constructor(){super('Vul per rij alleen Artiest of Gast in, niet beide. Er is niets geïmporteerd.')}
 }
 
+export class GuestlistNameMismatch extends Error{
+ constructor(){super('De kolommen Naam en Artiest/Gast bevatten verschillende namen op dezelfde rij. Er is niets geïmporteerd.')}
+}
+
 /** Do not silently replace an earlier named column with a repeated one. */
 export function guestlistCellValues(headers:readonly string[],values:readonly (string|null)[]):Record<string,string>{
  const row=Object.create(null) as Record<string,string>
@@ -117,7 +121,10 @@ export function guestlistEntriesFromMatrix(matrix:readonly (readonly (string|nul
   const row=guestlistCellValues(headers,values)
   const artist=row.artist?.trim(),guest=row.guest?.trim()
   if(artist&&guest)throw new GuestlistConflictingPeople()
-  const name=row.name?.trim()||artist||guest||''
+  const named=row.name?.trim(),typed=artist||guest
+  if(named&&typed&&normalizeGuestlistValue(named)!==normalizeGuestlistValue(typed))
+   throw new GuestlistNameMismatch()
+  const name=named||typed||''
   const type:'artist'|'guest'=artist||(!guest&&artistKinds.has(normalizeGuestlistValue(row.type)))?'artist':'guest'
   return {name,type,spots:row.spots?.trim()||'1',notes:row.notes?.trim()||'',
    drinks:row.drinks?.trim()||'',hospitality_notes:row.hospitality_notes?.trim()||''}

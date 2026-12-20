@@ -167,6 +167,12 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
    assert.equal(people.status,400,label)
    assert.equal((await people.json()).code,'guestlist_conflicting_people',label)
    assert.equal(writes.length,beforeHeaders,label)
+   for(const kind of ['Artiest','Gast']){
+    const mismatch=await submit(request('Naam;'+kind+';Plaatsen\nEnige naam;Enige naam;1\nAndere naam;Verkeerde persoon;2'))
+    assert.equal(mismatch.status,400,label)
+    assert.equal((await mismatch.json()).code,'guestlist_name_mismatch',label)
+    assert.equal(writes.length,beforeHeaders,label)
+   }
    const unambiguous=await submit(request('Naam;Naam;Plaatsen\nFictieve gast;;2'))
    assert.equal(unambiguous.status,200,label)
    assert.equal(writes.at(-1).p_entries[0].name,'Fictieve gast',label)

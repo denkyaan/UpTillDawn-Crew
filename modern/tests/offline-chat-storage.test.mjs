@@ -133,3 +133,28 @@ test('a later message removed during background replay is skipped before sending
  assert.equal(await running,2)
  assert.deepEqual(sent,[first.id,last.id])
 })
+
+test('offline replay stops before the next message after an account switch and later preserves each queue',async t=>{
+ const {net,session}=setup(t)
+ const sent=[]
+ const a=await chat.enqueueText('crew','general','Crew first')
+ const b=await chat.enqueueText('crew','general','Crew next')
+ const c=await chat.enqueueText('second','desk','Separate desk message')
+ assert.equal(await chat.discardPendingText('crew',c.id),false)
+ assert.equal(await chat.discardPendingText('crew','missing'),false)
+ session.send=async message=>{
+  sent.push(message.operationId)
+  if(message.operationId===a.id)session.user=async()=>({data:{user:{id:'second'}}})
+ }
+ net.onLine=true
+ await assert.rejects(chat.flushOwnText('crew'),{message:'offline_user_mismatch'})
+ assert.deepEqual(await chat.pendingText('crew'),[b])
+ assert.deepEqual(await chat.pendingText('second'),[c])
+ assert.deepEqual(sent,[a.id])
+ assert.equal(await chat.flushOwnText('second'),1)
+ assert.deepEqual(await chat.pendingText('crew'),[b])
+ session.user=async()=>({data:{user:{id:'crew'}}})
+ assert.equal(await chat.flushOwnText('crew'),1)
+ assert.deepEqual(sent,[a.id,c.id,b.id])
+ assert.deepEqual(await chat.pendingText('crew'),[])
+})

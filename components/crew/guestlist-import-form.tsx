@@ -44,6 +44,13 @@ const conflictingPeople={
  de:'Fülle pro Zeile entweder Künstler oder Gast aus, nicht beides. Es wurde nichts importiert.',
 } as const
 
+const mismatchedNames={
+ nl:'De kolommen Naam en Artiest/Gast bevatten verschillende namen op dezelfde rij. Er is niets geïmporteerd.',
+ fr:'Les colonnes Nom et Artiste/Invité contiennent des noms différents sur la même ligne. Rien n’a été importé.',
+ en:'The Name and Artist/Guest columns contain different names on the same row. Nothing was imported.',
+ de:'Die Spalten Name und Künstler/Gast enthalten in derselben Zeile unterschiedliche Namen. Es wurde nichts importiert.',
+} as const
+
 const invalidWorksheet={
  nl:'Ongeldig Excel-werkblad. Exporteer het bestand opnieuw en probeer nog eens. Er is niets geïmporteerd.',
  fr:'Feuille Excel invalide. Exportez de nouveau le fichier, puis réessayez. Rien n’a été importé.',
@@ -98,6 +105,10 @@ export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale
       }
       if(response.status===400&&payload?.code==='guestlist_conflicting_people'){
         setMessage(conflictingPeople[locale])
+        return
+      }
+      if(response.status===400&&payload?.code==='guestlist_name_mismatch'){
+        setMessage(mismatchedNames[locale])
         return
       }
       if(response.status===400&&payload?.code==='guestlist_invalid_worksheet'){
