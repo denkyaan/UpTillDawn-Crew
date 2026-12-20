@@ -333,6 +333,9 @@ test('normal provider wrappers and boundaries are decoded identically by both im
  for(const wrapped of [
   {response:{result:diagnosis}},
   {response:JSON.stringify({output:diagnosis})},
+  {response:{result:JSON.stringify(diagnosis)}},
+  {response:JSON.stringify({output:JSON.stringify(diagnosis)})},
+  {response:{output:'Diagnostic output:\n```json\n'+JSON.stringify(diagnosis)+'\n```'}},
   {response:'Diagnostic {schema} follows:\n```json\n'+JSON.stringify(diagnosis)+'\n```'},
   {response:'Diagnosis: '+JSON.stringify(diagnosis)+' end.'},
  ]){

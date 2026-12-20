@@ -1,4 +1,4 @@
-import {boundedErrorAiCall,boundedErrorAiStore,errorAiClaimedReport,errorAiDiagnosticContext,validErrorAiId,type ErrorAiReport} from '../../../lib/error-ai-diagnostic-context.ts'
+import {boundedErrorAiCall,boundedErrorAiStore,errorAiClaimedReport,errorAiDiagnosticContext,normalizeErrorAiPayload,validErrorAiId,type ErrorAiReport} from '../../../lib/error-ai-diagnostic-context.ts'
 // Exact source error-AI diagnosis/calibration engine, independently bundled.
 import { z } from 'zod'
 import {calibrateErrorDecision,knownErrorAiCategory} from '../../../lib/error-ai-calibration.ts'
@@ -23,36 +23,8 @@ const aiResultSchema=z.object({
 
 type AiResult=z.infer<typeof aiResultSchema>
 
-function parseJsonLike(value:string){
-  if(value.length>24_576)return null // A 1400-token diagnostic never needs this much textual framing.
-  const trimmed=value.trim()
-  try{return JSON.parse(trimmed)}catch{}
-  const fenced=trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]
-  if(fenced){
-    try{return JSON.parse(fenced.trim())}catch{}
-  }
-  const start=trimmed.indexOf('{')
-  const end=trimmed.lastIndexOf('}')
-  if(start>=0&&end>start){
-    try{return JSON.parse(trimmed.slice(start,end+1))}catch{}
-  }
-  return null
-}
-
-function normalizeAiPayload(raw:unknown){
-  const response=(raw as {response?:unknown})?.response
-  let payload=response??raw
-  if(typeof payload==='string')payload=parseJsonLike(payload)
-  if(payload&&typeof payload==='object'&&!Array.isArray(payload)){
-    const object=payload as Record<string,unknown>
-    if(object.result&&typeof object.result==='object'&&!Array.isArray(object.result))payload=object.result
-    else if(object.output&&typeof object.output==='object'&&!Array.isArray(object.output))payload=object.output
-  }
-  return payload
-}
-
 function parseAiResult(raw:unknown):AiResult|null{
-  const parsed=aiResultSchema.safeParse(normalizeAiPayload(raw))
+  const parsed=aiResultSchema.safeParse(normalizeErrorAiPayload(raw))
   return parsed.success?parsed.data:null
 }
 

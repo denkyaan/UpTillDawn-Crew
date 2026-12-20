@@ -17,7 +17,7 @@ const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode(
  user:{id:actor,app_metadata:{},user_metadata:{}}})
 const path='/api/error-reports'
 const updatedAt='2026-03-16T18:00:00Z'
-function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck,approvalCheck,reportLookup,claimResult=attempt}={}){
+function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck,approvalCheck,reportLookup,claimResult=attempt,ai}={}){
  const previous=globalThis.fetch
  const jobs=[], calls=[]
  let finish, saved=false
@@ -59,7 +59,7 @@ function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailur
  const call=(method,withCookie=true,signal)=>app.fetch(new Request(MAIN_ORIGIN+path+(method==='GET'?'?id='+id:''),{
   method,signal,headers:{...(withCookie?{Cookie:cookie}:{}),Origin:MAIN_ORIGIN,'Content-Type':'application/json'},
   ...(method==='POST'?{body:JSON.stringify({route:'/events',errorMessage:'Synthetic event form failure'})}:{})
- }),env,ctx)
+ }),ai?{...env,AI:ai}:env,ctx)
  return {call,calls,jobs,finish:()=>finish}
 }
 test('signed Main Error AI routes acknowledge a valid receipt and classify without confirming repair',async t=>{
@@ -76,6 +76,23 @@ test('signed Main Error AI routes acknowledge a valid receipt and classify witho
  assert.equal(status.status,200)
  assert.deepEqual((await status.json()).report,{id,status:f.finish().p_status,updated_at:updatedAt,resolved_at:null})
 })
+test('the signed Main report records one wrapped diagnostic without claiming repair',async t=>{
+ let calls=0
+ const f=fixture(t,{ai:{run:async()=>{
+  calls++
+  const summary={category:'configuration',severity:'medium',summary:'The event setup is incomplete.',
+   userMessage:'The issue is being investigated.',autoAction:'none',makerActionRequired:false,makerAction:null,godPrompt:null}
+  return {response:JSON.stringify({output:JSON.stringify(summary)})}
+ }}})
+ assert.equal((await f.call('POST')).status,202)
+ await Promise.all(f.jobs)
+ assert.equal(calls,1)
+ assert.equal(f.finish().p_category,'configuration')
+ assert.equal(f.finish().p_status,'failed')
+ assert.equal(f.finish().p_auto_action,'none')
+ assert.equal(f.calls.filter(name=>name==='upt_finish_error_report_ai_attempt').length,1)
+})
+
 test('Main only treats confirmed absence as missing and sends no other report or unconfirmed resolution',async t=>{
  let row
  const f=fixture(t,{reportLookup:()=>Response.json(row)})
