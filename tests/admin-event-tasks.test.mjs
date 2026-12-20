@@ -36,7 +36,8 @@ test('admin creates tasks through existing authorized server action with eligibl
 
 test('multi-assignment uses repeated user_id fields and invalid event does not select another event',()=>{
  assert.ok(page.includes('name="user_id" required multiple'))
- assert.ok(page.includes('requestedEvent?(event??null)'))
+ assert.match(page,/const selectedEvent=requestedEvent\?event:\(upcomingError\?null:/)
+ assert.ok(page.indexOf('if(requestedEvent&&!event)')<page.indexOf('const selectedEvent='))
  assert.ok(page.includes('!selectedEvent||!eligible.length'))
 })
 
@@ -53,7 +54,10 @@ test('admin task assignment changes require authorization and audited RPCs',()=>
 test('admin assignment lists show staff names and fail closed on incomplete directory',()=>{
  assert.ok(page.includes('assignedNames.get(item.user_id)'))
  assert.ok(page.includes('assignmentNamesIncomplete'))
- assert.ok(page.includes('!assignedProfilesError&&!assignmentNamesIncomplete'))
+ assert.match(page,/const assignmentsUnavailable=Boolean\(assignmentError\|\|assignmentOverflow\|\|assignedProfilesError\|\|assignmentNamesIncomplete\)/)
+ assert.match(page,/const canAssign=!directoryError&&!assignmentsUnavailable&&eligible.length>0/)
+ assert.match(page,/assignmentUsers.length&&!assignmentError&&!assignmentOverflow&&!assignmentNamesIncomplete/)
+ assert.match(page,/eligibleIds.length&&!availabilityError&&!membersError&&!directoryIncomplete/)
 })
 
 test('task editing uses authenticated audited RPC and bounded fields',()=>{

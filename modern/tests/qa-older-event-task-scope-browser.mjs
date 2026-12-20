@@ -4,8 +4,10 @@ import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+import {decode} from '../../lib/migration/wire.ts'
+import {finalOperationsActionResponse} from '../src/api/native-final-operations-actions.ts'
 
-const port=55494, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const port=Number(process.env.UPT_TASK_BROWSER_FIXTURE_PORT||'55494'), origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4',oldEvent='d4e22682-f91f-4d6e-85ea-677123ef9161'
@@ -25,6 +27,12 @@ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvi
  tracked:['app/(app)/admin/management/event-tasks/page.tsx','lib/event-tasks-workspace.ts'],
 }):null
 const errors={nl:['Filter','Evenementen konden niet geladen worden.','Taken konden niet geladen worden.'],fr:['Filtrer','Chargement des événements impossible.','Chargement des tâches impossible.'],en:['Filter','Unable to load events.','Unable to load tasks.'],de:['Filtern','Events konnten nicht geladen werden.','Aufgaben konnten nicht geladen werden.']}
+const dependentErrors={
+ nl:['Medewerkers konden niet geladen worden.','Toewijzingen konden niet geladen worden.'],
+ fr:['Impossible de charger les membres.','Impossible de charger les affectations.'],
+ en:['Unable to load members.','Unable to load assignments.'],
+ de:['Mitarbeiter konnten nicht geladen werden.','Zuweisungen konnten nicht geladen werden.'],
+}
 const lookupCopy={
  nl:['Het gekozen evenement kon niet worden gecontroleerd.','Opnieuw proberen'],
  fr:['Impossible de vérifier l’événement sélectionné.','Réessayer'],
@@ -51,11 +59,47 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let unavailable=false,taskReads=0,writes=0,allAssigned=true,catalogOffline=false,tasksOffline=false
+    let unavailable=false,taskReads=0,allAssigned=true,catalogOffline=false,tasksOffline=false,assignmentSaved=false,directoryFailure=null,assignmentsOffline=false
+    const writes=[]
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
-     if(method==='POST'&&(loc.pathname==='/api/migration/actions'||/task.*(assign|update|create)/.test(key)))writes++
+     if(loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
+      const payload=await new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()}).formData()
+      const args=decode(JSON.parse(String(payload.get('_args'))),payload)
+      const action='app/(app)/admin/management/event-tasks/page.tsx#updateAssignment'
+      assert.equal(r.request().headers()['x-uptilldawn-action-hint'],action)
+      assert.equal(payload.get('_id'),action)
+      assert.ok(Array.isArray(args)&&args[0] instanceof FormData)
+      assert.deepEqual([...args[0]],[['task_id',taskId],['user_id',extraCrew]])
+      const receipt=await finalOperationsActionResponse(new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()}),{
+       auth:{getUser:async()=>({data:{user:actor},error:null})},
+       async rpc(name,input){
+        if(name==='upt_current_session_context')return {data:[profile],error:null}
+        if(name==='upt_is_admin'){
+         assert.deepEqual(input,{uid:actorId})
+         return {data:true,error:null}
+        }
+        assert.equal(name,'upt_assign_task')
+        assert.deepEqual(input,{p_task:taskId,p_user:extraCrew})
+        writes.push(input.p_user)
+        assignmentSaved=true
+        return {data:'00000000-0000-4000-8000-000000000034',error:null}
+       },
+       from(table){
+        assert.equal(table,'tasks')
+        return {
+         select(fields){assert.equal(fields,'id,event_id');return this},
+         eq(field,value){assert.deepEqual([field,value],['id',taskId]);return this},
+         retry(enabled){assert.equal(enabled,false);return this},
+         abortSignal(signal){assert.equal(signal.aborted,false);return this},
+         async maybeSingle(){return {data:{id:taskId,event_id:oldEvent},error:null}},
+        }
+       },
+      },action)
+      assert.equal(receipt.status,200)
+      return r.fulfill({status:receipt.status,body:await receipt.text(),headers:{'content-type':receipt.headers.get('content-type')}})
+     }
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
@@ -79,12 +123,18 @@ try{
       const rows=Array.from({length:31},(_,i)=>({id:i===0?taskId:'fixture-task-'+i,title:scoped?'Fixture scoped task '+i:'Fixture unrelated task '+i,description:'Fixture only',event_id:oldEvent}))
       json=rows.slice(offset,offset+31)
      }
-     if(key==='event_members'||key==='event_availability')
+     if(key==='event_members'||key==='event_availability'){
+      if(key==='event_members'&&directoryFailure==='stall')return
+      if(key==='event_members'&&directoryFailure==='denied')return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
       json=(allAssigned?[actorId]:[actorId,extraCrew]).map(user_id=>({user_id}))
+     }
      if(key==='upt_visible_operational_profiles')
       json=(allAssigned?[actorId]:[actorId,extraCrew]).map(id=>({id,full_name:id===actorId?'Fixture assigned crew':'Fixture extra crew'}))
-     if(key==='task_assignments'&&loc.searchParams.get('select')?.includes('task_id,user_id'))
+     if(key==='task_assignments'&&loc.searchParams.get('select')?.includes('task_id,user_id')){
+      if(assignmentsOffline)return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
       json=[{id:'00000000-0000-4000-8000-000000000033',task_id:taskId,user_id:actorId,status:'COMPLETED',confirmed_at:'2026-03-01T10:00:00Z'}]
+      if(assignmentSaved)json.push({id:'00000000-0000-4000-8000-000000000034',task_id:taskId,user_id:extraCrew,status:'NOT STARTED',confirmed_at:null})
+     }
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
     })
@@ -95,6 +145,8 @@ try{
      const isOffice=path.includes('/portals/')
      const target=origin+path+'?event='+oldEvent+(isOffice?'&view=event-management':'')
      allAssigned=true
+     assignmentSaved=false
+     const baselineWrites=writes.length
      await evidence?.start(page)
      await page.goto(target,{waitUntil:'domcontentloaded'})
      await page.getByText('Fixture scoped task 0',{exact:true}).waitFor()
@@ -109,6 +161,15 @@ try{
      const newAssignee=task.getByRole('combobox',{name:assigneeLabel,exact:true})
      assert.deepEqual(await newAssignee.locator('option').evaluateAll(options=>options.map(option=>option.value)),['',extraCrew])
      assert.equal(await task.getByText(allAssignedHint,{exact:true}).count(),0)
+     await newAssignee.selectOption(extraCrew)
+     await touch(task.getByRole('button',{name:addMember,exact:true}))
+     await task.getByText('Fixture extra crew',{exact:false}).waitFor()
+     assert.equal(page.url(),target)
+     assert.deepEqual(writes.slice(baselineWrites),[extraCrew])
+     await page.reload({waitUntil:'domcontentloaded'})
+     await task.getByText('Fixture extra crew',{exact:false}).waitFor()
+     await task.getByText(allAssignedHint,{exact:true}).waitFor()
+     assert.equal(await task.getByRole('button',{name:addMember,exact:true}).count(),0)
      const select=page.locator('select[name=event]')
      assert.equal(await select.inputValue(),oldEvent)
      assert.equal(await select.locator('option:checked').textContent(),'Selected legacy fixture')
@@ -121,7 +182,6 @@ try{
      await page.getByText('Fixture scoped task 30',{exact:true}).waitFor()
      assert.equal(page.url(),nextUrl.href)
      assert.equal(await page.getByText(/Fixture unrelated task/).count(),0)
-     await evidence?.finish(page)
      taskReads=0
      unavailable=true
      await page.reload()
@@ -152,8 +212,30 @@ try{
      await touch(page.getByRole('link',{name:retry,exact:true}))
      await page.getByText('Fixture scoped task 30',{exact:true}).waitFor()
      assert.equal(page.url(),nextUrl.href)
-     assert.equal(writes,0)
-     console.log('PASS older task event stays selected on page 2 and after a read failure',path,locale,mobile?'mobile':'desktop')
+     const [directoryUnavailable,assignmentsUnavailable]=dependentErrors[locale]
+     directoryFailure=locale==='nl'&&mobile&&!isOffice?'stall':'denied'
+     await page.reload({waitUntil:'domcontentloaded'})
+     await page.getByText(directoryUnavailable,{exact:true}).waitFor()
+     await page.getByText('Fixture scoped task 30',{exact:true}).waitFor()
+     assert.equal(await page.getByRole('button',{name:addMember,exact:true}).count(),0)
+     assert.doesNotMatch(await page.locator('main').last().textContent(),/PRIVATE/)
+     directoryFailure=null
+     await touch(page.getByRole('link',{name:retry,exact:true}))
+     await page.getByText('Fixture scoped task 30',{exact:true}).waitFor()
+     assert.equal(await page.getByText(directoryUnavailable,{exact:true}).count(),0)
+     assert.equal(page.url(),nextUrl.href)
+     assignmentsOffline=true
+     await page.reload()
+     await page.getByText(assignmentsUnavailable,{exact:true}).waitFor()
+     assert.equal(await page.getByRole('button',{name:addMember,exact:true}).count(),0)
+     assignmentsOffline=false
+     await touch(page.getByRole('link',{name:retry,exact:true}))
+     await page.getByText('Fixture scoped task 30',{exact:true}).waitFor()
+     assert.equal(await page.getByText(assignmentsUnavailable,{exact:true}).count(),0)
+     assert.equal(page.url(),nextUrl.href)
+     assert.deepEqual(writes.slice(baselineWrites),[extraCrew])
+     await evidence?.finish(page)
+     console.log('PASS native assignment and recovery stay in the same event, page and portal',path,locale,mobile?'mobile':'desktop')
     }
    }finally{await ctx.close()}
   }))
