@@ -5,6 +5,7 @@ import type { Json } from '@/types/crew-database'
 import { validateUploadSecurity } from '@/lib/upload-security'
 import { createChatDeliveryObserver } from '@/lib/crew-chat-delivery'
 import { ensureOfflineReplayOwner, ensureOfflineUploadPath } from '@/lib/offline-sync-policy'
+import { withRequestDeadline } from './request-deadline.ts'
 
 export type QueuedOperation = { id:string; userId:string; type:string; payload:Record<string,Json>; createdAt:number; attempts:number; error?:string }
 type SupportedUploadMime = 'image/jpeg'|'image/png'|'image/webp'|'video/mp4'|'video/webm'|'video/quicktime'|'application/pdf'|'text/plain'|'text/csv'|'application/vnd.openxmlformats-officedocument.wordprocessingml.document'|'application/vnd.openxmlformats-officedocument.presentationml.presentation'|'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -65,8 +66,20 @@ async function writeQueueRow(storeName:'operations'|'uploads',row:QueuedOperatio
 }
 const writeOperation=(operation:QueuedOperation,remove=false)=>writeQueueRow('operations',operation,remove)
 const writeUpload=(upload:QueuedUpload,remove=false)=>writeQueueRow('uploads',upload,remove)
-export async function queued(userId:string):Promise<QueuedOperation[]>{const db=await database();try{return await new Promise((resolve,reject)=>{const q=db.transaction('operations').objectStore('operations').getAll();q.onsuccess=()=>resolve((q.result as QueuedOperation[]).filter(x=>x.userId===userId).sort((a,b)=>a.createdAt-b.createdAt));q.onerror=()=>reject(q.error)})}finally{db.close()}}
-export async function queuedUploads(userId:string):Promise<QueuedUpload[]>{const db=await database();try{return await new Promise((resolve,reject)=>{const q=db.transaction('uploads').objectStore('uploads').getAll();q.onsuccess=()=>resolve((q.result as QueuedUpload[]).filter(x=>x.userId===userId).sort((a,b)=>a.createdAt-b.createdAt));q.onerror=()=>reject(q.error)})}finally{db.close()}}
+async function readQueueRows<T extends QueuedOperation|QueuedUpload>(store:'operations'|'uploads',userId:string){
+ const db=await database()
+ try{
+  const rows=await withRequestDeadline(2200,signal=>new Promise<T[]>((resolve,reject)=>{
+   const tx=db.transaction(store),request=tx.objectStore(store).getAll()
+   signal.addEventListener('abort',()=>{try{tx.abort()}catch{/* A completed read cannot be aborted. */}},{once:true})
+   request.onsuccess=()=>resolve(request.result)
+   request.onerror=()=>reject(request.error)
+  }))
+  return rows.filter(x=>x.userId===userId).sort((a,b)=>a.createdAt-b.createdAt)
+ }finally{db.close()}
+}
+export const queued=(userId:string)=>readQueueRows<QueuedOperation>('operations',userId)
+export const queuedUploads=(userId:string)=>readQueueRows<QueuedUpload>('uploads',userId)
 export async function discardQueuedOperation(userId:string,id:string){const operation=(await queued(userId)).find(x=>x.id===id);if(!operation)return false;await writeOperation(operation,true);window.dispatchEvent(new Event('crew-queue-change'));return true}
 export async function discardQueuedUpload(userId:string,id:string){const upload=(await queuedUploads(userId)).find(x=>x.id===id);if(!upload)return false;await writeUpload(upload,true);window.dispatchEvent(new Event('crew-queue-change'));return true}
 function extension(mime:SupportedUploadMime){const map:Record<SupportedUploadMime,string>={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','application/pdf':'pdf','text/plain':'txt','text/csv':'csv','application/vnd.openxmlformats-officedocument.wordprocessingml.document':'docx','application/vnd.openxmlformats-officedocument.presentationml.presentation':'pptx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'xlsx'};return map[mime]}

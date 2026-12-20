@@ -6,7 +6,7 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39589'
-const plan=browserEvidencePlan({root,fixture:'sync-discard',tracked:['components/crew/sync-center.tsx'],bundleUrl:origin+'/bundle.js'})
+const plan=browserEvidencePlan({root,fixture:'sync-discard',tracked:['components/crew/sync-center.tsx','lib/crew-queue.ts'],bundleUrl:origin+'/bundle.js'})
 const stubs={
  '@/lib/providers':'export const useAuth=()=>({user:{id:"fixture-crew"}})',
  '@/lib/supabase/crew-client':'export const createClient=()=>{throw Error("OFFLINE_FIXTURE_NETWORK_FORBIDDEN")}',
@@ -44,6 +44,15 @@ const {outputFiles}=await build({...plan.buildOptions,bundle:true,write:false,ab
     tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)
    })
    db.close()
+   const all=IDBObjectStore.prototype.getAll
+   IDBObjectStore.prototype.getAll=function(...args){
+    const req=all.apply(this,args)
+    if(fixture.stallNext===this.name){
+     fixture.stallNext=null
+     Object.defineProperty(req,'onsuccess',{set(callback){fixture.late=()=>callback.call(req)}})
+    }
+    return req
+   }
    const remove=IDBObjectStore.prototype.delete
    fixture.changeElsewhere=async add=>{
     const db=await open()
@@ -87,8 +96,8 @@ const absent={
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
 try{
- for(const [lang,[opLabel,uploadLabel,error,opSuccess,uploadSuccess,opConfirm,uploadConfirm]] of Object.entries(labels)){
-  const page=await browser.newPage({locale:lang,offline:true,viewport:{width:lang==='nl'||lang==='de'?390:1280,height:840}})
+ for(const [lang,[opLabel,uploadLabel,error,opSuccess,uploadSuccess,opConfirm,uploadConfirm]] of Object.entries(labels))for(const mobile of [false,true]){
+  const page=await browser.newPage({locale:lang,offline:true,isMobile:mobile,hasTouch:mobile,viewport:{width:mobile?390:1280,height:840}})
   await coverage?.start(page)
   const errors=[]
   page.on('pageerror',err=>errors.push(err.message))
@@ -98,6 +107,7 @@ try{
     ?{contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)}
     :{contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+lang+'"><main></main><script src="/bundle.js"></script></html>'})
   })
+  await page.addInitScript(()=>{const run=window.setTimeout.bind(window);window.setTimeout=(fn,n,...args)=>run(fn,n===2200?400:n,...args)})
   await page.goto(origin+'/sync')
   const ids=store=>page.evaluate(store=>window.fixture.ids(store),store)
   async function clickDialog(button,accept){
@@ -116,6 +126,14 @@ try{
    const button=page.getByRole('button',{name:label,exact:true})
    await button.waitFor()
    const count=await page.evaluate(()=>window.fixture.writes.length)
+   await page.evaluate(store=>{window.fixture.stallNext=store},store)
+   assert.equal(await clickDialog(button,true),confirm)
+   await page.getByRole('status').filter({hasText:error}).waitFor({timeout:1800})
+   assert.equal(await page.evaluate(()=>window.fixture.writes.length),count)
+   await page.evaluate(()=>window.fixture.late())
+   assert.deepEqual(await ids(store),[id])
+   assert.equal(await button.isEnabled(),true,'a stalled lookup releases the original action')
+   assert.equal(await page.evaluate(()=>window.fixture.writes.length),count,'late lookup must not delete')
    const cancelPrompt=await clickDialog(button,false)
    assert.equal(await page.evaluate(()=>window.fixture.writes.length),count)
    await page.evaluate(()=>{window.fixture.abort=true})
@@ -147,9 +165,10 @@ try{
   assert.deepEqual(await page.evaluate(()=>window.fixture.rejects),[])
   assert.deepEqual(errors,[])
   await coverage?.finish(page)
+  console.log('PASS stalled local lookup, late reply, rollback and deliberate retry',lang,mobile?'mobile':'desktop')
   await page.close()
  }
  coverage?.write()
- console.log('PASS NL/FR/EN/DE: cancellation, real IndexedDB rollback, feedback and explicit successful retry for queued action and file')
+ console.log('Offline removal: 8/8 profiles; cancellation, real IndexedDB rollback, feedback and explicit successful retry for queued action and file')
 
 }finally{await browser.close()}

@@ -22,10 +22,10 @@ const snapshots=await import('../lib/crew-offline-snapshot.ts')
 // Only the IndexedDB request/transaction surface used by these modules. Read
 // callbacks can queue additional writes before the transaction completes.
 function memoryIndexedDB(){
- const databases=new Map()
+ const databases=new Map(),heldQueueReads=new Map(),aborted=[]
  const stores=name=>databases.get(name)
  return {
-  stores,
+  stores,heldQueueReads,aborted,
   open(name){
    const request={}
    queueMicrotask(()=>{
@@ -37,14 +37,25 @@ function memoryIndexedDB(){
      createObjectStore(key,{keyPath}){schema.set(key,{keyPath,rows:new Map()})},
      close(){},
      transaction(names){
-      const tx={objectStore(key){
+      const hold=heldQueueReads.get(names)
+      const tx={abort(){
+       aborted.push(names)
+       if(hold?.alreadyComplete)throw new DOMException('Already complete','InvalidStateError')
+      },objectStore(key){
        assert.ok([names].flat().includes(key))
        const {keyPath,rows}=schema.get(key)
        return {
         put(value){rows.set(value[keyPath],structuredClone(value))},
         delete(id){rows.delete(id)},
         get(id){return read(()=>structuredClone(rows.get(id)))},
-        getAll(){return read(()=>structuredClone([...rows.values()]))},
+        getAll(){
+         const load=()=>structuredClone([...rows.values()])
+         if(!hold)return read(load)
+         heldQueueReads.delete(names)
+         const result={}
+         hold.wait.resolve(()=>{result.result=load();result.onsuccess?.()})
+         return result
+        },
         getAllKeys(){return read(()=>[...rows.keys()])},
        }
       }}
@@ -84,6 +95,33 @@ function setup(t){
  }
  return {db,net,calls,notifications,ok,owner:value=>{owner=value}}
 }
+
+
+test('stalled offline queue lookups release same-page retry and late reads never delete or replay',async t=>{
+ const x=setup(t)
+ const id=await queue.enqueue(a,'task',{id:'hold'})
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const [store,action,alreadyComplete] of [
+  ['operations',()=>queue.discardQueuedOperation(a,id),false],
+  ['uploads',()=>queue.discardQueuedUpload(a,receipt),true],
+  ['operations',()=>queue.synchronize(a),false],
+ ]){
+  const wait=Promise.withResolvers()
+  x.db.heldQueueReads.set(store,{wait,alreadyComplete})
+  const pending=action()
+  const finish=await wait.promise
+  t.mock.timers.tick(2500)
+  await assert.rejects(pending,{name:'TimeoutError'})
+  finish()
+  assert.equal((await queue.queued(a))[0].id,id)
+  assert.deepEqual(x.calls,[])
+ }
+ assert.deepEqual(x.db.aborted,['operations','uploads','operations'])
+ x.net.onLine=true
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_id),[id])
+ assert.deepEqual(await queue.queued(a),[])
+})
 
 test('reconnect sends only the active user’s messages once with the original reply and mentions',async t=>{
  const x=setup(t)
