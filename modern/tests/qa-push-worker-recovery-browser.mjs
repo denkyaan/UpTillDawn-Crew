@@ -51,9 +51,11 @@ const {outputFiles}=await build({
  Object.defineProperty(navigator,'clearAppBadge',{configurable:true,value:async()=>{window.fixtureBadge.push(['clear'])}})
  let local=null,open
  const pending=new Promise(resolve=>{open=resolve})
+ const key=new Uint8Array([4,...Array(64).fill(1)])
+ const encodedKey=btoa(String.fromCharCode(...key)).replace(/=/g,'')
  const subscription={
   endpoint:'https://fixture.invalid/endpoint',
-  options:{applicationServerKey:new Uint8Array([1]).buffer},
+  options:{applicationServerKey:key.buffer},
   toJSON:()=>({endpoint:'https://fixture.invalid/endpoint',keys:{p256dh:'fake',auth:'fake'}}),
   unsubscribe:async()=>{window.fixtureUnsubscribe++;local=null;return true},
  }
@@ -70,9 +72,9 @@ const {outputFiles}=await build({
   window.fixturePushCalls.push([method,String(resource)])
   if(String(resource)==='/api/push/config'){
    if(window.fixtureHoldBadge)return new Promise(resolve=>{
-    window.fixtureFinishBadge=()=>resolve(Response.json({publicKey:'AQ',unreadCount:8}))
+    window.fixtureFinishBadge=()=>resolve(Response.json({publicKey:encodedKey,unreadCount:8}))
    })
-   return Response.json({publicKey:'AQ',unreadCount:null})
+   return Response.json({publicKey:encodedKey,unreadCount:null})
   }
   if(method==='POST'){
    const submissions=window.fixturePushCalls.filter(([method])=>method==='POST').length

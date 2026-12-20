@@ -258,3 +258,30 @@ test("a cancelled plain-file selection never reads bytes; a new UTF-8 CSV still 
   title:"Nieuwe ploeg",instructions:"Nieuwe ploeg\nInkom;19:00",images:[],
  })
 })
+
+test('image-only Word instructions keep the embedded map without inventing draft text',async()=>{
+ const source=office("map.docx",types.docx,[
+  ["word/document.xml",'<w:document><w:p><w:r><w:drawing/></w:r></w:p></w:document>'],
+  ["word/media/entrance.png",png],
+ ])
+ const result=await importBriefingLocally(source,"nl")
+ assert.equal(result.title,"")
+ assert.equal(result.instructions,"")
+ assert.deepEqual(result.images.map(image=>image.name),["entrance.png"])
+ assert.deepEqual(Buffer.from(await result.images[0].arrayBuffer()),png)
+})
+
+test('normal presentation speaker notes and plain-text drafts preserve accented checklist details',async()=>{
+ const source=office("briefing.pptx",types.pptx,[
+  ["ppt/notesSlides/notesSlide1.xml",'<p:notes><a:p><a:t>Rassemblement : café &amp; entrée</a:t></a:p></p:notes>'],
+  ["ppt/slides/slide1.xml",'<p:sld><a:p><a:t>Équipe de nuit</a:t></a:p></p:sld>'],
+  ["ppt/slides/slide2.xml",'<p:sld><a:p><a:t>   </a:t></a:p><a:p><a:t>Consignes du vestiaire</a:t></a:p></p:sld>'],
+ ])
+ const result=await importBriefingLocally(source,"fr")
+ assert.deepEqual(result,{title:"Rassemblement : café & entrée",
+  instructions:"Rassemblement : café & entrée\nÉquipe de nuit\nConsignes du vestiaire",images:[]})
+ await assert.rejects(importBriefingLocally(new File(["Consignes"],"clipboard",{type:"application/octet-stream"}),"fr"),/Unsupported briefing document/)
+ const restored=await importBriefingLocally(new File(["Consignes\rArrivée : 18 h"],"clipboard.txt",{type:"application/octet-stream"}),"fr")
+ assert.equal(restored.instructions,"Consignes\nArrivée : 18 h")
+ assert.equal(restored.normalizedAttachment.type,"text/plain")
+})

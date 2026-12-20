@@ -1299,3 +1299,31 @@ test('inventory only posts explicitly confirmed desk selections up to 50 positiv
  assert.deepEqual(decode(result.value,new FormData()),{ok:true,count:50,code:null})
  assert.deepEqual(f.calls.filter(call=>call[1]===rpc),[['rpc',rpc,{p_request:receiptRequest,p_document:event,p_rows:rows}]])
 })
+
+test('asset stock edits preserve zero reorder or cost and keep maintenance notes independent of quantities',async()=>{
+ const [name]=operations.find(x=>x[0].endsWith('#updateAssetMetadata'))
+ const rpc='upt_update_inventory_asset_form'
+ for(const [input,expected] of [
+  [{asset_code:' ',reorder_threshold:' ',unit_cost:' ',maintenance_due_at:''},
+   {p_asset_code:undefined,p_barcode:undefined,p_serial_number:undefined,p_location_label:undefined,
+    p_maintenance_due_at:undefined,p_reorder_threshold:0,p_unit_cost_cents:undefined,p_notes:undefined}],
+  [{asset_code:'  CAB-42  ',barcode:' 00123 ',serial_number:' 0007 ',location_label:' Magazijn 2 ',
+    reorder_threshold:'100000',unit_cost:'0,00',asset_notes:'  Inspecteer voor opbouw.  '},
+   {p_asset_code:'CAB-42',p_barcode:'00123',p_serial_number:'0007',p_location_label:'Magazijn 2',
+    p_maintenance_due_at:undefined,p_reorder_threshold:100000,p_unit_cost_cents:0,p_notes:'Inspecteer voor opbouw.'}],
+ ]){
+  const f=fixture()
+  const response=await megaOperationsResponse(request(name,{item_id:task,...input}),f.db,id(name))
+  assert.equal(response.status,200)
+  assert.equal((await response.json()).refresh,true)
+  assert.deepEqual(f.calls.filter(([kind,resource])=>kind==='rpc'&&resource===rpc),
+   [['rpc',rpc,{p_item:task,...expected}]])
+ }
+ for(const fields of [{reorder_threshold:'100001'},{reorder_threshold:'1.0'},
+  {reorder_threshold:['0','1']},{asset_notes:['First','Second']},{unit_cost:'0,001'}]){
+  const f=fixture()
+  const response=await megaOperationsResponse(request(name,{item_id:task,...fields}),f.db,id(name))
+  assert.equal(response.status,422)
+  assert.ok(f.calls.every(([,resource])=>resource!==rpc))
+ }
+})

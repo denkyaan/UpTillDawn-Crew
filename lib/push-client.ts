@@ -53,10 +53,17 @@ async function fetchPushConfig(signal:AbortSignal):Promise<PushConfig>{
   return response.json() as Promise<PushConfig>
 }
 
-function sameApplicationServerKey(subscription:PushSubscription,publicKey:string){
+function unpackPushKey(publicKey:unknown){
+  if(typeof publicKey!=="string"||!/^[-_A-Za-z0-9]{87}=?$/.test(publicKey))throw Error("Invalid push configuration")
+  const bytes=base64UrlToUint8Array(publicKey)
+  // Validate the Web Push API's wire format before touching an existing subscription.
+  if(bytes[0]!==4)throw Error("Invalid push configuration")
+  return bytes
+}
+
+function sameApplicationServerKey(subscription:PushSubscription,expected:Uint8Array){
   const current=subscription.options.applicationServerKey
   if(!current)return false
-  const expected=base64UrlToUint8Array(publicKey)
   const actual=new Uint8Array(current)
   if(actual.length!==expected.length)return false
   return actual.every((value,index)=>value===expected[index])
@@ -154,9 +161,10 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
         pushRegistration(signal),
         pushStep(signal,()=>fetchPushConfig(signal)),
       ])
+      const key=unpackPushKey(config?.publicKey)
       let subscription=await pushStep(signal,()=>registration.pushManager.getSubscription())
       if(await pushStep(signal,interrupted))return "default"
-      if(subscription&&!sameApplicationServerKey(subscription,config.publicKey)){
+      if(subscription&&!sameApplicationServerKey(subscription,key)){
         await detach(subscription,signal)
         subscription=null
       }
@@ -164,7 +172,7 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
       if(!subscription){
         subscription=await pushStep(signal,async()=>{
           const created=await registration.pushManager.subscribe({
-            userVisibleOnly:true,applicationServerKey:base64UrlToUint8Array(config.publicKey),
+            userVisibleOnly:true,applicationServerKey:key,
           })
           if(await interrupted()){
             await created.unsubscribe()

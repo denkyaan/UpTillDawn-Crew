@@ -812,3 +812,68 @@ for(const action of ['addEventMember','addAvailableEventMembers'])test(action+' 
  assert.equal(attempts,1)
  assert.equal(f.calls.some(([kind,resource])=>kind==='upsert'&&resource==='event_members'),false)
 })
+
+test('workplace maintenance validates staffing and overnight schedule before reading the plan',async()=>{
+ for(const [name,fields] of cases.filter(([name])=>name.endsWith('#addWorkplace')||name.endsWith('#updateWorkplace'))){
+  for(const [patch,code] of [
+   [{default_shift_start:'',default_shift_end:end},'workplace_edit_invalid'],
+   [{default_shift_start:end,default_shift_end:start},'workplace_edit_dates'],
+   [{minimum_staff:'3',target_staff:'2'},'workplace_edit_capacity'],
+   [{target_staff:'1',maximum_staff:'0'},'workplace_edit_capacity'],
+  ]){
+   const f=fixture()
+   const response=await megaCrewEventResponse(post(name,{...fields,...patch}),f.db,id(name))
+   assert.equal(response.status,200)
+   const result=await response.json()
+   assert.equal(result.refresh,false)
+   assert.deepEqual(decode(result.value,new FormData()),{code})
+   assert.ok(f.calls.every(([,table])=>table!=='workplaces'),'invalid fields must not load or update the plan')
+  }
+ }
+ const [name,fields]=cases.find(([name])=>name.endsWith('#updateWorkplace'))
+ const f=fixture(),normal=f.db.from,filter=[]
+ f.db.from=table=>{
+  const q=normal(table)
+  if(table==='workplaces')q.eq=(...pair)=>{filter.push(pair);return q}
+  return q
+ }
+ const response=await megaCrewEventResponse(post(name,{...fields,name:' Inactive fixture station ',
+  minimum_staff:'0',target_staff:'0',maximum_staff:'0',sort_order:'0',is_active:'',
+  default_shift_start:'2026-10-25T02:30:00+02:00',default_shift_end:'2026-10-25T02:30:00+01:00',
+ }),f.db,id(name))
+ assert.equal(response.status,200)
+ assert.equal((await response.json()).refresh,true)
+ assert.deepEqual(filter,[['id',workplace],['id',workplace],['event_id',event]])
+ assert.deepEqual(f.calls.filter(([verb])=>verb==='update'),[['update','workplaces',{
+  name:'Inactive fixture station',description:null,sort_order:0,minimum_staff:0,target_staff:0,maximum_staff:0,
+  is_active:false,default_shift_start:'2026-10-25T02:30:00+02:00',default_shift_end:'2026-10-25T02:30:00+01:00',
+ }]])
+})
+
+test('temporary workplace lookup and update refusal are distinct from an unknown completed update',async()=>{
+ const [name,fields]=cases.find(([name])=>name.endsWith('#updateWorkplace'))
+ for(const [lookup,write,count,unknown] of [
+  [{data:null,error:null},null,0,false],
+  [{data:{event_id:'pending'},error:null},null,0,false],
+  [new Error('Synthetic read failure'),null,0,false],
+  [{data:{event_id:event},error:null},{data:null,error:{code:'23514'}},1,false],
+  [{data:{event_id:event},error:null},{data:{id:target},error:null},1,true],
+ ]){
+  const f=fixture(),base=f.db.from
+  f.db.from=table=>{
+   const q=base(table)
+   if(table==='workplaces'){
+    q.single=async()=>{if(lookup instanceof Error)throw lookup;return lookup}
+    q.maybeSingle=async()=>write
+   }
+   return q
+  }
+  const response=await megaCrewEventResponse(post(name,fields),f.db,id(name))
+  assert.equal(response.status,unknown?409:200)
+  const result=await response.json()
+  if(unknown)assert.equal(result.code,'platform_operation_unknown')
+  else assert.deepEqual(decode(result.value,new FormData()),{code:'workplace_edit_rejected'})
+  assert.notEqual(result.refresh,true)
+  assert.equal(f.calls.filter(([op,table])=>op==='update'&&table==='workplaces').length,count)
+ }
+})

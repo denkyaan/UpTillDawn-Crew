@@ -13,10 +13,12 @@ hook.deregister()
 const endpoint='https://push.example.invalid/fixture'
 const keys={p256dh:'fake-key',auth:'fake-auth'}
 const confirmed={ok:true,id:'1943397b-a8c0-496c-9e44-2051a3303341'}
+const keyBytes=[4,...Array.from({length:64},(_,i)=>(i+191)%256)]
+const encodedKey=Buffer.from(keyBytes).toString('base64url')
 function fixture(t,{permission='granted',prompt='granted',device='desktop',standalone=false,installed=false,
- current=null,ready,holdSubscribe,config={publicKey:'-_8',unreadCount:8},badConfig=false,badSave=false,badBadge=false,holdBadgeConfig,failDelete=false,receipt=confirmed}={}){
+ current=null,ready,holdSubscribe,config={publicKey:encodedKey,unreadCount:8},badConfig=false,badSave=false,badBadge=false,holdBadgeConfig,failDelete=false,receipt=confirmed}={}){
  const receipts=[]
- const makeSub=(key=[251,255],id=endpoint,body={endpoint:id,keys})=>({
+ const makeSub=(key=keyBytes,id=endpoint,body={endpoint:id,keys})=>({
   endpoint:id,options:{applicationServerKey:key===null?null:new Uint8Array(key).buffer},
   toJSON:()=>body,
   unsubscribe:async()=>{receipts.push(['unsubscribe',id]);subscription=null;return true},
@@ -97,7 +99,7 @@ test('available web app does not prompt in the background',async t=>{
 test('new explicit consent creates one scoped subscription with localized metadata before setting unread badge',async t=>{
  const f=fixture(t,{permission:'default'})
  assert.equal(await push.enablePushNotifications(),'granted')
- assert.deepEqual(f.receipts,[['prompt'],configCall,['subscribe',[251,255],true],saveCall,['set badge',8]])
+ assert.deepEqual(f.receipts,[['prompt'],configCall,['subscribe',keyBytes,true],saveCall,['set badge',8]])
 })
 
 test('declining permission never creates a subscription or reads config',async t=>{
@@ -107,22 +109,28 @@ test('declining permission never creates a subscription or reads config',async t
 })
 
 test('already current key reuses the same endpoint; a badge failure does not invalidate a stored subscription',async t=>{
- const f=fixture(t,{current:[[251,255]],badBadge:true})
+ const f=fixture(t,{current:[keyBytes],badBadge:true})
  assert.equal(await push.getPushState(),'granted')
  assert.equal(await push.enablePushNotifications(),'granted')
  assert.deepEqual(f.receipts,[configCall,saveCall,['set badge',8]])
 })
 
-for(const key of [null,[1],[1,2]])test('rotation replaces exactly the outdated endpoint: '+String(key),async t=>{
+test('an equivalent padded push key does not replace the subscription',async t=>{
+ const f=fixture(t,{current:[keyBytes],config:{publicKey:encodedKey+'=',unreadCount:8}})
+ assert.equal(await push.enablePushNotifications(),'granted')
+ assert.deepEqual(f.receipts,[configCall,saveCall,['set badge',8]])
+})
+
+for(const key of [null,[1],[1,2],[4,...keyBytes.slice(1,-1),0]])test('rotation replaces exactly the outdated endpoint: '+String(key),async t=>{
  const previous='https://push.example.invalid/previous'
  const f=fixture(t,{current:[key,previous]})
  assert.equal(await push.enablePushNotifications(),'granted')
  assert.deepEqual(f.receipts,[configCall,['unsubscribe',previous],['DELETE',{endpoint:previous}],
-  ['subscribe',[251,255],true],saveCall,['set badge',8]])
+  ['subscribe',keyBytes,true],saveCall,['set badge',8]])
 })
 
 test('disabling removes the one existing endpoint and clears badge without a replacement',async t=>{
- const f=fixture(t,{current:[[251,255]],permission:'denied'})
+ const f=fixture(t,{current:[keyBytes],permission:'denied'})
  assert.equal(await push.disablePushNotifications(),'denied')
  assert.deepEqual(f.receipts,[['unsubscribe',endpoint],['DELETE',{endpoint}],['clear badge']])
  await push.clearLocalPushSubscription()
@@ -148,11 +156,11 @@ for(const detach of ['disablePushNotifications','clearLocalPushSubscription'])
   await push[detach]()
   subscribed.resolve()
   assert.equal(await enabling,'default')
-  assert.deepEqual(f.receipts,[configCall,['subscribe',[251,255],true],['clear badge'],['unsubscribe',endpoint]])
+  assert.deepEqual(f.receipts,[configCall,['subscribe',keyBytes,true],['clear badge'],['unsubscribe',endpoint]])
   assert.equal(await push.getPushState(),'default')
   f.receipts.length=0
   assert.equal(await push.enablePushNotifications({requestPermission:false}),'granted')
-  assert.deepEqual(f.receipts,[configCall,['subscribe',[251,255],true],saveCall,['set badge',8]])
+  assert.deepEqual(f.receipts,[configCall,['subscribe',keyBytes,true],saveCall,['set badge',8]])
  })
 
 test('a permission dialog that resolves after detaching cannot start a server enrollment',async t=>{
@@ -165,7 +173,7 @@ test('a permission dialog that resolves after detaching cannot start a server en
  assert.deepEqual(f.receipts,[['prompt'],['clear badge']])
 })
 
-for(const options of [{badConfig:true},{badSave:true},{current:[[251,255],endpoint,{endpoint,keys:{auth:'only-auth'}}]}])
+for(const options of [{badConfig:true},{badSave:true},{current:[keyBytes,endpoint,{endpoint,keys:{auth:'only-auth'}}]}])
  test('bad config or persistence cannot publish a success badge: '+Object.keys(options)[0],async t=>{
   const f=fixture(t,options)
   t.mock.method(console,'error',()=>{})
@@ -174,16 +182,27 @@ for(const options of [{badConfig:true},{badSave:true},{current:[[251,255],endpoi
   if(options.badConfig||options.current)assert.ok(!f.receipts.some(([kind])=>kind==='POST'))
  })
 
+test('a malformed push configuration cannot remove a working subscription or change its badge',async t=>{
+ const malformed=[null,'','A!',encodedKey.slice(1),Buffer.from([3,...keyBytes.slice(1)]).toString('base64url')]
+ for(const publicKey of malformed)await t.test(String(publicKey),async t=>{
+  const f=fixture(t,{current:[keyBytes],config:{publicKey,unreadCount:8}})
+  t.mock.method(console,'error',()=>{})
+  assert.equal(await push.enablePushNotifications(),'error')
+  assert.deepEqual(f.receipts,[configCall])
+  assert.equal(await push.getPushState(),'granted')
+ })
+})
+
 for(const receipt of [null,{}, {ok:true,id:null},{ok:true,id:'unknown'},{ok:false,id:confirmed.id}])
  test('an unconfirmed push save stays retryable without changing the app badge: '+JSON.stringify(receipt),async t=>{
   const f=fixture(t,{receipt})
   t.mock.method(console,'error',()=>{})
   assert.equal(await push.enablePushNotifications(),'error')
-  assert.deepEqual(f.receipts,[configCall,['subscribe',[251,255],true],saveCall])
+  assert.deepEqual(f.receipts,[configCall,['subscribe',keyBytes,true],saveCall])
  })
 
 test('badge refresh only reads unread state and can clear an empty badge',async t=>{
- const f=fixture(t,{config:{publicKey:'-_8',unreadCount:0}})
+ const f=fixture(t,{config:{publicKey:encodedKey,unreadCount:0}})
  assert.equal(await push.getPushState(),'default')
  await push.refreshPushBadge()
  assert.deepEqual(f.receipts,[configCall,['clear badge']])
@@ -191,7 +210,7 @@ test('badge refresh only reads unread state and can clear an empty badge',async 
 
 test('a late unread count cannot put a previous account badge back after local detach',async t=>{
  const started=Promise.withResolvers(),reply=Promise.withResolvers()
- const f=fixture(t,{current:[[251,255]],holdBadgeConfig:()=>{started.resolve();return reply.promise}})
+ const f=fixture(t,{current:[keyBytes],holdBadgeConfig:()=>{started.resolve();return reply.promise}})
  const old=push.refreshPushBadge()
  await started.promise
  await push.clearLocalPushSubscription()
@@ -203,7 +222,7 @@ test('a late unread count cannot put a previous account badge back after local d
 })
 
 test('an offline server delete still clears the local subscription and device badge',async t=>{
- const f=fixture(t,{current:[[251,255]],failDelete:true})
+ const f=fixture(t,{current:[keyBytes],failDelete:true})
  assert.equal(await push.disablePushNotifications(),'default')
  assert.equal(await push.getPushState(),'default')
  assert.deepEqual(f.receipts,[['unsubscribe',endpoint],['DELETE',{endpoint}],['clear badge']])
@@ -211,13 +230,13 @@ test('an offline server delete still clears the local subscription and device ba
 
 for(const unreadCount of [null,'6',-1,2.5])
  test('unconfirmed unread count does not replace the device badge: '+String(unreadCount),async t=>{
-  const f=fixture(t,{config:{publicKey:'-_8',unreadCount}})
+  const f=fixture(t,{config:{publicKey:encodedKey,unreadCount}})
   await push.refreshPushBadge()
   assert.deepEqual(f.receipts,[configCall])
  })
 
 test('settings opt-out survives reopening and blocks background enrollment until an explicit enable',async t=>{
- const f=fixture(t,{current:[[251,255]]})
+ const f=fixture(t,{current:[keyBytes]})
  await push.pausePushNotifications()
  f.receipts.length=0
  assert.equal(await push.getPushState(),'default')
@@ -243,5 +262,5 @@ test('a stalled permission dialog releases the action without late enrollment an
  await decision.promise
  assert.deepEqual(f.receipts,[['prompt']],'late permission must not run the old enrollment')
  assert.equal(await push.enablePushNotifications(),'granted')
- assert.deepEqual(f.receipts,[['prompt'],configCall,['subscribe',[251,255],true],saveCall,['set badge',8]])
+ assert.deepEqual(f.receipts,[['prompt'],configCall,['subscribe',keyBytes,true],saveCall,['set badge',8]])
 })

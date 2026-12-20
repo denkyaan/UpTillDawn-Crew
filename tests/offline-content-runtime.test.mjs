@@ -335,3 +335,49 @@ test('first offline save prepares both stores and an upgrade preserves the exist
   assert.deepEqual(f.events,['crew-queue-change'])
  }
 })
+
+test('offline restart with only an unreadable document cache retains the shell without advertising a saved briefing',async()=>{
+ const f=offlineFixture({failRead:'documents',documents:[{userId:actor,title:'Fixture withheld',blob:new Blob(['demo'])}]})
+ await f.flush()
+ assert.deepEqual(f.opened,['uptilldawn-offline-shell','uptilldawn-offline-content'])
+ assert.deepEqual(f.closed,f.opened)
+ assert.doesNotMatch(f.markup(),/Fixture withheld|Offline operationele acties/)
+ assert.deepEqual(f.documentBlobs,[])
+ assert.deepEqual(f.writes,[])
+})
+
+test('offline checklist cache stays usable after the first local database-open error and stores the retry only once',async()=>{
+ const f=offlineFixture({content:oneChecklist,locale:null,navigatorLanguage:undefined})
+ await f.flush()
+ const action=f.action('Afvinken'),button=action.children[0]
+ f.holdOpen()
+ const pending=button.onclick(),open=f.heldOpen()
+ open.error=new Error('Temporary browser database open error')
+ open.onerror()
+ await pending
+ assert.equal(button.disabled,false)
+ assert.match(action.children[1].textContent,/Probeer opnieuw/)
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.events,[])
+ await Promise.all([button.onclick(),button.onclick()])
+ assert.deepEqual(f.writes.map(({type,payload})=>({type,payload})),[{type:'checklist_item',payload:{item_id:'one',complete:true}}])
+ assert.deepEqual(f.events,['crew-queue-change'])
+ assert.match(f.status.textContent,/Actie lokaal bewaard/)
+})
+
+test('offline snapshot and document failures do not suppress the other verified briefing material',async()=>{
+ const clean={userId:actor,title:'Saved entrance map',blob:new Blob(['fixture contents']),event_name:'Fixture event',file_name:'map.txt'}
+ const item={kind:'personal',title:'Saved shift instructions',version:4,body:'Use side gate'}
+ const partial=[
+  [{failRead:'content',content:{briefings:[item]},documents:[clean]},'Saved entrance map','Saved shift instructions'],
+  [{failRead:'documents',content:{briefings:[item]},documents:[clean]},'Saved shift instructions','Saved entrance map'],
+ ]
+ for(const [options,present,absent] of partial){
+  const f=offlineFixture({...options,locale:'fr-BE'})
+  await f.flush()
+  assert.ok(f.markup().includes(present))
+  assert.ok(!f.markup().includes(absent))
+  assert.match(f.markup(),/Actions opérationnelles hors ligne/)
+  assert.deepEqual(f.writes,[])
+ }
+})
