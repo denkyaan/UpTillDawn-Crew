@@ -454,3 +454,23 @@ test('Rich guestlist keeps hospitality and drinks on the matched artist and defa
   {name:'Guest Fixture',type:'guest',spots:'1',notes:'Front door',drinks:'',hospitality_notes:''},
  ])
 })
+
+test('conflicting artist and guest names in CSV or Excel require correction before any import',async()=>{
+ const rows=[['Artiest','Gast','Plaatsen'],['DJ One','','2'],['DJ Two','Other Guest','3']]
+ for(const extension of ['csv','xlsx']){
+  const file=matrix=>extension==='csv'?
+   new File([matrix.map(row=>row.join(';')).join('\n')],'guests.csv',{type:'text/csv'}):
+   new File([buildXlsx([{name:'Guestlist',rows:matrix}])],'guests.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+  const f=db()
+  const rejected=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file(rows))))
+  assert.equal(rejected.status,400,extension)
+  assert.equal((await rejected.json()).code,'guestlist_conflicting_people')
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
+  const corrected=[...rows.slice(0,2),['DJ Two','','2'],['','Other Guest','1']]
+  const retry=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file(corrected))))
+  assert.equal(retry.status,200,extension)
+  assert.equal(f.calls.filter(x=>x.name==='upt_guestlist_import').length,1)
+  assert.deepEqual(f.calls.at(-1).args.p_entries.map(x=>[x.name,x.type,x.spots]),
+   [['DJ One','artist','2'],['DJ Two','artist','2'],['Other Guest','guest','1']])
+ }
+})

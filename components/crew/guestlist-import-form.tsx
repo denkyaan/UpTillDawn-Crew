@@ -37,6 +37,13 @@ const duplicateColumn={
  de:'Doppelte Spalte: Gib jeder Spalte einen eindeutigen Namen.',
 } as const
 
+const conflictingPeople={
+ nl:'Vul per rij alleen Artiest of Gast in, niet beide. Er is niets geïmporteerd.',
+ fr:'Dans chaque ligne, renseignez soit Artiste, soit Invité, pas les deux. Rien n’a été importé.',
+ en:'Fill in either Artist or Guest on each row, not both. Nothing was imported.',
+ de:'Fülle pro Zeile entweder Künstler oder Gast aus, nicht beides. Es wurde nichts importiert.',
+} as const
+
 const invalidWorksheet={
  nl:'Ongeldig Excel-werkblad. Exporteer het bestand opnieuw en probeer nog eens. Er is niets geïmporteerd.',
  fr:'Feuille Excel invalide. Exportez de nouveau le fichier, puis réessayez. Rien n’a été importé.',
@@ -87,6 +94,10 @@ export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale
       }
       if(response.status===400&&payload?.code==='guestlist_duplicate_column'){
         setMessage(duplicateColumn[locale])
+        return
+      }
+      if(response.status===400&&payload?.code==='guestlist_conflicting_people'){
+        setMessage(conflictingPeople[locale])
         return
       }
       if(response.status===400&&payload?.code==='guestlist_invalid_worksheet'){

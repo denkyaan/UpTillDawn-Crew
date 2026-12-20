@@ -152,7 +152,7 @@ test('Next inbox does not refresh or retry when the write count is unconfirmed',
  for(const inboxCount of [null,'0',-1,1.25,2]){
   const calls=setup({inboxCount})
   const fields=form({notification_action:'dismiss_one',notification_id:uuid(5),confirm:'yes'})
-  await assert.rejects(actions.markAllNotificationsRead(fields),/Opslaan mislukt/)
+  await assert.rejects(actions.markAllNotificationsRead(fields),{cause:'notification_inbox_write_unconfirmed'})
   assert.deepEqual(calls,[['upt_manage_own_notification_inbox',{p_action:'dismiss_one',p_notification:uuid(5)}]])
   assert.deepEqual(state.effects,[])
  }

@@ -2,7 +2,7 @@ import {getCloudflareContext} from '@opennextjs/cloudflare'
 import ExcelJS from 'exceljs'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
-import {GuestlistDuplicateColumn,guestlistEntriesFromMatrix,hasInvalidGuestlistSpots,invalidGuestlistSpots,parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
+import {GuestlistConflictingPeople,GuestlistDuplicateColumn,guestlistEntriesFromMatrix,hasInvalidGuestlistSpots,invalidGuestlistSpots,parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from '@/lib/events/guestlist-import-receipt'
 import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../../lib/events/guestlist-import-access.ts'
@@ -201,6 +201,7 @@ export async function POST(request:Request){
     return result.kind==='confirmed'?reply(result.receipt):reply({error:missingGuestlistImportReceipt},502)
   }catch(error){
     if(error instanceof GuestlistLocalReadUnavailable)return reply({error:error.message,code:'guestlist_file_unreadable'},503)
+    if(error instanceof GuestlistConflictingPeople)return reply({error:error.message,code:'guestlist_conflicting_people'},400)
     if(error instanceof GuestlistDuplicateColumn)return reply({error:error.message,code:'guestlist_duplicate_column'},400)
  return reply({error:error instanceof Error?error.message:'Guestlist kon niet worden geïmporteerd.'},error instanceof GuestlistDocumentUnavailable?503:400)
   }

@@ -55,3 +55,12 @@ test('localized aliases retain positional rows and reject conflicting values for
   assert.throws(()=>guestlistEntriesFromMatrix([['Nom','Nom complet','Nombre de places','Anzahl der Plätze'],values]),/Dubbele kolom/)
  }
 })
+
+test('mixed artist and guest lists keep their role but never silently drop a second name on the same row',()=>{
+ for(const headers of [['Artiest','Gast','Plaatsen'],['Artist','Guest','Spots'],['Artiste','Invité','Places'],['Künstler','Gast','Plätze']]){
+  assert.throws(()=>guestlistEntriesFromMatrix([headers,['DJ Fixture','Guest Fixture','2']]),/niet beide/)
+  assert.throws(()=>guestlistEntriesFromMatrix([headers,['Same Name','Same Name','2']]),/niet beide/)
+  assert.deepEqual(guestlistEntriesFromMatrix([headers,['DJ Fixture','','2'],['','Guest Fixture','1']]).map(({name,type,spots})=>[name,type,spots]),
+   [['DJ Fixture','artist','2'],['Guest Fixture','guest','1']])
+ }
+})

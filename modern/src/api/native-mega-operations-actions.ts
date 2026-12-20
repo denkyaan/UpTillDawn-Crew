@@ -144,7 +144,8 @@ export async function megaOperationsResponse(
    case "markAllNotificationsRead":{
     const intent=notificationInboxIntent(fd)
     const {data,error}=await requestNotificationInboxUpdate(()=>client.rpc("upt_manage_own_notification_inbox",intent),req.signal)
-    if(error||!confirmedNotificationInboxCount(data,intent))throw Error("Notification update rejected")
+    if(error)throw Error("Notification update rejected")
+    if(!confirmedNotificationInboxCount(data,intent))throw new NotificationInboxWriteUnconfirmed()
     return done()
    }
    case "updateEvent":{

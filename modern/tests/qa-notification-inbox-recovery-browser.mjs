@@ -11,7 +11,8 @@ const verifyPayload=process.env.UPT_INBOX_INVALID_PAYLOADS_ONLY==='1'
 const verifyAdministration=process.env.UPT_INBOX_ADMINISTRATION==='1'
 const verifySingleRead=process.env.UPT_INBOX_SINGLE_READ==='1'
 const verifyBulkIncomplete=process.env.UPT_INBOX_BULK_INCOMPLETE==='1'
-const verifyBulkTimeout=verifyBulkIncomplete||process.env.UPT_INBOX_BULK_TIMEOUT==='1'
+const verifyBulkCount=process.env.UPT_INBOX_BULK_COUNT_UNKNOWN==='1'
+const verifyBulkTimeout=verifyBulkIncomplete||verifyBulkCount||process.env.UPT_INBOX_BULK_TIMEOUT==='1'
 const verifySessionRecovery=process.env.UPT_INBOX_SESSION_RECOVERY==='1'
 const verifyBadgeFreshness=process.env.UPT_INBOX_BADGE_FRESHNESS==='1'
 const verifyShellStorage=process.env.UPT_INBOX_SHELL_STORAGE==='1'
@@ -126,14 +127,15 @@ try{
        if(name==='upt_current_session_context')return {data:[profile],error:null}
        assert.equal(name,'upt_manage_own_notification_inbox')
        bulkRequests.push(intent)
+       if(verifyBulkCount&&bulkReceipt===null)return {data:null,error:null}
        if(verifyBulkIncomplete&&bulkReceipt===null)return {data:1}
        if(verifyBulkTimeout&&bulkReceipt===null)return new Promise(()=>{})
        if(bulkReceipt===1)stage='bulk-empty'
-       return {data:bulkReceipt,error:null}
+       return {data:bulkReceipt,error:bulkReceipt===null?{code:'P0001',message:'fixture rejection'}:null}
       },
      }
      const timer=globalThis.setTimeout
-     if(verifyBulkTimeout&&!verifyBulkIncomplete)globalThis.setTimeout=(fn,ms,...args)=>timer(fn,ms===8000?20:ms,...args)
+     if(verifyBulkTimeout&&!verifyBulkIncomplete&&!verifyBulkCount)globalThis.setTimeout=(fn,ms,...args)=>timer(fn,ms===8000?20:ms,...args)
      let reply
      try{reply=await megaOperationsResponse(req,db,bulkAction)}
      finally{globalThis.setTimeout=timer}
@@ -330,7 +332,7 @@ try{
       assert.deepEqual(bulkRequests.slice(requestsBefore),[{p_action:action}])
       assert.equal(page.url(),url)
      }
-     console.log('PASS stalled inbox actions recover without replay',path,locale,mobile?'mobile':'desktop')
+     console.log('PASS unconfirmed inbox actions recover without replay',path,locale,mobile?'mobile':'desktop')
      continue
     }
     if(verifySessionRecovery){

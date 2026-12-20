@@ -68,7 +68,7 @@ for(const actor of actors)for(const [surface,id,handler] of routes)for(const [la
 
 for(const [surface,id,handler] of routes){
  test('inbox '+surface+' does not refresh on unconfirmed count but accepts exact zero',async()=>{
-  for(const [data,expected] of [[null,422],['0',422],[-1,422],[2,422],[0,200],[1,200]]){
+  for(const [data,expected] of [[null,503],['0',503],[-1,503],[2,503],[0,200],[1,200],[null,422]]){
    const writes=[]
    const db={
     auth:{getUser:async()=>({data:{user:{id:current}},error:null})},
@@ -76,7 +76,7 @@ for(const [surface,id,handler] of routes){
      if(name==='upt_current_session_context')return {data:[{id:current,role:'admin',approved:true,account_blocked:false,is_owner:false,effective_role:'admin'}],error:null}
      if(name==='upt_is_admin')return {data:true,error:null}
      if(name==='upt_my_portal_assignments')return {data:[],error:null}
-     if(name==='upt_manage_own_notification_inbox'){writes.push(args);return {data,error:null}}
+     if(name==='upt_manage_own_notification_inbox'){writes.push(args);return {data,error:expected===422?{code:'P0001',message:'fixture rejection'}:null}}
      throw Error('Unexpected fixture RPC: '+name)
     },
     from(){throw Error('No per-row operations are allowed in this fixture')},
@@ -90,7 +90,13 @@ for(const [surface,id,handler] of routes){
    const response=await handler(req,db,id)
    assert.equal(response.status,expected)
    assert.deepEqual(writes,[{p_action:'dismiss_one',p_notification:notice}])
-   assert.equal((await response.json()).refresh===true,expected===200)
+   const body=await response.json()
+   assert.equal(body.refresh===true,expected===200)
+   if(expected===503){
+    assert.equal(body.code,'notification_inbox_write_unconfirmed')
+    assert.match(body.error,/Controleer je inbox/)
+    assert.match(response.headers.get('cache-control'),/no-store/)
+   }
   }
  })
 }

@@ -125,6 +125,21 @@ try{
    assert.equal(writes.length,startWrites)
    assert.equal(submits.length,startSubmits+2)
    startSubmits++
+   const peopleFeedback={
+    nl:"Vul per rij alleen Artiest of Gast in, niet beide. Er is niets geïmporteerd.",
+    fr:"Dans chaque ligne, renseignez soit Artiste, soit Invité, pas les deux. Rien n’a été importé.",
+    en:"Fill in either Artist or Guest on each row, not both. Nothing was imported.",
+    de:"Fülle pro Zeile entweder Künstler oder Gast aus, nicht beides. Es wurde nichts importiert.",
+   }[locale]
+   await file.setInputFiles({name:"people.csv",mimeType:"text/csv",buffer:Buffer.from("artiest;gast;plaatsen\nFictieve artiest;Fictieve gast;2")})
+   await button.click()
+   await page.getByText(peopleFeedback,{exact:true}).waitFor()
+   assert.equal(await button.isEnabled(),true)
+   assert.equal(await file.evaluate(input=>input.files[0]?.name),"people.csv")
+   assert.equal(page.url(),view)
+   assert.equal(writes.length,startWrites)
+   assert.equal(submits.length,startSubmits+2)
+   startSubmits++
    const worksheetFeedback={
     nl:"Ongeldig Excel-werkblad. Exporteer het bestand opnieuw en probeer nog eens. Er is niets geïmporteerd.",
     fr:"Feuille Excel invalide. Exportez de nouveau le fichier, puis réessayez. Rien n’a été importé.",

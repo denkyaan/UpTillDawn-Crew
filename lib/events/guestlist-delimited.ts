@@ -83,6 +83,10 @@ export class GuestlistDuplicateColumn extends Error{
  constructor(){super('Dubbele kolom in het importbestand: geef elke kolom een unieke naam.')}
 }
 
+export class GuestlistConflictingPeople extends Error{
+ constructor(){super('Vul per rij alleen Artiest of Gast in, niet beide. Er is niets geïmporteerd.')}
+}
+
 /** Do not silently replace an earlier named column with a repeated one. */
 export function guestlistCellValues(headers:readonly string[],values:readonly (string|null)[]):Record<string,string>{
  const row=Object.create(null) as Record<string,string>
@@ -112,6 +116,7 @@ export function guestlistEntriesFromMatrix(matrix:readonly (readonly (string|nul
  return records.map(values=>{
   const row=guestlistCellValues(headers,values)
   const artist=row.artist?.trim(),guest=row.guest?.trim()
+  if(artist&&guest)throw new GuestlistConflictingPeople()
   const name=row.name?.trim()||artist||guest||''
   const type:'artist'|'guest'=artist||(!guest&&artistKinds.has(normalizeGuestlistValue(row.type)))?'artist':'guest'
   return {name,type,spots:row.spots?.trim()||'1',notes:row.notes?.trim()||'',

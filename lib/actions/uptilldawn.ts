@@ -1077,7 +1077,7 @@ export async function markAllNotificationsRead(fd?:FormData){
  const s=await withRequestDeadline(7000,createClient).catch(()=>{throw new NotificationInboxWriteUnconfirmed()})
  const {data,error}=await requestNotificationInboxUpdate(()=>s.rpc('upt_manage_own_notification_inbox',intent))
  check(error)
- if(!confirmedNotificationInboxCount(data,intent))check({code:'inbox_count_unconfirmed'})
+ if(!confirmedNotificationInboxCount(data,intent))throw new NotificationInboxWriteUnconfirmed()
  await revalidatePath('/notifications')
  await revalidatePath('/portals/administration/modules/notifications')
  await revalidatePath('/portals/promotion/notifications')
