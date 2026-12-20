@@ -44,14 +44,18 @@ function spreadsheetLines(xml:string,strings:string[]){
  const output:string[]=[]
  for(const row of rows){
   const cells:string[]=[]
-  const cellPattern=/<c\b([^>]*)>([\s\S]*?)<\/c>/g
+  // Spreadsheet editors emit styled empty cells as <c .../>. Consume those
+  // separately so their attributes cannot swallow the next populated cell.
+  const cellPattern=/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g
   for(const match of row.matchAll(cellPattern)){
+   const content=match[2]
+   if(content===undefined)continue
    const type=/\bt="([^"]+)"/.exec(match[1])?.[1]
-   const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(match[2])?.[1]
+   const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(content)?.[1]
    const index=value?.trim()??""
    const text=type==="s"
     ?(/^[0-9]+$/.test(index)?strings[Number(index)]??"":"")
-    :type==="inlineStr"?textNodes(match[2]):value?decodedXml(value):""
+    :type==="inlineStr"?textNodes(content):value?decodedXml(value):""
    if(text.trim())cells.push(text.trim())
   }
   if(cells.length)output.push(cells.join(" | "))

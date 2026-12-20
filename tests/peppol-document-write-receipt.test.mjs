@@ -17,7 +17,7 @@ const hook=registerHooks({resolve(id,context,next){
 const {saveReferences,saveLine}=await import(url).finally(()=>hook.deregister())
 const doc='b80a00d8-1451-4e66-8a5e-b99b8705cd11'
 const line='b80a00d8-1451-4e66-8a5e-b99b8705cd12'
-function fixture(data,{error=null,status='draft',isAdmin=false,read=()=>({data:{id:doc,status},error:null})}={}){
+function fixture(data,{error=null,status='draft',isAdmin=false,isOwner=false,accessStatus,read=()=>({data:{id:doc,status},error:null})}={}){
  const refresh=[],writes=[]
  const db={from(table){
   const filters=[]
@@ -38,7 +38,7 @@ function fixture(data,{error=null,status='draft',isAdmin=false,read=()=>({data:{
   }
   return q
  }}
- return {access:{ok:true,user:{isAdmin,isOwner:false,role:isAdmin?'admin':'staff'},db},refresh,writes,async run(action,fields={}){
+ return {access:accessStatus?{ok:false,status:accessStatus}:{ok:true,user:{isAdmin,isOwner,realIsAdmin:isAdmin,approved:true,role:isAdmin||isOwner?'admin':'staff'},db},refresh,writes,async run(action,fields={}){
   const form=new FormData()
   for(const [key,value] of Object.entries({document_id:doc.toUpperCase(),line_id:line.toUpperCase(),buyer_reference:'TEST',unit_code:'H87',vat_category:'E',...fields})){
    for(const item of Array.isArray(value)?value:[value])form.append(key,item)
@@ -124,4 +124,40 @@ test('original Peppol normalizes a standard unit and clears explicitly blank opt
  await invoiceLine.run(saveLine,{unit_code:'',vat_category:'',vat_exemption_reason:'   '})
  assert.deepEqual(references.writes[0].patch,{buyer_reference:null,order_reference:'PO-42',delivery_country:'BE',delivery_date:'2028-02-29'})
  assert.deepEqual(invoiceLine.writes[0].patch,{unit_code:'C62',vat_category:null,vat_exemption_reason:null})
+})
+
+test('Original authorized Admin retains its finance workspace for rejected Peppol updates and published references',async()=>{
+ const workspace={admin_finance_workspace:'admin'}
+ for(const scope of [{isAdmin:true},{isOwner:true}]){
+  const confirmed=fixture({id:doc},{status:'issued',...scope})
+  await confirmed.run(saveReferences,{...workspace,buyer_reference:'  PO-42 ',delivery_country:' be '})
+  assert.deepEqual(confirmed.writes,[{table:'admin_financial_documents',
+   filters:[['id',doc],['status','issued']],
+   patch:{buyer_reference:'PO-42',order_reference:null,delivery_country:'BE',delivery_date:null},
+  }])
+  assert.deepEqual(confirmed.refresh,[
+   '/portals/administration/finance','/admin/management/finance',
+   '/portals/administration/modules/invoices/'+doc+'/peppol','/admin/management/invoices/'+doc+'/peppol',
+  ])
+ }
+ const rejection=fixture(null,{error:{code:'23514'},isAdmin:true})
+ await assert.rejects(rejection.run(saveLine,workspace),{message:'REDIRECT:/admin/management/finance?error=1'})
+ assert.equal(rejection.writes.length,1)
+ assert.deepEqual(rejection.refresh,[])
+})
+
+test('Original finance form opening and missing selections never mutate or refresh a Peppol document',async()=>{
+ for(const [options,fields,redirect] of [
+  [{accessStatus:503},{},'/portals/administration/finance?error=1'],
+  [{accessStatus:503},{admin_finance_workspace:'admin'},'/unauthorized'],
+  [{},{admin_finance_workspace:'admin'},'/unauthorized'],
+  [{isAdmin:true},{admin_finance_workspace:'admin',document_id:'removed selection'},'/admin/management/finance?error=1'],
+ ]){
+  for(const action of [saveReferences,saveLine]){
+   const f=fixture(null,{...options,read:()=>assert.fail('preflight should not read a document')})
+   await assert.rejects(f.run(action,fields),{message:'REDIRECT:'+redirect})
+   assert.deepEqual(f.writes,[])
+   assert.deepEqual(f.refresh,[])
+  }
+ }
 })

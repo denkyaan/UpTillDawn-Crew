@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {deflateRawSync} from 'node:zlib'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
+import ExcelJS from 'exceljs'
 import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 function makeZip(files){
@@ -54,6 +55,16 @@ const imageOnlyCopy={
  en:'Images attached. No text was imported.',
  de:'Bilder hinzugefügt. Es wurde kein Text importiert.',
 }
+const workbook=new ExcelJS.Workbook()
+const worksheet=workbook.addWorksheet('Crew planning')
+worksheet.getCell('A1').font={bold:true}
+worksheet.getCell('B1').value='Opening checklist'
+worksheet.getCell('C1').numFmt='0.00'
+worksheet.getCell('D1').value='Collect crew passes'
+worksheet.getCell('A2').value='Bring the radio'
+worksheet.getCell('B2').value=12
+const spreadsheet={name:'crew-planning.xlsx',mimeType:'application/octet-stream',
+ buffer:Buffer.from(await workbook.xlsx.writeBuffer())}
 const manual={name:'manual.png',mimeType:'image/png',buffer:png}
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39599',bundleUrl=origin+'/bundle.js'
@@ -287,9 +298,15 @@ try{
    await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='New operations title')
    await page.evaluate(()=>window.finishCancelled())
    assert.equal(await body.inputValue(),'New operations title\nNew briefing')
+   await input.setInputFiles(spreadsheet)
+   await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Opening checklist | Collect crew passes')
+   assert.equal(await body.inputValue(),'Opening checklist | Collect crew passes\nBring the radio | 12')
+   assert.equal(await input.evaluate(control=>control.files[0]?.type),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+   await (mobile?saveWhileReading.tap():saveWhileReading.click())
+   assert.deepEqual(await page.evaluate(()=>window.submitted.at(-1)),['Opening checklist | Collect crew passes\nBring the radio | 12','crew-planning.xlsx',['manual.png']])
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
-   console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,decoderAndEncoderTimeoutRetry:true,externalRequests:0}))
+   console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,decoderAndEncoderTimeoutRetry:true,spreadsheetInstructionsVerified:true,externalRequests:0}))
   }finally{await page.close()}
  }
  evidence?.write()

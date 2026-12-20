@@ -118,3 +118,34 @@ test('billing save and approval do not mutate a profile if its revision is unava
   }finally{release.resolve();t.mock.timers.reset()}
  }
 })
+
+test('Original billing preserves the Admin form after stale submissions and refuses incomplete seller details before approval',async()=>{
+ for(const [action,extra,read] of [
+  [save,{version:'obsolete'},()=>({data:profile,error:null})],
+  [save,{name:'Organisation '+ 'A'.repeat(301)},()=>assert.fail('invalid input should not read the profile')],
+  [save,{street_address:'Street 1\nBuilding 2'},()=>assert.fail('invalid input should not read the profile')],
+  [approve,{},()=>({data:{...profile,city:''},error:null})],
+  [approve,{version:''},()=>({data:null,error:null})],
+ ]){
+  const f=fixture(null,{read})
+  await assert.rejects(f.run(action,{admin_finance_workspace:'admin',...extra}),{
+   message:'REDIRECT:/admin/management/finance/billing?billing=error',
+  })
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.refresh,[])
+ }
+})
+
+test('Original billing only refreshes both views after one confirmed normalized edit of the selected revision',async()=>{
+ const f=fixture([{singleton:true}])
+ await f.run(save,{admin_finance_workspace:'admin',name:'  Testvereniging  ',country_code:' be ',
+  enterprise_number:enterprise.slice(0,4)+'.'+enterprise.slice(4),vat_number:' be '+enterprise,
+  iban:' be12 3456 7890 1234 '})
+ assert.equal(f.writes.length,1)
+ const [{write,filters}]=f.writes
+ assert.deepEqual(filters,[['singleton',true],['updated_at',revision]])
+ assert.deepEqual([write.name,write.country_code,write.enterprise_number,write.vat_number,write.iban],[
+  fields.name,'BE',enterprise,'BE'+enterprise,'BE12345678901234',
+ ])
+ assert.deepEqual(f.refresh,['/portals/administration/modules/settings','/admin/management/finance/billing'])
+})

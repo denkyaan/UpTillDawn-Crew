@@ -689,3 +689,53 @@ test('sales XLSX with invalid event dates exposes no download, and a valid retry
  assert.match(sheet,/2026-11-20T19:00:00\.000Z/)
  assert.match(sheet,/2026-11-21T02:00:00\.000Z/)
 })
+
+test('sales workbook retains both distinct instants during the repeated Brussels fall-back hour',async()=>{
+ const rows=[
+  ['2026-10-25T02:30:12.123456+02:00','2026-10-25T00:30:12.123Z'],
+  ['2026-10-25T02:30:12.123456+01:00','2026-10-25T01:30:12.123Z'],
+  ['2026-10-24T21:30:12.123456-04:00','2026-10-25T01:30:12.123Z'],
+ ]
+ const db=fakeDb({tables:{
+  events:[{id:eventId,name:'Fictional fall-back event',start_at:'2026-10-24T22:00:00+02:00',end_at:'2026-10-25T06:00:00+01:00'}],
+  sales_transactions:rows.map(([created_at],i)=>({id:String(i),event_id:eventId,created_at,
+   workplace_id:'post',product_name:'Fixture item '+i,sale_category:'merch',transaction_type:'sale',
+   quantity:1,unit_price_cents:500,total_cents:500,payment_method:'card'})),
+  workplaces:[{id:'post',name:'Merch'}],
+ }})
+ const response=await nativeSalesXlsx(db,new Request(origin+'/api/uptilldawn/sales-export?event='+eventId),eventId)
+ assert.equal(response.status,200)
+ const sheet=parts(new Uint8Array(await response.arrayBuffer())).get('xl/worksheets/sheet1.xml').content
+ const expectedWallClock=(Date.parse('2026-10-25T02:30:12.123Z')/86400000)+25569
+ for(const [index,[,expectedUtc]] of rows.entries()){
+  const row=String(index+2)
+  const wallClock=sheet.match(new RegExp('<c r="A'+row+'" s="2"><v>([\\d.]+)</v></c>'))
+  assert.ok(Math.abs(Number(wallClock?.[1])-expectedWallClock)<1e-8)
+  const utc=sheet.match(new RegExp('<c r="M'+row+'"[^>]*><is><t[^>]*>([^<]+)</t>'))
+  assert.equal(utc?.[1],expectedUtc)
+ }
+})
+
+test('sales workbook with an unreadable recorded time omits the entire download, and accepts a corrected leap date',async()=>{
+ const event={id:eventId,name:'Fictional leap-day event',start_at:'2104-02-29T11:00:00Z',end_at:'2104-02-29T19:00:00Z'}
+ const fixtureRow={id:'a',event_id:eventId,created_at:'2104-02-29T12:00:00+01:00',
+  workplace_id:'post',product_name:'Fixture sale',sale_category:'merch',transaction_type:'sale',
+  quantity:1,unit_price_cents:500,total_cents:500,payment_method:'card'}
+ const request=()=>new Request(origin+'/api/uptilldawn/sales-export?event='+eventId)
+ const load=created_at=>nativeSalesXlsx(fakeDb({tables:{
+  events:[event],sales_transactions:[fixtureRow,{...fixtureRow,id:'b',created_at}],workplaces:[{id:'post',name:'Merch'}],
+ }}),request(),eventId)
+ for(const instant of [null,'2104-00-29T12:00:00Z','2104-13-29T12:00:00Z','2104-02-00T12:00:00Z',
+  '2100-02-29T12:00:00Z','2104-04-31T12:00:00Z','2104-02-29T25:00:00Z',
+  '2104-02-29T12:00:00','2104-02-29T12:00:00+25:00']){
+  const rejected=await load(instant)
+  assert.equal(rejected.status,503,String(instant))
+  assert.equal(rejected.headers.get('content-disposition'),null)
+  assert.match(await rejected.text(),/niet volledig/)
+ }
+ const response=await load('2104-02-29T12:00:13.019+01:00')
+ assert.equal(response.status,200)
+ const sheet=parts(new Uint8Array(await response.arrayBuffer())).get('xl/worksheets/sheet1.xml').content
+ assert.match(sheet,/2104-02-29T11:00:00\.000Z/)
+ assert.match(sheet,/2104-02-29T11:00:13\.019Z/)
+})

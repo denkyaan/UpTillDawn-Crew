@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
 import {readFile} from 'node:fs/promises'
+import ExcelJS from 'exceljs'
 import {verifiedOcrFileType} from '../lib/administration/cloudmersive-ocr.ts'
 
 const marker='__uptBriefingFixtureRecognize'
@@ -232,4 +233,22 @@ test('Office files locally preserve exact extracted briefing text and up to five
  }
  const onlySpaces=new File(['  \n  '],'blank.txt',{type:'text/plain'})
  await assert.rejects(importBriefingLocally(onlySpaces,'nl'),/No readable briefing text found/)
+})
+
+test('styled empty spreadsheet cells never consume the next instruction in a local briefing import',async()=>{
+ const book=new ExcelJS.Workbook()
+ const sheet=book.addWorksheet('Crew planning')
+ sheet.getCell('A1').font={bold:true}
+ sheet.getCell('B1').value='Opening checklist'
+ sheet.getCell('C1').numFmt='0.00'
+ sheet.getCell('D1').value='Collect crew passes'
+ sheet.getCell('E1').font={bold:true}
+ sheet.getCell('A2').value='Bring the radio'
+ sheet.getCell('B2').value=12
+ const bytes=await book.xlsx.writeBuffer()
+ const input=new File([bytes],'crew-planning.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+ const result=await importBriefingLocally(input,'en')
+ assert.equal(result.title,'Opening checklist | Collect crew passes')
+ assert.equal(result.instructions,'Opening checklist | Collect crew passes\nBring the radio | 12')
+ assert.deepEqual(result.images,[])
 })
