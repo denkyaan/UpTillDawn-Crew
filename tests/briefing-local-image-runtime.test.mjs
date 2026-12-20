@@ -100,7 +100,13 @@ test('invalid file signatures stop before decode while a PDF goes straight to th
 
 test('a mobile file picker may omit MIME metadata but may not bypass format verification',async t=>{
  const {calls}=browserFixture(t)
- assert.equal((await importBriefingLocally(file('crew.PNG','',png),'nl')).title,'Fixture briefing')
+ const source=file('crew.PNG','',png)
+ const result=await importBriefingLocally(source,'nl')
+ assert.equal(result.title,'Fixture briefing')
+ assert.equal(result.normalizedAttachment.type,'image/png')
+ assert.equal(result.normalizedAttachment.name,source.name)
+ assert.equal(result.normalizedAttachment.lastModified,source.lastModified)
+ assert.deepEqual(new Uint8Array(await result.normalizedAttachment.arrayBuffer()),new Uint8Array(png))
  assert.equal(calls.find(c=>c[0]==='decode')[1].type,'image/png')
  assert.equal((await importBriefingLocally(file('crew.webp','application/octet-stream',webp),'de')).title,'Fixture briefing')
  assert.equal((await importBriefingLocally(new File(['A local briefing'],'crew.txt'),'en')).title,'A local briefing')

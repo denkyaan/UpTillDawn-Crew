@@ -7,7 +7,7 @@ import {recognizeLocally,type LocalOcrLang} from "./administration/local-documen
 
 import {withRequestDeadline} from "./request-deadline.ts"
 
-export type BriefingImportResult={title:string;instructions:string;images:File[]}
+export type BriefingImportResult={title:string;instructions:string;images:File[];normalizedAttachment?:File}
 const MAX_FILE=20*1024*1024
 const MAX_OFFICE_ENTRY=8*1024*1024
 const MAX_OFFICE_TOTAL=24*1024*1024
@@ -219,6 +219,7 @@ const localTypesByExtension:Record<string,string>=Object.assign(
 export async function importBriefingLocally(file:File,locale:"nl"|"fr"|"en"|"de",signal?:AbortSignal):Promise<BriefingImportResult>{
  signal?.throwIfAborted()
  if(!file||file.size<1||file.size>MAX_FILE)throw Error("Briefing must be 20 MB or smaller")
+ const original=file
  // Mobile pickers may not know the MIME type. Keep bytes unchanged and still
  // require the existing signature, format and size checks for the chosen reader.
  if(!file.type||file.type==="application/octet-stream"){
@@ -247,5 +248,5 @@ export async function importBriefingLocally(file:File,locale:"nl"|"fr"|"en"|"de"
  signal?.throwIfAborted()
  const draft=briefingDraftFromText(text,file.name)
  if(!draft.instructions)throw Error("No readable briefing text found")
- return {...draft,images}
+ return {...draft,images,...(file===original?{}:{normalizedAttachment:file})}
 }

@@ -25,6 +25,14 @@ test('keeps bounded complete rows and exposes an explicit overflow signal',async
  assert.equal(result.hasMore,true)
  assert.equal((await run(raw.slice(0,400))).result.hasMore,false)
 })
+test('empty, exact-page and overflow queues preserve all confirmed rows without another read',async()=>{
+ for(const size of [0,1,99,100,101,199,200,299,300,399,400,401]){
+  const {ranges,result}=await run(raw.slice(0,size))
+  const pages=Math.min(4,Math.floor(size/100)+1)
+  assert.deepEqual(ranges,Array.from({length:pages},(_,i)=>[i*100,i===3?400:(i+1)*100-1]),'request ranges for '+size)
+  assert.deepEqual(result,{data:raw.slice(0,Math.min(size,400)),unavailable:false,hasMore:size>400},'queue for '+size)
+ }
+})
 test('later page errors do not claim a partial queue is complete',async()=>{
  const {result}=await run(raw,100)
  assert.deepEqual(result,{data:[],unavailable:true,hasMore:false})

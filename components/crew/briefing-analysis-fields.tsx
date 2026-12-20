@@ -78,6 +78,14 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
     return
    }
    if(!result.title?.trim()&&!result.instructions?.trim())throw new Error(t.importEmpty)
+   // Keep the original bytes and use the validated type for the attachment too.
+   // The server still performs its normal upload checks.
+   const input=fileRef.current
+   if(result.normalizedAttachment&&input?.files?.[0]===file){
+    const attachment=new DataTransfer()
+    attachment.items.add(result.normalizedAttachment)
+    input.files=attachment.files
+   }
    let extracted=0
    if(extractedRef.current&&result.images.length){
     const transfer=new DataTransfer()

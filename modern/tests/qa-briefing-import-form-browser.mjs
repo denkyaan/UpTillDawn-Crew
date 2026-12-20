@@ -81,6 +81,7 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
  createRoot(document.querySelector('main')).render(<form onSubmit={event=>{
   event.preventDefault()
   const data=new FormData(event.currentTarget)
+  window.submittedMime=data.get('briefing_document')?.type
   window.submitted.push([data.get('body'),data.get('briefing_document')?.name,data.getAll('photos').filter(f=>f.size>0).map(f=>f.name)])
  }}><BriefingAnalysisFields defaultTitle="Existing title" defaultBody="Existing instructions"/><BriefingMediaInput/><button type="submit">Save fixture</button></form>)
  `},
@@ -144,9 +145,10 @@ try{
    assert.equal(await body.evaluate(input=>input.checkValidity()),true)
    await (mobile?save.tap():save.click())
    assert.deepEqual(await page.evaluate(()=>window.submitted.map(([s,name])=>[s.length,name])),[[20_000,'original.pdf']])
-   await input.setInputFiles(docx)
+   await input.setInputFiles({...docx,mimeType:'application/octet-stream'})
    await page.waitForFunction(()=>document.querySelector('input[type=file][name=photos][aria-hidden]')?.files?.length===5)
    const media=page.locator('input[type=file][name=photos]:not([aria-hidden])')
+   assert.equal(await input.evaluate(field=>field.files[0]?.type),docx.mimeType)
    await media.setInputFiles(manual)
    const tooMany=page.getByRole('alert').filter({hasText:mediaWarning})
    await tooMany.waitFor()
@@ -159,6 +161,7 @@ try{
    await tooMany.waitFor({state:'hidden'})
    assert.equal(await media.evaluate(input=>input.checkValidity()),true)
    await (mobile?save.tap():save.click())
+   assert.equal(await page.evaluate(()=>window.submittedMime),docx.mimeType)
    assert.deepEqual(await page.evaluate(()=>window.submitted[1]),
     ['Office title','images.docx',Array.from({length:5},(_,i)=>'embedded-'+i+'.png')])
    await media.setInputFiles(manual)

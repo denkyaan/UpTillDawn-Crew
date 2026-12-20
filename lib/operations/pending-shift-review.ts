@@ -16,7 +16,8 @@ export async function pendingShiftReviews<Row extends {id:string}>(
  try{
   return await withRequestDeadline(timeoutMs,async signal=>{
    const rows=new Map<string,Row>()
-   for(let page=0;page<maxPages;page++){
+   // The last permitted page always returns, with one optional overflow row.
+   for(let page=0;;page++){
     if(signal.aborted)return unavailable()
     const from=page*pageSize
     const last=page===maxPages-1
@@ -30,7 +31,6 @@ export async function pendingShiftReviews<Row extends {id:string}>(
     if(result.data.length<pageSize||last)
      return {data:[...rows.values()].slice(0,pageSize*maxPages),unavailable:false,hasMore:result.data.length>pageSize}
    }
-   return unavailable()
   },parent)
  }catch{return unavailable()}
 }
