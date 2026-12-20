@@ -1,3 +1,5 @@
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
+
 type Totals={receiptCount:number;originalCashSalesCents:number;bookedCashCents:number;issuedHalfUnits:number;redeemedHalfUnits:number}
 export const correctionReasons=['wrong_items','wrong_tender','duplicate_suspected','other_discrepancy'] as const
 export type CorrectionSummary={total:number}&Record<typeof correctionReasons[number],number>
@@ -52,7 +54,7 @@ function parseCorrections(value:unknown[],event:string,workplace:string|null,sum
   const reason=correctionReasons.find(reason=>reason===row.reason)
   if(!isId(caseId)||!isId(receiptId)||!isId(workplaceId)||workplace&&workplaceId!==workplace||
     (station!=='tokens'&&station!=='bar'&&station!=='merch')||!reason||
-    typeof requestedAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(requestedAt)||!Number.isFinite(Date.parse(requestedAt))||
+    typeof requestedAt!=='string'||!postgresJsonTimestamp(requestedAt)||
     seenCases.has(caseId)||seenReceipts.has(receiptId)||summary&&++counts[reason]>summary[reason])return null
   seenCases.add(caseId);seenReceipts.add(receiptId)
   rows.push({caseId,receiptId,workplaceId,station,reason,requestedAt})
