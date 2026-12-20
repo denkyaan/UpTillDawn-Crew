@@ -109,3 +109,28 @@ test('the offline document manifest accepts confirmed empty and complete rows, n
   assert.equal(isCompleteOfflineDocumentManifest(result,count),false)
  }
 })
+
+test('offline briefing keeps a previously known copy only on a temporary thrown error, then refreshes unnamed event metadata',async()=>{
+ const copied=old('briefing'),manifest=[row('briefing',{events:null})]
+ const cached=await collectOfflineCriticalDocuments('crew',manifest,[copied],async()=>{throw new TypeError('Failed to fetch')})
+ assert.deepEqual(cached,{documents:[copied],stale:true})
+ const copy=await collectOfflineCriticalDocuments('crew',manifest,cached.documents,async()=>ok)
+ assert.equal(copy.documents[0].event_name,'Evenement')
+ assert.equal(await copy.documents[0].blob.text(),'fresh')
+ assert.equal(copy.stale,false)
+})
+
+test('offline briefing must not stage files for a scope that ends before download or before publishing an empty manifest',async()=>{
+ const unexpected=()=>assert.fail('an inactive scope must not download')
+ for(const manifest of [[row('briefing')],[]]){
+  assert.equal(await collectOfflineCriticalDocuments('crew',manifest,[old('briefing')],unexpected,()=>false),null)
+ }
+})
+
+test('ordinary browser busy and rate-limited replies are not confirmed missing files and do not reuse cached bytes',async()=>{
+ for(const error of [{status:409},{statusCode:'429'}]){
+  assert.equal(offlineDocumentFailure(error),'unknown')
+  const outcome=await collectOfflineCriticalDocuments('crew',[row('briefing')],[old('briefing')],async()=>({data:null,error}))
+  assert.deepEqual(outcome,{documents:[],stale:false})
+ }
+})

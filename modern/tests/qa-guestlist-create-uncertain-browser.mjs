@@ -18,7 +18,7 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
 const workplace='ae2331f8-a3ff-4072-9805-75289af461f6'
 const actionId='lib/actions/guestlist.ts#addGuestlistEntry'
 const lateTransport=process.env.UPT_GUESTLIST_CREATE_LATE_TRANSPORT==='1'
-let site, writes=0, syntheticEntry=false, failRead=false, checks=0
+let site, actionRequests=0, writes=0, syntheticEntry=false, failRead=false, checks=0
 const db={auth:{getUser:async()=>({data:{user:actor},error:null})},rpc:async(name,args)=>{
  if(name==='upt_is_approved'||name==='upt_is_admin')return {data:true,error:null}
  assert.equal(name,'upt_guestlist_add_entry')
@@ -30,6 +30,7 @@ const server=createServer(async(req,res)=>{
  try{
   const path=new URL(req.url,site).pathname
   if(path==='/api/migration/actions'&&req.method==='POST'){
+   actionRequests++
    assert.equal(req.headers['x-uptilldawn-action-hint'],actionId)
    const chunks=[]
    for await (const chunk of req)chunks.push(chunk)
@@ -60,15 +61,15 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const labels={
-  nl:['Gast toevoegen niet bevestigd.','Gastenlijst controleren','Ik heb de resultaten gecontroleerd'],
-  en:['Adding the guest could not be confirmed.','Check guest list','I have checked the results'],
-  fr:['L’ajout de l’invité n’est pas confirmé.','Vérifier la liste d’invités','J’ai vérifié les résultats'],
-  de:['Das Hinzufügen wurde nicht bestätigt.','Gästeliste prüfen','Ich habe die Ergebnisse geprüft'],
+  nl:['Vul de naam van de gast in.','Gast toevoegen niet bevestigd.','Gastenlijst controleren','Ik heb de resultaten gecontroleerd'],
+  en:['Enter the guest’s name.','Adding the guest could not be confirmed.','Check guest list','I have checked the results'],
+  fr:['Indiquez le nom de l’invité.','L’ajout de l’invité n’est pas confirmé.','Vérifier la liste d’invités','J’ai vérifié les résultats'],
+  de:['Gib den Namen des Gastes ein.','Das Hinzufügen wurde nicht bestätigt.','Gästeliste prüfen','Ich habe die Ergebnisse geprüft'],
  }
- for(const [locale,[warning,check,reviewed]] of Object.entries(labels))for(const mobile of [false,true]){
+ for(const [locale,[missing,warning,check,reviewed]] of Object.entries(labels))for(const mobile of [false,true]){
   const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   try{
-   writes=0;syntheticEntry=false;failRead=true;checks=0
+   actionRequests=0;writes=0;syntheticEntry=false;failRead=true;checks=0
    if(lateTransport)await ctx.addInitScript(()=>{
     const timer=window.setTimeout.bind(window)
     window.setTimeout=(fn,ms,...args)=>timer(fn,ms===12_000?325:ms,...args)
@@ -108,7 +109,15 @@ try{
    const create=page.locator('[data-guestlist-create]')
    const name=create.locator('input[name=name]')
    const submit=create.locator('button[type=submit]')
+   await name.fill('   ')
+   await submit.click()
+   await create.getByRole('alert').getByText(missing,{exact:true}).waitFor()
+   assert.equal(await submit.isEnabled(),true)
+   assert.equal(await name.evaluate(element=>element===document.activeElement),true)
+   assert.equal(await create.getByRole('button',{name:check,exact:true}).count(),0)
+   assert.equal(actionRequests,0)
    await name.fill('Fixture new guest')
+   assert.equal(await create.getByText(missing,{exact:true}).count(),0)
    const actionRequest=r=>new URL(r.url()).pathname==='/api/migration/actions'
    const receipt=lateTransport?page.waitForEvent('requestfailed',{predicate:actionRequest,timeout:2_000}):page.waitForResponse(actionRequest)
    await submit.click()
@@ -116,6 +125,7 @@ try{
    if(lateTransport)assert.match(result.failure()?.errorText??'',/abort/i)
    else{assert.equal(result.status(),409);assert.equal((await result.json()).code,'guestlist_add_unconfirmed')}
    assert.equal(writes,1)
+   assert.equal(actionRequests,1)
    await create.getByRole('alert').getByText(warning,{exact:false}).waitFor()
    assert.equal(page.url(),target)
    assert.equal(await name.inputValue(),'Fixture new guest')
@@ -138,7 +148,7 @@ try{
    assert.equal(await submit.isEnabled(),true)
    assert.equal(writes,1)
    await evidence?.finish(page)
-   console.log('PASS guestlist same-page warning, draft and safe review',locale,mobile?'mobile':'desktop')
+   console.log('PASS guestlist blank-name correction, same-page draft and safe review',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
  evidence?.write()

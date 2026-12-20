@@ -364,3 +364,63 @@ test('normal cashier validates station-specific tender and receipt URLs before a
   assert.deepEqual(sent[0].p_tiles,{items:bar.tiles,ecoCup:bar.ecoCup})
  })
 })
+
+test('old bar receipts distinguish no composition evidence, zero half pieces and explicit cup exchange',async()=>{
+ const requested={...ref,station:'bar'}
+ const legacy={...requested,receiptId:id(15),redeemedHalfUnits:4,
+  lines:[{tileId:id(7),label:'Fixture lemonade',quantity:2,unitHalfUnits:2}]}
+ const composition={...legacy,receivedHalfPieces:0}
+ const cup={...composition,originalCents:0,cashCents:0,issuedVouchers:0,cupEligible:1,cupReturned:1,cupUnitHalfUnits:2}
+ const commands=[]
+ let reply
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  commands.push(args.p_command);return {receipt:reply,closure:null}
+ }},async({call})=>{
+  const read=()=>call('receipt?'+new URLSearchParams(requested))
+  for(const candidate of [legacy,composition,cup]){
+   reply=candidate
+   const response=await read()
+   assert.equal(response.status,200)
+   assert.deepEqual(await response.json(),{status:'found',receipt:candidate})
+  }
+  for(const candidate of [
+   {...cup,issuedVouchers:undefined},{...cup,cupReturned:undefined},{...cup,cupEligible:undefined},
+   {...cup,receiptId:null},{...cup,workSessionId:id(17)},{...cup,station:'unknown'},
+  ]){
+   reply=candidate
+   const response=await read()
+   assert.equal(response.status,503)
+   assert.deepEqual(await response.json(),{status:'unavailable'})
+  }
+  assert.deepEqual(commands,Array(9).fill('receipt'))
+ })
+})
+
+test('cashier sends only ordinary sorted product selections and never interprets an unconfirmed reply as checkout success',async()=>{
+ const commands=[]
+ const bar={...ref,station:'bar',receivedHalfUnits:8,receivedHalfPieces:0,
+  tiles:[{tileId:id(9),quantity:1,unitVouchers:2},{tileId:id(7),quantity:2,unitVouchers:1}]}
+ const merch={...ref,station:'merch',receivedCents:2200,
+  tiles:[{tileId:id(9),quantity:1,unitCents:200},{tileId:id(8),quantity:2,unitCents:1000}]}
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  commands.push(args);return 'temporarily unavailable'
+ }},async({call})=>{
+  for(const checkout of [bar,merch]){
+   const submitted=await call('checkout',{body:checkout})
+   assert.equal(submitted.status,503)
+   assert.deepEqual(await submitted.json(),{status:'unavailable'})
+   assert.equal((await call('receipt?'+new URLSearchParams({...ref,station:checkout.station}))).status,503)
+  }
+  for(const body of [
+   {...bar,tiles:[{...bar.tiles[0],unitVouchers:10_000}]},
+   {...bar,tiles:[{...bar.tiles[0],quantity:0}]},
+   {...merch,tiles:[{tileId:id(8),quantity:1001,unitCents:1000}]},
+   {...merch,tiles:[{tileId:id(8),quantity:1}]},
+  ])assert.equal((await call('checkout',{body})).status,400)
+  const oversized=await call('checkout',{body:{...bar,notes:'x'.repeat(16_001)}})
+  assert.equal(oversized.status,413)
+  assert.deepEqual(commands.map(x=>x.p_command),['checkout','receipt','checkout','receipt'])
+  assert.deepEqual(commands[0].p_tiles,[bar.tiles[1],bar.tiles[0]])
+  assert.deepEqual(commands[2].p_tiles,[merch.tiles[1],merch.tiles[0]])
+ })
+})
