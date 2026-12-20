@@ -1059,3 +1059,95 @@ test('Main cancels superseded local address lookups during approval or cooldown 
   }finally{release.resolve()}
  }
 })
+
+test('Main responsible workplace task creation and removal stay scoped and distinguish incomplete writes',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const task=key(32),assignment=key(33)
+ const cases=[
+  ['createTask','saved',200],['createTask','inactive workplace',422],['createTask','other event',422],
+  ['createTask','feature off',422],['createTask','member lookup unavailable',503],
+  ['createTask','no longer available',422],['createTask','moved to another workplace',422],
+  ['createTask','rejected',422],['createTask','unconfirmed',409],
+  ['removeTaskAssignment','saved',200],['removeTaskAssignment','assignment missing',422],
+  ['removeTaskAssignment','unscoped task',422],['removeTaskAssignment','scope changed',422],
+  ['removeTaskAssignment','feature off',422],['removeTaskAssignment','rejected',422],['removeTaskAssignment','unconfirmed',409],
+ ]
+ for(const [command,mode,status] of cases){
+  const creating=command==='createTask',target=creating?'upt_create_assigned_task':'upt_remove_task_assignment'
+  const reads=[],writes=[]
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin)
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   const name=url.pathname.split('/').at(-1)
+   if(url.pathname==='/auth/v1/user')return Response.json(user)
+   if(name==='upt_current_session_context')return Response.json([{id:actor,role:'responsible_lead',
+    effective_role:'responsible_lead',approved:true,account_blocked:false,is_owner:false}])
+   if(name===target){
+    assert.equal(req.method,'POST')
+    writes.push(await req.json())
+    if(mode==='rejected')return Response.json({code:'23514'},{status:400})
+    return Response.json(mode==='unconfirmed'?{unknown:true}:creating?task:null)
+   }
+   reads.push(name)
+   const param=(name,value)=>assert.equal(url.searchParams.get(name),value)
+   if(name==='upt_feature_allowed'){
+    assert.deepEqual(await req.json(),{p_feature:'tasks',p_event:event,p_workplace:workplace})
+    return Response.json(mode!=='feature off')
+   }
+   assert.equal(req.method,'GET')
+   if(name==='workplaces'){
+    param('id','eq.'+workplace)
+    param('select','event_id,is_active')
+    return Response.json({event_id:mode==='other event'?other:event,is_active:mode!=='inactive workplace'})
+   }
+   if(name==='task_assignments'){
+    param('id','eq.'+assignment)
+    param('select','id,tasks(event_id,workplace_id)')
+    if(mode==='assignment missing')return Response.json({code:'PGRST116'},{status:406})
+    return Response.json({id:assignment,tasks:{event_id:event,workplace_id:mode==='unscoped task'?null:workplace}})
+   }
+   param('event_id','eq.'+event)
+   if(name==='responsible_assignments'){
+    param('workplace_id','eq.'+workplace)
+    param('user_id','eq.'+actor)
+    return Response.json(mode==='scope changed'?[]:[{workplace_id:workplace}])
+   }
+   param('user_id','in.('+other+')')
+   param('select','user_id')
+   if(name==='event_members'){
+    if(mode==='member lookup unavailable')return Response.json({code:'57014'},{status:400})
+    return Response.json([{user_id:other}])
+   }
+   if(name==='event_availability'){
+    param('response','eq.can')
+    return Response.json(mode==='no longer available'?[]:[{user_id:other}])
+   }
+   assert.equal(name,'shifts')
+   param('workplace_id','eq.'+workplace)
+   param('status','neq.cancelled')
+   return Response.json(mode==='moved to another workplace'?[]:[{user_id:other}])
+  }
+  const id='lib/actions/uptilldawn.ts#'+command,fd=new FormData(),body=new FormData()
+  for(const [k,v] of Object.entries(creating?{event_id:event,workplace_id:workplace,user_id:other,
+   title:' Fixture setup ',description:'Stage signs'}:{assignment_id:assignment}))fd.set(k,v)
+  body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+  const response=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+  const result=await response.json(),label=command+' '+mode+' '+JSON.stringify(result)
+  assert.equal(response.status,status,label)
+  assert.equal(result.refresh===true,status===200,label)
+  assert.equal(result.redirect,undefined)
+  const preflight=['saved','rejected','unconfirmed'].includes(mode)
+  assert.deepEqual(writes,preflight?[creating?{p_event:event,p_workplace:workplace,p_user:other,
+   p_title:'Fixture setup',p_description:'Stage signs'}:{p_assignment:assignment}]:[],label)
+  const expectedReads=creating?['workplaces']:['task_assignments']
+  if(!['inactive workplace','other event','assignment missing','unscoped task'].includes(mode))expectedReads.push('responsible_assignments')
+  if(expectedReads.length>1&&mode!=='scope changed')expectedReads.push('upt_feature_allowed')
+  if(creating&&expectedReads.length===3&&mode!=='feature off')expectedReads.push('event_members','event_availability')
+  if(creating&&(preflight||mode==='moved to another workplace'))expectedReads.push('shifts')
+  assert.deepEqual([...reads].sort(),expectedReads.sort(),label)
+  if(status===409)assert.equal(result.code,creating?'task_save_unconfirmed':'task_removal_unconfirmed',label)
+ }
+})

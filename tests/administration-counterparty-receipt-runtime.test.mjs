@@ -343,3 +343,39 @@ test('Original booked-artist contact editor preserves scoped filtering and keeps
   }
  }
 })
+
+test('both booked-artist contact editors leave an unacknowledged booking in place and save after confirmed retry',async()=>{
+ const event='635fed14-00f9-4add-ae55-000000000209'
+ const booking='635fed14-00f9-4add-ae55-000000000210'
+ const scope={admin_artist_event:event,admin_artist_booking:booking}
+ const target='/events/'+event+'/command?artists=contacts&booking='+booking
+ for(const edit of [false,true])for(const error of [undefined,false,0,'']){
+  const name=edit?'updateCounterparty':'addCounterparty'
+  const f=fixture(confirmContact,true,{data:{id:booking,event_id:event},error})
+  const fd=contactForm({...requiredFields,...scope,...(edit?{id:row}:{}),counterparty_save_mode:'inline'})
+  const preserved=[...fd]
+  await withCounterparty(f,name,fd,async result=>assert.deepEqual(await result,{code:'counterparty_unconfirmed'}))
+  assert.deepEqual([...fd],preserved)
+  assert.deepEqual(f.calls,[])
+  assert.deepEqual(f.refresh,[])
+  const native=fixture(confirmContact,true,{data:{id:booking,event_id:event},error})
+  await exercise('Main',native,edit,422,'en',true,scope,target)
+  assert.deepEqual(native.calls,[])
+ }
+ for(const edit of [false,true]){
+  const signed={data:{id:booking,event_id:event},error:null}
+  const f=fixture(confirmContact,true,signed),native=fixture(confirmContact,true,signed)
+  await exercise('Next',f,edit,200,'en',true,scope,target)
+  await exercise('Main',native,edit,200,'en',true,scope,target)
+  assert.equal(f.calls.length,1)
+  assert.equal(native.calls.length,1)
+ }
+})
+
+test('native directory return uses the same strictly numeric page as the original after a confirmed edit',async()=>{
+ for(const page of ['2archive','7.5','2e4','+6','-4']){
+  const f=fixture(confirmContact)
+  await exercise('Main',f,true,200,'en',false,{return_page:page},directory+'?q=abc&kind=both')
+  assert.equal(f.calls.length,1)
+ }
+})

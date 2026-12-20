@@ -26,7 +26,7 @@ async function confirmBookingScope(db: Awaited<ReturnType<typeof authorizedClien
         return;
     const { data, error } = await withRequestDeadline(3500, signal => db.from('admin_artist_bookings').select('id,event_id')
         .eq('id', scope.bookingId).eq('event_id', scope.eventId).retry(false).abortSignal(signal).maybeSingle());
-    if (error || data?.id !== scope.bookingId || data.event_id !== scope.eventId)
+    if (error !== null || data?.id !== scope.bookingId || data.event_id !== scope.eventId)
         throw Error('Booking not found in this event');
 }
 function checkedBillingAddress(fd: FormData) {

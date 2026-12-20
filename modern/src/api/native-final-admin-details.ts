@@ -1,3 +1,4 @@
+import {listPage} from '../../../lib/list-query.ts'
 import {artistAgreementField} from "../../../lib/administration/artist-agreement-snapshot.ts"
 import {inventoryPurchaseFields} from '../../../lib/administration/inventory-purchase-input.ts'
 import {peppolLineFields,peppolReferenceFields,peppolWriteStatus} from "../../../lib/administration/peppol-write-scope.ts"
@@ -77,8 +78,7 @@ function counterparty(fd:FormData){
 const artists="/portals/administration/modules/artists"
 function counterpartyReturn(fd:FormData,scope:ReturnType<typeof eventArtistContactFormScope>){
  const q=str(fd,"return_q").slice(0,100),kind=str(fd,"return_kind")
- const raw=Number.parseInt(str(fd,"return_page"),10)
- const page=Number.isFinite(raw)?Math.max(1,Math.min(raw,100000)):1
+ const page=listPage(fd.get("return_page"),100000)
  const params=new URLSearchParams({...(q?{q}:{}),
   ...(["customer","supplier","both"].includes(kind)?{kind}:{}),
   ...(page>1?{page:String(page)}:{})})
@@ -115,7 +115,7 @@ export async function finalAdminDetailsResponse(
      await administrative(client,actor,req.signal,true)
      const {data,error}=await withRequestDeadline(3500,signal=>client.from("admin_artist_bookings").select("id,event_id")
       .eq("id",scope.bookingId).eq("event_id",scope.eventId).retry(false).abortSignal(signal).maybeSingle(),req.signal)
-     if(error||data?.id!==scope.bookingId||data.event_id!==scope.eventId)throw Error("Booking not found in this event")
+     if(error!==null||data?.id!==scope.bookingId||data.event_id!==scope.eventId)throw Error("Booking not found in this event")
     }
     const fields=counterparty(fd)
     if(id==="addCounterparty"){
