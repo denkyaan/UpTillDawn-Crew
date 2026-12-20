@@ -1,6 +1,31 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {existsSync} from 'node:fs'
 import {nativeBookingNotesGet,nativeBookingNotesPost} from '../src/api/native-booking-notes.ts'
+
+const originalRoute=new URL('../../app/api/administration/assistant/booking-notes/route.ts',import.meta.url)
+const libRoot=new URL('../../lib/',import.meta.url)
+const hook=registerHooks({resolve(id,context,next){
+ const parent=context.parentURL??''
+ if(parent===originalRoute.href){
+  if(id==='@/lib/supabase/crew-server')return {url:'data:text/javascript,export const createClient=async()=>globalThis.__bookingNotesRouteFixture',shortCircuit:true}
+  if(id==='@/lib/actions/auth')return {url:'data:text/javascript,export const getCurrentUser=async()=>({approved:true,isAdmin:true,account_blocked:false})',shortCircuit:true}
+  if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',libRoot).href,context)
+ }
+ if(parent.startsWith(libRoot.href)&&id.startsWith('.')&&!/\.[a-z]+$/i.test(id)){
+  const candidate=new URL(id+'.ts',parent)
+  if(existsSync(candidate))return next(candidate.href,context)
+ }
+ return next(id,context)
+}})
+const original=await import(originalRoute.href).finally(()=>hook.deregister())
+const makeOriginal=method=>async(db,request)=>{
+ globalThis.__bookingNotesRouteFixture=db
+ try{return await original[method](request)}finally{delete globalThis.__bookingNotesRouteFixture}
+}
+const runtimes={Next:{GET:makeOriginal('GET'),POST:makeOriginal('POST')},
+ Worker:{GET:nativeBookingNotesGet,POST:nativeBookingNotesPost}}
 
 const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [bookingId,actor]=[key(1),key(2)]
@@ -8,10 +33,10 @@ const origin='https://fixture.invalid',path='/api/administration/assistant/booki
 const preserved='[2035-07-12T13:00:00Z] [reply_received] ['+actor+'] Synthetic historical log'
 const prior='Initial editable text\n'+preserved
 const booking={id:bookingId,artist_name:'Synthetic attendee',status:'negotiating',internal_notes:prior}
-function fixture({row=booking,readError=null,auditError=null,writeError=null,updated=true}={}){
+function fixture({row=booking,readError=null,auditError=null,writeError=null,updated=true,intercept,malformed}={}){
  const reads=[],changes=[]
  const db={from(table){
-  let fields,patch,filters=[],ordered=[]
+  let fields,patch,filters=[],ordered=[],readSignal
   const q={
    select(value){fields=value;return q},
    eq(k,v){filters.push([k,'eq',v]);return q},
@@ -21,12 +46,17 @@ function fixture({row=booking,readError=null,auditError=null,writeError=null,upd
    update(value){patch=value;return q},
    async maybeSingle(){
     assert.equal(table,'admin_artist_bookings')
-    if(patch){changes.push({fields,patch,filters});return {data:updated?{id:bookingId}:null,error:writeError}}
+    if(patch){
+     changes.push({fields,patch,filters})
+     const reply={data:updated?{id:bookingId}:null,...(malformed==='write'?{}:{error:writeError})}
+     return intercept?intercept('write',readSignal,reply):reply
+    }
     reads.push({table,fields,filters})
-    return {data:row,error:readError}
+    const reply={data:row,...(malformed==='read'?{}:{error:readError})}
+    return intercept?intercept('read',readSignal,reply):reply
    },
    retry(flag){assert.equal(flag,false);return q},
-   abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+   abortSignal(signal){assert.ok(signal instanceof AbortSignal);readSignal=signal;return q},
    limit(n){
     q.then=(ok,bad)=>{
      reads.push({table,fields,filters,ordered,n})
@@ -39,8 +69,9 @@ function fixture({row=booking,readError=null,auditError=null,writeError=null,upd
  }}
  return {db,reads,changes}
 }
-function post(f,body){
- return nativeBookingNotesPost(f.db,new Request(origin+path,{
+function post(f,body,read=nativeBookingNotesPost,signal){
+ return read(f.db,new Request(origin+path,{
+  signal,
   method:'POST',headers:{Origin:origin,'Content-Type':'application/json','Sec-Fetch-Site':'same-origin'},
   body:JSON.stringify({bookingId,expectedNotes:prior,notes:'Revised editable text',confirmed:true,...body}),
  }))
@@ -90,6 +121,53 @@ test('an error or concurrent booking change does not replay the one attempted no
   assert.equal(f.changes.length,1)
  }
 })
+
+for(const [runtime,handlers] of Object.entries(runtimes)){
+ test(runtime+' refuses malformed reads or missing save receipts without confirming an edit',async()=>{
+  for(const [changes,attempts] of [[{malformed:'read'},0],[{malformed:'write'},1],
+   [{row:{...booking,status:'invalid status'}},0],[{row:{...booking,internal_notes:42}},0]]){
+   const f=fixture(changes)
+   const result=await post(f,{},handlers.POST)
+   assert.equal(result.status,500)
+   assert.equal((await result.json()).saved,undefined)
+   assert.equal(f.changes.length,attempts)
+  }
+  for(const options of [{malformed:'read'},{row:{...booking,status:'invalid status'}},{row:{...booking,artist_name:42}}]){
+   const f=fixture(options)
+   const result=await handlers.GET(f.db,new Request(origin+path+'?bookingId='+bookingId))
+   assert.equal(result.status,500)
+   assert.equal((await result.json()).booking,undefined)
+   assert.equal(f.reads.length,1,'no audit for unconfirmed booking')
+  }
+ })
+ for(const mode of ['get','post','write']){
+  test(runtime+' booking notes stops a stalled '+mode+' without applying a late or duplicate write',async t=>{
+   t.mock.timers.enable({apis:['setTimeout']})
+   let start,release,actual
+   const ready=new Promise(resolve=>{start=resolve})
+   const f=fixture({intercept(stage,signal,reply){
+    if(stage!==(mode==='write'?'write':'read'))return reply
+    actual=signal
+    return new Promise(resolve=>{release=()=>resolve(reply);start()})
+   }})
+   const controller=new AbortController()
+   const result=mode==='get'?handlers.GET(f.db,new Request(origin+path+'?bookingId='+bookingId,{signal:controller.signal})):
+    post(f,{},handlers.POST,controller.signal)
+   await ready
+   assert.ok(actual instanceof AbortSignal)
+   if(mode==='post')controller.abort()
+   else t.mock.timers.tick(mode==='write'?6500:3500)
+   const response=await result
+   assert.equal(response.status,503)
+   assert.equal((await response.json()).saved,undefined)
+   assert.equal(actual.aborted,true)
+   release()
+   await new Promise(setImmediate)
+   assert.equal(f.reads.length,1)
+   assert.equal(f.changes.length,mode==='write'?1:0)
+  })
+ }
+}
 
 function choicesFixture(rows,{hold=false}={}){
  const calls=[]

@@ -23,7 +23,7 @@ export async function nativeBookingNotesProposal(db:SupabaseClient,request:Reque
  if(!parsed.success)return Response.json({error:"Invalid request"},{status:400})
  const readBooking=(id:string)=>withRequestDeadline(2500,signal=>db.from("admin_artist_bookings").select("id,status,internal_notes").eq("id",id).retry(false).abortSignal(signal).maybeSingle(),request.signal).catch(()=>({data:null,error:true}))
  const {data:booking,error}=await readBooking(parsed.data.bookingId)
- if(error)return Response.json({error:"Read failed"},{status:500})
+ if(error!==null)return Response.json({error:"Read failed"},{status:500})
  if(!booking)return Response.json({error:"Not found"},{status:404})
  if(booking.id!==parsed.data.bookingId.toLowerCase()||!isBookingNotesStatus(booking.status)||
     (booking.internal_notes!==null&&typeof booking.internal_notes!=="string"))return Response.json({error:"Read failed"},{status:500})
@@ -43,7 +43,7 @@ export async function nativeBookingNotesProposal(db:SupabaseClient,request:Reque
   const proposal=z.object({notes:z.string().max(5000)}).strict().safeParse(JSON.parse(extracted))
   if(!proposal.success||proposal.data.notes.split("\n").some(line=>auditLine.test(line))||(sensitiveOutput.test(proposal.data.notes)&&!sensitiveOutput.test(current)))return Response.json({error:"Invalid AI proposal"},{status:502})
   const {data:latest,error:latestError}=await readBooking(booking.id)
-  if(latestError||(latest&&(!isBookingNotesStatus(latest.status)||
+  if(latestError!==null||(latest&&(!isBookingNotesStatus(latest.status)||
      (latest.internal_notes!==null&&typeof latest.internal_notes!=="string"))))return Response.json({error:"Read failed"},{status:500})
   if(!latest||latest.id!==booking.id||latest.status==="cancelled"||latest.internal_notes!==parsed.data.expectedNotes)return Response.json({error:"Booking changed during AI generation"},{status:409})
   if(proposal.data.notes===current)return Response.json({notes:current,unchanged:true,expectedNotes:booking.internal_notes,bookingId:booking.id})

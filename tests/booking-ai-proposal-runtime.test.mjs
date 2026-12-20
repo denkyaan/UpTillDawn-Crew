@@ -43,7 +43,7 @@ function fixture(t,opts={}){
    async maybeSingle(){
     const scope=reads.length===1?'first':'latest'
     if(opts.waitOn===scope)await opts.waitForRead(signals.at(-1))
-    return {data:Object.hasOwn(opts,scope)?opts[scope]:booking,error:opts[scope+'Error']??null}
+    return {data:Object.hasOwn(opts,scope)?opts[scope]:booking,...(opts.missingReceipt===scope?{}:{error:opts[scope+'Error']??null})}
    }}
   return q
  }}
@@ -129,6 +129,14 @@ for(const [runtime,run] of [
   await new Promise(resolve=>setImmediate(resolve))
   assert.equal(f.prompts.length,1)
   assert.deepEqual(f.reads,[bookingId])
+ })
+ test(runtime+' only uses explicitly confirmed booking replies before and after generation',async t=>{
+  for(const scope of ['first','latest']){
+   const f=fixture(t,{missingReceipt:scope})
+   await expectError(await run(f,request()),500,'Read failed')
+   assert.equal(f.reads.length,scope==='first'?1:2)
+   assert.equal(f.prompts.length,scope==='first'?0:1)
+  }
  })
  test(runtime+' only requests a proposal from the exact selected booking, never an unrelated result',async t=>{
   const wrong=fixture(t,{first:{...booking,id:otherId}})

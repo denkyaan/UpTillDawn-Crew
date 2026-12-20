@@ -14,6 +14,13 @@ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at
 const sess={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const old='Fixture: musician arrives at the stage door'
 const draft='Fixture: caller has confirmed access'
+const verifySave=process.env.UPT_BOOKING_SAVE_RECOVERY_ONLY==='1'
+const saveCopy={
+ nl:['Bevestigen en opslaan','Opnieuw laden','Opslaan niet bevestigd. Controleer de huidige boeking voordat je opnieuw opslaat.','Opgeslagen notities gecontroleerd. Er is niets opnieuw verstuurd.'],
+ fr:['Confirmer et enregistrer','Recharger','Enregistrement non confirmé. Vérifiez la réservation actuelle avant de réessayer.','Notes enregistrées vérifiées. Rien n’a été renvoyé.'],
+ en:['Confirm and save','Reload','Saving was not confirmed. Check the current booking before saving again.','Saved notes verified. Nothing was sent again.'],
+ de:['Bestätigen und speichern','Neu laden','Speichern nicht bestätigt. Prüfe die aktuelle Buchung, bevor du erneut speicherst.','Gespeicherte Notizen geprüft. Nichts wurde erneut gesendet.'],
+}
 const verifyBookingId=process.env.UPT_BOOKING_CHOICE_ID_ONLY==='1'
 const beforeBookingId=process.env.UPT_BOOKING_CHOICE_ID_BEFORE==='1'
 const manualCopy={nl:['Boeking-ID','Boeking ophalen'],fr:['Identifiant de réservation','Charger la réservation'],en:['Booking ID','Load booking'],de:['Buchungs-ID','Buchung laden']}
@@ -51,6 +58,7 @@ try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(sess),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let proposals=0,writes=0,listReads=0,listMode='valid',release,chats=[],adminAccess='stalled',adminReads=0
+   let recoveryReads=0,currentNotes=old
    const permit=new Promise(resolve=>{release=resolve})
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
@@ -71,7 +79,17 @@ try{
      const received=loc.searchParams.get('bookingId')
      if(verifyBookingId)assert.equal(beforeBookingId?received.toLowerCase():received,bookingId)
      else assert.equal(received,bookingId)
+     if(verifySave){
+      recoveryReads++
+      return r.fulfill({json:{booking:{...booking,internal_notes:currentNotes},audit:[]}})
+     }
      return r.fulfill({json:{booking,audit:[]}})
+    }
+    if(verifySave&&loc.origin===origin&&loc.pathname==='/api/administration/assistant/booking-notes'&&method==='POST'){
+     writes++
+     assert.deepEqual(r.request().postDataJSON(),{bookingId,expectedNotes:old,notes:draft,confirmed:true})
+     currentNotes=draft
+     return r.fulfill({status:503,json:{error:'Write not confirmed'}})
     }
     if(loc.origin===origin&&loc.pathname==='/api/administration/assistant/booking-notes/propose'&&method==='POST'){
      proposals++
@@ -220,6 +238,32 @@ try{
     assert.equal(writes,0)
     assert.equal(p.url(),target)
     console.log('PASS booking catalogue rejects malformed and duplicate rows, preserves the draft and retries',locale,mobile?'mobile':'desktop')
+    return
+   }
+   if(verifySave){
+    const [save,reload,uncertain,verified]=saveCopy[locale]
+    const submit=p.getByRole('button',{name:save,exact:true})
+    const alert=p.getByRole('alert').filter({hasText:uncertain})
+    const tap=target=>mobile?target.tap():target.click()
+    await area.waitFor()
+    assert.equal(await area.inputValue(),old)
+    await area.fill(draft)
+    await tap(submit)
+    await alert.waitFor()
+    assert.equal(await area.inputValue(),draft)
+    assert.equal(await submit.isEnabled(),false)
+    assert.equal(writes,1)
+    assert.equal(recoveryReads,1)
+    await tap(alert.getByRole('button',{name:reload,exact:true}))
+    await p.getByRole('status').getByText(verified,{exact:true}).waitFor()
+    await alert.waitFor({state:'detached'})
+    assert.equal(await area.inputValue(),draft)
+    assert.equal(await submit.isEnabled(),false)
+    assert.equal(proposals,0)
+    assert.equal(writes,1)
+    assert.equal(recoveryReads,2)
+    assert.equal(p.url(),target)
+    console.log('PASS booking note save verifies a lost confirmation without replaying',locale,mobile?'mobile':'desktop')
     return
    }
    const prompt=p.locator('section').filter({has:button}).last().locator('textarea[rows="2"]')
