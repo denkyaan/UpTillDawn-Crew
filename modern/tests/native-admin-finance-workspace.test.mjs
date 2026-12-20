@@ -9,13 +9,13 @@ const id='bbb16c71-1399-436e-a5ea-a2f3eacc965d'
 const finance='app/(app)/portals/administration/finance/page.tsx#updateDraftNotes'
 const billing='components/administration/billing-profile.tsx#save'
 const metadata='components/administration/peppol-document-fields.tsx#saveReferences'
-function request(action,fields){
+function request(action,fields,signal){
  const form=new FormData()
  for(const [key,value] of Object.entries(fields))form.set(key,value)
  const body=new FormData()
  body.set('_id',action)
  body.set('_args',JSON.stringify(encode([form],body)))
- return new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body})
+ return new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',signal,headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body})
 }
 for(const mode of ['admin','office','office-forged','staff-mode','blocked'])for(const action of [finance,billing,metadata]){
  test('Finance action stays within signed workspace: '+mode+' '+action.split('#')[1],async()=>{
@@ -59,18 +59,18 @@ test('Draft Peppol references normalize Belgian country and preserve the exact d
 })
 
 const lineAction='components/administration/peppol-document-fields.tsx#saveLine'
-function peppolDb({writes,errorOnWrite=null,status='draft',writeRows=[{id}]}){
+function peppolDb({writes,errorOnWrite=null,status='draft',writeRows=[{id}],read=()=>({data:{id,status},error:null})}){
  const actor={id,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false}
  return {
   auth:{getUser:async()=>({data:{user:{id}},error:null})},
   rpc:async name=>({data:name==='upt_current_session_context'?[actor]:name==='upt_is_admin'?false:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}),
   from(table){
-   let value=null
+   let value=null,transport,columns
    const where=[]
-   const q={eq:(...pair)=>{where.push(pair);return q},update:patch=>{value=patch;return q},select:()=>q,
-    retry:on=>{assert.equal(on,false);return q},abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q},
+   const q={eq:(...pair)=>{where.push(pair);return q},update:patch=>{value=patch;return q},select:fields=>{columns=fields;return q},
+    retry:on=>{assert.equal(on,false);return q},abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);transport=signal;return q},
     async maybeSingle(){
-     if(!value)return {data:{status},error:null}
+     if(!value)return read(transport,columns,where)
      writes.push([table,value,where])
      return {data:writeRows.length===1?writeRows[0]:null,error:errorOnWrite}
     }}
@@ -302,3 +302,32 @@ test('operational review rejects an unsafe transition or empty explanation witho
    where:[['id',id],['kind','permits'],['status','submitted'],['updated_at',timestamp]]}]:[])
  }
 })
+
+for(const action of [metadata,lineAction]){
+ test(`Peppol ${action.split("#")[1]} never edits an invoice when its eligibility read is mismatched or unconfirmed`,async()=>{
+  for(const lookup of [
+   {data:{id:'b80a00d8-1451-4e66-8a5e-b99b8705cd11',status:'draft'},error:null},
+   {data:{id,status:'draft'},error:{code:'timeout'}},
+   {data:{id,status:'unexpected'},error:null},
+  ]){
+   const writes=[]
+   const response=await finalAdminDetailsResponse(request(action,{document_id:id,line_id:id}),peppolDb({writes,read:()=>lookup}),action)
+   assert.deepEqual(await response.json(),{redirect:'/portals/administration/finance?error=1'})
+   assert.deepEqual(writes,[])
+  }
+ })
+ test(`Peppol ${action.split("#")[1]} does not write after a disconnected document lookup`,async()=>{
+  const writes=[],controller=new AbortController()
+  let signal
+  const read=(transport,columns,where)=>{
+   signal=transport
+   controller.abort()
+   assert.equal(columns,'id,status')
+   assert.deepEqual(where,[['id',id]])
+   return {data:{id,status:'draft'},error:null}
+  }
+  await finalAdminDetailsResponse(request(action,{document_id:id,line_id:id},controller.signal),peppolDb({writes,read}),action)
+  assert.ok(signal?.aborted)
+  assert.deepEqual(writes,[])
+ })
+}

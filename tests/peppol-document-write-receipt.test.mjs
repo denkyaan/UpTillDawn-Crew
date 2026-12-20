@@ -17,7 +17,7 @@ const hook=registerHooks({resolve(id,context,next){
 const {saveReferences,saveLine}=await import(url).finally(()=>hook.deregister())
 const doc='b80a00d8-1451-4e66-8a5e-b99b8705cd11'
 const line='b80a00d8-1451-4e66-8a5e-b99b8705cd12'
-function fixture(data,{error=null,status='draft',isAdmin=false}={}){
+function fixture(data,{error=null,status='draft',isAdmin=false,read=()=>({data:{id:doc,status},error:null})}={}){
  const refresh=[],writes=[]
  const db={from(table){
   const filters=[]
@@ -29,7 +29,7 @@ function fixture(data,{error=null,status='draft',isAdmin=false}={}){
    retry(on){assert.equal(on,false);return q},
    abortSignal(s){assert.ok(s instanceof AbortSignal);signal=s;return q},
    async maybeSingle(){
-    if(!patch)return {data:{status},error:null}
+    if(!patch)return read(signal,fields,filters)
     assert.ok(signal instanceof AbortSignal)
     assert.equal(fields,'id')
     writes.push({table,filters,patch})
@@ -70,5 +70,26 @@ test('original Peppol fields preserve draft and role restrictions and explain SQ
   await assert.rejects(f.run(action),{message:'REDIRECT:/portals/administration/finance?error=1'})
   assert.equal(f.writes.length,writes)
   assert.deepEqual(f.refresh,[])
+ }
+})
+
+test('original Peppol updates stop before any write when the exact document read is not confirmed',async()=>{
+ for(const action of [saveReferences,saveLine])for(const result of [
+  {data:{id:line,status:'draft'},error:null},
+  {data:{id:doc,status:'draft'},error:{code:'timeout'}},
+  {data:{id:doc,status:'unexpected'},error:null},
+ ]){
+  let reads=0
+  const f=fixture({id:doc},{read:(signal,fields,filters)=>{
+   reads++
+   assert.ok(signal instanceof AbortSignal)
+   assert.equal(fields,'id,status')
+   assert.deepEqual(filters,[['id',doc]])
+   return result
+  }})
+  await assert.rejects(f.run(action),{message:'REDIRECT:/portals/administration/finance?error=1'})
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.refresh,[])
+  assert.equal(reads,1)
  }
 })

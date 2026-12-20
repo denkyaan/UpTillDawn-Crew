@@ -1,3 +1,4 @@
+import {peppolWriteStatus} from "../../../lib/administration/peppol-write-scope.ts"
 import {confirmInventoryPurchase,type InventoryPurchaseQuery} from "../../../lib/administration/inventory-purchase-receipt.ts"
 import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {confirmBillingProfile,readBillingRevision} from "../../../lib/administration/billing-profile-receipt.ts"
@@ -306,11 +307,11 @@ export async function finalAdminDetailsResponse(
     return done()
    }
    case "saveReferences":{
-    const docId=uuid(fd.get("document_id"))
-    const {data:doc}=await client.from("admin_financial_documents")
-     .select("status").eq("id",docId).maybeSingle()
-    if(!doc||doc.status==="void")return redirect(finance+"?error=1")
-    if(doc.status!=="draft")await administrative(client,actor,true)
+    const docId=uuid(fd.get("document_id")).toLowerCase()
+    const status=await peppolWriteStatus(docId,signal=>client.from("admin_financial_documents")
+     .select("id,status").eq("id",docId).retry(false).abortSignal(signal).maybeSingle(),req.signal)
+    if(!status||status==="void")return redirect(finance+"?error=1")
+    if(status!=="draft")await administrative(client,actor,true)
     const buyer=str(fd,"buyer_reference"),order=str(fd,"order_reference")
     const date=str(fd,"delivery_date"),country=str(fd,"delivery_country").toUpperCase()
     const validDate=!date||/^\d{4}-\d{2}-\d{2}$/.test(date)&&
@@ -322,7 +323,7 @@ export async function finalAdminDetailsResponse(
      await confirmPlatformRow(docId.toLowerCase(),(rowId,signal)=>client.from("admin_financial_documents").update({
      buyer_reference:buyer||null,order_reference:order||null,
      delivery_date:date||null,delivery_country:country||null
-    }).eq("id",rowId).eq("status",doc.status).select("id").retry(false).abortSignal(signal).maybeSingle())
+    }).eq("id",rowId).eq("status",status).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
     }catch(error){
      if(error instanceof PlatformOperationFailure&&error.kind==="rejected")return redirect(finance+"?error=1")
      throw error
@@ -330,19 +331,19 @@ export async function finalAdminDetailsResponse(
     return done()
    }
    case "saveLine":{
-    const line=uuid(fd.get("line_id")),docId=uuid(fd.get("document_id"))
+    const line=uuid(fd.get("line_id")),docId=uuid(fd.get("document_id")).toLowerCase()
     const unit=str(fd,"unit_code")||"C62",category=str(fd,"vat_category"),reason=str(fd,"vat_exemption_reason")
     if(!/^[A-Z0-9]{1,3}$/.test(unit)||
        category&&!(peppolVatCategories as readonly string[]).includes(category)||
        reason.length>500||/[\u0000-\u001f]/.test(reason))
      return redirect(finance+"?error=1")
-    const {data:doc}=await client.from("admin_financial_documents")
-     .select("status").eq("id",docId).maybeSingle()
-    if(doc?.status!=="draft")return redirect(finance+"?error=1")
+    const status=await peppolWriteStatus(docId,signal=>client.from("admin_financial_documents")
+     .select("id,status").eq("id",docId).retry(false).abortSignal(signal).maybeSingle(),req.signal)
+    if(status!=="draft")return redirect(finance+"?error=1")
     try{
      await confirmPlatformRow(line.toLowerCase(),(rowId,signal)=>client.from("admin_financial_lines").update({
      unit_code:unit,vat_category:category||null,vat_exemption_reason:reason||null
-    }).eq("id",rowId).eq("document_id",docId).select("id").retry(false).abortSignal(signal).maybeSingle())
+    }).eq("id",rowId).eq("document_id",docId).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
     }catch(error){
      if(error instanceof PlatformOperationFailure&&error.kind==="rejected")return redirect(finance+"?error=1")
      throw error
