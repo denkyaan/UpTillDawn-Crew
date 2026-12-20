@@ -87,3 +87,22 @@ test("an invalid Unicode Maker receipt cannot set a session cookie or return suc
  assert.equal(response.headers.get("location"),null)
  assert.deepEqual(calls,["upt_current_session_context","upt_current_is_owner","upt_god_login_owner"])
 })
+
+test("the Worker fallback distinguishes missing methods, disabled writes and unavailable native reads",async()=>{
+ const {unavailableOriginalApi}=await import("../src/api/main-source.ts")
+ for(const [path,method,writes,status,code] of [
+  ["/api/test-auth-session","POST",true,404,"not_found"],
+  ["/api/administration/peppol/prepare","DELETE",true,404,"not_found"],
+  ["/api/administration/peppol/prepare","GET",false,503,"native_route_unavailable"],
+  ["/api/administration/peppol/prepare","POST",false,503,"migration_writes_disabled"],
+  ["/api/administration/peppol/prepare","POST",true,503,"native_route_unavailable"],
+  ["/api/migration/view-data","POST",false,503,"native_route_unavailable"],
+  ["/api/administration/integrations/oauth/sumup/start","GET",false,503,"migration_writes_disabled"],
+  ["/api/administration/integrations/weeztix/callback","GET",false,503,"migration_writes_disabled"],
+ ]){
+  const res=unavailableOriginalApi(path,method,writes)
+  assert.equal(res.status,status,method+" "+path)
+  assert.deepEqual(await res.json(),{error:code},method+" "+path)
+  assert.equal(res.headers.get("location"),null)
+ }
+})

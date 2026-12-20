@@ -94,7 +94,9 @@ test('every original server action stays on an explicit server-only allowlist',(
  assert.ok(registry.includes('import "server-only"'))
  const api=read('modern/src/api/worker.ts')
  assert.ok(api.includes('UPT_MIGRATION_ALLOW_WRITES!=="true"'))
- assert.ok(api.includes('path==="/api/migration/view-data"'))
+ assert.match(api,/app\.all\("\/api\/\*",c=>unavailableOriginalApi\(/)
+ const fallback=read('modern/src/api/main-source.ts')
+ assert.ok(fallback.includes('path==="/api/migration/view-data"&&method==="POST"'))
 })
 test('payments, providers, scans and bank imports require signed original Main authority',()=>{
  const expected=[

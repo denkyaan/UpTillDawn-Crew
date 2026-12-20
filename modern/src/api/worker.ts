@@ -4,7 +4,7 @@ import {readStrictJson} from '../../../lib/strict-json-body.ts'
 import type {ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {briefingAccessUnavailable,readBriefingAccess} from '../../../lib/briefing-session.ts'
 import {Hono} from "hono"
-import {originalApiAllowed} from "./main-source.ts"
+import {originalApiAllowed,unavailableOriginalApi} from "./main-source.ts"
 import {sourceReadSession,attachSourceCookies,pushConfigResponse} from "./native-main-reads.ts"
 import {administrationCsvResponse,type AdminExportDb} from "./native-administration-exports.ts"
 import {administrationReportResponse,type AdminReportKind} from "./native-administration-reports.ts"
@@ -933,26 +933,18 @@ app.post("/api/migration/actions",async c=>{
   DOCUMENSO_API_KEY:c.env.DOCUMENSO_API_KEY,DOCUMENSO_BASE_URL:c.env.DOCUMENSO_BASE_URL
  }),actor)
  if(waveNine)return attachSourceCookies(await nativeWaveNineResponse(c.req.raw,db,hint as Parameters<typeof nativeWaveNineResponse>[2]),actor)
- const result=waveOne
-  ?await nativeAdminActionResponse(c.req.raw,db,hint)
-  :waveTwo
-   ?await nativeWaveTwoActionResponse(c.req.raw,db,hint as Parameters<typeof nativeWaveTwoActionResponse>[2])
-   :waveThree
-    ?await nativeWaveThreeActionResponse(c.req.raw,db,hint as Parameters<typeof nativeWaveThreeActionResponse>[2])
-    :waveFour
-     ?await nativeInventoryActionResponse(c.req.raw,db,hint as Parameters<typeof nativeInventoryActionResponse>[2])
-     :waveFive
-      ?await nativeRosterActionResponse(c.req.raw,db,hint as Parameters<typeof nativeRosterActionResponse>[2])
-      :waveSix
-       ?await nativeCatalogActionResponse(c.req.raw,db,hint as Parameters<typeof nativeCatalogActionResponse>[2])
-       :waveSevenPeople
-        ?await megaPeopleResponse(c.req.raw,db,hint as Parameters<typeof megaPeopleResponse>[2])
-        :waveSevenOperations
-         ?await megaOperationsResponse(c.req.raw,db,hint as Parameters<typeof megaOperationsResponse>[2])
-         :waveEightCrew
-          ?await megaCrewEventResponse(c.req.raw,db,hint as Parameters<typeof megaCrewEventResponse>[2])
-          :await megaMakerResponse(c.req.raw,db,hint as Parameters<typeof megaMakerResponse>[2])
- return attachSourceCookies(result,actor)
+ const request=c.req.raw
+ const reply=(result:Response)=>attachSourceCookies(result,actor)
+ if(waveOne)return reply(await nativeAdminActionResponse(request,db,hint))
+ if(waveTwo)return reply(await nativeWaveTwoActionResponse(request,db,hint))
+ if(waveThree)return reply(await nativeWaveThreeActionResponse(request,db,hint))
+ if(waveFour)return reply(await nativeInventoryActionResponse(request,db,hint))
+ if(waveFive)return reply(await nativeRosterActionResponse(request,db,hint))
+ if(waveSix)return reply(await nativeCatalogActionResponse(request,db,hint))
+ if(waveSevenPeople)return reply(await megaPeopleResponse(request,db,hint))
+ if(waveSevenOperations)return reply(await megaOperationsResponse(request,db,hint))
+ if(waveEightCrew)return reply(await megaCrewEventResponse(request,db,hint))
+ return reply(await megaMakerResponse(request,db,hint as Parameters<typeof megaMakerResponse>[2]))
 })
 
 // A separate operational surface. Defaults to closed independently of the
@@ -966,20 +958,9 @@ app.post("/api/crew/register/:command",c=>nativeStaffRegister(c.req.raw,c.env))
 // /api/migration/view-data uses POST for a scoped READ and is the sole
 // exception. Login/account actions above retain their own original-auth
 // security contract; provider OAuth and ticket admission remain separately OFF.
-app.all("/api/*",c=>{
- const path=c.req.path,method=c.req.method
- if(path==="/api/test-auth-session"||!originalApiAllowed(path,method))return c.json({error:"not_found"},404)
- const readMethod=method==="GET"||method==="HEAD"
- const safeReadPost=path==="/api/migration/view-data"&&method==="POST"
- // OAuth authorization/callback GETs can initiate account linkage and
- // set state cookies. Peppol XML readiness GET is a pure original Main read
- // and stays available, preserving its existing behavior.
- const businessGet=method==="GET"&&
-  /^\/api\/administration\/integrations\/(?:oauth\/[^/]+|weeztix)\/(?:start|callback)$/.test(path)
- if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true"&&(!readMethod&&!safeReadPost||businessGet))
-  return c.json({error:"migration_writes_disabled"},503)
- return c.json({error:"native_route_unavailable"},503)
-})
+app.all("/api/*",c=>unavailableOriginalApi(
+ c.req.path,c.req.method,c.env?.UPT_MIGRATION_ALLOW_WRITES==="true",
+))
 // Original portal switching and private contract downloads are server routes,
 // not SPA pages. Other artist URLs serve the static index through ASSETS.
 app.all("/portals/*",c=>{

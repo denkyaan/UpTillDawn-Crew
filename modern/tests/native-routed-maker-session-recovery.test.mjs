@@ -108,3 +108,43 @@ test('the original Maker page retries its legacy read on request, without false 
   assert.deepEqual(calls.slice(first+3),['upt_current_session_context','upt_current_is_owner',name])
  }
 })
+
+test('the signed Worker Maker chooser preserves the portal after a missing mode receipt and retries explicitly',async t=>{
+ const {encode:wireEncode}=await import('../../lib/migration/wire.ts')
+ const user={id:actor,app_metadata:{},user_metadata:{},aud:'authenticated'}
+ const path='/api/migration/actions'
+ const action='lib/actions/god-mode.ts#enterGodModeFromMakerSession'
+ let confirmed=false
+ const calls=[]
+ t.mock.method(globalThis,'fetch',async (input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(url.origin,db.origin)
+  assert.equal(req.headers.get('authorization'),'Bearer '+jwt)
+  const name=url.pathname.split('/').at(-1)
+  calls.push(name)
+  if(url.pathname==='/auth/v1/user')return Response.json(user)
+  if(name==='upt_current_session_context')return Response.json([{id:actor,role:'staff',
+   effective_role:'staff',approved:true,account_blocked:false,is_owner:true}])
+  if(name==='upt_current_is_owner')return Response.json(true)
+  assert.equal(name,'upt_god_login_owner')
+  return Response.json(confirmed?'fixture-fresh-maker-token':null)
+ })
+ const start=()=>{
+  const body=new FormData()
+  body.set('_id',action)
+  body.set('_args',JSON.stringify(wireEncode([],body)))
+  return app.request(MAIN_ORIGIN+path,{method:'POST',headers:{Origin:MAIN_ORIGIN,Cookie:cookie,
+    Referer:MAIN_ORIGIN+'/maker-mode?portal=administration','X-UpTillDawn-Action-Hint':action},body},env)
+ }
+ const failed=await start()
+ assert.equal(failed.status,200)
+ assert.deepEqual(await failed.json(),{redirect:'/maker-mode?portal=administration&error=god-mode'})
+ assert.doesNotMatch(failed.headers.get('set-cookie')??'',/uptilldawn-god-session=/)
+ assert.equal(calls.filter(name=>name==='upt_god_login_owner').length,1)
+ confirmed=true
+ const ready=await start()
+ assert.equal(ready.status,200)
+ assert.deepEqual(await ready.json(),{redirect:'/god-mode'})
+ assert.match(ready.headers.get('set-cookie')??'',/uptilldawn-god-session=fixture-fresh-maker-token/)
+ assert.equal(calls.filter(name=>name==='upt_god_login_owner').length,2)
+})

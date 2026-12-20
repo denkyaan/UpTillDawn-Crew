@@ -41,7 +41,15 @@ const uuid=z.string().uuid()
 const title=z.string().trim().min(1).max(200)
 const nonnegative=z.coerce.number().int().min(0).max(10000)
 const stock=z.coerce.number().int().min(0).max(100000)
-type Command={rpc:string;args:Record<string,unknown>;post?:"sync-future"|"sync-created"|"read-workplace"}
+type CatalogWriteRpc="upt_create_workplace_catalog"|"upt_create_workplace_catalog_item"|
+ "upt_update_workplace_catalog"|"upt_update_workplace_catalog_item"
+type EventConfigurationRpc="upt_apply_event_template_v2"|"upt_capture_event_template"|"upt_duplicate_event"
+type Command={args:Record<string,unknown>}&(
+ {rpc:CatalogWriteRpc;post:"sync-future"}|
+ {rpc:EventConfigurationRpc;post?:"sync-created"}|
+ {rpc:"upt_create_operational_checklist";post:"read-workplace"}|
+ {rpc:"upt_archive_event";post?:never}
+)
 const noStore={"Cache-Control":"private, no-store"}
 const fail=(status:number,code:string)=>Response.json({
  error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code
@@ -198,26 +206,32 @@ export async function nativeCatalogActionResponse(
   const command=originalCatalogCommand(selected,args[0])
   if(command.post==="read-workplace")
    command.args.p_event=await workplaceEvent(db,command.args.p_workplace as string,request.signal)
-  const newConfiguration=command.rpc==="upt_duplicate_event"||command.rpc==="upt_capture_event_template"||command.rpc==="upt_apply_event_template_v2"
-  const templateCommand=command.rpc==="upt_capture_event_template"||command.rpc==="upt_apply_event_template_v2"
-  const newCatalogEntry=command.rpc==="upt_create_workplace_catalog"||command.rpc==="upt_create_workplace_catalog_item"
-  const catalogUpdate=command.rpc==="upt_update_workplace_catalog"||command.rpc==="upt_update_workplace_catalog_item"
-  const writeOnce=(signal:AbortSignal)=>requestQueryOnce(db.rpc(command.rpc,command.args) as
+  const {rpc}=command
+  const newConfiguration=rpc==="upt_duplicate_event"||rpc==="upt_capture_event_template"||rpc==="upt_apply_event_template_v2"
+  const templateCommand=rpc==="upt_capture_event_template"||rpc==="upt_apply_event_template_v2"
+  const newCatalogEntry=rpc==="upt_create_workplace_catalog"||rpc==="upt_create_workplace_catalog_item"
+  const catalogUpdate=rpc==="upt_update_workplace_catalog"||rpc==="upt_update_workplace_catalog_item"
+  const writeOnce=(signal:AbortSignal)=>requestQueryOnce(db.rpc(rpc,command.args) as
    CancellableQuery<{data:unknown;error:unknown}>,signal)
-  const outcome=command.rpc==="upt_archive_event"
-   ?{data:null,error:!(await confirmEventLifecycle(()=>db.rpc(command.rpc,command.args),{signal:request.signal})).confirmed}
-   :newCatalogEntry
-   ?{data:await confirmWorkplaceCatalogCreation(writeOnce,{signal:request.signal}),error:null}
-   :catalogUpdate
-   ?{data:null,error:!(await confirmWorkplaceCatalogUpdate(writeOnce,{signal:request.signal}))}
-   :newConfiguration
-   ?{data:await confirmEventConfiguration(writeOnce,{
-    signal:request.signal,sourceId:command.rpc==="upt_duplicate_event"?String(command.args.p_event):undefined,
-   }),error:null}
-   :command.post==="read-workplace"
-   ?{data:await requireChecklistCreation(writeOnce,request.signal),error:null}
-   :await db.rpc(command.rpc,command.args)
-  const {data,error}=outcome
+  const write=async():Promise<{data:unknown;error:unknown}>=>{
+   if(rpc==="upt_archive_event"){
+    const {confirmed}=await confirmEventLifecycle(()=>db.rpc(rpc,command.args),{signal:request.signal})
+    return {data:null,error:!confirmed}
+   }
+   if(newCatalogEntry)return {data:await confirmWorkplaceCatalogCreation(writeOnce,{signal:request.signal}),error:null}
+   if(catalogUpdate)return {data:null,error:!(await confirmWorkplaceCatalogUpdate(writeOnce,{signal:request.signal}))}
+   if(newConfiguration){
+    const data=await confirmEventConfiguration(writeOnce,{
+     signal:request.signal,sourceId:rpc==="upt_duplicate_event"?String(command.args.p_event):undefined,
+    })
+    return {data,error:null}
+   }
+   const checklistRpc:"upt_create_operational_checklist"=rpc
+   const data=await requireChecklistCreation(signal=>requestQueryOnce(db.rpc(checklistRpc,command.args) as
+    CancellableQuery<{data:unknown;error:unknown}>,signal),request.signal)
+   return {data,error:null}
+  }
+  const {data,error}=await write()
   if(newConfiguration&&!error&&!data)return Response.json({value:encode({code:templateCommand?"event_template_rejected":"event_create_rejected"},new FormData()),refresh:false},{headers:noStore})
   if(error||((newConfiguration||newCatalogEntry||command.post==="read-workplace")&&!data))return fail(422,"action_failed")
   if(command.post==="sync-created"){
