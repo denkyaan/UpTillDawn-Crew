@@ -4,6 +4,8 @@ import {build} from 'esbuild'
 import {chromium} from 'playwright'
 import {eventPayRecordedCoverage,reportProviderTransactions} from '../lib/administration/provider-transaction-report.ts'
 
+import {administrationReportResponse} from '../modern/src/api/native-administration-reports.ts'
+
 const event='aaaabbbb-cccc-dddd-eeee-000000000001'
 const row={id:'aaaabbbb-cccc-dddd-eeee-000000000002',provider:'eventpay',
  external_event_id:'RAVE-OLD',event_id:event,enabled:true}
@@ -37,7 +39,7 @@ const unknownLabels={
  fr:'L’enregistrement n’a pas pu être confirmé.',
  de:'Die Speicherung konnte nicht bestätigt werden.',
 }
-const scenarios=process.env.UPT_PROVIDER_REFUND_ONLY==='1'?['refund']:process.env.UPT_PROVIDER_MAPPING_SHAPE_ONLY==='1'?['mapping-shape']:process.env.UPT_PROVIDER_MAPPING_RETENTION_ONLY==='1'?['retention']:process.env.UPT_PROVIDER_WRITE_ONLY==='1'?['write']
+const scenarios=process.env.UPT_PROVIDER_ORDER_ONLY==='1'?['page-order']:process.env.UPT_PROVIDER_REFUND_ONLY==='1'?['refund']:process.env.UPT_PROVIDER_MAPPING_SHAPE_ONLY==='1'?['mapping-shape']:process.env.UPT_PROVIDER_MAPPING_RETENTION_ONLY==='1'?['retention']:process.env.UPT_PROVIDER_WRITE_ONLY==='1'?['write']
  :process.env.UPT_PROVIDER_DEADLINE_ONLY==='1'?['read']:['first','read','write','retention','mapping-shape','refund']
 const source='transaction_id,external_event_id,category,sale_reference,status,amount,currency,occurred_at\nBAR-1,RAVE-OLD,bar,ORDER-1,paid,8.00,EUR,2026-12-05T12:00:00Z\n'
 let browser
@@ -49,6 +51,7 @@ try{
    const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800},hasTouch:mobile})
    let imports=0,reportReads=0,mappingReads=0,reportUp=deadlineOnly||writeOnly||retentionOnly||variant==='mapping-shape',mappingUp=true
    let mappingStalled=deadlineOnly,reportStalled=false,importResponse='normal',externalId=row.external_event_id
+   let ordered=false
    let returnedMappings=variant==='mapping-shape'?[row,null]:null
    try{
     if(deadlineOnly||writeOnly)await page.addInitScript(()=>{
@@ -73,7 +76,20 @@ try{
      if(mappingStalled)return route.fulfill({json:{mappings:[row]},headers:{'x-fixture-stall':'body'}})
      return route.fulfill(mappingUp?{json:{mappings:returnedMappings??[{...row,external_event_id:externalId}],canActivate:true}}:{status:503})
     })
-    await page.route('**/api/administration/provider-transactions',async route=>{
+    if(variant==='page-order')await page.route('**/api/administration/provider-transactions**',async route=>{
+     assert.equal(route.request().method(),'GET')
+     reportReads++
+     const rows=Array.from({length:501},(_,i)=>({id:'aaaabbbb-cccc-dddd-eeee-'+String(501-i).padStart(12,'0'),
+      event_id:event,provider:'eventpay',transaction_id:'BAR-'+i,category:'bar',sale_reference:'ORDER-'+i,
+      status:'paid',amount_cents:800,currency:'EUR',occurred_at:'2026-12-05T12:00:00Z'}))
+     if(!ordered)rows[500].occurred_at='2026-12-05T13:00:00.000001+01:00'
+     const q={select:()=>q,order:()=>q,range:(a,b)=>Promise.resolve({data:rows.slice(a,b+1),count:rows.length,error:null})}
+     const db={rpc:async name=>{assert.equal(name,'upt_can_manage_administration');return {data:true,error:null}},
+      from:table=>{assert.equal(table,'admin_provider_transactions');return q}}
+     const response=await administrationReportResponse(db,'provider-transactions',route.request().url())
+     return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()})
+    })
+    else await page.route('**/api/administration/provider-transactions',async route=>{
      if(route.request().method()==='POST'){
       imports++
       const req=route.request()
@@ -102,6 +118,27 @@ try{
     })
     await page.goto(origin+'/?locale='+locale)
     const panel=page.getByRole('region',{name:title})
+    if(variant==='page-order'){
+     const link=panel.getByRole('link',{name:download,exact:true})
+     const refresh=panel.getByRole('button',{name:retry,exact:true})
+     const file=panel.getByLabel(fileLabel,{exact:true})
+     await panel.locator('[data-provider-report-state="failed"]').waitFor()
+     assert.equal(await link.count(),0,'contradictory pages cannot produce a download')
+     await file.setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(source)})
+     ordered=true
+     await (mobile?refresh.tap():refresh.click())
+     await link.waitFor()
+     assert.match(await file.inputValue(),/fixture\.csv$/)
+     const {status,csv}=await page.evaluate(async url=>{
+      const response=await fetch(url)
+      return {status:response.status,csv:await response.text()}
+     },await link.getAttribute('href'))
+     assert.equal(status,200)
+     assert.ok(csv.split("\r\n").some(line=>line.endsWith('";"bar";"400800";"0";"400800";"501";"sale"')),'all 501 confirmed transactions contribute to the exported Bar total')
+     assert.deepEqual({mappingReads,reportReads,imports},{mappingReads:1,reportReads:3,imports:0})
+     console.log('PASS provider page ordering and export recovery',locale,mobile?'mobile':'desktop')
+     continue
+    }
     if(variant==='refund'){
      const money=new Intl.NumberFormat(locale,{style:'currency',currency:'EUR'}).format(5)
      const bar=panel.getByText('Bar',{exact:true}).locator('..')

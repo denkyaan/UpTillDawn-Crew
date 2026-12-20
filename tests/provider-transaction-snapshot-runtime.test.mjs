@@ -7,7 +7,7 @@ const rowId=i=>'11111111-2222-4333-8444-'+i.toString(16).padStart(12,'0')
 function fixture(size, transforms={}){
  const ranges=[]
  const order=[]
- const rows=Array.from({length:size},(_,i)=>({id:rowId(size-i)}))
+ const rows=Array.from({length:size},(_,i)=>({id:rowId(size-i),occurred_at:'2026-12-20T12:00:00Z'}))
  return {ranges,order,rows,db:{from(table){
   assert.equal(table,'admin_provider_transactions')
   return {select(fields,opts){
@@ -86,4 +86,22 @@ test('malformed first-page receipts and case-equivalent identifiers stop further
   assert.equal(await readProviderTransactionSnapshot(db),null)
   assert.deepEqual(ranges,[[0,499]],'no signed read follows an invalid receipt')
  }
+})
+
+test('same-count, unique rows cannot move forward across the provider page boundary',async()=>{
+ for(const patch of [
+  {occurred_at:'2026-12-20T12:00:00.000001Z'},
+  {id:rowId(99999),occurred_at:'2026-12-20T13:00:00+01:00'},
+ ]){
+  const {db,ranges}=fixture(1001,{500:page=>({...page,data:[{...page.data[0],...patch},...page.data.slice(1)]})})
+  assert.equal(await readProviderTransactionSnapshot(db),null)
+  assert.deepEqual(ranges,[[0,499],[500,999]])
+ }
+})
+test('provider snapshot preserves microsecond ordering across equivalent timezone offsets',async()=>{
+ const {db,rows}=fixture(501)
+ rows[499].occurred_at='2026-12-20T13:00:00.000000+01:00'
+ rows[500].occurred_at='2026-12-20T11:59:59.999999Z'
+ rows[500].id=rowId(99999)
+ assert.deepEqual(await readProviderTransactionSnapshot(db),rows)
 })

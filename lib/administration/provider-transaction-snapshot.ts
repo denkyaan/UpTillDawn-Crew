@@ -1,3 +1,4 @@
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 import {withRequestDeadline} from '../request-deadline.ts'
 import type {StoredProviderTransaction} from './provider-transaction-report.ts'
 
@@ -6,7 +7,7 @@ const pageSize=500
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const fields='id,event_id,provider,transaction_id,category,sale_reference,status,amount_cents,currency,occurred_at,imported_at'
 type SnapshotPage={
- data:ReadonlyArray<{id:unknown}>|null
+ data:ReadonlyArray<{id:unknown;occurred_at?:unknown}>|null
  error:unknown
  count:number|null
 }
@@ -39,6 +40,7 @@ export async function readProviderTransactionSnapshot(db:SnapshotClient,options:
 async function readSnapshot(db:SnapshotClient,signal:AbortSignal):Promise<StoredProviderTransaction[]|null>{
  const rows:StoredProviderTransaction[]=[]
  const ids=new Set<string>()
+ let previous:{id:string;time:ReturnType<typeof postgresJsonTimestamp>}|null=null
  let expected:number|null=null
  let offset=0
  do{
@@ -57,6 +59,15 @@ async function readSnapshot(db:SnapshotClient,signal:AbortSignal):Promise<Stored
    if(typeof row?.id!=='string'||!uuid.test(row.id))return null
    const id=row.id.toLowerCase()
    if(ids.has(id))return null
+   const time=postgresJsonTimestamp(row.occurred_at)
+   // PostgREST sorts by timestamp then UUID. A same-count receipt can still
+   // mix pages from different views; do not export an observed order reversal.
+   // The report decoder remains responsible for invalid timestamp errors.
+   if(previous?.time&&time){
+    const comparison=time.instant-previous.time.instant||time.subMillisecond-previous.time.subMillisecond
+    if(comparison>0||(comparison===0&&id>previous.id))return null
+   }
+   previous={id,time}
    ids.add(id)
    rows.push(row as StoredProviderTransaction)
   }

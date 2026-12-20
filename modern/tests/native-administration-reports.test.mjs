@@ -167,7 +167,7 @@ test("malformed query, incomplete snapshot and invalid provider totals fail clos
 })
 test("provider reconciliation pages past a 1000-row cap and rejects incomplete or drifting exports",async()=>{
  const rows=Array.from({length:1201},(_,i)=>({
-  ...payments[0],id:"aaaabbbb-cccc-dddd-eeee-"+String(i).padStart(12,"0"),
+  ...payments[0],id:"aaaabbbb-cccc-dddd-eeee-"+String(1201-i).padStart(12,"0"),
   transaction_id:"transaction-"+i,sale_reference:"sale-"+i
  }))
  const full=dbFixture({paymentsResult:rows})
@@ -271,4 +271,19 @@ test("signed Main wiring serves provider mapping and CSV snapshots and rechecks 
  const revoked=await request(prefix+"mappings")
  assert.equal(revoked.status,403)
  assert.deepEqual(calls,["upt_current_session_context","upt_can_manage_administration"])
+})
+
+test('provider overview and exports refuse a newer row inserted in an older page despite matching counts',async()=>{
+ const rows=Array.from({length:501},(_,i)=>({...payments[0],
+  id:"aaaabbbb-cccc-dddd-eeee-"+String(501-i).padStart(12,"0"),
+  transaction_id:"example-"+i,sale_reference:"sale-"+i
+ }))
+ rows[500].occurred_at="2026-11-22T12:00:00.000001+01:00"
+ for(const query of ["","?export=net","?export=exceptions"]){
+  const fixture=dbFixture({paymentsResult:rows})
+  const response=await administrationReportResponse(fixture.db,"provider-transactions",origin+query)
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get("content-disposition"),null)
+  assert.deepEqual(await response.json(),{error:"reconciliation_unavailable_or_too_large"})
+ }
 })

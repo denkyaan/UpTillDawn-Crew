@@ -3229,7 +3229,7 @@
 {"file":"lib/administration/provider-transaction-report.ts","line":20,"kind":"functie","label":"decodeProviderTransactions","handler":"decodeProviderTransactions"},
 {"file":"lib/administration/provider-transaction-report.ts","line":53,"kind":"functie","label":"reportProviderTransactions","handler":"reportProviderTransactions"},
 {"file":"lib/administration/provider-transaction-report.ts","line":67,"kind":"functie","label":"eventPayRecordedCoverage","handler":"eventPayRecordedCoverage"},
-{"file":"lib/administration/provider-transaction-snapshot.ts","line":34,"kind":"functie","label":"readProviderTransactionSnapshot","handler":"readProviderTransactionSnapshot"},
+{"file":"lib/administration/provider-transaction-snapshot.ts","line":35,"kind":"functie","label":"readProviderTransactionSnapshot","handler":"readProviderTransactionSnapshot"},
 {"file":"lib/administration/provider-upload-form.ts","line":5,"kind":"functie","label":"readProviderCsvUpload","handler":"readProviderCsvUpload"},
 {"file":"lib/administration/provider-user-oauth-refresh.ts","line":8,"kind":"functie","label":"authorizedProviderOAuthConfig","handler":"authorizedProviderOAuthConfig"},
 {"file":"lib/administration/provider-user-oauth.ts","line":16,"kind":"functie","label":"userOAuthReady","handler":"userOAuthReady"},
