@@ -17,20 +17,25 @@ class Element {
  *walk(){yield this;for(const child of this.children)yield*child.walk()}
 }
 
-function offlineFixture({locale='nl-BE',activeUser=actor,content,documents=[],queuePanel=true,mainExists=true}={}){
+function offlineFixture({locale='nl-BE',activeUser=actor,content,documents=[],failRead,failedBlob,queuePanel=true,mainExists=true}={}){
  const main=new Element('main'),queue=queuePanel?new Element('section'):null
  const status=new Element('p'),opened=[],closed=[],writes=[],events=[],documentBlobs=[],contentKeys=[]
  if(queue)main.append(queue)
  let rejectNextWrite=false,serial=0,heldOpen=null,holdNextOpen=false,heldWrite=null,holdNextWrite=false
  const timers=new Map()
  const resultAsync=result=>{const request={result};queueMicrotask(()=>request.onsuccess());return request}
+ const read=(store,value)=>{
+  if(store!==failRead)return resultAsync(value)
+  const request={error:new Error('offline cache read interrupted')}
+  queueMicrotask(()=>request.onerror());return request
+ }
  const stores={
   'uptilldawn-offline-shell':{
    meta:{get:key=>resultAsync(key==='activeUserId'&&activeUser?{value:activeUser}:undefined)},
   },
   'uptilldawn-offline-content':{
-   content:{get:key=>{contentKeys.push(key);return resultAsync(content)}},
-   documents:{getAll:()=>resultAsync(documents)},
+   content:{get:key=>{contentKeys.push(key);return read('content',content)}},
+   documents:{getAll:()=>read('documents',documents)},
   },
   'uptilldawn-operations':{},
  }
@@ -76,7 +81,10 @@ function offlineFixture({locale='nl-BE',activeUser=actor,content,documents=[],qu
    getElementById:name=>name==='queue'?queue:name==='offlineActionStatus'?status:null,
    createElement:tag=>new Element(tag)},
   crypto:{randomUUID:()=>`fixture-op-${++serial}`},
-  URL:{createObjectURL:blob=>{documentBlobs.push(blob);return 'blob:http://127.0.0.1/fixture'}},
+  Blob,URL:{createObjectURL:blob=>{
+   if(!(blob instanceof Blob)||blob===failedBlob)throw new TypeError('object URL unavailable')
+   documentBlobs.push(blob);return 'blob:http://127.0.0.1/fixture'
+  }},
   Event,setTimeout:(fn,delay)=>{timers.set(delay,fn);return delay},clearTimeout:id=>timers.delete(id),
   window:{dispatchEvent:event=>events.push(event.type)},
  }))
@@ -127,6 +135,34 @@ test('cached operations render agenda, emergency info, instructions and inventor
  }
  assert.deepEqual(f.writes,[])
 })
+
+const savedTask={tasks:[{title:'Cached operations task'}]}
+const ownDoc=(blob,title='Cached own briefing')=>({userId:actor,blob,title,event_name:'Fixture',file_name:'briefing.txt'})
+test('one unreadable cached document never hides the offline agenda or other readable files',async()=>{
+ const good=new Blob(['briefing']),failedBlob=new Blob(['unavailable'])
+ const f=offlineFixture({content:savedTask,failedBlob,documents:[
+  null,ownDoc(undefined,'Missing file'),ownDoc(failedBlob,'Unavailable object URL'),ownDoc(good),
+  {...ownDoc(new Blob(['private']),'Different account'),userId:'other'},
+ ]})
+ await f.flush()
+ assert.match(f.markup(),/Cached operations task/)
+ assert.match(f.markup(),/Cached own briefing/)
+ assert.doesNotMatch(f.markup(),/Missing file|Unavailable object URL|Different account/)
+ assert.deepEqual(f.documentBlobs,[good])
+ assert.deepEqual(f.closed,f.opened)
+})
+
+for(const failRead of ['content','documents']){
+ test(`one failed offline store read leaves the independent ${failRead==='content'?'documents':'operations'} usable`,async()=>{
+  const f=offlineFixture({content:savedTask,documents:[ownDoc(new Blob(['briefing']))],failRead})
+  await f.flush()
+  assert.match(f.markup(),failRead==='content'?/Cached own briefing/:/Cached operations task/)
+  assert.doesNotMatch(f.markup(),failRead==='content'?/Cached operations task/:/Cached own briefing/)
+  assert.deepEqual(f.contentKeys,[actor])
+  assert.deepEqual(f.closed,f.opened)
+  assert.deepEqual(f.writes,[])
+ })
+}
 
 const copy={
  'nl-BE':['Afvinken','Heropenen','Inchecken +1','WACHT OP SYNC','Actie kon niet lokaal worden bewaard. Probeer opnieuw.'],

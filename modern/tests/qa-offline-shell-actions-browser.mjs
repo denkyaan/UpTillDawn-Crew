@@ -63,7 +63,11 @@ try{
     const content=await open('uptilldawn-offline-content',2,db=>{
      db.createObjectStore('content',{keyPath:'userId'});db.createObjectStore('documents',{keyPath:'key'})
     })
-    await insert(content,'documents',[{key:'fictief-document',userId,title:documentName,event_name:'Event fixture',file_name:'fixture.txt',blob:new Blob(['fixture'])}])
+    await insert(content,'documents',[
+     {key:'fictief-document',userId,title:documentName,event_name:'Event fixture',file_name:'fixture.txt',blob:new Blob(['fixture'])},
+     {key:'onvolledig-document',userId,title:'Unreadable fixture',event_name:'Event fixture',file_name:'missing.txt'},
+     {key:'ander-document',userId:'other-fixture',title:'Different account fixture',blob:new Blob(['other'])},
+    ])
     content.close()
    },{userId,documentName})
    await evidence?.start(page)
@@ -72,7 +76,13 @@ try{
     await page.waitForTimeout(100)
     assert.equal(await page.getByText(documentName,{exact:false}).count(),0)
     console.log('REPRO: an offline document without a content snapshot is silently missing')
-   }else await page.getByText(documentName,{exact:false}).waitFor()
+   }else{
+    await page.getByText(documentName,{exact:false}).waitFor()
+    assert.equal(await page.getByText('Unreadable fixture',{exact:false}).count(),0)
+    assert.equal(await page.getByText('Different account fixture',{exact:false}).count(),0)
+    const url=await page.locator('a[download="fixture.txt"]').getAttribute('href')
+    assert.equal(await page.evaluate(async url=>(await fetch(url)).text(),url),'fixture')
+   }
    await evidence?.finish(page)
    await page.goto(origin+'/setup')
    await page.evaluate(async userId=>await new Promise((resolve,reject)=>{
