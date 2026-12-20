@@ -2,7 +2,7 @@
 
 import { activeUiLocale } from "@/lib/locale-preferences"
 import {isInstalledPwa} from "./pwa-install-prompt.ts"
-export {isInstalledPwa} from "./pwa-install-prompt.ts"
+export {isInstalledPwa}
 import {pushRuntime,pushStep,pushTimeout} from "./push-request-deadline"
 import {confirmedPushUnreadCount,validPushSubscriptionId} from "./push-security.ts"
 
