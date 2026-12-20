@@ -294,11 +294,11 @@ try{
  }
  // A stalled read must not leave the editor stuck on its loader or disable the
  // previous draft permanently. Stall a real browser request without touching any provider.
- for(const [locale,fieldLabel,selection,reloadLabel,failed,saveLabel] of [
-  ['nl','Naam van de indeling','Opgeslagen indeling','Opnieuw laden','Kon de indeling niet laden.','Indeling opslaan'],
-  ['en','Layout name','Saved layout','Reload','Could not load the layout.','Save layout'],
-  ['fr','Nom du modèle','Modèle enregistré','Recharger','Impossible de charger le modèle.','Enregistrer le modèle'],
-  ['de','Name der Vorlage','Gespeicherte Vorlage','Neu laden','Vorlage konnte nicht geladen werden.','Vorlage speichern'],
+ for(const [locale,fieldLabel,selection,reloadLabel,failed,saveLabel,retryLabel] of [
+  ['nl','Naam van de indeling','Opgeslagen indeling','Opnieuw laden','Kon de indeling niet laden.','Indeling opslaan','Indeling opnieuw laden'],
+  ['en','Layout name','Saved layout','Reload','Could not load the layout.','Save layout','Retry loading layout'],
+  ['fr','Nom du modèle','Modèle enregistré','Recharger','Impossible de charger le modèle.','Enregistrer le modèle','Réessayer de charger le modèle'],
+  ['de','Name der Vorlage','Gespeicherte Vorlage','Neu laden','Vorlage konnte nicht geladen werden.','Vorlage speichern','Vorlage erneut laden'],
  ]){
   for(const isMobile of [false,true]){
    stores.bar.splice(0,stores.bar.length,
@@ -333,6 +333,8 @@ try{
    await (isMobile?reload.tap():reload.click())
    await field.waitFor()
    assert.equal(await field.inputValue(),'First fixture')
+   await field.fill('Unsaved fixture')
+   page.once('dialog',dialog=>dialog.accept())
    const readPattern='**/rpc/upt_register_layout_library_load'
    await page.route(readPattern,()=>{})
    const readStarts=page.waitForRequest(readPattern)
@@ -341,13 +343,20 @@ try{
    await page.clock.fastForward(8000)
    await alert.waitFor({timeout:2000})
    assert.ok((await alert.textContent()).startsWith(failed))
-   assert.equal(await field.inputValue(),'First fixture')
+   assert.equal(await field.inputValue(),'Unsaved fixture')
    assert.equal(await chooser.isEnabled(),true)
    await page.unroute(readPattern)
+   const retry=page.getByRole('button',{name:retryLabel,exact:true})
+   await retry.waitFor({timeout:2000})
+   page.once('dialog',dialog=>dialog.dismiss())
+   await (isMobile?retry.tap():retry.click())
+   assert.equal(await field.inputValue(),'Unsaved fixture')
+   assert.equal(await chooser.inputValue(),'first-layout')
+   page.once('dialog',dialog=>dialog.accept())
    const photoPattern='**/rpc/upt_register_layout_library_photos'
    await page.route(photoPattern,()=>{})
    const requestedPhoto=page.waitForRequest(photoPattern)
-   await chooser.selectOption('second-layout')
+   await (isMobile?retry.tap():retry.click())
    await requestedPhoto
    await page.clock.fastForward(8000)
    await page.waitForFunction(label=>Array.from(document.querySelectorAll('input')).some(input=>input.value===label),'Second fixture',{timeout:2000})
