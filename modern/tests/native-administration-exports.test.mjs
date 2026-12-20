@@ -441,3 +441,52 @@ test("signed Ponto route never starts a provider request without verified stored
  assert.deepEqual(await res.json(),{error:"ponto_not_configured"})
  assert.deepEqual(calls.map(c=>c.name),[sessionRpc,"upt_can_manage_integrations","upt_integration_credentials"])
 })
+
+test('Worker payroll includes approved and locked crew shifts while preserving exact seconds and optional name',async()=>{
+ const base={event_id:one,event_name:'Fixture event',user_id:two,full_name:'Fictieve crew',
+  timesheet_status:'approved',started_at:'2026-10-25T00:15:00.125Z',ended_at:'2026-10-25T01:15:00.125Z',
+  gross_seconds:3600,break_seconds:'900',net_seconds:2700}
+ const rows=[
+  {...base,session_id:one},
+  {...base,session_id:two,full_name:null,timesheet_status:'locked',started_at:'2026-10-25T01:15:00.125Z',
+   ended_at:'2026-10-25T01:15:01.125Z',gross_seconds:'1',break_seconds:0,net_seconds:'1'},
+ ]
+ const asked=[]
+ const db={rpc:async(name,args)=>{
+  asked.push([name,args])
+  return {data:name==='upt_can_manage_administration'?true:rows,error:null}
+ }}
+ const response=await administrationCsvResponse(db,'payroll',one)
+ assert.equal(response.status,200)
+ assert.equal(response.headers.get('cache-control'),'private, no-store')
+ assert.equal(response.headers.get('content-disposition'),'attachment; filename="approved-payroll-'+one+'.csv"')
+ const [,approved,locked]=Buffer.from(await response.arrayBuffer()).toString('utf8').trim().split('\r\n')
+ assert.match(approved,/"Fictieve crew";"approved";"2026-10-25T00:15:00\.125Z";"2026-10-25T01:15:00\.125Z";"3600";"900";"2700";"0\.750000"$/)
+ assert.match(locked,/"";"locked";"2026-10-25T01:15:00\.125Z";"2026-10-25T01:15:01\.125Z";"1";"0";"1";"0\.000278"$/)
+ assert.deepEqual(asked,[['upt_can_manage_administration',undefined],['upt_administration_payroll_rows',{p_event:one}]])
+})
+
+test('Worker payroll never issues a partial download when a single approved shift cannot be calculated',async()=>{
+ const valid={session_id:one,event_id:one,event_name:'Fixture event',user_id:one,full_name:null,
+  timesheet_status:'approved',started_at:'2026-02-20T10:00:00Z',ended_at:'2026-02-20T11:00:00Z',
+  gross_seconds:3600,break_seconds:'600',net_seconds:3000}
+ const variants=[
+  {event_id:null},{event_name:''},{user_id:''},{session_id:''},{session_id:one},{timesheet_status:'submitted'},
+  {gross_seconds:-3600},{gross_seconds:Number.MAX_SAFE_INTEGER+1},{gross_seconds:'9007199254740993'},
+  {gross_seconds:'3.6e3'},{gross_seconds:' 3600 '},{gross_seconds:'03600'},{break_seconds:'0.25'},
+  {net_seconds:''},{net_seconds:3010},
+  {started_at:'2026-02-30T10:00:00Z'},{started_at:'2026-02-20T10:00:00+00:00'},
+  {ended_at:'2026-02-20T09:00:00Z'},{ended_at:'2026-02-20T11:00:00.011Z'},
+  {gross_seconds:3500,break_seconds:600,net_seconds:2900},
+ ]
+ for(const change of variants){
+  const rows=[valid,{...valid,session_id:two,...change}]
+  const calls=[]
+  const db={rpc:async(name,args)=>{calls.push([name,args]);return {data:name==='upt_can_manage_administration'?true:rows,error:null}}}
+  const response=await administrationCsvResponse(db,'payroll',one)
+  assert.equal(response.status,409,JSON.stringify(change))
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.deepEqual(await response.json(),{error:'invalid_payroll_data'})
+  assert.deepEqual(calls,[['upt_can_manage_administration',undefined],['upt_administration_payroll_rows',{p_event:one}]])
+ }
+})

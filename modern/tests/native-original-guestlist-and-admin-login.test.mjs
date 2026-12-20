@@ -650,3 +650,42 @@ test('Worker guestlist preserves ordinary accented identities and notes across l
   ])
  }
 })
+
+test('document guestlist validates complete local extraction output before importing any of the recognized guests',async t=>{
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('Fixture extraction must never leave the test'))
+ const guest={name:' Fictieve gast ',type:'guest',spots:1}
+ const artist={name:' Fictional act ',type:'artist',spots:100,notes:null,drinks:' Water ',hospitality_notes:' Achteringang '}
+ const accepted={entries:[guest,artist]}
+ for(const [reply,status] of [
+  [{response:JSON.stringify(accepted)},200],
+  [accepted,200],
+  [{response:'Ingevoerd zonder JSON'},400],
+  [{response:'[]'},400],
+  [{entries:[]},400],
+  [{entries:Array.from({length:1001},(_,i)=>({...guest,name:'Fictieve gast '+i}))},400],
+  [{entries:[guest,{...artist,notes:'x'.repeat(2001)}]},400],
+  [{entries:[guest,{...artist,drinks:'x'.repeat(3001)}]},400],
+  [{entries:[guest,{...artist,hospitality_notes:'x'.repeat(3001)}]},400],
+  [{entries:[guest,{...artist,drinks:10}]},400],
+ ]){
+  const f=db()
+  const providerCalls=[]
+  const result=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(sampleRichDocument())),{
+   toMarkdown:async()=>{providerCalls.push('extract');return {format:'text',data:'Festival fixture door list'}},
+   run:async(_model,input)=>{providerCalls.push('group');assert.equal(input.messages[1].content,'Festival fixture door list');return reply},
+  })
+  assert.equal(result.status,status)
+  assert.deepEqual(providerCalls,['extract','group'])
+  if(status===200){
+   assert.deepEqual(await result.json(),{inserted:2,duplicates:0,supplemented:0})
+   assert.deepEqual(f.calls.at(-1).args.p_entries,[
+    {name:'Fictieve gast',type:'guest',spots:'1',notes:'',drinks:'',hospitality_notes:''},
+    {name:'Fictional act',type:'artist',spots:'100',notes:'',drinks:'Water',hospitality_notes:'Achteringang'},
+   ])
+  }else{
+   assert.match((await result.json()).error,/geen geldige guestlist/)
+   assert.deepEqual(writeNames(f),['upt_is_approved','upt_is_admin'])
+  }
+ }
+ assert.equal(network.mock.callCount(),0)
+})

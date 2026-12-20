@@ -69,6 +69,8 @@ function fixture(createClient,mode,hold){
      if(options.method==='GET')return Response.json({event_id:event,workplace_id:desk})
      assert.equal(options.method,'PATCH')
      calls.push(['update'])
+     if(mode.includes('-unconfirmed-update-'))return Response.json({id:receipt,title:'An earlier version'})
+     if(mode.includes('-rejected-update-'))return Response.json({code:'23514',message:'Fixture record no longer editable'},{status:400})
      return Response.json({id:receipt,...JSON.parse(options.body)})
     }
     calls.push(['parent',path,options.method])
@@ -95,6 +97,16 @@ function fixture(createClient,mode,hold){
       return new Response(null,{headers:{'Content-Range':mode.includes('-full-')?'*/10':mode.includes('-room-')?'*/9':'*/0'}})
      }
      return new Response(null,{headers:{'Content-Range':'*/0'}})
+    }
+    if(options.method==='DELETE'){
+     const scope=url.searchParams.get('storage_path')
+     const inserted=[...uploads]
+     for(const object of inserted)assert.ok(scope?.includes(object))
+     calls.push(['metadata-cleanup',scope])
+     if(mode.includes('-cleanup-error-'))return Response.json({code:'42501',message:'Metadata write unavailable'},{status:403})
+     const external=actor+'/briefing/'+foreign+'/unrelated.txt'
+     if(mode.includes('-cleanup-unconfirmed-'))return Response.json([{storage_path:external}])
+     return Response.json([{storage_path:inserted[0]},{storage_path:external}])
     }
     calls.push(['metadata'])
     return Response.json(null)

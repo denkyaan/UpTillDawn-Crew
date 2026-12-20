@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {encode} from '../../lib/migration/wire.ts'
+import {decode,encode} from '../../lib/migration/wire.ts'
 import {eventArtistContextField,eventArtistWorkspacePath} from '../../lib/events/event-artist-workspace.ts'
 import {finalAdminDetailsResponse} from '../src/api/native-final-admin-details.ts'
 
@@ -11,7 +11,7 @@ const contacts='app/(app)/portals/administration/counterparties/page.tsx#'
 const office='/portals/administration/counterparties'
 const saveCase='components/administration/operational-work-queue.tsx#saveCase'
 const contact={id,name:'  Fixture Supplier  ',kind:'supplier'}
-function fixture({related=true,existing=true}={}){
+function fixture({related=true,existing=true,receipt}={}){
  const writes=[],reads=[]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
@@ -29,7 +29,7 @@ function fixture({related=true,existing=true}={}){
     retry:enabled=>{assert.equal(enabled,false);return q},
     abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q},
     async maybeSingle(){
-     if(value){writes.push([table,method,value,where]);return {data:{id:value.id??id},error:null}}
+     if(value){writes.push([table,method,value,where]);return receipt??{data:{id:value.id??id},error:null}}
      reads.push([table,where])
      if(table==='admin_artist_bookings')return {data:related?{id:booking,event_id:event}:null,error:null}
      assert.equal(table,'admin_operational_obligations')
@@ -105,5 +105,86 @@ test('operational case decisions use the exact submitted revision and preserve a
     [['id',id],['kind','permits'],['status','submitted'],['updated_at',base.updated_at]]]])
   }else assert.deepEqual(f.writes,[])
   assert.equal(f.reads.length,action==='completed'?0:1)
+ }
+})
+
+test('administration creates complete cases with Belgian end-of-day deadlines on both sides of daylight-saving changes',async()=>{
+ for(const [kind,due,iso,linked] of [
+  ['logistics','2026-03-28','2026-03-28T22:59:59.000Z',false],
+  ['permits','2026-03-29','2026-03-29T21:59:59.000Z',true],
+  ['tasks','2026-10-24','2026-10-24T21:59:59.000Z',true],
+  ['logistics','2026-10-25','2026-10-25T22:59:59.000Z',false],
+ ]){
+  const f=fixture()
+  const res=await submit(f,saveCase,{kind,title:'  Fixture case  ',details:'  Check entrance  ',deadline:due,...(linked?{event}:{})})
+  assert.equal(res.status,200)
+  assert.equal((await res.json()).refresh,true)
+  assert.deepEqual(f.reads,[])
+  const [write]=f.writes
+  assert.match(write[2].id,/^[a-f0-9-]{36}$/)
+  assert.deepEqual(f.writes,[['admin_operational_obligations','insert',{
+   id:write[2].id,kind,title:'Fixture case',details:'Check entrance',event_id:linked?event:null,due_at:iso,created_by:actor,
+  },[]]])
+ }
+})
+
+test('incomplete cases and noneditable revisions do not write; corrected edits and resubmissions retain the same case',async()=>{
+ const base={id,kind:'permits',title:'Fixture permit',details:'Bring copy',deadline:'2026-03-29',updated_at:'2026-02-01T10:00:00Z'}
+ for(const invalid of [{kind:'obsolete'},{title:'x'},{title:'x'.repeat(181)},{details:'x'.repeat(4001)},
+  {deadline:'2026-02-29'},{deadline:''},{action:'edit',status:'completed'},{action:'reopen'}]){
+  const f=fixture()
+  const response=await submit(f,saveCase,{...base,...invalid})
+  assert.equal(response.status,422,Object.keys(invalid).join(','))
+  assert.deepEqual(f.writes,[])
+ }
+ for(const [action,status,payload] of [
+  ['edit','open',{title:'Fixture permit',details:'Bring copy',due_at:'2026-03-29T21:59:59.000Z'}],
+  ['edit','rejected',{title:'Fixture permit',details:'Bring copy',due_at:'2026-03-29T21:59:59.000Z'}],
+  ['submitted','rejected',{status:'submitted'}],
+ ]){
+  for(const [receipt,reply,code] of [
+   [{data:{id},error:null},200,null],
+   [{data:{id:booking},error:null},409,'platform_operation_unknown'],
+   [{data:null,error:{code:'23514'}},422,'action_failed'],
+  ]){
+   const f=fixture({receipt})
+   const response=await submit(f,saveCase,{...base,action,status})
+   const body=await response.json()
+   assert.equal(response.status,reply)
+   assert.equal(body.refresh,code===null?true:undefined)
+   if(code)assert.equal(body.code,code)
+   assert.deepEqual(f.writes,[['admin_operational_obligations','update',payload,[
+    ['id',id],['kind','permits'],['status',status],['updated_at',base.updated_at],
+   ]]])
+  }
+ }
+})
+
+test('new counterparties confirm only their own row and return to the same contact surface',async()=>{
+ const action=contacts+'addCounterparty'
+ for(const [context,redirect] of [
+  [{},office],
+  [{admin_counterparty_workspace:'admin'},'/admin/management/counterparties'],
+  [{[eventArtistContextField]:event,admin_artist_booking:booking},eventArtistWorkspacePath(event,{view:'contacts',bookingId:booking})],
+  [{counterparty_save_mode:'inline'},null],
+ ]){
+  const fields={name:'  Fixture Logistics  ',kind:'both',email:'  logistics@example.invalid  ',country_code:'be',...context}
+  const f=fixture()
+  const success=await submit(f,action,fields)
+  assert.equal(success.status,200)
+  const result=await success.json()
+  if(redirect)assert.deepEqual(result,{redirect})
+  else assert.deepEqual(decode(result.value,new FormData()),{saved:true})
+  const [write]=f.writes
+  assert.match(write[2].id,/^[a-f0-9-]{36}$/)
+  assert.deepEqual(f.writes,[['admin_counterparties','insert',{id:write[2].id,name:'Fixture Logistics',kind:'both',
+   vat_number:null,enterprise_number:null,email:'logistics@example.invalid',street_address:null,postal_code:null,city:null,country_code:'BE'},[]]])
+  const unconfirmed=fixture({receipt:{data:{id},error:null}})
+  const lost=await submit(unconfirmed,action,fields)
+  assert.equal(lost.status,409)
+  const response=await lost.json()
+  assert.equal(response.code,'platform_operation_unknown')
+  assert.equal(response.redirect,undefined)
+  assert.equal(unconfirmed.writes.length,1)
  }
 })

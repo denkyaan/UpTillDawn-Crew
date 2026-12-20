@@ -33,7 +33,7 @@ const hash=createHash('sha256').update(bytes).digest('hex')
 const ok=data=>({data,error:null})
 function fixture({
  status='IN PROGRESS',blocked=false,readId=subject,scope='promotion',
- write='confirm',lookup='exact',admin=true,moderationResult=ok(null),uploadResult,preflight,
+ write='confirm',lookup='exact',admin=true,moderationResult=ok(null),uploadResult,cleanupResult,preflight,confirmedAt=null,
 }={}){
  const sent=[],queries=[],refresh=[],uploads=[],removed=[]
  const user={id:actor,approved:true,account_blocked:false,isOwner:false,realIsAdmin:admin}
@@ -69,7 +69,7 @@ function fixture({
   from(table){
    const filters=[]
    let readSignal
-   const assignmentRead=()=>preflight?preflight('assignment',readSignal,ok({id:readId,status,confirmed_at:null,portal_scope:scope})):ok({id:readId,status,confirmed_at:null,portal_scope:scope})
+   const assignmentRead=()=>preflight?preflight('assignment',readSignal,ok({id:readId,status,confirmed_at:confirmedAt,portal_scope:scope})):ok({id:readId,status,confirmed_at:confirmedAt,portal_scope:scope})
    const q={select(){return q},eq(...args){filters.push(args);return q},
     retry(enabled){assert.equal(enabled,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);readSignal=signal;return q},
     maybeSingle(){return q},
@@ -87,7 +87,7 @@ function fixture({
   storage:{from(bucket){
    assert.equal(bucket,'work-media')
    return {async upload(path,input,options){uploads.push([path,options,input instanceof File?input.size:input.byteLength]);return uploadResult?uploadResult():ok({path})},
-    async remove(paths){removed.push(...paths);return ok([])}}
+    async remove(paths){removed.push(...paths);return cleanupResult??ok([])}}
   }},
  }
  return {db,user,sent,queries,refresh,uploads,removed}
@@ -445,5 +445,73 @@ test('native promotion reference accepts normal PNG and WebP files without swapp
   assert.equal(f.sent.length,1)
   assert.equal(f.sent[0][1].p_path,storage)
   assert.deepEqual(f.removed,[])
+ }
+})
+
+test('Original promotion task start distinguishes cleared selection, recorded confirmation and explicit task refusal',async t=>{
+ for(const [options,fields,error,writes] of [
+  [{},{status:'IN PROGRESS'},'Invalid promotion task transition',0],
+  [{},{assignment_id:subject},'Invalid promotion task transition',0],
+  [{},{assignment_id:subject,status:'DONE'},'Invalid promotion task transition',0],
+  [{confirmedAt:'2030-01-03T19:00:00Z'},{assignment_id:subject,status:'IN PROGRESS'},'Only your open assignment can be started or confirmed',0],
+  [{write:'denied'},{assignment_id:subject,status:'IN PROGRESS'},'Task status update failed',1],
+  [{status:'IN PROGRESS'},{assignment_id:subject,status:'IN PROGRESS'},null,1],
+ ]){
+  const f=fixture(options)
+  globalThis.promoMediaFixture=f
+  t.after(()=>delete globalThis.promoMediaFixture)
+  if(error)await assert.rejects(evidence.changePromotionTaskStatus(moderationFields(fields)),{message:error})
+  else await evidence.changePromotionTaskStatus(moderationFields(fields))
+  assert.deepEqual(f.sent,writes?[['upt_start_promotion_task',{p_assignment:subject}]]:[])
+  assert.deepEqual(f.refresh,error?[]:['/portals/promotion/tasks'])
+ }
+})
+
+test('Original evidence handles visitor-facing file and assignment selection before reading or storing bytes',async t=>{
+ for(const [fields,options,error,queries] of [
+  [{evidence:new File([bytes],'fixture.jpg',{type:'image/jpeg'})},{},'Invalid promotion evidence submission',0],
+  [{assignment_id:subject},{},'Invalid promotion evidence submission',0],
+  [{assignment_id:subject,evidence:new File([],'empty.png',{type:'image/png'})},{},'Invalid image',0],
+  [{assignment_id:subject,evidence:new File(['Broken export'],'notes.txt',{type:'text/plain'})},{},'Invalid image',0],
+  [{assignment_id:subject,evidence:new File([bytes],'photo.jpg',{type:'image/jpeg'})},{blocked:true},'Promotion access blocked',0],
+  [{assignment_id:subject,evidence:new File([bytes],'photo.jpg',{type:'image/jpeg'})},{status:'NOT STARTED'},'Assignment must be in progress to submit evidence',1],
+  [{assignment_id:subject,evidence:new File([referenceAssets.png],'poster.webp',{type:'image/webp'})},{},'Image format does not match file contents',1],
+ ]){
+  const f=fixture(options)
+  globalThis.promoMediaFixture=f
+  t.after(()=>delete globalThis.promoMediaFixture)
+  await assert.rejects(evidence.submitPromotionEvidence(moderationFields(fields)),{message:error})
+  assert.equal(f.queries.length,queries)
+  assert.deepEqual(f.uploads,[])
+  assert.deepEqual(f.sent,[])
+  assert.deepEqual(f.refresh,[])
+ }
+})
+
+test('Original evidence accepts ordinary PNG and WebP files and only cleans up a definitively refused registration once',async t=>{
+ for(const [extension,image] of Object.entries(referenceAssets)){
+  const type='image/'+extension
+  for(const [options,error] of [
+   [{},null],
+   [{write:'denied',cleanupResult:{data:null,error:{message:'Local fixture storage unavailable'}}},'Evidence registration failed; uploaded file cleanup also failed'],
+  ]){
+   const f=fixture(options)
+   globalThis.promoMediaFixture=f
+   t.after(()=>delete globalThis.promoMediaFixture)
+   const submission=evidence.submitPromotionEvidence(moderationFields({
+    assignment_id:subject,evidence:new File([image],'Poster.'+extension,{type}),
+   }))
+   if(error)await assert.rejects(submission,{message:error});else await submission
+   assert.equal(f.uploads.length,1)
+   const [[path,settings,size]]=f.uploads
+   assert.ok(path.startsWith(actor+'/promotion/'))
+   assert.ok(path.endsWith('.'+extension))
+   assert.deepEqual(settings,{contentType:type,upsert:false})
+   assert.equal(size,image.length)
+   assert.equal(f.sent.length,1)
+   assert.equal(f.sent[0][1].p_storage_path,path)
+   assert.deepEqual(f.removed,error?[path]:[])
+   assert.deepEqual(f.refresh,error?[]:['/portals/promotion/tasks'])
+  }
  }
 })

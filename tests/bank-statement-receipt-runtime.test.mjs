@@ -253,3 +253,26 @@ for(const runtime of ['Main','Next']){
   assert.deepEqual(calls,[['upt_is_admin',undefined]])
  })
 }
+
+for(const runtime of ['Main','Next'])test(runtime+' never imports malformed bank amounts or treats an incomplete review selection as a write',async()=>{
+ const form=new FormData()
+ form.set('file',new File([csv.replace('16.75,EUR','-16.75,EUR')],'invalid-amount.csv',{type:'text/csv'}))
+ const invalid=await request(runtime,{body:form})
+ assert.equal(invalid.res.status,422)
+ const details=await invalid.res.json()
+ assert.equal(details.error,'invalid_bank_rows')
+ assert.ok(details.errors.length>0)
+ assert.deepEqual(invalid.calls,[])
+ for(const [body,error] of [
+  [null,'invalid_request'],
+  [[], 'invalid_request'],
+  [{action:'post',statementId:''},'invalid_statement'],
+  [{action:'ignore',statementId,reason:' '},'invalid_action'],
+  [{action:'link',statementId,paymentId:'removed selection'},'invalid_action'],
+ ]){
+  const res=await request(runtime,{method:'PATCH',body})
+  assert.equal(res.res.status,422)
+  assert.deepEqual(await res.res.json(),{error})
+  assert.deepEqual(res.calls,[['upt_is_admin',undefined]])
+ }
+})

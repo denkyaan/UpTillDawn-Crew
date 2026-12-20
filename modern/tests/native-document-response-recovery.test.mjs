@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
+import {buildXlsx} from '../src/api/worker-xlsx.ts'
 import {nativeBriefingMediaExtract} from '../src/api/native-briefing-media.ts'
 import {nativeOriginalAdministrationOcr} from '../src/api/native-original-administration-ocr.ts'
 import {nativeOriginalBriefingAnalyze} from '../src/api/native-original-briefing-analysis.ts'
@@ -286,4 +287,46 @@ test('OCR tells the operator when credentials need attention and retries only on
   text:'Confirmed OCR suggestion',pages:1,confidence:null,provider:'cloudmersive',reviewRequired:true,
  })
  assert.deepEqual(calls.map(x=>x.options.headers.language),['FRA','ENG','NLD'])
+})
+
+test('Worker distinguishes no embedded briefing pictures from a missing, empty, or duplicate workbook selection',async t=>{
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('Briefing media is local'))
+ const target='/api/briefing-extract-media'
+ const workbookType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+ const textOnly=buildXlsx([{name:'Briefing',rows:[['Entrance','16:00'],['Setup','Room A']]}])
+ for(const [selection,locale,status,payload] of [
+  [new FormData(),'en',400,{error:'No file received.'}],
+  [form('briefing.xlsx',new Uint8Array(),workbookType),'fr',400,{error:'Le fichier est vide ou dépasse 20 Mo.'}],
+  [form('briefing.xlsx',textOnly,workbookType),'de',200,{images:[]}],
+ ]){
+  await hasResponse(await nativeBriefingMediaExtract(request(target,selection,{'Accept-Language':locale})),status,payload)
+ }
+ const duplicate=form('briefing.xlsx',textOnly,workbookType)
+ duplicate.append('file',new File([textOnly],'second.xlsx',{type:workbookType}))
+ await hasResponse(await nativeBriefingMediaExtract(request(target,duplicate,{
+  Cookie:'uptilldawn-language=de','Accept-Language':'fr',
+ })),400,{error:'Wähle pro Upload eine Briefingdatei aus.'})
+ const text=form('briefing.txt','Drankkraam klaarzetten','text/plain')
+ await hasResponse(await nativeBriefingMediaExtract(request(target,text)),200,{images:[]})
+ assert.equal(network.mock.callCount(),0)
+})
+
+test('interrupted local briefing selection is not treated as an empty result, and a fresh selection works',async t=>{
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('Briefing media is local'))
+ const target='/api/briefing-extract-media'
+ const controller=new AbortController()
+ const stream=new ReadableStream({pull(){return new Promise(()=>{})}})
+ const input=new Request(origin+target,{method:'POST',duplex:'half',signal:controller.signal,headers:{
+  Origin:origin,'Content-Type':'multipart/form-data; boundary=fixture','Accept-Language':'en',
+ },body:stream})
+ const pending=nativeBriefingMediaExtract(input)
+ controller.abort()
+ const interrupted=await pending
+ await hasResponse(interrupted,408,{code:'briefing_upload_interrupted',error:'The upload was interrupted. Try uploading the file again.'})
+ assert.equal(interrupted.headers.get('cache-control'),'private, no-store')
+ const bytes=await readFile(new URL('./fixtures/briefing-with-pixel.xlsx',import.meta.url))
+ const recovered=await nativeBriefingMediaExtract(request(target,form('briefing.xlsx',bytes,
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')))
+ await hasResponse(recovered,200,{images:[{name:'image1.png',mimeType:'image/png',base64:png.toString('base64')}]})
+ assert.equal(network.mock.callCount(),0)
 })

@@ -27,7 +27,7 @@ const confirmCall=['upt_admin_settle_provider_bank_statement',{
 }]
 
 async function request(runtime,{bankRow=bank,transactions=[paid,refunded],receipt=recognized,canApprove=true,access=true,
- stall,writeStatus=200,writeError=null,writeReject=false,cancel,headers={}}={}){
+ stall,writeStatus=200,writeError=null,writeReject=false,cancel,headers={},body=requested}={}){
  const calls=[],reads=[],signals=[]
  const controller=new AbortController()
  if(cancel==='before')controller.abort()
@@ -70,7 +70,7 @@ async function request(runtime,{bankRow=bank,transactions=[paid,refunded],receip
  }
  globalThis.__settlementFixture=access?{ok:true,db,user:{id:'fixture-actor'}}:{ok:false,status:403}
  const req=new Request(origin+'/api/administration/provider-settlements',{method:'POST',signal:controller.signal,
-  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Content-Type':'application/json',...headers},body:JSON.stringify(requested)})
+  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Content-Type':'application/json',...headers},body:typeof body==='string'?body:JSON.stringify(body)})
  try{return {res:runtime==='Main'?await main(db,req):await next(req),calls,reads,signals}}
  finally{delete globalThis.__settlementFixture}
 }
@@ -160,3 +160,41 @@ test('Next denied administration access performs no accounting RPC',async()=>{
  assert.deepEqual(calls,[])
  assert.deepEqual(reads,[])
 })
+
+for(const runtime of ['Main','Next']){
+ test(runtime+' bookkeeping reconciliation rejects incomplete form selections before requesting any bank rows',async()=>{
+  for(const [fixture,status,error] of [
+   ['unreadable draft',400,'invalid_request_or_size'],
+   [null,422,'invalid_request'],
+   [[],422,'invalid_request'],
+   [{...requested,statementId:''},422,'invalid_settlement'],
+   [{...requested,transactionIds:[]},422,'invalid_settlement'],
+   [{...requested,transactionIds:[paidId,paidId.toUpperCase()]},422,'invalid_settlement'],
+   [{...requested,feeCents:-1},422,'invalid_settlement'],
+   [{...requested,note:'Short'},422,'invalid_settlement'],
+  ]){
+   const {res,reads,calls}=await request(runtime,{body:fixture})
+   await rejected(res,status,error)
+   assert.deepEqual(reads,[])
+   assert.deepEqual(calls,[['upt_is_admin',undefined]])
+  }
+ })
+ test(runtime+' distinguishes an unsettled payout from a bank row or transaction that no longer qualifies',async()=>{
+  for(const [fixture,error] of [
+   [{bankRow:{...bank,direction:'debit'}},'settlement_does_not_balance'],
+   [{bankRow:{...bank,amount_cents:'1674'}},'settlement_does_not_balance'],
+   [{bankRow:{...bank,posted_payment_id:otherId}},'settlement_does_not_balance'],
+   [{bankRow:{...bank,ignored_at:'2030-07-12T19:00:00Z'}},'settlement_does_not_balance'],
+   [{transactions:[paid,{...refunded,status:'pending'}]},'invalid_provider_transaction'],
+   [{transactions:[paid,{...refunded,amount_cents:0}]},'invalid_provider_transaction'],
+   [{transactions:[paid,{...refunded,currency:'USD'}]},'invalid_provider_transaction'],
+   [{transactions:[paid,{...refunded,provider:'eventpay'}]},'invalid_provider_transaction'],
+   [{transactions:[paid,{...refunded,event_id:otherId}]},'settlement_does_not_balance'],
+  ]){
+   const {res,reads,calls}=await request(runtime,fixture)
+   await rejected(res,422,error)
+   assert.equal(reads.length,2)
+   assert.deepEqual(calls,[['upt_is_admin',undefined]])
+  }
+ })
+}

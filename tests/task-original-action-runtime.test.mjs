@@ -395,3 +395,20 @@ for(const blocked of ['workplaces','responsible_assignments','feature','shifts']
   assert.deepEqual(f.effects,[])
  })
 }
+
+test('Original task rejects an obsolete event selection yet derives the owning event if only workplace is supplied',async t=>{
+ const old=fixture(t,{role:'responsible_lead'})
+ const stale=input(workplace)
+ stale.set('event_id',task)
+ await assert.rejects(createTask(stale),/hoort niet meer bij dit evenement/)
+ assert.deepEqual(old.calls,[])
+ assert.deepEqual(old.effects,[])
+ const chosen=fixture(t,{role:'responsible_lead',receipt:ok(assignment)})
+ const form=input(workplace)
+ form.delete('event_id')
+ await createTask(form)
+ assert.deepEqual(chosen.calls.find(([name])=>name==='upt_create_assigned_task')?.[1],{
+  p_event:event,p_workplace:workplace,p_user:first,p_title:'Fixture task',p_description:'',
+ })
+ assert.deepEqual(chosen.effects,['/tasks'])
+})

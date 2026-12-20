@@ -423,3 +423,51 @@ test('original dossier requires a nonempty document before opening storage',asyn
   }finally{delete globalThis.__documentFixtureClient}
  }
 })
+
+test('Original and native briefing edits retain uncertain files and delete only confirmed metadata paths on a rejected edit',async()=>{
+ const handlers=await loadHandlers()
+ for(const [operation,kind] of [['updateBriefing','briefing'],['updatePersonalInstruction','personal']]){
+  for(const [outcome,expected,retained] of [
+   ['unconfirmed-update',['count','upload','metadata','update'],1],
+   ['rejected-update-cleanup-error',['count','upload','metadata','update','metadata-cleanup'],1],
+   ['rejected-update-cleanup-unconfirmed',['count','upload','metadata','update','metadata-cleanup'],1],
+   ['rejected-update-cleanup-confirmed',['count','upload','metadata','update','metadata-cleanup','delete'],0],
+  ]){
+   const fd=new FormData()
+   fd.set('id',receipt);fd.set('title','Stage briefing');fd.set('body','Bring the running order')
+   fd.set('briefing_document',new File(['Fixture notes'],'crew.txt',{type:'text/plain'}))
+   const next=fixture('instruction-edit-'+outcome+'-'+kind),native=fixture('instruction-edit-'+outcome+'-'+kind)
+   globalThis.__documentFixtureClient=next.db
+   try{
+    await assert.rejects(handlers[operation](fd),outcome==='unconfirmed-update'
+     ?{name:'WorkAttachmentUnconfirmed'}:{message:'Instruction update failed'})
+   }finally{delete globalThis.__documentFixtureClient}
+   const [req,id]=request(operation,fd)
+   const result=await handlers.nativeFile(req,native.db,id)
+   if(outcome==='unconfirmed-update'){
+    assert.equal(result.status,409)
+    assert.match((await result.json()).code,/unconfirmed/)
+   }else assert.equal(result.status,422)
+   for(const f of [next,native]){
+    assert.deepEqual(f.calls.map(x=>x[0]),expected,outcome)
+    assert.equal(f.uploads.size,retained,outcome)
+   }
+  }
+ }
+})
+
+test('Original and native briefing edits stop a seventh ordinary attachment before checking capacity or writing',async()=>{
+ const handlers=await loadHandlers()
+ const fd=new FormData()
+ fd.set('id',receipt);fd.set('title','Stage briefing');fd.set('body','Map attachment')
+ for(let n=0;n<7;n++)fd.append('photos',new File(['Fixture notes'],'notes-'+n+'.txt',{type:'text/plain'}))
+ const next=fixture('instruction-edit-room-briefing'),native=fixture('instruction-edit-room-briefing')
+ globalThis.__documentFixtureClient=next.db
+ try{await assert.rejects(handlers.updateBriefing(fd),/maximaal 6 bijlagen/)}finally{delete globalThis.__documentFixtureClient}
+ const [req,id]=request('updateBriefing',fd)
+ assert.equal((await handlers.nativeFile(req,native.db,id)).status,422)
+ for(const f of [next,native]){
+  assert.deepEqual(f.calls,[])
+  assert.equal(f.uploads.size,0)
+ }
+})

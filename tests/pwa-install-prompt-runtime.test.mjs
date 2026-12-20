@@ -72,3 +72,52 @@ test('installed-app detection distinguishes browser tabs, display mode, and iOS'
  window.matchMedia=()=>({matches:true})
  assert.equal(isInstalledPwa(),true,'standalone display mode')
 })
+
+test('the actual install prompt keeps the last choice while browser storage changes mid-session',async t=>{
+ const pwa=await import('../lib/pwa-install-prompt.ts')
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'window')
+ const storage=new Map(),events=[]
+ let available=true
+ const browser={
+  navigator:{standalone:false},
+  get localStorage(){
+   if(!available)throw new DOMException('Storage was suspended','SecurityError')
+   return {
+    setItem:(key,value)=>storage.set(key,value),
+    getItem:key=>storage.get(key)??null,
+    removeItem:key=>storage.delete(key)
+   }
+  },
+  dispatchEvent(event){events.push(event.type);return true},
+ }
+ t.after(()=>{
+  Object.defineProperty(globalThis,'window',{configurable:true,value:browser})
+  available=true
+  pwa.clearQueuedPwaInstallPrompt(true)
+  if(previous)Object.defineProperty(globalThis,'window',previous);else delete globalThis.window
+ })
+ delete globalThis.window
+ assert.equal(pwa.isInstalledPwa(),false)
+ pwa.queuePwaInstallPrompt()
+ pwa.clearQueuedPwaInstallPrompt(true)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:0})
+ Object.defineProperty(globalThis,'window',{configurable:true,value:browser})
+ pwa.dismissPwaInstallPrompt(41)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:41})
+ available=false
+ pwa.queuePwaInstallPrompt()
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ available=true
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ pwa.dismissPwaInstallPrompt(42)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:42})
+ assert.deepEqual(events,[pwa.PWA_INSTALL_PROMPT_EVENT])
+ pwa.clearQueuedPwaInstallPrompt(true)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:0})
+ assert.equal(pwa.isInstalledPwa(),false)
+ browser.navigator.standalone=true
+ assert.equal(pwa.isInstalledPwa(),true)
+ browser.navigator.standalone=false
+ browser.matchMedia=query=>{assert.equal(query,'(display-mode: standalone)');return {matches:true}}
+ assert.equal(pwa.isInstalledPwa(),true)
+})
