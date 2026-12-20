@@ -12,7 +12,7 @@ const evidencePlan=browserEvidencePlan({root,fixture:'driver-transport-form',
  tracked:['components/crew/driver-transport-form.tsx'],bundleUrl})
 const stubs={
  '@/lib/locale-preferences':'export const activeUiLocale=()=>document.documentElement.lang; export const LANGUAGE_APPLIED_EVENT="fixture-language"',
- '@/lib/actions/uptilldawn':'export async function createDriverTransportTask(fields){window.fixtureSubmissions.push(Object.fromEntries(fields));if(window.routeOffline)return {code:"driver_route_unavailable"};if(window.fixtureReject){await new Promise(r=>window.finishFixture=r);throw Error("Fixture confirmation lost")}}',
+ '@/lib/actions/uptilldawn':'export async function createDriverTransportTask(fields){window.fixtureSubmissions.push(Object.fromEntries(fields));if(window.routeOffline)return {code:"driver_route_unavailable"};if(window.stallDriverSave)await new Promise(r=>window.finishDriverSave=r);if(window.fixtureReject){await new Promise(r=>window.finishFixture=r);throw Error("Fixture confirmation lost")}}',
 }
 const {outputFiles}=await build({...evidencePlan.buildOptions,absWorkingDir:root,write:false,bundle:true,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
@@ -126,6 +126,23 @@ try{
    const attemptedRoute=await page.evaluate(()=>window.fixtureSubmissions)
    assert.equal(attemptedRoute.length,1,'manual recovery must not submit automatically')
    assert.equal(attemptedRoute[0].use_online_route,'on')
+   // Let the real request deadline execute, without making each browser profile wait 25 seconds.
+   await page.evaluate(()=>{
+    window.routeOffline=false;window.fixtureSubmissions=[];window.stallDriverSave=true
+    const original=window.setTimeout.bind(window)
+    window.setTimeout=(handler,ms,...args)=>original(handler,ms===25000?300:ms,...args)
+   })
+   await tap()
+   await page.waitForFunction(()=>typeof window.finishDriverSave==='function')
+   await form.getByRole('alert').filter({hasText:notices[locale][1]}).waitFor()
+   assert.equal(await form.getAttribute('aria-busy'),'false')
+   assert.equal(await name.inputValue(),'Fixture passenger')
+   assert.equal(await scheduled.inputValue(),'2026-12-19T20:30')
+   await page.evaluate(()=>{window.stallDriverSave=false;window.finishDriverSave()})
+   await page.waitForFunction(async()=>{await new Promise(r=>setTimeout(r,40));return true})
+   assert.equal(await form.getByRole('status').filter({hasText:notices[locale][2]}).count(),0)
+   assert.equal(await name.inputValue(),'Fixture passenger')
+   assert.equal(await page.evaluate(()=>window.fixtureSubmissions.length),1,'No automatic repeat after uncertainty')
    await page.evaluate(()=>{window.routeOffline=false;window.fixtureSubmissions=[];window.fixtureReject=true})
    await tap()
    await page.waitForFunction(()=>typeof window.finishFixture==='function')

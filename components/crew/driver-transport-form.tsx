@@ -4,6 +4,8 @@ import {createDriverTransportTask} from "@/lib/actions/uptilldawn"
 import {AddressAutocomplete} from "@/components/crew/address-autocomplete"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 import {parseBrusselsRosterTime} from "@/lib/administration/roster-local-time"
+import {withRequestDeadline} from "@/lib/request-deadline"
+const DRIVER_SAVE_DEADLINE_MS=25_000
 const t=(l:SupportedUiLocale,nl:string,en:string,fr:string,de:string)=>({nl,en,fr,de}[l])
 export type DriverArtist={id:string;name:string}
 export function DriverTransportForm({shiftId,artists=[],artistsUnavailable=false}:{shiftId:string;artists?:DriverArtist[];artistsUnavailable?:boolean}){
@@ -24,7 +26,9 @@ export function DriverTransportForm({shiftId,artists=[],artistsUnavailable=false
   catch{setNotice('time');return}
   pending.current=true;setSaving(true);setNotice(null)
   try{
-   const result=await createDriverTransportTask(fields)
+   // The server may finish after the browser loses the receipt. Keep the
+   // draft and report uncertainty; never retry the write automatically.
+   const result=await withRequestDeadline(DRIVER_SAVE_DEADLINE_MS,()=>createDriverTransportTask(fields))
    if(result?.code==='driver_route_unavailable'){setOnlineRoute(false);setNotice('route');return}
    resetDraft();setNotice('saved')
   }
