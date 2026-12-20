@@ -660,3 +660,28 @@ test('explicit rejection of a single read or acknowledgement keeps its view unre
   assert.deepEqual(state.effects,revalidated)
  }
 })
+
+test('Original workplace setup validates unfinished shifts, then saves a deliberate inactive workplace without resetting its dates',async()=>{
+ for(const patch of [
+  {default_shift_start:''},{default_shift_end:''},{sort_order:'-1'},
+  {minimum_staff:'1.5'},{maximum_staff:'10001'},
+ ]){
+  setup({role:'admin',from:assertNoWrite})
+  assert.deepEqual(await actions.addWorkplace(form({...workplaceForm,...patch})),{code:'workplace_edit_invalid'})
+  assert.deepEqual(await actions.updateWorkplace(form({...workplaceForm,...patch})),{code:'workplace_edit_invalid'})
+  assert.deepEqual(state.effects,[])
+ }
+ setup({role:'admin',from:assertNoWrite})
+ assert.deepEqual(await actions.addWorkplace(form({...workplaceForm,default_shift_end:start})),{code:'workplace_edit_dates'})
+ assert.deepEqual(await actions.updateWorkplace(form({...workplaceForm,default_shift_end:start})),{code:'workplace_edit_dates'})
+ assert.deepEqual(await actions.updateWorkplace(form({...workplaceForm,maximum_staff:'1'})),{code:'workplace_edit_capacity'})
+ const writes=[]
+ setup({role:'admin',from:updateDb('workplaces',base.workplace_id,{id:base.workplace_id},writes)})
+ assert.deepEqual(await actions.updateWorkplace(form({...workplaceForm,sort_order:'',description:' Event notes ',is_active:'',
+  maximum_staff:'',minimum_staff:'',target_staff:''})),{saved:true})
+ assert.deepEqual(writes.find(([name])=>name==='update')?.[1],{
+  name:'Entrance',description:'Event notes',sort_order:0,default_shift_start:start,default_shift_end:end,
+  minimum_staff:0,target_staff:0,maximum_staff:null,is_active:false,
+ })
+ assert.deepEqual(state.effects,['/workplaces','/shifts'])
+})

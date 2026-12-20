@@ -723,3 +723,71 @@ test('SpreadsheetML tag normalization leaves text and unprefixed files unchanged
  const expected=prolog+metadata+root+'<row><c r="A1"><t>'+content+'</t></c><row/></row></m:worksheet>'
  assert.equal(normalizeSpreadsheetElementNames(input),expected)
 })
+
+test('Worker imports at most one thousand headerless guests from a local tab-delimited text file',async()=>{
+ const names=Array.from({length:1001},(_,i)=>'Fictieve gast '+(i+1))
+ const lines=names.map((name,i)=>name+'\t'+(i===0?'performer':'guest')+'\t'+(i===0?'100':'1'))
+ for(const [count,status] of [[1000,200],[1001,400]]){
+  const f=db()
+  const file=new File([lines.slice(0,count).join('\r\n')],'gastlijst.TXT',{type:'text/plain'})
+  const result=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)))
+  assert.equal(result.status,status)
+  if(status===200){
+   assert.deepEqual(await result.json(),{inserted:1000,duplicates:0,supplemented:0})
+   const [write]=f.calls.filter(call=>call.name==='upt_guestlist_import')
+   assert.equal(write.args.p_event,event)
+   assert.equal(write.args.p_source_document,'gastlijst.TXT')
+   assert.deepEqual(write.args.p_entries.map(row=>row.name),names.slice(0,1000))
+   assert.deepEqual(write.args.p_entries[0],{name:names[0],type:'artist',spots:'100',notes:'',drinks:'',hospitality_notes:''})
+  }else{
+   assert.match((await result.json()).error,/Maximaal 1000 regels/)
+   assert.deepEqual(writeNames(f),['upt_is_approved','upt_is_admin'])
+  }
+ }
+})
+
+test('Worker rejects over-limit guestlist files whether or not multipart padding crosses the transport limit',async()=>{
+ const normal='Naam,Plaatsen\nFictieve gast,2\n'
+ for(const [size,status] of [[10_000_001,400],[10_262_145,413]]){
+  const f=db()
+  const file=new File([normal,' '.repeat(size-normal.length)],'large-guestlist.csv',{type:'text/csv'})
+  const result=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)))
+  assert.equal(result.status,status,String(size))
+  assert.deepEqual(await result.json(),{error:'Bestand is groter dan 10 MB.'})
+  assert.deepEqual(writeNames(f),['upt_is_approved','upt_is_admin'])
+ }
+ const f=db()
+ const corrected=new File([normal],'corrected-guestlist.csv',{type:'text/csv'})
+ const recovery=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(corrected)))
+ assert.equal(recovery.status,200)
+ assert.deepEqual(await recovery.json(),{inserted:1,duplicates:0,supplemented:0})
+ assert.deepEqual(writeNames(f),['upt_is_approved','upt_is_admin','upt_guestlist_import'])
+})
+
+test('stalled local guestlist upload does not import part of a list and a fresh upload can succeed',async t=>{
+ const controller=new AbortController(),started=Promise.withResolvers()
+ let stopped=0
+ const stream=new ReadableStream({
+  pull(){started.resolve();return new Promise(()=>{})},
+  cancel(){stopped++},
+ },{highWaterMark:0})
+ const f=db(),path='/api/guestlist/import'
+ const input=new Request(origin+path,{method:'POST',duplex:'half',signal:controller.signal,headers:{
+  Origin:origin,'Sec-Fetch-Site':'same-origin','Content-Type':'multipart/form-data; boundary=fixture',
+ },body:stream})
+ const pending=nativeGuestlistImport(f,event,input)
+ await started.promise
+ controller.abort()
+ const result=await pending
+ assert.equal(result.status,503)
+ assert.equal((await result.json()).code,'guestlist_file_unreadable')
+ assert.equal(stopped,1)
+ assert.deepEqual(writeNames(f),['upt_is_approved','upt_is_admin'])
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('Plain text import is local'))
+ const corrected=new File(['Naam\tPlaatsen\nFictieve gast\t4'],'guestlist.txt',{type:'text/plain'})
+ const recovered=await nativeGuestlistImport(f,event,request(path,form(corrected)))
+ assert.equal(recovered.status,200)
+ assert.deepEqual(await recovered.json(),{inserted:1,duplicates:0,supplemented:0})
+ assert.equal(f.calls.at(-1).args.p_entries[0].spots,'4')
+ assert.equal(network.mock.callCount(),0)
+})

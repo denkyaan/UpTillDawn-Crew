@@ -16,6 +16,9 @@ const xlsxFile={name:"guestlist.xlsx",
  mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
  buffer:Buffer.from(await readFile(new URL("./fixtures/guestlist-office-empty-cells.base64",import.meta.url),"utf8"),"base64"),
 }
+const namespacedWorkbook={...xlsxFile,name:"guestlist-namespaced.xlsx",
+ buffer:Buffer.from(await readFile(new URL("./fixtures/guestlist-office-namespace-grid.base64",import.meta.url),"utf8"),"base64"),
+}
 const invalidWorkbook=Buffer.from(buildXlsx([{name:"Guestlist",rows:[["Naam","Plaatsen","Notitie"],["Synthetic","2","1"]]}]))
 const duplicatePosition=invalidWorkbook.indexOf(Buffer.from('r="C2"'))
 assert.ok(duplicatePosition>0)
@@ -39,7 +42,7 @@ const server=createServer(async(req,res)=>{
     if(name==="upt_is_admin")return receiptMode==="access-unavailable"
       ?{data:null,error:{code:"FETCH_ERROR"}}:{data:true,error:null}
     assert.equal(name,"upt_guestlist_import");writes.push(args)
-    return receiptMode==="missing"?{data:{inserted:1},error:null}:{data:{inserted:1,duplicates:0,supplemented:0},error:null}
+    return receiptMode==="missing"?{data:{inserted:1},error:null}:{data:{inserted:args.p_entries.length,duplicates:0,supplemented:0},error:null}
    }},event,request)
    res.statusCode=response.status;res.setHeader("Content-Type","application/json; charset=utf-8");return res.end(await response.text())
   }
@@ -267,7 +270,17 @@ try{
    const workbook={p_event:event,p_source_document:"guestlist.xlsx",p_entries:[{
     name:"Noémie & équipe",type:"guest",spots:"2",notes:"Ingang naast de trap",drinks:"",hospitality_notes:"",
    }]}
-   assert.deepEqual(writes.slice(startWrites),[confirmed,confirmed,workbook])
+   await file.setInputFiles(namespacedWorkbook)
+   const confirmNamespaced=page.waitForNavigation()
+   if(mobile)await button.tap();else await button.click()
+   await confirmNamespaced
+   assert.equal(page.url(),view)
+   assert.equal(submits.length,startSubmits+7)
+   const namespaced={p_event:event,p_source_document:namespacedWorkbook.name,p_entries:[
+    {name:"Élodie D'Hondt",type:"artist",spots:"2",notes:"Côté accueil — «salut» & entrée",drinks:"",hospitality_notes:""},
+    {name:"Jürgen Example",type:"guest",spots:"1",notes:"",drinks:"",hospitality_notes:""},
+   ]}
+   assert.deepEqual(writes.slice(startWrites),[confirmed,confirmed,workbook,namespaced])
    await evidence?.finish(page)
    assert.deepEqual(errors,[])
    console.log("PASS Main guestlist import form",locale,mobile?"mobile":"desktop")

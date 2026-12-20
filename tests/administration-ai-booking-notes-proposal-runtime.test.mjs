@@ -16,9 +16,9 @@ const hook=registerHooks({resolve(id,context,next){
 }})
 const {POST}=await import(route).finally(()=>hook.deregister())
 const bookingId='babe0000-1111-4111-8111-111111111111'
-const make=(signal)=>new Request('https://fixture.invalid/api/administration/assistant/booking-notes/propose',{
+const make=(signal,fields={})=>new Request('https://fixture.invalid/api/administration/assistant/booking-notes/propose',{
  method:'POST',headers:{'Content-Type':'application/json'},signal,
- body:JSON.stringify({bookingId,expectedNotes:null,instruction:'Summarize the access instructions',locale:'en'}),
+ body:JSON.stringify({bookingId,expectedNotes:null,instruction:'Summarize the access instructions',locale:'en',...fields}),
 })
 const user={approved:true,isAdmin:true,account_blocked:false,isOwner:false}
 function fixture(rows,setup={},membership=()=>({data:[],error:null})){
@@ -130,5 +130,51 @@ test('leaving during the Administration membership lookup stops proposal work an
   assert.equal(f.memberships(),1)
   assert.equal(f.reads(),0)
   assert.equal(f.model(),0)
+ }finally{delete globalThis[deps]}
+})
+
+test('Original booking note suggestions remain editable when the model gives no change, and never write notes',async()=>{
+ const audit='[2030-01-03T19:00:00Z] [follow_up] [babe0000-1111-4111-8111-111111111111] Confirm load-in'
+ const editable='Entrée par les coulisses.'
+ const original=editable+'\n'+audit
+ try{
+  for(const [response,expected,unchanged] of [
+   [{response:JSON.stringify({notes:editable})},editable,true],
+   [{response:'```json\n'+JSON.stringify({notes:'Arrivée des artistes à 18 h.'})+'\n```'},'Arrivée des artistes à 18 h.',false],
+  ]){
+   let proposals=0
+   const f=fixture([row('confirmed',original),row('confirmed',original)],{ai:{async run(_name,input){
+    proposals++
+    assert.deepEqual(JSON.parse(input.messages.at(-1).content),
+     {locale:'fr',instruction:'Clarifier les consignes',currentNotes:editable})
+    return response
+   }}})
+   const result=await POST(make(undefined,{instruction:'Clarifier les consignes',locale:'fr',expectedNotes:original}))
+   assert.equal(result.status,200)
+   assert.deepEqual(await result.json(),{notes:expected,unchanged,expectedNotes:original,bookingId})
+   assert.equal(f.reads(),2)
+   assert.equal(proposals,1)
+  }
+ }finally{delete globalThis[deps]}
+})
+
+test('Original booking note suggestion rejects empty source, stale notes and inconsistent local model responses without reading again prematurely',async()=>{
+ try{
+  for(const [rows,ai,expected,error,reads] of [
+   [[null],null,404,'Not found',1],
+   [[row('confirmed','Updated backstage note')],null,409,'Booking notes changed; reload before generating',1],
+   [[row('confirmed')],undefined,503,'AI unavailable',1],
+   [[row('confirmed')],{run:async()=>({response:null})},502,'Invalid AI output',1],
+   [[row('confirmed')],{run:async()=>({response:'Timed response without a complete result'})},502,'AI proposal failed',1],
+   [[row('confirmed')],{run:async()=>({response:JSON.stringify({notes:'x'.repeat(5001)})})},502,'Invalid AI proposal',1],
+   [[row('confirmed'),null],{run:async()=>({response:JSON.stringify({notes:'Use the loading entrance.'})})},409,'Booking changed during AI generation',2],
+   [[row('confirmed'),row('confirmed','New stage manager note')],{run:async()=>({response:JSON.stringify({notes:'Use the loading entrance.'})})},409,'Booking changed during AI generation',2],
+ ]){
+   const f=fixture(rows,{ai})
+   const result=await POST(make())
+   assert.equal(result.status,expected)
+   assert.deepEqual(await result.json(),{error})
+   assert.equal(f.reads(),reads)
+  }
  }finally{delete globalThis[deps]}
 })
