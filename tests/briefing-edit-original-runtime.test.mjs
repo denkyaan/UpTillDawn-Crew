@@ -86,7 +86,7 @@ function newForm(withWorkplace=false,photo=true){
 }
 function creationFixture(t,opts={}){
  const effects=[],log=[]
- let parent,metadata
+ let parent,metadata,uploadCount=0
  const db={
   auth:{getUser:async()=>ok({user:{id:actor}})},
   rpc:async(name,args)=>{
@@ -103,7 +103,17 @@ function creationFixture(t,opts={}){
     eq(key,value){filters.push([key,value]);return q},
     in(key,value){filters.push([key,value]);return q},
     then(resolve,reject){
-     if(method==='delete'){assert.deepEqual(filters,[['id',parent]]);return Promise.resolve(ok(null)).then(resolve,reject)}
+     if(method==='delete'){
+      if(table==='work_attachments'){
+       assert.equal(fields,'storage_path')
+       assert.equal(filters.length,1)
+       assert.equal(filters[0][0],'storage_path')
+       log.push(['metadata-delete',filters[0][1]])
+       return Promise.resolve().then(()=>opts.rollback(filters[0][1])).then(resolve,reject)
+      }
+      assert.deepEqual(filters,[['id',parent]])
+      return Promise.resolve(ok(null)).then(resolve,reject)
+     }
      assert.equal(table,'work_attachments')
      assert.equal(fields,'id')
      assert.equal(method,undefined)
@@ -142,7 +152,7 @@ function creationFixture(t,opts={}){
   storage:{from(bucket){
    assert.equal(bucket,'work-media')
    return {
-    async upload(path,file,settings){assert.equal(file.name,'fixture.txt');assert.equal(settings.upsert,false);log.push(['upload',path]);return opts.upload??ok({path})},
+    async upload(path,file,settings){assert.equal(file.name,'fixture.txt');assert.equal(settings.upsert,false);log.push(['upload',path]);return opts.uploads?.[uploadCount++]??opts.upload??ok({path})},
     async remove(paths){log.push(['storage-remove',paths]);return ok([])},
    }
   }},
@@ -178,6 +188,30 @@ for(const [type,action,table,field] of [
    assert.deepEqual(f.effects,[])
   })
  }
+}
+for(const [label,rollback,removed] of [
+ ['missing status',([path])=>({data:[{storage_path:path}]}),false],
+ ['undefined status',([path])=>({error:undefined,data:[{storage_path:path}]}),false],
+ ['failed delete',([path])=>({error:{message:'fixture failure'},data:[{storage_path:path}]}),false],
+ ['no receipt',()=>null,false],
+ ['interrupted delete',()=>{throw new Error('fixture interrupted delete')},false],
+ ['no removed metadata',()=>ok([]),false],
+ ['unrelated result',()=>ok([{storage_path:'fixture-unrelated'}]),false],
+ ['exact result',([path])=>ok([{storage_path:path}]),true],
+ ['mixed results',([path])=>ok([null,{storage_path:'fixture-unrelated'},{storage_path:path},{storage_path:path}]),true],
+]){
+ test('attachment rollback removes only storage confirmed unlinked: '+label,async t=>{
+  const f=creationFixture(t,{rollback,uploads:[undefined,{data:null,error:{message:'fixture upload failure'}}]})
+  const form=newForm()
+  form.append('photos',new File(['other synthetic instruction'],'fixture.txt',{type:'text/plain'}))
+  await assert.rejects(createBriefing(form),/Media uploaden mislukt/)
+  const uploads=f.log.filter(([op])=>op==='upload').map(([,path])=>path)
+  assert.equal(uploads.length,2)
+  assert.notEqual(uploads[0],uploads[1])
+  assert.deepEqual(f.log.filter(([op])=>op==='metadata-delete'),[['metadata-delete',[uploads[0]]]])
+  assert.deepEqual(f.log.filter(([op])=>op==='storage-remove'),removed?[['storage-remove',[uploads[0]]]]:[])
+  assert.deepEqual(f.effects,[])
+ })
 }
 test('an unreadable attachment link receipt triggers a scoped read, not a false positive or cleanup',async t=>{
  const f=creationFixture(t,{link:{}})

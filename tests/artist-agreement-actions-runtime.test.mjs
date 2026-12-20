@@ -1193,3 +1193,38 @@ test('Original event dossier terms and approval never write from unacknowledged 
   assert.deepEqual(recovered.refresh,[redirect])
  }
 })
+
+test('native Admin agreement actions distinguish an unacknowledged event dossier from a confirmed missing booking',async()=>{
+ const selection=row(bookingTable,{id:booking,event_id:event},[['id',booking],['event_id',event]])
+ const variants=[
+  ['saveTerms',[row(bookingTable,{id:booking},[['id',booking],['updated_at',termsRevision],['event_id',event]])]],
+  ['snapshotAgreement',[inEvent,availableAgency,scheduledEvent,row(versions,{booking_id:booking,version_number:2},[['booking_id',booking]]),row(versions,artifact)]],
+  ['approveAgreement',[selectedVersion,row(versions,{id:version})]],
+  ['prepareSignature',[row(versions,approved),row(versions,approved,[['id',version],['version_number',2]]),inEvent,availableAgency,row(requests,preparation)]],
+  ['cancelSignaturePreparation',[selectedPreparation,row(versions,{id:version},[['id',version],['booking_id',booking]])],true],
+ ]
+ const workspace=eventArtistWorkspacePath(event,{view:'agreement',bookingId:booking})
+ for(const [operation,steps,cancel] of variants){
+  const submitted=form({admin_artist_event:event})
+  const original=[...submitted]
+  for(const resolve of [
+   ()=>({data:selection.data}),()=>response(selection.data,false),()=>response(selection.data,''),
+   ()=>response(selection.data,{code:'PGRST000'}),()=>Promise.reject(TypeError('Fixture read unavailable')),
+  ]){
+   const f=fixture([{...selection,resolve}])
+   await execute('Main',operation,f,submitted,null,true)
+   assert.equal(f.queries(),1,operation)
+   assert.deepEqual(f.seen,[],operation)
+   assert.deepEqual([...submitted],original,operation)
+  }
+  for(const data of [null,{id:booking,event_id:other}]){
+   const f=fixture([{...selection,data}])
+   await execute('Main',operation,f,submitted)
+   assert.equal(f.queries(),1,operation)
+   assert.deepEqual(f.seen,[],operation)
+  }
+  const confirmed=fixture([selection,...steps],cancel)
+  await execute('Main',operation,confirmed,submitted,workspace)
+  assert.equal(confirmed.seen.length,1,operation)
+ }
+})

@@ -49,9 +49,9 @@ export async function finalAgreementsResponse(
  const preparation=selected===source+"prepareSignature"||selected===source+"cancelSignaturePreparation"
  const unavailable=terms?"agreement_terms_unavailable":preparation?"signature_preparation_unavailable":snapshot?"agreement_snapshot_unavailable":approval?"agreement_approval_unavailable":"signing_status_unavailable"
  const action=terms||snapshot||status||approval||preparation
-  ? await withRequestDeadline(7000,signal=>finalAgreementsAction(req,db,selected,config,signal),req.signal)
+  ? await withRequestDeadline(7000,signal=>finalAgreementsAction(req,db,selected,config,unavailable,signal),req.signal)
    .catch(()=>failure(503,unavailable))
-  : await finalAgreementsAction(req,db,selected,config)
+  : await finalAgreementsAction(req,db,selected,config,unavailable)
  if(typeof action!=="function")return action
  if(req.signal.aborted)return failure(503,unavailable)
  // Writes control their own deadlines and must never be replayed automatically.
@@ -59,7 +59,7 @@ export async function finalAgreementsResponse(
 }
 async function finalAgreementsAction(
  req:Request,db:NativeAdminActionDb,selected:FinalAgreementsActionId,
- config:{DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string},signal?:AbortSignal,
+ config:{DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string},unavailable:string,signal?:AbortSignal,
 ):Promise<Response|(()=>Promise<Response>)>{
  const parsed=await parseMegaRequest(req,db,selected,0,64*1024,signal)
  if(!parsed.ok)return parsed.response
@@ -76,10 +76,14 @@ async function finalAgreementsAction(
    await administration(client,actor,true,signal)
    signal?.throwIfAborted()
    const scopedBooking=uuid(artistAgreementField(fd,name==="refreshSigning"?"booking_id":"id"))
-   const scope=client.from("admin_artist_bookings").select("id,event_id").eq("id",scopedBooking).eq("event_id",adminEvent)
-   const {data,error}=await (signal?scope.retry(false).abortSignal(signal):scope).maybeSingle()
+   const observed=await Promise.resolve().then(()=>{
+    const scope=client.from("admin_artist_bookings").select("id,event_id").eq("id",scopedBooking).eq("event_id",adminEvent)
+    return (signal?scope.retry(false).abortSignal(signal):scope).maybeSingle()
+   }).catch(()=>null)
    signal?.throwIfAborted()
-   if(error||data?.id!==scopedBooking||data.event_id!==adminEvent)throw Error("Booking not found in this event")
+   if(observed?.error!==null)return failure(503,unavailable)
+   const {data}=observed
+   if(data?.id!==scopedBooking||data.event_id!==adminEvent)throw Error("Booking not found in this event")
   }
   const updated=(id:string)=>redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):path+id+"/agreement")
   if(terms?.ok){

@@ -1151,3 +1151,80 @@ test('Main responsible workplace task creation and removal stay scoped and disti
   if(status===409)assert.equal(result.code,creating?'task_save_unconfirmed':'task_removal_unconfirmed',label)
  }
 })
+
+test('Main organisation billing saves and approvals use the loaded revision and never confuse an unknown receipt with approval',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const version='2035-09-10T12:00:00.123456Z'
+ const profile={singleton:true,updated_at:version,name:'Fixture organisation',street_address:'Fixture street 1',
+  postal_code:'1000',city:'Fixture city',country_code:'BE',enterprise_number:'0123456749',
+  vat_number:'BE0123456749',peppol_endpoint:'0208:0123456749',iban:'',tax_registration:''}
+ const input={name:' Fixture organisation ',street_address:' Fixture street 1 ',postal_code:' 1000 ',
+  city:' Fixture city ',country_code:' be ',enterprise_number:' 0123.456.749 ',vat_number:' be 0123.456.749 ',
+  peppol_endpoint:' 0208:0123456749 ',iban:' ',tax_registration:' '}
+ for(const adminView of [false,true])for(const approving of [false,true]){
+  const id='components/administration/billing-profile.tsx#'+(approving?'approve':'save')
+  const workspace=adminView?'/admin/management/finance/billing':'/portals/administration/modules/settings'
+  for(const [mode,status,outcome] of [
+   ['exact',200,'refresh'],['stale revision',200,'rejected'],['read unavailable',409,'unknown'],
+   ['missing receipt',409,'unknown'],['different singleton',409,'unknown'],['stored rejection',200,'rejected'],
+   ...(approving?[['no record',200,'rejected'],['incomplete profile',200,'rejected']]:
+    [['first creation',200,'refresh'],['invalid form',200,'rejected']]),
+  ]){
+   const reads=[],writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([{id:actor,role:'admin',effective_role:'admin',
+     approved:true,account_blocked:false,is_owner:false}])
+    if(name==='upt_is_admin')return Response.json(true)
+    assert.equal(name,'admin_billing_profile')
+    if(req.method==='GET'){
+     assert.equal(url.searchParams.get('select'),approving?'*':'singleton,updated_at')
+     assert.equal(url.searchParams.get('singleton'),'eq.true')
+     reads.push(name)
+     if(mode==='read unavailable')return Response.json({code:'57014'},{status:400})
+     if(mode==='first creation'||mode==='no record')return Response.json([])
+     const read=approving?(mode==='incomplete profile'?{...profile,peppol_endpoint:''}:profile):
+      {singleton:true,updated_at:version}
+     return Response.json([read])
+    }
+    const creating=mode==='first creation',row=await req.json()
+    writes.push(row)
+    assert.equal(req.method,creating?'POST':'PATCH')
+    assert.equal(url.searchParams.get('singleton'),creating?null:'eq.true')
+    assert.equal(url.searchParams.get('updated_at'),creating?null:'eq.'+version)
+    assert.equal(url.searchParams.get('select'),'singleton')
+    if(mode==='stored rejection')return Response.json({code:'23514'},{status:400})
+    return Response.json(mode==='missing receipt'?[]:[{singleton:mode!=='different singleton'}])
+   }
+   const fd=new FormData(),body=new FormData()
+   fd.set('version',mode==='first creation'?'':mode==='stale revision'?'2035-09-10T12:00:00Z':version)
+   if(adminView)fd.set('admin_finance_workspace','admin')
+   if(!approving)for(const [k,v] of Object.entries(input))fd.set(k,mode==='invalid form'&&k==='city'?'Old city\nOther city':v)
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json(),label=mode+' '+id+' '+JSON.stringify(result)
+   assert.equal(res.status,status,label)
+   assert.equal(result.redirect,outcome==='rejected'?workspace+'?billing=error':undefined,label)
+   assert.equal(result.refresh===true,outcome==='refresh',label)
+   assert.deepEqual(reads,mode==='invalid form'?[]:['admin_billing_profile'],label)
+   if(['exact','missing receipt','different singleton','stored rejection','first creation'].includes(mode)){
+    assert.equal(writes.length,1,label)
+    if(approving){
+     assert.deepEqual(Object.keys(writes[0]),['approved_by','approved_at'])
+     assert.equal(writes[0].approved_by,actor)
+     assert.ok(Number.isFinite(Date.parse(writes[0].approved_at)))
+    }else{
+     const fields=Object.fromEntries(Object.entries(profile).filter(([key])=>key!=="singleton"&&key!=="updated_at"))
+     assert.deepEqual(writes[0],{...fields,...(mode==='first creation'?{singleton:true}:{})},label)
+    }
+   }else assert.deepEqual(writes,[],label)
+   if(outcome==='unknown')assert.equal(result.code,'platform_operation_unknown',label)
+  }
+ }
+})

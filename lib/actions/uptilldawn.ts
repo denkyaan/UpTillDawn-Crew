@@ -152,8 +152,11 @@ async function workPhotoFiles(fd: FormData) {
 async function rollbackWorkPhotos(s:Awaited<ReturnType<typeof createClient>>,paths:string[]){
  if(!paths.length)return
  try{
-  const {data,error}=await s.from('work_attachments').delete().in('storage_path',paths).select('storage_path')
-  const removed=error?[]:(data??[]).map(row=>row.storage_path).filter(path=>paths.includes(path))
+  const receipt=await s.from('work_attachments').delete().in('storage_path',paths).select('storage_path')
+  if(receipt?.error!==null||!Array.isArray(receipt.data))return
+  const requested=new Set(paths)
+  const removed=[...new Set(receipt.data.map(row=>row?.storage_path)
+   .filter((path):path is string=>typeof path==='string'&&requested.has(path)))]
   if(removed.length)await s.storage.from('work-media').remove(removed)
  }catch{/* Preserve files unless metadata deletion was confirmed. */}
 }
