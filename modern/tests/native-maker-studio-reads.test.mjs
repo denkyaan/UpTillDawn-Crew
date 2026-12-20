@@ -678,3 +678,46 @@ test('incomplete repository references and blob metadata cannot appear as a conf
  assert.deepEqual((await complete.json()).files,files)
  assert.equal(visits.length,2)
 })
+
+test('Maker database overview distinguishes a verified missing table from an incomplete metadata response',async t=>{
+ t.mock.method(globalThis,'fetch',()=>assert.fail('read-only diagnostics use only the fixture transport'))
+ const mode={mode:'managed-diagnostics',readOnly:true}
+ const names=['admin_financial_documents','events','incidents','inventory_items','portal_role_assignments','work_sessions']
+ const relations=names.map(name=>({name,exists:name!=='inventory_items'}))
+ const f=fixture()
+ let observation
+ const original=f.db.rpc
+ f.db.rpc=(name,args)=>{
+  if(name!=='upt_god_sql_diagnostics')return original(name,args)
+  f.calls.push([name,args])
+  return Promise.resolve(observation)
+ }
+ const recent=['20261220130100','20261217142806','20261211184500']
+ for(const [check,reply,expected] of [
+  ['schema',{data:{...mode,relations:relations.slice(1)},error:null},null],
+  ['schema',{data:{...mode,relations:[...relations.slice(1),relations[1]]},error:null},null],
+  ['schema',{data:{...mode,relations:[{...relations[0],exists:null},...relations.slice(1)]},error:null},null],
+  ['schema',{data:{...mode,relations:relations.map(row=>({...row,fixtureInternal:'not a public field'}))},error:null},{relations}],
+  ['migrations',{data:{...mode,versions:[recent[1],recent[0]]},error:null},null],
+  ['migrations',{data:{...mode,versions:[recent[0],recent[0]]},error:null},null],
+  ['migrations',{data:{...mode,versions:[recent[0],'draft']},error:null},null],
+  ['migrations',{data:{...mode,versions:Array(21).fill(recent[0])},error:null},null],
+  ['migrations',{data:{...mode,versions:recent},error:{message:'unconfirmed fixture reply'}},null],
+  ['migrations',{error:null},null],
+  ['migrations',{data:{...mode,versions:[]},error:null},{versions:[]}],
+  ['migrations',{data:{...mode,versions:recent},error:null},{versions:recent}],
+ ]){
+  observation=reply
+  const start=f.calls.length
+  const response=await call(f,'/api/god/sql?diagnostic='+check+'&environment=main')
+  assert.equal(response.status,expected?200:503)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  assert.deepEqual(await response.json(),expected?{environment:'main',diagnostic:{...expected,...mode}}:
+   {error:'Databasecontrole tijdelijk niet beschikbaar.'})
+  assert.deepEqual(f.calls.slice(start),[
+   ['upt_god_session_valid',{p_token:'test-god-session'}],
+   ['upt_god_sql_diagnostics',{p_token:'test-god-session',p_check:check}],
+  ])
+ }
+ assert.equal(fetch.mock.callCount(),0)
+})

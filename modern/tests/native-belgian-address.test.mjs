@@ -198,3 +198,37 @@ test('autocomplete waits for active cooldown before retry and reports the config
  assert.equal(out.headers.has('retry-after'),false)
  assert.equal(mock.mock.callCount(),1)
 })
+
+test('Belgian map search retains real place suggestions without treating centroids or incomplete labels as street addresses',async t=>{
+ let batch=[]
+ const calls=t.mock.method(globalThis,'fetch',async()=>response(batch))
+ const lookup=()=>nativeGeoapifyAutocompleteResponse(signed(),request('Fixtureplein'),'',true)
+ batch=[
+  row('  Fixtureplein 5, 1000 Brussel  ','addressId','real-house',[2.4,49.4]),
+  row('1000 Brussel','addressId','postcode-only',[6.5,51.6]),
+  row('Fixture station','featureId','station-no-city'),
+  row('Fixtureplein 5, 1000 Brussel','addressId','duplicate-geometry',[4,51.60001]),
+  row('Fixtureplein 6, 1000 Brussel','addressId','wrong-coordinate-type',['4.3',50.8]),
+  {...row('Fixtureplein 6, 1000 Brussel','streetId','street-centroid'),addressId:'   '},
+ ]
+ const first=await lookup()
+ assert.equal(first.status,200)
+ assert.equal(first.headers.get('cache-control'),'no-store')
+ assert.deepEqual((await first.json()).results.map(({id,name,streetAddress,city,postalCode,resultType,longitude,latitude})=>
+  [id,name,streetAddress,city,postalCode,resultType,longitude,latitude]),[
+  ['ngi:addressId:real-house','Fixtureplein 5','Fixtureplein 5','Brussel','1000','ngi-address',2.4,49.4],
+  ['ngi:addressId:postcode-only','Brussel','','Brussel','1000','ngi-address',6.5,51.6],
+  ['ngi:featureId:station-no-city','Fixture station','','','','ngi-place',4.39215291,50.84586241],
+  ['ngi:streetId:street-centroid','Fixtureplein 6','','Brussel','1000','ngi-street',4.39215291,50.84586241],
+ ])
+ batch=[row('A'.repeat(501),'addressId','long-label'),row('Fixtureplein','addressId','a'.repeat(241)),
+  {...row('Fixtureplein','featureId','point'),geometry:{type:'MultiPoint',coordinates:[[4.3,50.8]]}}]
+ const unavailable=await lookup()
+ assert.equal(unavailable.status,502)
+ assert.deepEqual(await unavailable.json(),{error:'Locaties konden niet worden opgezocht.'})
+ batch=[]
+ const empty=await lookup()
+ assert.equal(empty.status,200)
+ assert.deepEqual(await empty.json(),{source:'ngi-be',results:[]})
+ assert.equal(calls.mock.callCount(),3)
+})

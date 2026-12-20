@@ -11,15 +11,15 @@ const ok=data=>({data,error:null})
 const refusal={data:null,error:{code:'23514'}}
 const capacity={data:null,error:{code:'P0001',message:'Maximumbezetting van deze werkplek wordt overschreden.'}}
 
-function fixture({role='admin',write=ok(null),profileAnswer=ok([{approved:true,account_blocked:false}]),adminAnswer=ok(true)}={}){
+function fixture({role='admin',write=ok(null),profileAnswer=ok([{approved:true,account_blocked:false}]),adminAnswer=ok(true),approvalAnswer=ok(true),roleAnswer=ok(role),sessionAnswer=ok({user:{id:actor}})}={}){
  const sends=[],checks=[],transports=[]
- const auth={getUser:async()=>ok({user:{id:actor}})}
+ const auth={getUser:async()=>sessionAnswer}
  const db={auth,rpc(name,args){
   const read={
-   upt_is_approved:()=>ok(true),
+   upt_is_approved:()=>approvalAnswer,
    upt_is_admin:()=>{assert.deepEqual(args,{uid:actor});return adminAnswer},
    upt_current_profile:()=>profileAnswer,
-   upt_current_effective_role:()=>ok(role),
+   upt_current_effective_role:()=>roleAnswer,
   }[name]
   if(read)checks.push(name);else sends.push([name,args])
   return {
@@ -140,5 +140,80 @@ test('Original native ordinary emergency detail edit preserves the exact event a
    p_event:event,p_emergency_number:'112',p_first_aid_contact:undefined,p_security_contact:undefined,
    p_assembly_point:'Hall exit',p_procedure:undefined,
   }])
+ }
+})
+
+test('Original native shift updates and staff declines distinguish definite policy rejection from a missing write receipt',async()=>{
+ const revision={...plan,shift_id:shift}
+ const decline={shift_id:shift,reason:' No replacement train '}
+ for(const [role,name,fields,rpc] of [
+  ['admin','updateShift',revision,'upt_update_shift'],
+  ['staff','declineShift',decline,'upt_respond_shift'],
+ ]){
+  for(const [write,status,code,refresh] of [
+   [ok(null),200,undefined,true],[refusal,422,'action_failed',undefined],
+   [ok(false),409,'shift_plan_unconfirmed',undefined],
+   [null,409,'shift_plan_unconfirmed',undefined],
+   [()=>Promise.reject(Error('Temporary scheduler outage')),409,'shift_plan_unconfirmed',undefined],
+  ]){
+   const f=fixture({role,write})
+   const result=await submit(f,name,fields,{locale:'fr'})
+   assert.deepEqual([result.status,result.code,result.refresh],[status,code,refresh])
+   assert.equal(f.sends.length,1)
+   assert.equal(f.sends[0][0],rpc)
+   assert.deepEqual(f.sends[0][1],role==='admin'?{
+    p_shift:shift,p_role_name:'Personeel',p_start:plan.start,p_end:plan.end,p_overlap_allowed:false,p_shift_kind:'event',
+   }:{p_shift:shift,p_response:'declined',p_reason:'No replacement train'})
+  }
+ }
+})
+
+test('Original native roster maps signed-or-unavailable policy reads before accepting any scheduling or handover write',async()=>{
+ const creation={...plan,workplace_id:workplace,user_id:recipient}
+ const accept={handover_id:handover}
+ const directoryOffline={data:null,error:{message:'Fixture temporary directory outage'}}
+ for(const [action,values,options,status,checks] of [
+  ['createShift',creation,{sessionAnswer:ok({user:null})},401,[]],
+  ['createShift',creation,{sessionAnswer:{data:{user:null},error:{status:503}}},503,[]],
+  ['createShift',creation,{approvalAnswer:directoryOffline},503,['upt_is_approved']],
+  ['createShift',creation,{approvalAnswer:ok('pending')},503,['upt_is_approved']],
+  ['createShift',creation,{approvalAnswer:ok(false)},422,['upt_is_approved']],
+  ['createShift',creation,{adminAnswer:ok(false)},422,['upt_is_approved','upt_is_admin']],
+  ['createShift',creation,{adminAnswer:ok('pending')},503,['upt_is_approved','upt_is_admin']],
+  ['acceptShiftHandover',accept,{profileAnswer:ok([])},422,['upt_current_profile']],
+  ['acceptShiftHandover',accept,{profileAnswer:ok([{approved:false}])},422,['upt_current_profile']],
+  ['acceptShiftHandover',accept,{profileAnswer:ok([{approved:true,account_blocked:true}])},422,['upt_current_profile']],
+  ['acceptShiftHandover',accept,{profileAnswer:ok([{account_blocked:false}])},503,['upt_current_profile']],
+  ['acceptShiftHandover',accept,{profileAnswer:ok([{},{}])},503,['upt_current_profile']],
+  ['acceptShiftHandover',accept,{profileAnswer:directoryOffline},503,['upt_current_profile']],
+  ['acceptShiftHandover',accept,{roleAnswer:directoryOffline},503,['upt_current_profile','upt_current_effective_role']],
+  ['acceptShiftHandover',accept,{roleAnswer:ok(' ')},503,['upt_current_profile','upt_current_effective_role']],
+  ['acceptShiftHandover',accept,{roleAnswer:ok('staff')},422,['upt_current_profile','upt_current_effective_role']],
+ ]){
+  const desk=fixture(options)
+  const result=await submit(desk,action,values)
+  assert.deepEqual([result.status,result.code,result.refresh],[status,{
+   401:'authentication_required',422:'action_failed',503:'action_unavailable',
+  }[status],undefined])
+  assert.deepEqual(desk.checks,checks)
+  assert.deepEqual(desk.sends,[])
+ }
+})
+
+test('Original responsible marks the correct incoming handover ready and keeps a lost save distinct from rejection',async()=>{
+ const form={event_id:event,workplace_id:workplace,incoming_user_id:recipient,mark_ready:'true',
+  equipment_notes:' Spare radios charged ',notes:' Check backstage at midnight '}
+ for(const [write,status,code] of [
+  [ok(handover),200,undefined],[ok(null),409,'handover_write_unconfirmed'],
+  [refusal,422,'action_failed'],[()=>Promise.reject(Error('Fixture connection closed')),409,'handover_write_unconfirmed'],
+ ]){
+  const desk=fixture({role:'responsible_lead',write})
+  const result=await submit(desk,'saveShiftHandover',form,{locale:'fr'})
+  assert.deepEqual([result.status,result.code,result.refresh],[status,code,status===200?true:undefined])
+  assert.deepEqual(desk.sends,[['upt_save_shift_handover',{
+   p_event:event,p_workplace:workplace,p_incoming:recipient,p_mark_ready:true,
+   p_equipment_notes:'Spare radios charged',p_notes:'Check backstage at midnight',
+  }]])
+  if(status===409)assert.match(result.error,/transmission|passation/i)
  }
 })
