@@ -1,4 +1,5 @@
 
+import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
 import {confirmAssignedTaskCreation,confirmedTaskCleanup,saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
@@ -230,35 +231,37 @@ async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean,si
  await uploadEventDocumentOnce(()=>db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}),signal)
  await confirmUploadedEventDocument(db,a.id,args,active=>platformRpcOnce(db,"upt_create_event_document",args,active),signal)
 }
-async function geoapify(key:string,path:string,params:URLSearchParams){
+async function geoapify(key:string,path:string,params:URLSearchParams,signal:AbortSignal){
+ signal.throwIfAborted()
  if(!key)throw Error("Geoapify unavailable")
+ const boundary=AbortSignal.any([signal,AbortSignal.timeout(8000)])
  params.set("apiKey",key)
  const response=await fetch("https://api.geoapify.com/v1/"+path+"?"+params,{
-  headers:{Accept:"application/json"},cache:"no-store",signal:AbortSignal.timeout(8000)
+  headers:{Accept:"application/json"},cache:"no-store",signal:boundary
  })
  if(!response.ok)throw Error("Online route unavailable")
- const data=await readBoundedUpstreamJson(response,path==="routing"?1024*1024:256*1024)
+ const data=await readBoundedUpstreamJson(response,path==="routing"?1024*1024:256*1024,boundary)
  if(!data||typeof data!=="object")throw Error("Online route unavailable")
  return data as any
 }
-async function geoPoint(key:string,address:string){
+async function geoPoint(key:string,address:string,signal:AbortSignal){
  const query=new URLSearchParams({text:address,format:"json",limit:"1",lang:"nl"})
- const data=await geoapify(key,"geocode/search",query)
+ const data=await geoapify(key,"geocode/search",query,signal)
  const row=data.results?.[0]
  const point=parseDriverRoutePoint(row?.lat,row?.lon)
  if(!point)throw Error("Invalid online location")
  return point
 }
-async function routeEstimate(key:string,from:{latitude:number;longitude:number},to:{latitude:number;longitude:number}){
+async function routeEstimate(key:string,from:{latitude:number;longitude:number},to:{latitude:number;longitude:number},signal:AbortSignal){
  const query=new URLSearchParams({waypoints:from.latitude+","+from.longitude+"|"+to.latitude+","+to.longitude,mode:"drive"})
- const data=await geoapify(key,"routing",query)
+ const data=await geoapify(key,"routing",query,signal)
  const estimate=parseDriverRouteEstimate(data.features?.[0]?.properties)
  if(!estimate)throw Error("No valid route estimate")
  return estimate
 }
 class DriverTripUnconfirmed extends Error{}
-async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|(()=>Promise<string>)){
- if(!await approvedAdmin(db,a))throw Error("Admin privilege required")
+async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|(()=>Promise<string>),signal:AbortSignal){
+ if(!await withRequestDeadline(3500,()=>approvedAdmin(db,a),signal))throw Error("Admin privilege required")
  const shiftId=uuid(fd.get("shift_id"))
  const direction=z.enum(["pickup","dropoff"]).parse(fd.get("direction"))
  const passenger=title.parse(fd.get("passenger_name"))
@@ -268,10 +271,10 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  const guestId=guest?uuid(guest):null
  const localTime=String(fd.get("scheduled_at")||"")
  const scheduled=parseBrusselsRosterTime(localTime)
- const {data:shift,error}=await db.from("shifts")
+ const {data:shift,error}=await withRequestDeadline(3500,deadline=>requestQueryOnce(db.from("shifts")
   .select("id,event_id,workplace_id,user_id,status,workplaces(name),events(address,latitude,longitude)")
-  .eq("id",shiftId).single()
- if(error||!shift||!confirmedDriverTripShift(shift,shiftId)||shift.status==="cancelled"||!/driver/i.test(shift.workplaces?.name||"")||!shift.events)
+  .eq("id",shiftId).single(),deadline),signal)
+ if(error!==null||!shift||!confirmedDriverTripShift(shift,shiftId)||shift.status==="cancelled"||!/driver/i.test(shift.workplaces?.name||"")||!shift.events)
   throw Error("Valid Driver shift required")
  let minutes:number,kilometers:number
  if(fd.get("use_online_route")==="on"){
@@ -280,10 +283,10 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
    const eventAddress=String(ev.address||"").trim()
    const eventPoint=parseDriverRoutePoint(ev.latitude,ev.longitude,true)
    if(!eventPoint&&!eventAddress)return {code:"driver_route_unavailable" as const}
-   const geoKey=typeof geoKeySource==="string"?geoKeySource:await geoKeySource()
-   const start=eventPoint??await geoPoint(geoKey,eventAddress)
-   const end=await geoPoint(geoKey,address)
-   const route=await routeEstimate(geoKey,start,end)
+   const geoKey=typeof geoKeySource==="string"?geoKeySource:await withRequestDeadline(3500,()=>geoKeySource(),signal)
+   const start=eventPoint??await geoPoint(geoKey,eventAddress,signal)
+   const end=await geoPoint(geoKey,address,signal)
+   const route=await routeEstimate(geoKey,start,end,signal)
    minutes=route.minutes;kilometers=route.kilometers
   }catch{return {code:"driver_route_unavailable" as const}}
  }else{
@@ -297,10 +300,13 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  const notify=new Date(scheduled.getTime()-(minutes+15)*60000).toISOString()
  const taskTitle=(direction==="pickup"?"Ophalen · ":"Afzetten · ")+passenger
  const description=phone+" · "+address+" · "+scheduled.toLocaleString("nl-BE",{timeZone:"Europe/Brussels"})
- const id=await confirmAssignedTaskCreation(()=>db.rpc("upt_create_assigned_task",{
-  p_event:shift.event_id,p_workplace:shift.workplace_id,p_user:shift.user_id,
-  p_title:taskTitle,p_description:description
- }))
+ const id=await confirmAssignedTaskCreation(()=>{
+  signal.throwIfAborted()
+  return db.rpc("upt_create_assigned_task",{
+   p_event:shift.event_id,p_workplace:shift.workplace_id,p_user:shift.user_id,
+   p_title:taskTitle,p_description:description
+  })
+ })
  if(id===null)throw new DriverTripUnconfirmed()
  if(id===false)throw Error("Driver task creation rejected")
  const scheduledIso=scheduled.toISOString()
@@ -341,7 +347,7 @@ export async function finalCrewActionResponse(
    case "createEventDocument":await document(fd,client,actor,false,req.signal);break
    case "createPriceListDocument":await document(fd,client,actor,true,req.signal);break
    case "createDriverTransportTask":{
-    const result=await driver(fd,client,actor,geoKey)
+    const result=await driver(fd,client,actor,geoKey,req.signal)
     return result?done(result,false):done()
    }
    default:return failure(404,"unknown_action")

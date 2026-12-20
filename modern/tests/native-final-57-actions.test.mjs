@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
-import {encode} from "../../lib/migration/wire.ts"
+import {decode,encode} from "../../lib/migration/wire.ts"
 import app from "../src/api/worker.ts"
 import {finalCrewActionIds,finalCrewActionAllowed,finalCrewActionResponse} from "../src/api/native-final-crew-actions.ts"
 import {finalOperationsActionIds,finalOperationsActionAllowed,finalOperationsActionResponse} from "../src/api/native-final-operations-actions.ts"
@@ -30,7 +30,7 @@ function post(id,fields={},opts={}){
  return new Request(origin+"/api/migration/actions",{
   method:"POST",
   headers:{Origin:opts.origin||origin,"Sec-Fetch-Site":"same-origin",
-   "X-UpTillDawn-Action-Hint":id},body
+   "X-UpTillDawn-Action-Hint":id},body,signal:opts.signal
  })
 }
 function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead,driverCleanup,taskWrite,taskRead,taskCreate,taskRecipients=[],billingRead}={}){
@@ -498,3 +498,57 @@ for(const action of ["save","approve"]){
   }finally{release.resolve();t.mock.timers.reset()}
  })
 }
+
+test('Driver shift lookup cannot dispatch a booking after the user interrupts the read',async()=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith('#createDriverTransportTask'))
+ const controller=new AbortController(),started=Promise.withResolvers(),release=Promise.withResolvers(),f=fixture()
+ const manual={shift_id:subject,direction:'pickup',passenger_name:'QA Passenger',passenger_phone:'0000',
+  address:'Synthetic venue',scheduled_at:'2026-07-18T20:30',manual_travel_minutes:'25',manual_route_km:'12.5'}
+ const row={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',workplaces:{name:'Driver'},events:{}}
+ let observed
+ const db={...f.db,from(table){
+  if(table!=='shifts')return f.db.from(table)
+  const q={select:()=>q,eq:()=>q,single:()=>q,retry(value){assert.equal(value,false);return q},
+   abortSignal(signal){observed=signal;return q},
+   then(resolve,reject){started.resolve();return release.promise.then(resolve,reject)}}
+  return q
+ }}
+ const pending=finalCrewActionResponse(post(id,manual,{signal:controller.signal}),db,id)
+ await started.promise
+ assert.ok(observed instanceof AbortSignal)
+ controller.abort()
+ assert.equal((await pending).status,422)
+ assert.equal(observed.aborted,true)
+ release.resolve({data:row,error:null})
+ assert.ok(!f.calls.some(row=>row[1]==='upt_create_assigned_task'||row[1]==='upt_set_driver_task_details'))
+})
+
+test('Driver online route aborts a pending address response without booking or requesting the following leg',async t=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith('#createDriverTransportTask'))
+ const controller=new AbortController(),started=Promise.withResolvers()
+ const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',workplaces:{name:'Driver'},
+  events:{address:'Synthetic event',latitude:50.8,longitude:4.4}}
+ const f=fixture({driverShift})
+ let outbound=0,cancelled=false
+ t.mock.method(globalThis,'fetch',(raw,options)=>{
+  outbound++
+  assert.match(String(raw),/^https:\/\/api\.geoapify\.com\/v1\/geocode\/search[?]/)
+  assert.ok(options.signal instanceof AbortSignal)
+  return Promise.resolve(new Response(new ReadableStream({
+   pull(){started.resolve();return new Promise(()=>{})},cancel(){cancelled=true},
+  },{highWaterMark:0})))
+ })
+ const req=post(id,{shift_id:subject,direction:'pickup',passenger_name:'QA Passenger',passenger_phone:'0000',
+  address:'Synthetic venue',scheduled_at:'2026-07-18T20:30',use_online_route:'on'},{signal:controller.signal})
+ const pending=finalCrewActionResponse(req,f.db,id,'fixture-only')
+ await started.promise
+ controller.abort()
+ const result=await pending
+ assert.equal(result.status,200)
+ const resultBody=await result.json()
+ assert.equal(resultBody.refresh,false)
+ assert.deepEqual(decode(resultBody.value,new FormData()),{code:'driver_route_unavailable'})
+ assert.equal(cancelled,true)
+ assert.equal(outbound,1)
+ assert.ok(!f.calls.some(row=>row[1]==='upt_create_assigned_task'||row[1]==='upt_set_driver_task_details'))
+})
