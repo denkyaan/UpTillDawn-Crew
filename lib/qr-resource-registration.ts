@@ -19,6 +19,19 @@ const copy={
  en:['QR code created.','Creation unconfirmed. Check the QR list before trying again.','Reload QR list','Choose a valid internal path and a workplace in the selected event.'],
  de:['QR-Code erstellt.','Erstellung nicht bestätigt. Prüfe zuerst die QR-Liste.','QR-Liste neu laden','Wähle einen gültigen internen Pfad und einen Arbeitsplatz des ausgewählten Events.'],
 } as const
+const workplaceReadFailure={
+ nl:'De werkplek kon niet worden gecontroleerd. Er is geen QR-code aangemaakt. Probeer opnieuw.',
+ en:'The workplace could not be verified. No QR code was created. Try again.',
+ fr:'Le poste n’a pas pu être vérifié. Aucun code QR n’a été créé. Réessayez.',
+ de:'Der Arbeitsplatz konnte nicht geprüft werden. Es wurde kein QR-Code erstellt. Versuche es erneut.',
+} as const
+const qrFormHelp={
+ nl:{submit:'QR-code aanmaken',allEvents:'Geen specifiek evenement',allWorkplaces:'Geen specifieke werkplek',title:'Kies een herkenbare naam voor de QR-lijst.',type:'Kies welk soort onderdeel de code opent.',event:'Laat leeg voor een algemene code, of kies een evenement.',workplace:'Optioneel. Een werkplek moet bij het gekozen evenement horen.'},
+ en:{submit:'Create QR code',allEvents:'No specific event',allWorkplaces:'No specific workplace',title:'Use a name you will recognize in the QR list.',type:'Choose what kind of item the code opens.',event:'Leave blank for a general code, or select an event.',workplace:'Optional. The workplace must belong to the selected event.'},
+ fr:{submit:'Créer le code QR',allEvents:'Aucun événement spécifique',allWorkplaces:'Aucun poste spécifique',title:'Donnez un nom reconnaissable dans la liste des codes QR.',type:'Choisissez le type d’élément ouvert par le code.',event:'Laissez vide pour un code général ou sélectionnez un événement.',workplace:'Facultatif. Le poste doit appartenir à l’événement choisi.'},
+ de:{submit:'QR-Code erstellen',allEvents:'Keine bestimmte Veranstaltung',allWorkplaces:'Kein bestimmter Arbeitsplatz',title:'Wähle einen Namen, den du in der QR-Liste wiedererkennst.',type:'Wähle die Art des Elements, das der Code öffnet.',event:'Lass das Feld für einen allgemeinen Code leer oder wähle eine Veranstaltung.',workplace:'Optional. Der Arbeitsplatz muss zur gewählten Veranstaltung gehören.'},
+} as const
+export const qrRegistrationFieldHelp=(locale:SupportedUiLocale)=>qrFormHelp[locale]
 export const qrRegistrationFields={
  nl:{title:'Naam van de QR-code',type:'Waar verwijst de code naar?',event:'Evenement',workplace:'Werkplek',route:'Interne route',help:'Bijvoorbeeld /inventory. Kies geen externe link of portaalwissel.',types:['Werkplek','Inventaris','Document','Checklist','Taak','Kennisartikel']},
  fr:{title:'Nom du code QR',type:'Destination du code',event:'Événement',workplace:'Poste',route:'Chemin interne',help:'Par exemple /inventory. N’utilisez pas de lien externe ni de changement de portail.',types:['Poste','Inventaire','Document','Checklist','Tâche','Article']},
@@ -27,17 +40,20 @@ export const qrRegistrationFields={
 } as const
 export function qrResourceRegistrationMessages(locale:SupportedUiLocale){
  const [saved,unknown,refresh,rejected]=copy[locale]
- return {saved,unknown,refresh,errors:{qr_registration_rejected:rejected}}
+ return {saved,unknown,refresh,errors:{qr_registration_rejected:rejected,qr_registration_read:workplaceReadFailure[locale]}}
 }
+type QrFailureKind='unknown'|'rejected'|'read'
+const failureMessage=(locale:SupportedUiLocale,kind:QrFailureKind)=>
+ kind==='read'?workplaceReadFailure[locale]:copy[locale][kind==='unknown'?1:3]
 export class QrRegistrationFailure extends Error{
- readonly kind:'unknown'|'rejected'
- constructor(kind:'unknown'|'rejected'){super(copy.nl[kind==='unknown'?1:3],{cause:'qr_registration_'+kind});this.kind=kind}
+ readonly kind:QrFailureKind
+ constructor(kind:QrFailureKind){super(failureMessage('nl',kind),{cause:'qr_registration_'+kind});this.kind=kind}
 }
 export function qrRegistrationFailure(request:Request,error:QrRegistrationFailure){
  const cookie=request.headers.get('cookie')?.split(';').map(part=>part.trim())
   .find(part=>part.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
  const locale=parseUiLocale(cookie)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
- return Response.json({code:error.cause,error:copy[locale][error.kind==='unknown'?1:3]},
+ return Response.json({code:error.cause,error:failureMessage(locale,error.kind)},
   {status:error.kind==='unknown'?409:422,headers:{'Cache-Control':'private, no-store'}})
 }
 type Result={data?:unknown;error?:unknown}
@@ -62,13 +78,14 @@ export async function registerOperationalQr(
  if(workplace){
   let reply:Result
   try{reply=await withRequestDeadline(5000,signal=>workplaceRead(workplace,signal),parent)}
-  catch{throw new QrRegistrationFailure('unknown')}
-  if(reply?.error!==null)throw new QrRegistrationFailure('unknown')
+  catch{throw new QrRegistrationFailure('read')}
+  if(reply?.error!==null)throw new QrRegistrationFailure('read')
   if(reply.data===null)throw new QrRegistrationFailure('rejected')
   const row=reply.data as {id?:unknown;event_id?:unknown}|undefined
   if(row?.id!==workplace||typeof row.event_id!=='string'||!key.test(row.event_id))
-   throw new QrRegistrationFailure('unknown')
+   throw new QrRegistrationFailure('read')
   if(event&&event!==row.event_id)throw new QrRegistrationFailure('rejected')
+  if(parent?.aborted)throw new QrRegistrationFailure('read')
   eventId=row.event_id
  }
  let result:Result

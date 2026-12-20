@@ -787,8 +787,8 @@ test('native QR workplace confirmation rejects malformed reads without minting a
  const action='platform.ts#createQrResource'
  const fields={event_id:event,workplace_id:workplace,resource_type:'workplace',title:'Crew QR',route:'/workplaces'}
  for(const [reply,status,code] of [
-  [null,409,'qr_registration_unknown'],
-  [{data:{id:target,event_id:event},error:null},409,'qr_registration_unknown'],
+  [null,422,'qr_registration_read'],
+  [{data:{id:target,event_id:event},error:null},422,'qr_registration_read'],
   [{data:null,error:null},422,'qr_registration_rejected'],
   [{data:{id:workplace,event_id:target},error:null},422,'qr_registration_rejected'],
  ]){

@@ -28,16 +28,16 @@ test('QR registration locks a selected workplace to its signed event and validat
 })
 test('QR registration rejects a different event or a failed workload read without writing',async()=>{
  let writes=0
- for(const [reply,kind] of [[ok({id:workplace,event_id:other}),'rejected'],[{error:{code:'offline'}},'unknown'],[ok(null),'rejected']]){
+ for(const [reply,kind] of [[ok({id:workplace,event_id:other}),'rejected'],[{error:{code:'offline'}},'read'],[ok(null),'rejected']]){
   await assert.rejects(registerOperationalQr(form({event_id:event,workplace_id:workplace}),async()=>reply,async()=>{writes++;return ok('bad')}),
    error=>error instanceof QrRegistrationFailure&&error.kind===kind)
  }
  assert.equal(writes,0)
 })
-test('malformed workplace replies keep QR creation unconfirmed and never write',async()=>{
+test('malformed workplace replies report the workplace read failure and never write',async()=>{
  for(const reply of [null,undefined,{error:null},ok([]),ok({id:other,event_id:event}),ok({id:workplace}),ok({id:workplace,event_id:'invalid'})]){
   await assert.rejects(registerOperationalQr(form({event_id:event,workplace_id:workplace}),async()=>reply,async()=>assert.fail('never write with unconfirmed scope')),
-   error=>error instanceof QrRegistrationFailure&&error.kind==='unknown')
+   error=>error instanceof QrRegistrationFailure&&error.kind==='read')
  }
 })
 test('QR registration makes only one write and never confirms a malformed or absent code',async()=>{
@@ -64,7 +64,7 @@ test('QR registration never starts its write after the workplace request is disc
  const signal=await ready
  controller.abort()
  finishRead(ok({id:workplace,event_id:event}))
- await assert.rejects(pending,error=>error instanceof QrRegistrationFailure&&error.kind==='unknown')
+ await assert.rejects(pending,error=>error instanceof QrRegistrationFailure&&error.kind==='read')
  assert.equal(signal.aborted,true)
  await new Promise(resolve=>setImmediate(resolve))
  assert.equal(writes,0)

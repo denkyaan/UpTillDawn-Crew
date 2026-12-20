@@ -116,6 +116,8 @@ try{
       const body=r.request().postData()
       assert.ok(body.includes(workplace)&&body.includes(two)&&body.includes('/inventory'))
       qrRequests.push(body)
+      if(qrStatus==='read')return r.fulfill({status:422,json:{code:'qr_registration_read',error:'Synthetic unread workplace'}})
+      if(qrStatus==='saved')return r.fulfill({json:{value:encodeWire({saved:true},new FormData()),refresh:true}})
       if(qrStatus==='reject')return r.fulfill({status:422,json:{code:'qr_registration_rejected',error:'Synthetic rejected'}})
       return // no response ever arrives; don't replay the request
      }
@@ -383,6 +385,18 @@ try{
       const form=page.locator('form').filter({has:page.locator('select[name="resource_type"]')})
       const button=form.locator('button[type="submit"]')
       const input=name=>form.locator('[name="'+name+'"]')
+      const [submitLabel,readFailure,saved]={
+       nl:['QR-code aanmaken','De werkplek kon niet worden gecontroleerd.','QR-code aangemaakt.'],
+       fr:['Créer le code QR','Le poste n’a pas pu être vérifié.','Code QR créé.'],
+       en:['Create QR code','The workplace could not be verified.','QR code created.'],
+       de:['QR-Code erstellen','Der Arbeitsplatz konnte nicht geprüft werden.','QR-Code erstellt.'],
+      }[locale]
+      assert.equal(await form.getByRole('button',{name:submitLabel,exact:true}).count(),1)
+      for(const field of ['title','resource_type','event_id','workplace_id','route']){
+       const description=await input(field).getAttribute('aria-describedby')
+       assert.ok(description)
+       assert.ok((await form.locator('[id="'+description+'"]').innerText()).trim())
+      }
       await input('title').fill('Synthetic QR')
       await input('event_id').selectOption(two)
       await input('workplace_id').selectOption(workplace)
@@ -391,6 +405,20 @@ try{
       await (mobile?button.tap():button.click())
       await form.getByRole('alert').filter({hasText:rejected}).waitFor()
       assert.equal(await button.isEnabled(),true)
+      qrStatus='read'
+      await (mobile?button.tap():button.click())
+      await form.getByRole('alert').filter({hasText:readFailure}).waitFor()
+      assert.equal(await input('title').inputValue(),'Synthetic QR')
+      assert.equal(await input('workplace_id').inputValue(),workplace)
+      assert.equal(await button.isEnabled(),true)
+      qrStatus='saved'
+      await (mobile?button.tap():button.click())
+      await form.getByRole('status').filter({hasText:saved}).waitFor()
+      assert.equal(await input('title').inputValue(),'')
+      await input('title').fill('Synthetic QR')
+      await input('event_id').selectOption(two)
+      await input('workplace_id').selectOption(workplace)
+      await input('route').fill('/inventory')
       qrStatus='stall'
       await (mobile?button.tap():button.click())
       await form.getByRole('alert').filter({hasText:unknown}).waitFor()
@@ -398,12 +426,12 @@ try{
        assert.equal(await input(name).inputValue(),value)
       assert.equal(await button.isDisabled(),true)
       await form.evaluate(el=>el.requestSubmit())
-      assert.equal(qrRequests.length,prior+2)
+      assert.equal(qrRequests.length,prior+4)
       const recheck=form.getByRole('button',{name:reload,exact:true})
       await Promise.all([page.waitForEvent('domcontentloaded'),mobile?recheck.tap():recheck.click()])
       await button.waitFor()
       assert.equal(page.url(),href)
-      assert.equal(qrRequests.length,prior+2)
+      assert.equal(qrRequests.length,prior+4)
       console.log('PASS QR form retains inputs on transport outage, requires same-portal recheck and does not replay',locale,mobile?'mobile':'desktop',path)
      }
      assert.deepEqual(unexpectedWrites,[])
