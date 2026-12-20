@@ -27,7 +27,7 @@ function data(photo=true){
  return form
 }
 const ok=data=>({data,error:null})
-function fixture(t,{reply=ok(null),matches=true,uploadReply={error:null}}={}){
+function fixture(t,{reply=ok(null),matches=true,uploadReply={error:null},cleanupError,verificationError}={}){
  const changes=[],refresh=[]
  let path
  globalThis.checklistCompletionFixture={effects:refresh,db:{
@@ -50,7 +50,7 @@ function fixture(t,{reply=ok(null),matches=true,uploadReply={error:null}}={}){
     eq:(column,value)=>{assert.deepEqual([column,value],['id',item]);return query},
     retry:enabled=>{assert.equal(enabled,false);return query},
     abortSignal:signal=>{assert.equal(signal.aborted,false);return query},
-    maybeSingle:async()=>{changes.push(['read',item]);return ok({id:item,completed_by:matches?actor:other,completed_at:'2034-01-03T08:00:00Z',photo_path:path})},
+    maybeSingle:async()=>{changes.push(['read',item]);if(verificationError)throw verificationError;return ok({id:item,completed_by:matches?actor:other,completed_at:'2034-01-03T08:00:00Z',photo_path:path})},
    }
    return query
   },
@@ -58,7 +58,7 @@ function fixture(t,{reply=ok(null),matches=true,uploadReply={error:null}}={}){
    assert.equal(bucket,'work-media')
    return {
     upload:async where=>{path=where;changes.push(['upload',path]);if(uploadReply instanceof Error)throw uploadReply;return typeof uploadReply==='function'?uploadReply():uploadReply},
-    remove:async paths=>{changes.push(['remove',paths]);return {error:null}},
+    remove:async paths=>{changes.push(['remove',paths]);if(cleanupError)throw cleanupError;return {error:null}},
    }
   }},
  }}
@@ -111,7 +111,7 @@ test('Original checklist deadline leaves an unconfirmed photo alone and never su
 
 const photoPath=actor+'/checklist/'+item+'/'+other+'.png'
 const documentPath=actor+'/document/'+other+'.pdf'
-function maintenanceFixture(t,{role='responsible_lead',observed=item,write=ok(null),cleanup,document=false,readActiveRole}={}){
+function maintenanceFixture(t,{role='responsible_lead',observed=item,write=ok(null),cleanup,document=false,readActiveRole,readError,beforePhoto=photoPath}={}){
  const changes=[],refresh=[]
  globalThis.checklistCompletionFixture={effects:refresh,db:{
   auth:{getUser:async()=>ok({user:{id:actor}})},
@@ -120,6 +120,7 @@ function maintenanceFixture(t,{role='responsible_lead',observed=item,write=ok(nu
    if(name==='upt_current_effective_role')return readActiveRole?readActiveRole():ok(role)
    assert.ok(['upt_remove_operational_checklist_item','upt_set_operational_checklist_item','upt_archive_event_document'].includes(name))
    changes.push(['write',name,args])
+   if(write instanceof Error)throw write
    return write
   },
   from(table){
@@ -130,13 +131,13 @@ function maintenanceFixture(t,{role='responsible_lead',observed=item,write=ok(nu
     eq(key,value){assert.deepEqual([key,value],['id',item]);return query},
     retry(enabled){assert.equal(enabled,false);return query},
     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},
-    async maybeSingle(){changes.push(['read',item]);return ok({id:observed,photo_path:photoPath})},
+    async maybeSingle(){changes.push(['read',item]);if(readError)throw readError;return ok({id:observed,photo_path:beforePhoto})},
    }
    return query
   },
   storage:{from(bucket){
    assert.equal(bucket,'work-media')
-   return {async remove(paths){changes.push(['cleanup',paths]);return cleanup??ok(paths.map(name=>({name})))}}
+   return {async remove(paths){changes.push(['cleanup',paths]);if(cleanup instanceof Error)throw cleanup;return cleanup??ok(paths.map(name=>({name})))}}
   }},
  }}
  t.after(()=>delete globalThis.checklistCompletionFixture)
@@ -264,3 +265,58 @@ for(const [action,expectedPaths] of [[archiveEvent,['/events']],[deleteEvent,['/
   assert.equal(calls.length,3)
  })
 }
+
+test('original text-only checklist item can be reopened or removed without requesting photo storage',async t=>{
+ for(const {action,rpc,args} of maintenanceCases){
+  const f=maintenanceFixture(t,{beforePhoto:null})
+  await action(data(false))
+  assert.deepEqual(f.changes,[['read',item],['write',rpc,args]])
+  assert.deepEqual(f.refresh,['/tasks','/workplaces','/inventory'])
+ }
+})
+
+test('original checklist review distinguishes unavailable row, uncertain write, and confirmed row with interrupted cleanup',async t=>{
+ for(const {action,rpc,args} of maintenanceCases){
+  for(const [options,cause,expected] of [
+   [{readError:new TypeError('Fixture checklist row did not load')},'checklist_item_read_unconfirmed',[['read',item]]],
+   [{write:new TypeError('Fixture checklist acknowledgement lost')},'checklist_item_write_unconfirmed',[['read',item],['write',rpc,args]]],
+   [{cleanup:new TypeError('Fixture photo cleanup unavailable')},'checklist_item_cleanup_unconfirmed',[['read',item],['write',rpc,args],['cleanup',[photoPath]]]],
+  ]){
+   const f=maintenanceFixture(t,options)
+   await assert.rejects(action(data(false)),{cause})
+   assert.deepEqual(f.changes,expected)
+   assert.deepEqual(f.refresh,[])
+  }
+ }
+})
+
+test('original checklist completion keeps a definite no-photo refusal editable and treats unavailable cleanup separately',async t=>{
+ const definite={data:null,error:{code:'P0001'}}
+ const noPhoto=fixture(t,{reply:definite})
+ assert.deepEqual(await completeOperationalChecklistItem(data(false)),{code:'checklist_completion_rejected'})
+ assert.deepEqual(noPhoto.changes,[['write',{p_item:item,p_complete:true}]])
+ assert.deepEqual(noPhoto.refresh,[])
+ const cleanup=fixture(t,{reply:definite,cleanupError:new TypeError('Fixture cleanup interrupted')})
+ assert.deepEqual(await completeOperationalChecklistItem(data()),{code:'checklist_completion_rejected'})
+ assert.deepEqual(cleanup.changes.map(([step])=>step),['upload','write','remove'])
+ assert.deepEqual(cleanup.refresh,[])
+ const verify=fixture(t,{reply:Error('Fixture save acknowledgement lost'),verificationError:new TypeError('Fixture read unavailable')})
+ assert.deepEqual(await completeOperationalChecklistItem(data()),{code:'checklist_completion_unknown'})
+ assert.deepEqual(verify.changes.map(([step])=>step),['upload','write','read'])
+ assert.deepEqual(verify.refresh,[])
+})
+
+test('original checklist reports a photo only once and a missing update acknowledgement cannot delete old media',async t=>{
+ const complete=fixture(t)
+ assert.deepEqual(await completeOperationalChecklistItem(data()),{saved:true})
+ assert.deepEqual(complete.changes.map(([step])=>step),['upload','write'])
+ assert.deepEqual(complete.refresh,['/tasks','/workplaces','/inventory'])
+ const pending=maintenanceFixture(t,{write:{data:undefined,error:null}})
+ await assert.rejects(reopenOperationalChecklistItem(data(false)),{cause:'checklist_item_write_unconfirmed'})
+ assert.deepEqual(pending.changes.map(([step])=>step),['read','write'])
+ assert.deepEqual(pending.refresh,[])
+ const historic=maintenanceFixture(t,{beforePhoto:actor+'/archive/'+other+'.png'})
+ await assert.rejects(reopenOperationalChecklistItem(data(false)),{cause:'checklist_item_cleanup_unconfirmed'})
+ assert.deepEqual(historic.changes.map(([step])=>step),['read','write'])
+ assert.deepEqual(historic.refresh,[])
+})

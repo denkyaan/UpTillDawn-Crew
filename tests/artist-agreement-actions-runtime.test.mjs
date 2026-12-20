@@ -87,6 +87,7 @@ async function execute(runtime,name,fixture,fd=form(),expected=null,unavailable=
   if(runtime==='original'){
    if(expected)await assert.rejects(actions[name](fd),{message:'REDIRECT:'+expected})
    else if(unavailable===true)await assert.rejects(actions[name](fd),{name:'TimeoutError'})
+   else if(unavailable==='snapshot_receipt')await assert.rejects(actions[name](fd),{message:'Agreement save was not confirmed; check the versions before retrying'})
    else await assert.rejects(actions[name](fd),error=>!error.message.startsWith('REDIRECT:')&&error.name!=='AssertionError')
    return
   }
@@ -183,7 +184,7 @@ for(const runtime of ['original','Main']){
   assert.equal(good.seen[0][2].snapshot.agency_email,recipient)
   for(const receipt of [null,{id:version,booking_id:other,version_number:3},{id:version,booking_id:booking,version_number:2}]){
    const f=fixture([...steps.slice(0,-1),row(versions,receipt)])
-   await execute(runtime,'snapshotAgreement',f)
+   await execute(runtime,'snapshotAgreement',f,form(),null,'snapshot_receipt')
    assert.equal(f.seen.length,1)
    assert.deepEqual(f.refresh,[])
   }

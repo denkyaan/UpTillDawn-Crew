@@ -6,8 +6,8 @@ import {finalCrewActionResponse} from '../src/api/native-final-crew-actions.ts'
 const key=n=>'91000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,parent,person,record]=[1,2,3,4,5].map(key)
 const origin='https://fixture.invalid'
-function fixture({reported='lost',observed={},commit=true,updateError=null,updateReceipt="exact",creationReceipt="exact",removeMetadata="confirmed",beforeRead=async()=>{}}={}){
- const changes=[],reads=[],objects=new Set()
+function fixture({reported='lost',observed={},commit=true,updateError=null,updateReceipt="exact",creationReceipt="exact",removeMetadata="confirmed",beforeRead=async()=>{},attachmentCount=()=>({count:0,error:null})}={}){
+ const changes=[],reads=[],counts=[],objects=new Set()
  let attachment=null
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
@@ -17,9 +17,9 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
    assert.fail('Unexpected RPC '+name)
   },
   from(table){
-   let mode='read',filters=[],columns,value,aborted=false,noRetry=false,readSignal
+   let mode='read',filters=[],columns,value,aborted=false,noRetry=false,readSignal,selectOptions
    const q={
-    select(arg){columns=arg;return q},
+    select(arg,options){columns=arg;selectOptions=options;return q},
     eq(k,v){filters.push([k,v]);return q},
     in(k,v){filters.push([k,v]);return q},
     insert(v){mode='insert';value=v;return q},
@@ -76,6 +76,10 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
        await beforeRead(table,columns,readSignal,noRetry)
        return {data:mode==='maybeSingle'?{user_id:person}:[{user_id:person}],error:null}
       }
+      if(table==='work_attachments'&&selectOptions?.head===true){
+       counts.push({filters,columns,selectOptions,noRetry,readSignal})
+       return attachmentCount()
+      }
       return {data:[],count:0,error:null}
      }
      return answer().then(resolve,reject)
@@ -89,17 +93,18 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
     async remove(paths){for(const path of paths)objects.delete(path);changes.push(['remove',bucket]);return {error:null}}}
   }},
  }
- return {db,reads,objects,changes}
+ return {db,reads,objects,changes,counts}
 }
-async function post(f,name,locale='nl',signal){
+async function post(f,name,locale='nl',signal,selection={}){
  const id='lib/actions/uptilldawn.ts#'+name
  const data=new FormData()
  for(const [k,v] of Object.entries({id:parent,event_id:event,user_id:person,title:'Synthetic briefing',body:'Synthetic dependency'}))data.set(k,v)
- data.set('briefing_document',new File(['Test only'],'fixture.txt',{type:'text/plain'}))
+ if(selection.document!==null)data.set('briefing_document',selection.document??new File(['Test only'],'fixture.txt',{type:'text/plain'}))
+ for(const photo of selection.photos??[])data.append('photos',photo)
  const body=new FormData()
  body.set('_id',id);body.set('_args',JSON.stringify(encode([data],body)))
  return finalCrewActionResponse(new Request(origin+'/api/migration/actions',{method:'POST',
-  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Accept-Language':locale},body,signal}),f.db,id)
+  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Accept-Language':locale,...(selection.cookie?{Cookie:selection.cookie}:{})},body,signal}),f.db,id)
 }
 test('lost attachment acknowledgements recover an exact existing signed link without deleting or replaying',async()=>{
  for(const [name,type,k,reported] of [
@@ -230,3 +235,57 @@ for(const [action,relation] of [['createPersonalInstruction','event_members'],['
   })
  }
 }
+
+test('briefing edits require a confirmed count before adding attachments but text-only edits need no count',async()=>{
+ for(const [count,status,error] of [
+  [{count:null,error:null},503,'work_attachment_count_unavailable'],
+  [{count:1.5,error:null},503,'work_attachment_count_unavailable'],
+  [{count:-1,error:null},503,'work_attachment_count_unavailable'],
+  [{count:8,error:{message:'Offline'}},503,'work_attachment_count_unavailable'],
+  [{count:10,error:null},422,'action_failed'],
+  [{count:9,error:null},200,null],
+ ]){
+  const f=fixture({reported:'success',attachmentCount:()=>count})
+  const response=await post(f,'updateBriefing','de',undefined,{cookie:'theme=dark; uptilldawn-language=fr'})
+  assert.equal(response.status,status,JSON.stringify(count))
+  const result=await response.json()
+  if(error)assert.equal(result.code,error)
+  if(status===503)assert.match(result.error,/nombre de pièces jointes/)
+  assert.equal(result.refresh===true,status===200)
+  assert.equal(f.counts.length,1)
+  const [detail]=f.counts
+  assert.deepEqual(detail.filters,[['briefing_id',parent]])
+  assert.deepEqual(detail.selectOptions,{count:'exact',head:true})
+  assert.equal(detail.noRetry,true)
+  assert.ok(detail.readSignal instanceof AbortSignal)
+  assert.deepEqual(f.changes,status===200?[
+   ['upload','work-media'],['insert','work_attachments'],['update','briefings'],
+  ]:[])
+ }
+ const f=fixture({attachmentCount:()=>assert.fail('an edit with no new attachment does not need a capacity read')})
+ const empty=new File([], 'empty.txt',{type:'text/plain'})
+ const response=await post(f,'updatePersonalInstruction','nl',undefined,{document:empty})
+ assert.equal(response.status,200)
+ assert.equal((await response.json()).refresh,true)
+ assert.deepEqual(f.changes,[['update','personal_instructions']])
+ assert.deepEqual(f.counts,[])
+})
+
+test('personal briefing rejects seven selected attachments, while a corrected selection exactly fits remaining slots',async()=>{
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9lzzkAAAAASUVORK5CYII=','base64')
+ const photos=Array.from({length:6},(_,i)=>new File([png],'fixture-'+i+'.png',{type:'image/png'}))
+ const f=fixture({reported:'success',attachmentCount:()=>({count:4,error:null})})
+ const excess=await post(f,'updatePersonalInstruction','nl',undefined,{photos})
+ assert.equal(excess.status,422,'six photos plus a document exceeds the per-submit limit')
+ assert.deepEqual(f.changes,[])
+ assert.deepEqual(f.counts,[])
+ const corrected=await post(f,'updatePersonalInstruction','nl',undefined,{photos,document:null})
+ assert.equal(corrected.status,200)
+ assert.equal((await corrected.json()).refresh,true)
+ assert.equal(f.counts.length,1)
+ assert.deepEqual(f.counts[0].filters,[['personal_instruction_id',parent]])
+ assert.equal(f.changes.filter(([verb])=>verb==='upload').length,6)
+ assert.equal(f.changes.filter(([verb,table])=>verb==='insert'&&table==='work_attachments').length,6)
+ assert.deepEqual(f.changes.at(-1),['update','personal_instructions'])
+ assert.equal(f.objects.size,6)
+})

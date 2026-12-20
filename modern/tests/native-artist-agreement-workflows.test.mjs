@@ -92,7 +92,7 @@ test('complete agreement snapshots preserve agency, event and negotiated terms a
   ['admin_artist_agreement_versions','booking_id,version_number',{booking_id:booking,version_number:4},[['eq','booking_id',booking],['order','version_number',{ascending:false}],['limit',1]]],
  ]
  for(const conflict of [false,true]){
-  const f=fixture({admin:true,reads,results:[{data:conflict?null:{id:versionId,booking_id:booking,version_number:5},error:conflict?new Error('parallel fixture edit'):null}]})
+  const f=fixture({admin:true,reads,results:[{data:conflict?null:{id:versionId,booking_id:booking,version_number:5},error:conflict?{code:'23505',message:'parallel fixture edit'}:null}]})
   const result=await run(f,'snapshotAgreement',{id:booking,admin_artist_event:event},conflict?422:200)
   assert.deepEqual(conflict?result.code:result,conflict?'action_failed':{redirect:adminRedirect})
   assert.deepEqual(f.changes,[{action:'insert',table:'admin_artist_agreement_versions',filters:[],patch:{
@@ -474,7 +474,7 @@ test('signature preparation only shows a saved local draft for a complete acknow
  assert.equal(fetch.mock.callCount(),0)
 })
 
-test('incomplete or excess agreement data is rejected without creating a statement',async()=>{
+test('incomplete agreement data is rejected; an unconfirmed revision does not redirect or replay',async()=>{
  const good=[agreement,agencyData,eventData,{booking_id:booking,version_number:4}]
  for(const [index,patch] of [
   [0,{status:'cancelled'}],[0,{fee_amount:null}],
@@ -493,13 +493,16 @@ test('incomplete or excess agreement data is rejected without creating a stateme
  }
  const [a,b,c]=good
  for(const result of [
-  {data:null,error:null},{data:{id:versionId,booking_id:booking,version_number:4},error:null},
+  {data:null,error:null},{data:null,error:{code:'PGRST000'}},
+  {data:{id:versionId,booking_id:booking,version_number:4},error:null},
   {data:{id:versionId,booking_id:event,version_number:5},error:null},
  ]){
   const f=fixture({reads:[['admin_artist_bookings',bookingColumns,a],['admin_counterparties','id,name,email',b],
    ['events','id,name,start_at',c],['admin_artist_agreement_versions','booking_id,version_number',good[3]]],
    results:[result]})
-  assert.equal((await run(f,'snapshotAgreement',{id:booking},422)).code,'action_failed')
+  const response=await run(f,'snapshotAgreement',{id:booking},503)
+  assert.equal(response.code,'agreement_snapshot_unavailable')
+  assert.equal(response.redirect,undefined)
   assert.equal(f.changes.length,1)
   assert.equal(f.changes[0].patch.version_number,5)
  }

@@ -123,10 +123,11 @@ async function finalAgreementsAction(
      .insert({booking_id:booking,version_number:version,snapshot})
      .select("id,booking_id,version_number").retry(false).abortSignal(writeSignal).maybeSingle(),req.signal)
      .catch(()=>null)
-    if(!r)return failure(503,"agreement_snapshot_unavailable")
-    const {data:created,error:insertError}=r
-    if(insertError||!eventArtistId(created?.id)||created?.booking_id!==booking||created.version_number!==version)
-     return failure(422,"action_failed")
+    const created=r?.data
+    const receipt=artistAgreementWriteReceipt(r,()=>!!created&&!!eventArtistId(created.id)&&
+      created.booking_id===booking&&created.version_number===version)
+    if(receipt==="unconfirmed")return failure(503,"agreement_snapshot_unavailable")
+    if(receipt==="rejected")return failure(422,"action_failed")
     return updated(booking)
    }
   }

@@ -1,3 +1,4 @@
+import {artistAgreementWriteReceipt} from "@/lib/administration/artist-agreement-write-receipt"
 import {completeArtistAgreementTerms,confirmedArtistSnapshotSources,parseArtistAgreementTerms,artistAgreementField} from "@/lib/administration/artist-agreement-snapshot"
 import {ArtistAgreementSnapshotForm} from "@/components/administration/artist-agreement-snapshot-form"
 import {isBookingNotesStatus} from "@/lib/administration/booking-notes-status"
@@ -97,10 +98,13 @@ async function snapshotAgreement(form:FormData){
   const snapshot={...booking,...confirmed.fields}
   return {db,adminEvent,nextVersion:confirmed.version,snapshot}
  })
- const {data:created,error:insertError}=await withRequestDeadline(7000,signal=>db.from("admin_artist_agreement_versions")
+ const reply=await withRequestDeadline(7000,signal=>db.from("admin_artist_agreement_versions")
   .insert({booking_id:id,version_number:nextVersion,snapshot}).select("id,booking_id,version_number").retry(false).abortSignal(signal).maybeSingle())
- if(insertError||!eventArtistId(created?.id)||created?.booking_id!==id||created.version_number!==nextVersion)
-  throw new Error("Agreement version could not be saved; retry if another user created a version")
+ const created=reply.data
+ const receipt=artistAgreementWriteReceipt(reply,()=>!!created&&!!eventArtistId(created.id)&&
+  created.booking_id===id&&created.version_number===nextVersion)
+ if(receipt==="unconfirmed")throw new Error("Agreement save was not confirmed; check the versions before retrying")
+ if(receipt==="rejected")throw new Error("Agreement version could not be saved")
  revalidatePath(base+"/"+id+"/agreement")
  redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
 }
