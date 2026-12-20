@@ -346,7 +346,7 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
    }]},label)
   }
   // A nonblank but unreadable count must not quietly become one.
-  for(const count of [{error:'#REF!'},{formula:'1/0',result:{error:'#DIV/0!'}},{formula:'A42'}]){
+  for(const count of [{error:'#REF!'},{formula:'1/0',result:{error:'#DIV/0!'}},{formula:'A42'},new Date('2026-12-20T12:00:00Z')]){
    const workbook=new ExcelJS.Workbook()
    const sheet=workbook.addWorksheet('Guestlist')
    sheet.addRow(['Naam','Plaatsen'])

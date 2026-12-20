@@ -149,8 +149,7 @@ function guestlistCellText(value:unknown):string|null{
   if('text' in value)return typeof value.text==='string'?value.text:''
   if('error' in value)return null
   if('formula' in value||'sharedFormula' in value)return 'result' in value&&value.result!=null?guestlistCellText(value.result):null
-  if(value instanceof Date)return Number.isFinite(value.getTime())?value.toISOString():''
-  return ''
+  return value instanceof Date&&Number.isFinite(value.getTime())?value.toISOString():null
 }
 
 async function parseUpload(file:File,signal:AbortSignal){
