@@ -14,7 +14,7 @@ import {financialAmountCents,financialPaymentCents,totalFinancialCents,reconcile
 import {confirmPaymentReminder,eligiblePaymentReminder,readNextPaymentReminder,overdueCustomerInvoice,validReminderRecipient} from "../../../lib/administration/payment-reminder-draft.ts"
 import {safeUploadName,validateUploadSecurity} from "../../../lib/upload-security.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
-import {parseMegaRequest,hasAdminRole,uuid,redirect,failure,done,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
+import {parseBoundedMegaRequest,hasAdminRole,uuid,redirect,failure,done,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
 const source="app/(app)/portals/administration/finance/page.tsx#"
 export const finalFinanceActionIds=[
@@ -142,7 +142,7 @@ export async function finalFinanceResponse(
  req:Request,db:NativeAdminActionDb,selected:FinalFinanceActionId
 ):Promise<Response>{
  const name=selected.slice(source.length)
- const parsed=await parseMegaRequest(req,db,selected,0,name==="uploadFinancialAttachment"?22*1024*1024:64*1024)
+ const parsed=await parseBoundedMegaRequest(req,db,selected,0,name==="uploadFinancialAttachment"?22*1024*1024:64*1024)
  if(!parsed.ok)return parsed.response
  const {fd,actor,db:client}=parsed
  const adminTool=wantsAdminFinance(fd),location=financeWorkspacePath(adminTool)

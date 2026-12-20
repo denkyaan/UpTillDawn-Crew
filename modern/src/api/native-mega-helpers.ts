@@ -69,8 +69,8 @@ export async function parseMegaRequest(
   const {data:{user},error}=await db.auth.getUser()
   accessSignal?.throwIfAborted()
   if(error||!user)return {ok:false,response:failure(401,"authentication_required")} as const
-  const {data:records,error:contextError}=await (verifyAccess&&accessSignal
-   ?platformRpcOnce(db,"upt_current_session_context",{},accessSignal):db.rpc("upt_current_session_context"))
+  const {data:records,error:contextError}=await (accessSignal
+   ?platformRpcOnce(db,"upt_current_session_context",verifyAccess?{}:undefined,accessSignal):db.rpc("upt_current_session_context"))
   accessSignal?.throwIfAborted()
   if(verifyAccess&&(contextError||!Array.isArray(records)||records.length>1))
    return {ok:false,response:failure(503,"action_unavailable")} as const
@@ -90,6 +90,13 @@ export async function parseMegaRequest(
  try{
   return verifyAccess?await withRequestDeadline(6500,verify,signal):await verify(signal)
  }catch{return {ok:false,response:verifyAccess?failure(503,"action_unavailable"):failure(422,"action_failed")}}
+}
+/** Bound an ordinary signed form preflight without changing its role rules. */
+export function parseBoundedMegaRequest(
+ req:Request,db:NativeAdminActionDb,id:string,formIndex:0|1|-1|-2=0,maxBytes?:number,
+){
+ return withRequestDeadline(6500,signal=>parseMegaRequest(req,db,id,formIndex,maxBytes,signal),req.signal)
+  .catch(()=>({ok:false,response:failure(503,"action_unavailable")} as const))
 }
 export const hasAdminRole=(a:AuthContext)=>
  (a.role==="admin"||a.is_owner)&&(a.approved||a.is_owner)&&(!a.account_blocked||a.is_owner)

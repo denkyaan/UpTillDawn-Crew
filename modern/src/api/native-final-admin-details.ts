@@ -12,7 +12,7 @@ import {bookingCreationFee,bookingDraftDetails,bookingFollowUpUpdate,bookingPerf
 import {administrationDeadline} from "../../../lib/administration/deadline.ts"
 import {normalizeEnterprise,peppolPartyIssues,peppolVatCategories} from "../../../lib/administration/peppol.ts"
 import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
-import {parseMegaRequest,hasAdminRole,uuid,done,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
+import {parseBoundedMegaRequest,hasAdminRole,uuid,done,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
 export const finalAdminDetailsActionIds=[
  "app/(app)/portals/administration/counterparties/page.tsx#addCounterparty",
@@ -91,8 +91,7 @@ function billingParty(row:Record<string,unknown>){
 export async function finalAdminDetailsResponse(
  req:Request,db:NativeAdminActionDb,selected:FinalAdminDetailsActionId
 ):Promise<Response>{
- const parsed=await withRequestDeadline(6500,signal=>parseMegaRequest(req,db,selected,0,undefined,signal),req.signal)
-  .catch(()=>({ok:false,response:failure(503,"action_unavailable")} as const))
+ const parsed=await parseBoundedMegaRequest(req,db,selected)
  if(!parsed.ok)return parsed.response
  const {fd,actor,db:client}=parsed
  try{

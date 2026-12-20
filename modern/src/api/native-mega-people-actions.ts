@@ -10,7 +10,7 @@ import {promotionTaskRemovalFeedback,promotionTaskWriteFeedback} from "../../../
 import {confirmPersonnelApproval,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
 import {confirmedPersonnelRolePair,expectedPersonnelRoleRevision} from "../../../lib/personnel-role-revision.ts"
 import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
-import {parseMegaRequest,hasAdminRole,approvedAdmin,uuid,option,done,redirect,failure} from "./native-mega-helpers.ts"
+import {parseBoundedMegaRequest,hasAdminRole,approvedAdmin,uuid,option,done,redirect,failure} from "./native-mega-helpers.ts"
 
 export const megaPeopleActionIds=[
  "lib/actions/promotion-tasks.ts#createPromotionTask",
@@ -88,7 +88,7 @@ const roleReloadOutcome=(unconfirmed=false)=>Response.json(
 export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,selected:MegaPeopleActionId):Promise<Response>{
  const stateIndex=selected==="lib/actions/admin-inventory-batch.ts#receiveAdminInventoryBatch"||
   selected==="lib/actions/personnel-dual-roles.ts#savePersonnelRoleSlot"?1:0
- const parsed=await parseMegaRequest(req,db,selected,stateIndex)
+ const parsed=await parseBoundedMegaRequest(req,db,selected,stateIndex)
  if(!parsed.ok)return parsed.response
  const {fd,actor,db:client}=parsed
  // These actions use the original permanent/admin role rather than a

@@ -17,7 +17,7 @@ import {z} from "zod"
 import {readBoundedUpstreamJson} from "./native-bounded-upstream.ts"
 import {safeUploadName,validateUploadSecurity} from "../../../lib/upload-security.ts"
 import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
-import {parseMegaRequest,approvedAdmin,uuid,done,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
+import {parseBoundedMegaRequest,approvedAdmin,uuid,done,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
 export const finalCrewActionIds=[
  "lib/actions/uptilldawn.ts#createBriefing",
@@ -370,7 +370,7 @@ export async function finalCrewActionResponse(
  const upload=name==="createEventDocument"||name==="createPriceListDocument"
  const photos=name.includes("Briefing")||name.includes("PersonalInstruction")||name==="createTask"
  const size=photos?64*1024*1024:upload?22*1024*1024:64*1024
- const parsed=await parseMegaRequest(req,db,selected,0,size)
+ const parsed=await parseBoundedMegaRequest(req,db,selected,0,size)
  if(!parsed.ok)return parsed.response
  const {fd,actor,db:client}=parsed
  try{
