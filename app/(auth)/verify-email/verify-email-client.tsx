@@ -28,7 +28,7 @@ export default function VerifyEmailClient() {
     startTransition(async () => {
       try {
         const result = await resendVerificationEmail(formData)
-        if (result?.success === true) {
+        if (result && "success" in result && result.success === true) {
           setSent(true)
         } else {
           setError(result?.error || "De verificatiemail kon niet worden verstuurd. Probeer opnieuw.")

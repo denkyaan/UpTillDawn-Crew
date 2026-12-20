@@ -25,7 +25,7 @@ export default function ForgotPasswordForm({ initialError = null }: { initialErr
     startTransition(async () => {
       try {
         const result = await forgotPassword(formData)
-        if (result?.success === true) {
+        if (result && "success" in result && result.success === true) {
           setSentTo(email)
           setSent(true)
         } else {
