@@ -70,7 +70,7 @@ function xmlText(s:string){
  })
 }
 function attr(s:string,key:string){
- const found=new RegExp("(?:^|\\s)"+key+"=[\"']([^\"']*)[\"']").exec(s)
+ const found=new RegExp("(?:^|\\s)"+key+"\\s*=\\s*[\"']([^\"']*)[\"']").exec(s)
  return found?xmlText(found[1]):""
 }
 function textNodes(s:string){

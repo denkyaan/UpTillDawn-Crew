@@ -806,3 +806,25 @@ test('Worker guestlist respects workbook sheet order when the first declared she
   ],
  }])
 })
+
+test('declared guestlist worksheet survives ordinary XML spacing and never falls back from an incomplete workbook',async()=>{
+ const fixtures=JSON.parse(readFileSync(new URL('./fixtures/guestlist-declared-sheet-variants.json',import.meta.url),'utf8'))
+ const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+ const fields={type:'guest',spots:'3',notes:'Side door',drinks:'',hospitality_notes:''}
+ for(const [scenario,archive] of Object.entries(fixtures)){
+  const store=db()
+  const file=new File([Buffer.from(archive,'base64')],'guest list.xlsx',{type:mime})
+  const response=await nativeGuestlistImport(store,event,request('/api/guestlist/import',form(file)))
+  const expected=scenario.endsWith('formatting')?'Fixture opening act':scenario==='short exporter template'?'Fixture legacy fallback':null
+  const body=await response.json()
+  assert.equal(response.status,expected?200:400,scenario+' '+JSON.stringify(body))
+  if(expected){
+   assert.deepEqual(body,{inserted:1,duplicates:0,supplemented:0})
+   assert.deepEqual(store.calls.at(-1),{name:'upt_guestlist_import',args:{p_event:event,
+    p_source_document:'guest list.xlsx',p_entries:[{name:expected,...fields}]}})
+  }else{
+   assert.match(body.error,/Excel-werkblad|geen werkblad/)
+   assert.deepEqual(writeNames(store),['upt_is_approved','upt_is_admin'])
+  }
+ }
+})

@@ -19,3 +19,16 @@ export function workplaceTextDocumentFileName(label:string,kind:'inventory'|'pri
  const base=safe||(priceList?'prijslijst':'inventaris')
  return base+(priceList?'-prijzen.txt':'.txt')
 }
+
+/** PostgreSQL length(text) counts Unicode characters, not UTF-16 code units.
+ * Keep the full report in the file; clip only the database preview. */
+export function eventDocumentDescriptionPreview(text:string){
+ let offset=0
+ let characters=0
+ for(const character of text){
+  if(characters===2000)break
+  characters++
+  offset+=character.length
+ }
+ return text.slice(0,offset)
+}

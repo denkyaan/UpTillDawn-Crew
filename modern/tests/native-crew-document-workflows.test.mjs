@@ -192,3 +192,13 @@ test('an unconfirmed storage receipt cannot create an event document',async()=>{
   assert.deepEqual(f.reads,[])
  }
 })
+
+test('Worker preserves a supplementary character at the edge of a document description',async()=>{
+ const prefix='é'.repeat(1999)+'🚚'
+ const f=fixture()
+ const result=await run(f,'createEventDocument',{event_id:event,kind:'crew',audience:'employee',
+  title:'Technische crew',description:prefix+' Café à 12 €',document:file})
+ assert.equal(result.status,200)
+ assert.equal(f.changes[1][1].p_description,prefix)
+ assert.equal(f.changes[1][1].p_file_size_bytes,file.size)
+})

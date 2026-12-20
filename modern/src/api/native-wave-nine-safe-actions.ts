@@ -1,5 +1,5 @@
 
-import {priceListDocumentTitle,workplaceTextDocumentFileName} from '../../../lib/crew/price-list-document-title.ts'
+import {priceListDocumentTitle,workplaceTextDocumentFileName,eventDocumentDescriptionPreview} from '../../../lib/crew/price-list-document-title.ts'
 import {uploadChecklistEvidence,confirmChecklistCompletion,ChecklistCompletionFailure,checklistCompletionFailure} from "../../../lib/crew/checklist-completion-result.ts"
 import {confirmedDocumentWorkplace,confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed,uploadEventDocumentOnce} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Ninth guarded extraction: original text documents, checklist photo and
@@ -38,7 +38,7 @@ async function writeTextDocument(fd:FormData,db:any,userId:string,priceList:bool
  }),signal)
  const args={
    p_event:event,p_workplace:workplace,p_kind:"technical",p_audience:"employee",
-   p_title:heading,p_description:body.slice(0,2000),p_storage_path:path,
+   p_title:heading,p_description:eventDocumentDescriptionPreview(body),p_storage_path:path,
    p_file_name:fileName,p_mime_type:"text/plain",
    p_file_size_bytes:new TextEncoder().encode(body).byteLength,
    p_offline_critical:true

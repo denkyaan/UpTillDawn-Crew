@@ -11,7 +11,7 @@ import {parseEventUpdate} from '@/modern/src/shared/event-update-form'
 import {confirmPlatformRow,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
 import {confirmEmergencySave} from '@/lib/events/emergency-save-confirmation'
 
-import {priceListDocumentTitle,workplaceTextDocumentFileName} from '@/lib/crew/price-list-document-title'
+import {priceListDocumentTitle,workplaceTextDocumentFileName,eventDocumentDescriptionPreview} from '@/lib/crew/price-list-document-title'
 import {mutateChecklistItem} from '@/lib/crew/checklist-item-mutation'
 
 import {confirmInventoryWrite,confirmVoidInventoryWrite} from '@/lib/crew/inventory-write-receipt'
@@ -1126,7 +1126,7 @@ export async function createEventDocument(fd:FormData){
   p_kind:z.enum(['briefing','safety','map','procedure','permit','technical','crew']).parse(fd.get('kind')),
   p_audience:z.enum(['employee','responsible','admin']).parse(fd.get('audience')),
   p_title:text.parse(fd.get('title')),
-  p_description:String(fd.get('description')||'').trim().slice(0,2000),
+  p_description:eventDocumentDescriptionPreview(String(fd.get('description')||'').trim()),
   p_storage_path:storagePath,
   p_file_name:safeUploadName(fileValue.name),
   p_mime_type:fileValue.type,
@@ -1153,7 +1153,7 @@ export async function createInventoryTextEntry(fd:FormData){
   p_kind:'technical',
   p_audience:'employee',
   p_title:title,
-  p_description:content.slice(0,2000),
+  p_description:eventDocumentDescriptionPreview(content),
   p_storage_path:storagePath,
   p_file_name:workplaceTextDocumentFileName(title,'inventory'),
   p_mime_type:'text/plain',
@@ -1178,7 +1178,7 @@ export async function createPriceListTextEntry(fd:FormData){
  const title=text.parse(priceListDocumentTitle(workplaceName))
  const args={
   p_event:eventId,p_workplace:workplaceId,p_kind:'technical',p_audience:'employee',
-  p_title:title,p_description:content.slice(0,2000),p_storage_path:storagePath,
+  p_title:title,p_description:eventDocumentDescriptionPreview(content),p_storage_path:storagePath,
   p_file_name:workplaceTextDocumentFileName(workplaceName,'price-list'),
   p_mime_type:'text/plain',p_file_size_bytes:new TextEncoder().encode(content).byteLength,p_offline_critical:true,
  }

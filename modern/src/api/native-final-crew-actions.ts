@@ -1,6 +1,6 @@
 
 import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from "../../../lib/request-deadline.ts"
-import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
+import {priceListDocumentTitle,eventDocumentDescriptionPreview} from '../../../lib/crew/price-list-document-title.ts'
 import {confirmAssignedTaskCreation,confirmedTaskCleanup,saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
 import {confirmedDriverTripShift} from "../../../lib/operations/driver-trip-shift-observation.ts"
@@ -267,7 +267,7 @@ async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean,si
    p_kind:z.enum(["briefing","safety","map","procedure","permit","technical","crew"]).parse(fd.get("kind")),
    p_audience:z.enum(["employee","responsible","admin"]).parse(fd.get("audience")),
    p_title:title.parse(fd.get("title")),
-   p_description:String(fd.get("description")||"").trim().slice(0,2000),
+   p_description:eventDocumentDescriptionPreview(String(fd.get("description")||"").trim()),
    p_storage_path:path,p_file_name:safeUploadName(file.name),
    p_mime_type:file.type,p_file_size_bytes:file.size,
    p_offline_critical:fd.get("offline_critical")==="on"

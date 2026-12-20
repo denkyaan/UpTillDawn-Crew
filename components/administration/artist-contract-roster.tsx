@@ -24,8 +24,10 @@ export async function ArtistContractRoster({db,locale,requestedEvent,clearHref,c
  const id=typeof requestedEvent==="string"&&uuid.test(requestedEvent)?requestedEvent.toLowerCase():null
  const event=id?await withRequestDeadline(4500,signal=>db.from("events").select("id,name").eq("id",id)
   .retry(false).abortSignal(signal).maybeSingle()).catch(()=>null):null
- const eventFailed=id!==null&&event?.error!==null
- const scoped=!eventFailed&&event?.data?.id===id?event.data:null
+ const selected=event?.data
+ const eventFailed=id!==null&&(event?.error!==null||(selected!==null&&
+  (selected?.id!==id||typeof selected.name!=="string"||!selected.name.trim())))
+ const scoped=!eventFailed&&selected&&selected.id===id?selected:null
  const missing=explicit&&!scoped&&!eventFailed
  const canList=!missing&&!eventFailed
  const cases=canList?await withRequestDeadline(4500,signal=>{
@@ -33,9 +35,18 @@ export async function ArtistContractRoster({db,locale,requestedEvent,clearHref,c
   return (scoped?query.eq("event_id",scoped.id):query).order("created_at",{ascending:false}).order("id").limit(50)
    .retry(false).abortSignal(signal)
  }).catch(()=>null):null
- const rows=cases?.error===null&&Array.isArray(cases.data)&&cases.data.every(item=>
-  item&&typeof item.id==="string"&&typeof item.artist_name==="string"&&
-  typeof item.status==="string"&&(!scoped||item.event_id===scoped.id))?cases.data:null
+ const observedIds=new Set<string>()
+ const rows=cases?.error===null&&Array.isArray(cases.data)&&cases.data.every(item=>{
+  if(!item||typeof item.id!=="string"||!uuid.test(item.id)||
+   typeof item.artist_name!=="string"||!item.artist_name.trim()||
+   typeof item.status!=="string"||!item.status.trim()||
+   (item.event_id!==null&&(typeof item.event_id!=="string"||!uuid.test(item.event_id)))||
+   (scoped&&item.event_id!==scoped.id))return false
+  const key=item.id.toLowerCase()
+  if(observedIds.has(key))return false
+  observedIds.add(key)
+  return true
+ })?cases.data:null
  const failed=eventFailed||canList&&rows===null
  const state=failed?"retry":missing?"missing":"ready"
  return <section data-contract-roster-state={state} className="space-y-3 rounded-2xl border bg-card p-5">

@@ -156,3 +156,18 @@ test('original workplace text documents preserve multilingual filenames and mean
   assert.equal(f.writes[0].p_storage_path,f.uploads[0][0])
  }
 })
+
+test('multilingual document previews respect the database character limit without cutting emoji',async t=>{
+ const prefix='é'.repeat(1999)+'🚚'
+ const text=prefix+' Café à 12 €'
+ for(const operation of [api.createInventoryTextEntry,api.createPriceListTextEntry,api.createEventDocument]){
+  const f=setup(t)
+  await operation(form({content:text,price_list_text:text,description:text,kind:'technical',audience:'employee'}))
+  assert.equal(f.writes[0].p_description,prefix)
+  assert.equal(f.writes[0].p_description.isWellFormed(),true)
+  if(operation!==api.createEventDocument){
+   assert.equal(f.uploads[0][1],text)
+   assert.equal(f.writes[0].p_file_size_bytes,Buffer.byteLength(text))
+  }
+ }
+})

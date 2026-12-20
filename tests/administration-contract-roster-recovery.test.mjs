@@ -139,3 +139,45 @@ test('Original contract roster bounds both ordinary reads and late replies canno
   assert.deepEqual(links,[[booking,eventId]])
  }
 })
+
+test('Original contract roster separates a confirmed absent event from stale or incomplete event details',async()=>{
+ const alternate='12345678-1234-1234-1234-123456789ab1'
+ for(const [data,state] of [
+  [null,'missing'],[{id:alternate,name:'Previous venue'},'retry'],
+  [{id:eventId,name:' '},'retry'],[{id:eventId},'retry'],[undefined,'retry'],
+ ]){
+  const reads=[]
+  const html=await render({requestedEvent:eventId,event:{data,error:null},reads})
+  assert.match(html,new RegExp('data-contract-roster-state="'+state+'"'))
+  assert.deepEqual(reads,['events'])
+  assert.doesNotMatch(html,/artists\/new|Previous venue/)
+  assert.equal(html.includes('Try again'),state==='retry')
+  assert.equal(html.includes('Show all contract cases'),state==='missing')
+ }
+})
+
+test('Original contract roster does not render duplicate or incomplete booking rows as navigable dossiers',async()=>{
+ const booking='12345678-1234-1234-1234-123456789abc'
+ const selected={id:booking,event_id:null,artist_name:'Fixture Act',status:'confirmed'}
+ for(const rows of [
+  [selected,{...selected,id:booking.toUpperCase(),status:'negotiating'}],[{...selected,id:''}],[{...selected,artist_name:' '}],
+  [{...selected,status:''}],[{...selected,event_id:'not yet selected'}],[{...selected,event_id:undefined}],
+ ]){
+  const links=[]
+  const html=await render({cases:{data:rows,error:null},reads:[],href(...args){links.push(args);return '/same-portal/contract'}})
+  assert.match(html,/data-contract-roster-state="retry"/)
+  assert.match(html,/Try again/)
+  assert.doesNotMatch(html,/Fixture Act|same-portal\/contract/)
+  assert.deepEqual(links,[])
+ }
+ const case2='12345678-1234-1234-1234-123456789ab2'
+ const eligibleScenarios=[selected,{...selected,id:case2,event_id:eventId,artist_name:'New fixture act',status:'new_review_state'}]
+ const reads=[]
+ const html=await render({cases:{data:eligibleScenarios,error:null},reads,href:(id,event)=>event?'/same-portal/'+id:null})
+ assert.match(html,/data-contract-roster-state="ready"/)
+ assert.match(html,/<span[^>]*>Fixture Act<\/span>/)
+ assert.match(html,new RegExp('href="/same-portal/'+case2+'"[^>]*>New fixture act'))
+ assert.match(html,/Confirmed/)
+ assert.match(html,/new_review_state/)
+ assert.deepEqual(reads,['admin_artist_bookings'])
+})

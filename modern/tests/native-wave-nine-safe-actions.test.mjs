@@ -329,3 +329,19 @@ test('checklist photo storage outages never mark an item complete and allow a fr
  assert.equal(result.status,200)
  assert.equal(f.calls.filter(c=>c[1]==='upt_set_operational_checklist_item').length,1)
 })
+
+test('Worker typed documents retain a full file and save a Unicode-safe 2000-character preview',async()=>{
+ const preview="x".repeat(1999)+"🚚"
+ const contents=preview+" café à 12 €"
+ for(const [name,fields] of cases.slice(0,2)){
+  const key=name.includes("PriceList")?"price_list_text":"content"
+  const f=fixture()
+  const response=await nativeWaveNineResponse(post(name,{...fields,[key]:contents}),f.db,"lib/actions/"+name)
+  assert.equal(response.status,200,name)
+  const upload=f.calls.find(call=>call[0]==="upload")
+  const write=f.calls.find(call=>call[0]==="rpc"&&call[1]==="upt_create_event_document")
+  assert.equal(write[2].p_description,preview)
+  assert.equal(write[2].p_file_size_bytes,Buffer.byteLength(contents))
+  assert.equal(upload[3],Buffer.byteLength(contents))
+ }
+})
