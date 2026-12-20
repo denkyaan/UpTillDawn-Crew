@@ -83,18 +83,18 @@ export function TimeCorrectionForm({targetType,targetId,startedAt,endedAt,locale
     finally{lock.current=false;setBusy(false)}
   }
 
-  return <form data-no-translate data-time-correction action={submit} className="mt-3 grid gap-2 rounded-xl border p-3 md:grid-cols-[auto_1fr_2fr_auto]">
-    <label className="grid gap-1">{t.fields}<select name="field" value={field} onChange={e=>setField(e.target.value==='ended_at'?'ended_at':'started_at')} className="rounded-lg border bg-background p-2">
+  return <form data-no-translate data-time-correction aria-busy={busy} onSubmit={event=>{event.preventDefault();void submit(new FormData(event.currentTarget))}} className="mt-3 grid gap-2 rounded-xl border p-3 md:grid-cols-[auto_1fr_2fr_auto]">
+    <label className="grid gap-1">{t.fields}<select name="field" disabled={busy} value={field} onChange={e=>setField(e.target.value==='ended_at'?'ended_at':'started_at')} className="rounded-lg border bg-background p-2">
       <option value="started_at">{t.start}</option>
       {current.ended_at&&<option value="ended_at">{t.end}</option>}
     </select></label>
-    <label className="grid gap-1">{t.value}<input name="value" type="datetime-local" value={raw} onChange={e=>{setRaw(e.target.value);setOccurrence(undefined);setMessage('')}}
+    <label className="grid gap-1">{t.value}<input name="value" type="datetime-local" disabled={busy} value={raw} onChange={e=>{setRaw(e.target.value);setOccurrence(undefined);setMessage('')}}
       required aria-describedby={id+'-time-help'} className="min-w-0 w-full rounded-lg border bg-background p-2"/></label>
-    <label className="grid gap-1">{t.reason}<input name="reason" value={reason} onChange={e=>setReason(e.target.value)} required maxLength={500}
+    <label className="grid gap-1">{t.reason}<input name="reason" disabled={busy} value={reason} onChange={e=>setReason(e.target.value)} required maxLength={500}
       className="min-w-0 w-full rounded-lg border bg-background p-2"/></label>
     <button disabled={busy||unconfirmed} className="self-end rounded-lg bg-violet-600 px-4 py-2 font-bold">{t.save}</button>
     <p id={id+'-time-help'} className="text-sm text-muted-foreground md:col-span-4">{t.help}</p>
-    {(problem==='ambiguous'||occurrence)&&<label className="grid gap-1 md:col-span-4">{t.choice}<select data-time-occurrence aria-label={t.choice} value={occurrence??''}
+    {(problem==='ambiguous'||occurrence)&&<label className="grid gap-1 md:col-span-4">{t.choice}<select data-time-occurrence disabled={busy} aria-label={t.choice} value={occurrence??''}
       onChange={e=>{const value=e.target.value;setOccurrence(value==='earlier'||value==='later'?value:undefined);setMessage('')}}
       className="rounded-lg border bg-background p-2">
       <option value="">{t.choice}</option><option value="earlier">{t.earlier}</option><option value="later">{t.later}</option>

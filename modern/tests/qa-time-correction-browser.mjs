@@ -48,6 +48,7 @@ try{
    const breaks=[{...sessionRow(pause,'2026-07-12T19:00:00Z','2026-07-12T19:30:00Z'),work_session_id:summer}]
    const writes=[],reads=[]
    let lost=false,wrongRow=false,invalidCalendar=false
+   const firstWrite=Promise.withResolvers()
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,OPTIONS',
     'access-control-expose-headers':'Retry-After, Content-Range','retry-after':'0'}
    await ctx.route('**/*',async r=>{
@@ -61,6 +62,7 @@ try{
      const row=[...sessions,...breaks].find(row=>row.id===input.p_target_id)
      assert.ok(row)
      writes.push(input)
+     if(writes.length===1)await firstWrite.promise
      row[input.p_field_name]=input.p_corrected_value
      return lost&&!mobile?r.fulfill({status:503,json:{message:'PRIVATE diagnostic'},headers}):r.fulfill({status:200,json:lost?'00000000-0000-0000-0000-000000000000':correction,headers})
     }
@@ -96,7 +98,19 @@ try{
     await field(f,'reason').fill('Fictieve correctie')
    }
    await enter(work,'2026-07-12T19:00')
-   await Promise.all([page.waitForResponse(res=>res.url().includes('/rpc/upt_admin_correct_time')),tap(work.getByRole('button').first())])
+   const begin=page.waitForRequest(req=>req.url().includes('/rpc/upt_admin_correct_time'))
+   const end=page.waitForResponse(res=>res.url().includes('/rpc/upt_admin_correct_time'))
+   await tap(work.getByRole('button').first())
+   await begin
+   try{
+    await page.locator('form[data-time-correction][aria-busy=true]').waitFor({timeout:2000})
+    for(const input of ['field','value','reason'])
+     assert.equal(await field(work,input).isDisabled(),true,'an in-flight correction must not accept another draft')
+    assert.equal(await field(winter,'reason').isEnabled(),true,'an independent correction remains available')
+   }finally{firstWrite.resolve()}
+   await end
+   await work.getByRole('button').first().waitFor()
+   await page.waitForFunction(()=>!document.querySelector('form[data-time-correction] input[name="reason"]')?.disabled)
    assert.deepEqual(writes.at(-1),{p_target_type:'work_session',p_target_id:summer,p_field_name:'started_at',p_corrected_value:'2026-07-12T17:00:00.000Z',p_reason:'Fictieve correctie'})
    await enter(work,'2026-03-29T02:15')
    await work.getByText(missing,{exact:true}).waitFor()

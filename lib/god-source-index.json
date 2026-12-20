@@ -2201,7 +2201,7 @@
 {"file":"components/crew/task-create-form.tsx","line":55,"kind":"button","label":"{submitLabel}","handler":""},
 {"file":"components/crew/task-create-form.tsx","line":60,"kind":"button","label":"{messages.refresh}","handler":"onClick={()=>window.location.reload()}"},
 {"file":"components/crew/time-correction-form.tsx","line":21,"kind":"functie","label":"TimeCorrectionForm","handler":"TimeCorrectionForm"},
-{"file":"components/crew/time-correction-form.tsx","line":86,"kind":"form","label":"{t.fields} setField(e.target.value==='ended_at'?'ended_at':'started_at')} className=\"rounded-lg border bg-background p-2\"> {t.start} {current.ended_at&& {t.end} } {t.value} {setRaw","handler":"action={submit}"},
+{"file":"components/crew/time-correction-form.tsx","line":86,"kind":"form","label":"{t.fields} setField(e.target.value==='ended_at'?'ended_at':'started_at')} className=\"rounded-lg border bg-background p-2\"> {t.start} {current.ended_at&& {t.end} } {t.value} {setRaw","handler":"onSubmit={event=>{event.preventDefault();void submit(new FormData(event.currentTarget))}}"},
 {"file":"components/crew/time-correction-form.tsx","line":87,"kind":"select","label":"{t.start} {current.ended_at&& {t.end} } · field","handler":""},
 {"file":"components/crew/time-correction-form.tsx","line":91,"kind":"input","label":"value","handler":""},
 {"file":"components/crew/time-correction-form.tsx","line":93,"kind":"input","label":"reason","handler":""},
