@@ -8,6 +8,7 @@ import {finalOperationsActionResponse} from '../modern/src/api/native-final-oper
 const key=n=>'d1000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,task,assignment,user,notice]=[1,2,3,4,5,6].map(key)
 const office='app/(app)/portals/administration/modules/[slug]/page.tsx#'
+const promotion='app/(app)/portals/administration/promotion-tasks/page.tsx#'
 const tasks='app/(app)/admin/management/event-tasks/page.tsx#'
 const one=office+'markAdministrationNotificationRead',all=office+'markAllAdministrationNotificationsRead'
 const assignmentAction=tasks+'updateAssignment',edit=tasks+'editEventTask'
@@ -23,6 +24,10 @@ function fixture(opts={}){
   const table=uri.pathname.split('/').at(-1)
   const params=Object.fromEntries(uri.searchParams)
   reads.push([table,params])
+  if(opts.reads&&Object.hasOwn(opts.reads,table)){
+   const result=opts.reads[table]
+   return result==='offline'?Response.json({message:'Temporary lookup failure'},{status:503}):Response.json(result?[result]:[])
+  }
   let row
   if(table==='task_assignments')row=params.task_id?values.confirmation:values.assignScope
   else{
@@ -38,9 +43,17 @@ function fixture(opts={}){
    if(name==='upt_current_session_context')return Promise.resolve(ok([{id:actor,approved:true,account_blocked:false,is_owner:opts.owner??false,effective_role:role,role}]))
    if(name==='upt_is_admin')return Promise.resolve(ok(true))
    if(name==='upt_my_portal_assignments')return Promise.resolve(ok([{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]))
+   if(name==='upt_admin_profiles'){
+    reads.push(['approved_profile',{}])
+    const selected={select(columns){assert.equal(columns,'id');return selected},
+     eq(key,value){assert.equal(value,key==='id'?user:true);return selected},
+     maybeSingle:()=>opts.profile==='offline'?{error:{code:'temporary'}}:ok(opts.profile===null?null:opts.profile??{id:user})}
+    return selected
+   }
    writes.push([name,data])
    const outcomes={upt_mark_notification_read:null,upt_manage_own_notification_inbox:0,upt_assign_task:assignment,
-    upt_remove_task_assignment:null,upt_admin_update_event_task:task}
+    upt_remove_task_assignment:null,upt_admin_update_event_task:task,
+    upt_admin_classify_event_task_assignment:assignment,upt_admin_assign_event_promotion_task:assignment}
    assert.ok(name in outcomes)
    const result=Object.hasOwn(opts,'write')?opts.write:ok(outcomes[name])
    const promise=Promise.resolve().then(()=>{if(result instanceof Error)throw result;return result})
@@ -162,5 +175,55 @@ test('unconfirmed Administration inbox writes provide cache-private recovery in 
   assert.deepEqual(await result.json(),{code:'notification_inbox_write_unconfirmed',error:labels[language]})
   assert.deepEqual(f.writes,[['upt_manage_own_notification_inbox',{p_action:'read_all'}]])
   assert.deepEqual(f.reads,[],'the caller checks the inbox before attempting again')
+ }
+})
+
+test('event promotion task changes require the selected member and action-specific proof',async()=>{
+ const assign=promotion+'assignPromotionTask',remove=promotion+'removePromotionAssignment'
+ const taskRow={id:task,event_id:event,promotion_only:false}
+ const assignmentRow={id:assignment,task_id:task,portal_scope:'promotion'}
+ const invalid={data:null,error:{code:'P0001'}}
+ const assignReads=['tasks','event_members','approved_profile']
+ const removeReads=['task_assignments','tasks']
+ for(const row of [
+  {name:'reclassify as event operations',fields:{portal_scope:'event_operations'},op:'classify',status:200},
+  {name:'reclassify as promotion',fields:{portal_scope:'promotion'},op:'classify',status:200},
+  {name:'invalid classification',fields:{portal_scope:'other'},op:'classify',status:422,skip:true},
+  {name:'stale classification receipt',fields:{portal_scope:'promotion'},op:'classify',opts:{write:ok(user)},status:409},
+  {name:'definite classification refusal',fields:{portal_scope:'promotion'},op:'classify',opts:{write:invalid},status:422},
+  {name:'assign to current approved crew member',op:'assign',status:200,reads:assignReads},
+  {name:'selected task was removed',op:'assign',opts:{reads:{tasks:null}},status:422,reads:['tasks'],skip:true},
+  {name:'selected task no longer event-scoped',op:'assign',opts:{reads:{tasks:{...taskRow,event_id:null}}},status:422,reads:['tasks'],skip:true},
+  {name:'task lookup temporarily unavailable',op:'assign',opts:{reads:{tasks:'offline'}},status:422,reads:['tasks'],skip:true},
+  {name:'worker removed from roster',op:'assign',opts:{reads:{event_members:null}},status:422,reads:assignReads,skip:true},
+  {name:'member list offline',op:'assign',opts:{reads:{event_members:'offline'}},status:422,reads:assignReads,skip:true},
+  {name:'crew member approval revoked',op:'assign',opts:{profile:null},status:422,reads:assignReads,skip:true},
+  {name:'crew member approval unavailable',op:'assign',opts:{profile:'offline'},status:422,reads:assignReads,skip:true},
+  {name:'definite assignment refusal',op:'assign',opts:{write:invalid},status:422,reads:assignReads},
+  {name:'assignment may have saved without proof',op:'assign',opts:{write:ok(null)},status:409,reads:assignReads},
+  {name:'assignment response lost',op:'assign',opts:{write:new Error('Local response lost')},status:409,reads:assignReads},
+  {name:'remove from event promotion task',op:'remove',status:200,reads:removeReads},
+  {name:'existing general promotion assignment can be removed',op:'remove',opts:{reads:{tasks:{...taskRow,event_id:null,promotion_only:true}}},status:200,reads:removeReads},
+  {name:'general operations assignment cannot be removed here',op:'remove',opts:{reads:{tasks:{...taskRow,event_id:null}}},status:422,reads:removeReads,skip:true},
+  {name:'entry reclassified from promotion to event operations',op:'remove',opts:{reads:{task_assignments:{...assignmentRow,portal_scope:'event_operations'}}},status:422,reads:['task_assignments'],skip:true},
+  {name:'selected assignment removed in another tab',op:'remove',opts:{reads:{task_assignments:null}},status:422,reads:['task_assignments'],skip:true},
+  {name:'selected task removed in another tab',op:'remove',opts:{reads:{tasks:null}},status:422,reads:removeReads,skip:true},
+  {name:'definite removal refusal',op:'remove',opts:{write:invalid},status:422,reads:removeReads},
+  {name:'removal gave contradictory proof',op:'remove',opts:{write:ok(assignment)},status:409,reads:removeReads},
+ ]){
+  const desk=fixture({...row.opts,reads:{task_assignments:assignmentRow,tasks:taskRow,event_members:{user_id:user},...row.opts?.reads}})
+  const fields={task_id:task,user_id:user,assignment_id:assignment,operation:row.op,...row.fields}
+  const result=await submit(desk,row.op==='remove'?remove:assign,fields)
+  assert.equal(result.status,row.status,row.name)
+  assert.deepEqual(desk.reads.map(([name])=>name).sort(),[...row.reads??[]].sort(),row.name)
+  const expected=row.op==='classify'?['upt_admin_classify_event_task_assignment',{p_assignment:assignment,p_scope:fields.portal_scope}]
+   :row.op==='assign'?['upt_admin_assign_event_promotion_task',{p_task:task,p_user:user}]
+    :['upt_remove_task_assignment',{p_assignment:assignment}]
+  assert.deepEqual(desk.writes,row.skip?[]:[expected],row.name)
+  if(row.status===200)assert.equal((await result.json()).refresh,true,row.name)
+  if(row.status===409){
+   assert.equal((await result.json()).code,row.op==='remove'?'task_removal_unconfirmed':'task_save_unconfirmed',row.name)
+   assert.equal(result.headers.get('cache-control'),'private, no-store',row.name)
+  }
  }
 })

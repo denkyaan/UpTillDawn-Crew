@@ -42,3 +42,13 @@ test('Error AI refuses calendar rollover or unorderable times before displaying 
   assert.equal(errorReportStatusReceipt({...receipt,updated_at:timestamp},id),null)
  }
 })
+
+test('a placeholder report reference never starts polling or displays a resolution',()=>{
+ const empty='00000000-0000-0000-0000-000000000000'
+ assert.equal(acceptedErrorReportId(202,{ok:true,id:empty}),null)
+ assert.equal(errorReportStatusReceipt({...row,id:empty},empty),null)
+ for(const maker_action_required of ['true','false',1,0,{}]){
+  assert.equal(errorReportStatusReceipt({...row,status:'resolved',resolved_at:row.updated_at,maker_action_required},id),null)
+ }
+ assert.equal(errorReportStatusReceipt({...row,status:'resolved',resolved_at:row.updated_at,maker_action_required:false},id).outcome,'resolved')
+})

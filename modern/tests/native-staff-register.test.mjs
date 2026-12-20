@@ -734,3 +734,43 @@ test('operational register retains read-only recovery when optional receipt meta
  })
  assert.deepEqual(calls,Array(8).fill('receipt'))
 })
+
+test('shift summary never presents stale or partial till counts as an empty current shift',async()=>{
+ const active={...scope,station:'merch'}
+ const totals={receiptCount:0,originalCashSalesCents:0,bookedCashCents:0,issuedHalfUnits:0,redeemedHalfUnits:0}
+ const fresh={...active,totals}
+ const malformed=[
+  null,[],{...fresh,totals:[]},{...fresh,station:'tokens'},
+  {...fresh,eventId:id(21)},{...fresh,workplaceId:id(22)},{...fresh,workSessionId:id(23)},
+  ...Object.keys(totals).flatMap(field=>[
+   {...fresh,totals:Object.fromEntries(Object.entries(totals).filter(([key])=>key!==field))},
+   {...fresh,totals:{...totals,[field]:-1}},
+   {...fresh,totals:{...totals,[field]:Number.MAX_SAFE_INTEGER+1}},
+  ]),
+  {...fresh,totals:{...totals,receiptCount:1,originalCashSalesCents:0,bookedCashCents:1}},
+  {...fresh,totals:{...totals,receiptCount:1,originalCashSalesCents:500,bookedCashCents:503}},
+ ]
+ let responseFixture
+ const reads=[]
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  reads.push([args.p_command,args.p_session]);return responseFixture
+ }},async({call})=>{
+  const load=()=>call('shift-summary?'+new URLSearchParams(active))
+  for(const candidate of malformed){
+   responseFixture=candidate
+   const response=await load()
+   assert.equal(response.status,503,JSON.stringify(candidate))
+   assert.deepEqual(await response.json(),{status:'unavailable'})
+  }
+  for(const known of [totals,
+   {...totals,receiptCount:1,originalCashSalesCents:498,bookedCashCents:500},
+   {...totals,receiptCount:1,originalCashSalesCents:502,bookedCashCents:500},
+  ]){
+   responseFixture={...active,totals:known}
+   const response=await load()
+   assert.equal(response.status,200)
+   assert.deepEqual(await response.json(),responseFixture)
+  }
+ })
+ assert.deepEqual(reads,Array(malformed.length+3).fill(['shift-summary',active.workSessionId]))
+})

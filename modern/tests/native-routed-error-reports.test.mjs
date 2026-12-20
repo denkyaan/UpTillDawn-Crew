@@ -136,6 +136,8 @@ test('Main only treats confirmed absence as missing and sends no other report or
   [[],404],
   [[{id:key(4),status:'reported',updated_at:updatedAt}],503],
   [[{id,status:'auto_resolved',updated_at:updatedAt,resolved_at:'2026-03-16T18:01:00Z'}],503],
+  [[{id,status:'resolved',updated_at:updatedAt,resolved_at:updatedAt,maker_action_required:'true'}],503],
+  [[{id,status:'resolved',updated_at:updatedAt,resolved_at:updatedAt,maker_action_required:false}],200],
   [[{id,status:'needs_maker',updated_at:updatedAt}],200],
  ]){
   row=fixtureRow
@@ -146,7 +148,7 @@ test('Main only treats confirmed absence as missing and sends no other report or
   if(expected===200)assert.deepEqual(body.report,row[0])
   else assert.equal(body.report,undefined)
  }
- assert.deepEqual(f.calls,Array.from({length:4},()=>['upt_current_session_context','upt_is_approved','user_error_reports']).flat())
+ assert.deepEqual(f.calls,Array.from({length:6},()=>['upt_current_session_context','upt_is_approved','user_error_reports']).flat())
  assert.deepEqual(f.jobs,[])
 })
 
