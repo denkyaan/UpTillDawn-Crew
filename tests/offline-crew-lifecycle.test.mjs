@@ -1176,3 +1176,33 @@ test('offline pause stop only clears after a specific break or a recorded offlin
  ])
  assert.deepEqual(await queue.queued(a),[])
 })
+
+test('a queued checklist update is still locally acknowledged when the session briefly cannot be read',async t=>{
+ const x=setup(t)
+ const signedIn=client.auth.getUser
+ x.net.onLine=true
+ client.auth.getUser=async()=>{throw new Error('temporary fixture read interruption')}
+ const id=await queue.enqueue(a,'checklist_item',{item_id:receipt,done:true})
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[id,0]])
+ assert.deepEqual(x.calls,[])
+ client.auth.getUser=signedIn
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls,[['upt_sync_operation',{p_id:id,p_type:'checklist_item',p_payload:{item_id:receipt,done:true}}]])
+ assert.deepEqual(await queue.queued(a),[])
+})
+
+test('an unrelated photo interruption does not make an already synced checklist update look unsaved',async t=>{
+ const x=setup(t)
+ const photo=await queue.enqueueChatPhoto(a,'crew','',new File(['fixture media'],'photo.png',{type:'image/png'}))
+ client.storage.from=()=>({
+  upload:async()=>({data:null,error:new Error('fixture storage unavailable')}),
+  list:async()=>({data:[],error:null}),
+ })
+ x.net.onLine=true
+ const id=await queue.enqueue(a,'checklist_item',{item_id:receipt,done:true})
+ assert.deepEqual(await queue.queued(a),[])
+ assert.equal((await queue.queuedUploads(a))[0].id,photo.id)
+ assert.deepEqual(x.calls.filter(([name])=>name==='upt_sync_operation'),[
+  ['upt_sync_operation',{p_id:id,p_type:'checklist_item',p_payload:{item_id:receipt,done:true}}],
+ ])
+})

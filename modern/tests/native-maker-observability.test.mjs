@@ -404,3 +404,59 @@ test('Main Maker logs keep a confirmed empty subsection separate from unavailabl
  ]).flat())
  assert.equal(upstream.mock.callCount(),0)
 })
+
+test('Maker runtime diagnostics preserve available health and audit data while one log source is temporarily unavailable',async t=>{
+ const errors=[{id:'local-error',error_name:'Fixture interruption',error_message:'Draft view briefly unavailable',
+  status:'failed',route:'/inventory',created_at:'2025-03-16T18:00:00Z'}]
+ const recovery=[{id:'local-health',check_type:'storage',status:'checked',checked_at:'2025-03-16T18:00:00Z'}]
+ const audit=[{id:'local-audit',action:'read',entity_type:'event',created_at:'2025-03-16T18:00:00Z'}]
+ const names=['user_error_reports','recovery_checks','upt_audit_logs']
+ const good=Object.fromEntries(names.map((name,i)=>[name,[errors,recovery,audit][i]]))
+ let outputs={},calls=[]
+ t.mock.method(globalThis,'fetch',async(_url,options)=>{
+  const {query,read_only}=JSON.parse(options.body)
+  assert.equal(read_only,true)
+  const name=names.find(key=>query.includes('from public.'+key))
+  assert.ok(name)
+  assert.match(query,/ limit 2$/)
+  calls.push(name)
+  const rows=outputs[name]
+  if(rows instanceof Error)throw rows
+  if(typeof rows==='number')return new Response(null,{status:rows})
+  return Response.json(rows??good[name])
+ })
+ for(const [changes,status,logs] of [
+  [{user_error_reports:503},200,{errors:null,recovery,audit}],
+  [{recovery_checks:{rows:recovery},upt_audit_logs:[]},200,{errors,recovery:null,audit:[]}],
+  [{user_error_reports:503,recovery_checks:503,upt_audit_logs:503},503,undefined],
+  [{user_error_reports:{rows:[]},recovery_checks:{rows:[]},upt_audit_logs:{rows:[]}},502,undefined],
+  [{user_error_reports:new Error('Synthetic interrupted request')},200,{errors:null,recovery,audit}],
+  [{},200,{errors,recovery,audit}],
+ ]){
+  outputs=changes
+  calls=[]
+  const f=fixture({secret:'synthetic-management-token'})
+  const result=await makerObservabilityResponse(f.db,request('/api/god/logs?environment=production&limit=2'),cookie,env,'/api/god/logs')
+  assert.equal(result.status,status)
+  assert.equal(result.headers.get('cache-control'),'no-store')
+  const body=await result.json()
+  assert.deepEqual(body.logs,logs)
+  if(logs){assert.equal(body.environment,'production');assert.equal(body.source,'management read-only')}
+  assert.deepEqual(calls.sort(),names.slice().sort())
+ }
+})
+
+test('observability detects an unavailable environment binding before asking for logs or credentials',async t=>{
+ const upstream=t.mock.method(globalThis,'fetch',async()=>assert.fail('Unbound diagnostics must not access any upstream'))
+ for(const [path,expected] of [
+  ['/api/god/logs?environment=main',/Onbekende God Mode-omgeving/],
+  ['/api/god/platform-logs?environment=main',/Maker-omgeving is niet herkend/],
+ ]){
+  const f=fixture()
+  const res=await makerObservabilityResponse(f.db,request(path),cookie,{},path.split('?')[0])
+  assert.equal(res.status,503)
+  assert.match((await res.json()).error,expected)
+  assert.deepEqual(f.calls.map(([name])=>name),['upt_god_session_valid'])
+ }
+ assert.equal(upstream.mock.callCount(),0)
+})

@@ -49,7 +49,7 @@ function fixture({admin=false,receipt=id=>({data:{id},error:null}),accessStatus,
       assert.equal(conditions.status,'submitted')
       assert.ok(['logistics','permits','tasks'].includes(conditions.kind))
       reads.push(conditions)
-      return lookup
+      return typeof lookup==='function'?lookup():lookup
      }
      assert.equal(requestedFields,'id')
      calls.push({payload,conditions})
@@ -60,7 +60,7 @@ function fixture({admin=false,receipt=id=>({data:{id},error:null}),accessStatus,
  }
  return {db,access:accessStatus?{ok:false,status:accessStatus}:{ok:true,user,db},calls,refresh,transport,reads}
 }
-async function run(runtime,f,fields,status){
+async function run(runtime,f,fields,status,{signal}={}){
  const form=new FormData()
  for(const [key,value] of Object.entries({kind:'permits',title:' Example permit ',deadline:'2030-06-12',updated_at:revision,...fields}))form.set(key,value)
  if(runtime==='Next'){
@@ -74,7 +74,7 @@ async function run(runtime,f,fields,status){
  const body=new FormData()
  body.set('_id',operation);body.set('_args',JSON.stringify(encode([form],body)))
  const response=await finalAdminDetailsResponse(new Request(origin+'/api/migration/actions',{
-  method:'POST',headers:{origin,'accept-language':'en'},body,
+  method:'POST',headers:{origin,'accept-language':'en'},body,signal,
  }),f.db,operation)
  assert.equal(response.status,status)
  const json=await response.json()
@@ -294,5 +294,61 @@ test('native logistics workflow revises a deadline, then submits, approves and c
   assert.deepEqual(f.calls,[{payload,conditions:{id:selected,kind:'logistics',status,updated_at:revision}}])
   assert.deepEqual(f.reads,admin?[{id:selected,kind:'logistics',status:'submitted'}]:[])
   assert.equal(f.transport.filter(x=>x===false).length,admin?2:1)
+ }
+})
+
+test('native case review keeps editor state on expired lookup, explicit refusal or missing receipt, with a fresh revision requiring a new action',async()=>{
+ const later='2030-06-01T12:34:57.123456+00:00'
+ for(const [kind,action] of [['logistics','approved'],['permits','rejected'],['tasks','approved']]){
+  const fields={kind,action,status:'submitted',id:selected,note:' Revised schedule required '}
+  const observed={id:selected,kind,status:'submitted'}
+  for(const [opts,status,didWrite] of [
+   [{lookup:()=>Promise.reject(Error('Fixture lookup interrupted'))},503,false],
+   [{receipt:()=>({data:null,error:{code:'23514'}})},422,true],
+   [{receipt:()=>({data:null,error:{code:'PGRST000'}})},409,true],
+   [{receipt:()=>Promise.reject(Error('Fixture receipt interrupted'))},409,true],
+  ]){
+   const f=fixture({admin:true,...opts})
+   await run('Main',f,fields,status)
+   assert.deepEqual(f.reads,[observed])
+   assert.equal(f.calls.length,didWrite?1:0)
+   if(didWrite)assert.deepEqual(f.calls[0].conditions,{...observed,updated_at:revision})
+  }
+  const fresh=fixture({admin:true})
+  await run('Main',fresh,{...fields,updated_at:later},200)
+  assert.deepEqual(fresh.calls,[{conditions:{...observed,updated_at:later},
+   payload:action==='approved'?{status:action}:{status:action,review_note:'Revised schedule required'}}])
+ }
+})
+
+test('native operational case review never writes after the operator leaves during the submitted case lookup',async()=>{
+ const view=new AbortController(),started=Promise.withResolvers(),pending=Promise.withResolvers()
+ const f=fixture({admin:true,lookup:()=>{started.resolve();return pending.promise}})
+ const review=run('Main',f,{kind:'tasks',action:'approved',status:'submitted',id:selected},503,{signal:view.signal})
+ await started.promise
+ view.abort()
+ try{
+  await review
+  assert.deepEqual(f.calls,[])
+ }finally{
+  pending.resolve({data:{created_by:actor},error:null})
+ }
+ await new Promise(setImmediate)
+ assert.deepEqual(f.calls,[])
+ assert.deepEqual(f.reads,[{id:selected,kind:'tasks',status:'submitted'}])
+})
+
+test('native operational deadlines use Belgian end-of-day through both clock changes and maximum valid text lengths',async()=>{
+ const dates=[
+  ['2030-03-30','2030-03-30T22:59:59.000Z'],['2030-03-31','2030-03-31T21:59:59.000Z'],
+  ['2030-10-26','2030-10-26T21:59:59.000Z'],['2030-10-27','2030-10-27T22:59:59.000Z'],
+ ]
+ for(const [deadline,utc] of dates){
+  const f=fixture()
+  await run('Main',f,{kind:'logistics',title:'T'.repeat(180),details:'N'.repeat(4000),deadline,event},200)
+  assert.equal(f.calls.length,1)
+  assert.deepEqual([
+   f.calls[0].payload.due_at,f.calls[0].payload.event_id,f.calls[0].payload.title.length,f.calls[0].payload.details.length,
+  ],[utc,event,180,4000])
  }
 })

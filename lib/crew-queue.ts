@@ -184,7 +184,12 @@ export async function enqueue(userId:string,type:string,payload:Record<string,Js
  if(runningUserId===userId)operationAppended=true
  window.dispatchEvent(new Event('crew-queue-change'))
  if(type==='incident')startIncidentSync(userId)
- else if(navigator.onLine)await synchronize(userId)
+ else if(navigator.onLine){
+  // The local write already committed. A failed drain (including an unrelated
+  // photo) is not evidence that this operation failed to save. Keep sync errors
+  // visible through the queue and preserve the original ID for explicit retry.
+  await synchronize(userId).catch(()=>{})
+ }
  return op.id
 }
 export async function enqueueIncidentPhoto(userId:string,payload:Record<string,Json>,file:File){
