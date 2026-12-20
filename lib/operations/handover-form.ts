@@ -1,6 +1,4 @@
-import {z} from 'zod'
-
-const uuid=z.string().uuid()
+import {requireFormUuid} from '../form-uuid.ts'
 
 function oneText(fd:FormData,name:string):string|undefined{
  const values=fd.getAll(name)
@@ -13,13 +11,14 @@ function oneText(fd:FormData,name:string):string|undefined{
 
 export function handoverSaveFields(fd:FormData){
  const incomingRaw=oneText(fd,'incoming_user_id')
- const incoming=incomingRaw?uuid.parse(incomingRaw):undefined
+ const incoming=incomingRaw?requireFormUuid(incomingRaw):undefined
  const ready=oneText(fd,'mark_ready')
- const markReady=ready===undefined?false:z.enum(['true','false']).parse(ready)==='true'
+ if(ready!==undefined&&ready!=='true'&&ready!=='false')throw new Error('Ongeldige overdrachtstatus.')
+ const markReady=ready==='true'
  if(markReady&&!incoming)throw new Error('Selecteer eerst een inkomende verantwoordelijke.')
  return {
-  p_event:uuid.parse(oneText(fd,'event_id')),
-  p_workplace:uuid.parse(oneText(fd,'workplace_id')),
+  p_event:requireFormUuid(oneText(fd,'event_id')),
+  p_workplace:requireFormUuid(oneText(fd,'workplace_id')),
   p_incoming:incoming,
   p_equipment_notes:oneText(fd,'equipment_notes')?.slice(0,2000)||undefined,
   p_notes:oneText(fd,'notes')?.slice(0,4000)||undefined,
@@ -28,5 +27,5 @@ export function handoverSaveFields(fd:FormData){
 }
 
 export function handoverAcceptFields(fd:FormData){
- return {p_handover:uuid.parse(oneText(fd,'handover_id'))}
+ return {p_handover:requireFormUuid(oneText(fd,'handover_id'))}
 }

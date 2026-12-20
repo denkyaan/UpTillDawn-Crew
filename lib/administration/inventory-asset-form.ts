@@ -1,15 +1,13 @@
-import {z} from 'zod'
+import {requireFormUuid} from '../form-uuid.ts'
 import {inventoryFormText,inventoryFormValue} from '../crew/inventory-form-fields.ts'
 import {salesEuroToCents} from '../sales/euro-amount.ts'
 import {assetMaintenanceTimestamp} from './asset-maintenance-clock.ts'
 import {PlatformOperationFailure} from './platform-operation-receipts.ts'
 
-const itemId=z.string().uuid()
-
 /** Parse the complete editable asset form before starting the audited stock write. */
 export function inventoryAssetFormFields(form:FormData){
  try{
-  const item=itemId.parse(inventoryFormValue(form,'item_id'))
+  const item=requireFormUuid(inventoryFormValue(form,'item_id'))
   const threshold=inventoryFormValue(form,'reorder_threshold')?.trim()||'0'
   const reorder=Number(threshold)
   if(!/^\d+$/.test(threshold)||!Number.isSafeInteger(reorder)||reorder>100000)
