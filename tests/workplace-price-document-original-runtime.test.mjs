@@ -63,7 +63,7 @@ function setup(t,{mode='ok',post=event,role='admin',lookup}={}){
    assert.equal(bucket,'work-media')
    return {async upload(path,body,opts){
     uploads.push([path,await body.text(),opts])
-    return ok({path})
+    return ok({path,fullPath:'work-media/'+path,id:doc})
    },remove(){assert.fail('uncertain writes cannot remove anything')}}
   }},
  }}

@@ -11,7 +11,7 @@ const offline=()=>{throw new Error('Temporary fixture transport failure')}
 const pdf=new File(['%PDF-1.4\nFixture\n%%EOF'],'Safety plan.pdf',{type:'application/pdf'})
 const list=new File(['Water 1 bon\nCola 2 bonnen'],'Softs.txt',{type:'text/plain'})
 const fields={event_id:event,title:'  Safety plan  ',kind:'safety',audience:'employee',description:' East entrance ',document:pdf}
-function fixture({role='admin',upload=ok({}),save=ok(documentId),observe}={}){
+function fixture({role='admin',upload=path=>ok({path,fullPath:'work-media/'+path,id:documentId}),save=ok(documentId),observe}={}){
  const calls=[]
  const person={id:actor,approved:true,account_blocked:false,is_owner:false,role,effective_role:role}
  let saved
@@ -31,7 +31,7 @@ function fixture({role='admin',upload=ok({}),save=ok(documentId),observe}={}){
    assert.equal(bucket,'work-media')
    return {async upload(path,file,options){
     calls.push(['upload',path,file.name,await file.text(),options])
-    return typeof upload==='function'?upload():upload
+    return typeof upload==='function'?upload(path):upload
    },remove(){assert.fail('an uncertain document must not be deleted')}}
   }},
   from(table){

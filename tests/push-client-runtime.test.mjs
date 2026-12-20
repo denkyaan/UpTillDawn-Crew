@@ -350,3 +350,13 @@ test('an already detached device can disable even without a fresh browser receip
  assert.equal(await push.getPushState(),'default')
  assert.deepEqual(f.receipts,[['unsubscribe',endpoint],['DELETE',{endpoint}],['clear badge']])
 })
+
+test('confirmed zero removes a stale badge on clients offering set but not clear',async t=>{
+ const f=fixture(t)
+ delete f.navigator.clearAppBadge
+ await push.syncAppBadgeCount(8)
+ for(const unconfirmed of [null,NaN,Infinity,-1,1.5,Number.MAX_SAFE_INTEGER+1])
+  await push.syncAppBadgeCount(unconfirmed)
+ await push.syncAppBadgeCount(0)
+ assert.deepEqual(f.receipts,[['set badge',8],['set badge',0]])
+})

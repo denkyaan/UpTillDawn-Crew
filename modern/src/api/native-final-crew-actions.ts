@@ -272,7 +272,7 @@ async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean,si
    p_mime_type:file.type,p_file_size_bytes:file.size,
    p_offline_critical:fd.get("offline_critical")==="on"
  }
- await uploadEventDocumentOnce(()=>db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}),signal)
+ await uploadEventDocumentOnce(path,()=>db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}),signal)
  await confirmUploadedEventDocument(db,a.id,args,active=>platformRpcOnce(db,"upt_create_event_document",args,active),signal)
 }
 async function geoapify(key:string,path:string,params:URLSearchParams,signal:AbortSignal){

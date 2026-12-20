@@ -542,3 +542,21 @@ for(const [scenario,status] of [['correct',200],['different document',503],['mis
   assert.deepEqual(calls.filter(call=>call.object==='admin_financial_documents').map(call=>call.url.searchParams.get('id')),['eq.'+invoice,'eq.'+original])
  })
 }
+
+test('Main finance CSV never exposes a complete-looking file when signed session retrieval is temporarily unavailable',async t=>{
+ const identity='upt_current_session_context'
+ let confirmed=false
+ const calls=readFixture(t,{administrator:true,rows:financeExportRows,gate(object){
+  if(object===identity&&!confirmed)return Response.json({code:'57014',message:'Synthetic temporary read interruption'},{status:400})
+ }})
+ const unavailable=await read(financeExport)
+ await assertFailure(unavailable,503,'Service unavailable')
+ privateResponse(unavailable)
+ assert.equal(unavailable.headers.get('content-disposition'),null)
+ assert.deepEqual(calls.map(x=>x.object),[identity])
+ confirmed=true
+ const retried=await read(financeExport)
+ assert.equal(retried.status,200)
+ assert.match(await retried.text(),/FIX-01/)
+ assert.deepEqual(calls.map(x=>x.object),[identity,identity,'admin_financial_documents','admin_financial_payments'])
+})

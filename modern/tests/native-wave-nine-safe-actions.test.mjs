@@ -68,7 +68,7 @@ function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadErro
   },
   from:name=>{calls.push(["from",name]);return table(name)},
   storage:{from:bucket=>({
-   upload:async(path,blob,opts)=>{calls.push(["upload",bucket,path,blob.size,opts]);return photoUpload?photoUpload():{error:uploadError}},
+   upload:async(path,blob,opts)=>{calls.push(["upload",bucket,path,blob.size,opts]);return photoUpload?photoUpload():{data:uploadError?null:{id:item,path,fullPath:bucket+'/'+path},error:uploadError}},
    remove:async(paths)=>{calls.push(["remove",bucket,paths]);return {error:null}}
   })}
  }

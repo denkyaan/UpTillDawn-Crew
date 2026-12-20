@@ -33,7 +33,7 @@ async function writeTextDocument(fd:FormData,db:any,userId:string,priceList:bool
  const fileName=workplaceTextDocumentFileName(name,priceList?"price-list":"inventory")
  const path=userId+"/document/"+crypto.randomUUID()+".txt"
  const blob=new Blob([body],{type:"text/plain"})
- await uploadEventDocumentOnce(()=>db.storage.from("work-media").upload(path,blob,{
+ await uploadEventDocumentOnce(path,()=>db.storage.from("work-media").upload(path,blob,{
   contentType:"text/plain",upsert:false
  }),signal)
  const args={

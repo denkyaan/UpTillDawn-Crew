@@ -7,7 +7,7 @@ const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,workplace,doc]=Array.from({length:4},(_,i)=>key(i+1))
 const origin='https://fixture.invalid'
 const file=new File(['Drank,Bonnen\nCola,1\n'],' prijslijst.csv ',{type:'text/csv'})
-function fixture({lead=false,missingReceipt=false,lookupFound=false,lookupChange={},uploadReply=()=>({error:null})}={}){
+function fixture({lead=false,missingReceipt=false,lookupFound=false,lookupChange={},uploadReply=path=>({data:{path,fullPath:'work-media/'+path,id:doc},error:null})}={}){
  const changes=[],reads=[]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
@@ -24,7 +24,7 @@ function fixture({lead=false,missingReceipt=false,lookupFound=false,lookupChange
    assert.equal(bucket,'work-media')
    return {async upload(path,upload,options){
     changes.push(['upload',path,await upload.text(),options])
-    return uploadReply()
+    return uploadReply(path)
    }}
   }},
   from(table){
@@ -174,5 +174,21 @@ test('Worker recovery requires a confirmed null for an intentionally blank docum
   assert.equal(f.reads.length,1)
   if(description===null)assert.equal((await result.json()).refresh,true)
   else assert.equal((await result.json()).code,'document_unconfirmed')
+ }
+})
+
+test('an unconfirmed storage receipt cannot create an event document',async()=>{
+ const fields={event_id:event,kind:'crew',audience:'employee',title:'Technische crew',document:file}
+ for(const make of [()=>null,path=>({path}),path=>({path,fullPath:'work-media/'+path}),
+  path=>({path,fullPath:'work-media/another-document.txt',id:doc}),
+  path=>({path:'another-document.txt',fullPath:'work-media/'+path,id:doc}),
+  path=>({path,fullPath:'work-media/'+path,id:''}),
+ ]){
+  const f=fixture({uploadReply:path=>({data:make(path),error:null})})
+  const response=await run(f,'createEventDocument',fields)
+  assert.equal(response.status,409)
+  assert.equal((await response.json()).code,'document_unconfirmed')
+  assert.deepEqual(f.changes.map(([action])=>action),['upload'])
+  assert.deepEqual(f.reads,[])
  }
 })

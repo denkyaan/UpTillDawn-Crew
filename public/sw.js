@@ -41,16 +41,21 @@ function readPushPayload(event){
   return payload&&typeof payload==='object'&&!Array.isArray(payload)?payload:{}
  }catch{return {}}
 }
+async function updateAppBadge(count){
+ if(!Number.isSafeInteger(count)||count<0)return
+ try{
+  if(count===0&&self.navigator.clearAppBadge)await self.navigator.clearAppBadge()
+  else await self.navigator.setAppBadge?.(count)
+ }catch{/* An unavailable badge never replaces delivery of the notification. */}
+}
 self.addEventListener('push',event=>{event.waitUntil((async()=>{
  if(await pushPaused())return
  const payload=readPushPayload(event)
  const title=payload.title||'Up Till Dawn',body=payload.body||'Je hebt een nieuwe melding.'
  const link=safeLocalPath(payload.link)
  const tag=payload.notificationId?'uptilldawn-'+payload.notificationId:'uptilldawn-notification'
- const promises=[self.registration.showNotification(title,{body,icon:'/up-till-dawn-mark.webp',badge:'/up-till-dawn-mark.webp',tag,renotify:true,data:{url:link,notificationId:payload.notificationId||null}}),notifyOpenClients(),self.registration.update().catch(()=>{})]
- if(Number.isFinite(payload.badgeCount)&&payload.badgeCount>=0&&self.navigator.setAppBadge)
-  promises.push(payload.badgeCount>0?self.navigator.setAppBadge(payload.badgeCount):self.navigator.clearAppBadge?.())
- await Promise.all(promises.filter(Boolean))
+ const promises=[self.registration.showNotification(title,{body,icon:'/up-till-dawn-mark.webp',badge:'/up-till-dawn-mark.webp',tag,renotify:true,data:{url:link,notificationId:payload.notificationId||null}}),notifyOpenClients(),self.registration.update().catch(()=>{}),updateAppBadge(payload.badgeCount)]
+ await Promise.all(promises)
 })())})
 self.addEventListener('notificationclick',event=>{
  event.notification.close()

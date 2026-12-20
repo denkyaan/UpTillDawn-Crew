@@ -52,11 +52,13 @@ export async function confirmedDocumentWorkplace(
 /** The storage SDK does not expose transport cancellation for upload.
  * Ignore any late receipt: do not register, retry or delete an uncertain object. */
 export async function uploadEventDocumentOnce(
- upload:()=>PromiseLike<{error:unknown}>,signal?:AbortSignal,
+ path:string,upload:()=>PromiseLike<{data?:{id?:unknown;path?:unknown;fullPath?:unknown}|null;error:unknown}>,signal?:AbortSignal,
 ){
  try{
   const result=await withRequestDeadline(25000,upload,signal)
-  if(result?.error===null)return
+  const receipt=result?.data
+  if(result?.error===null&&receipt?.path===path&&receipt.fullPath==='work-media/'+path&&
+   typeof receipt.id==='string'&&receipt.id.trim())return
  }catch{/* Storage may have received the bytes. */}
  throw new EventDocumentUnconfirmed()
 }

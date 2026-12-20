@@ -1133,7 +1133,7 @@ export async function createEventDocument(fd:FormData){
   p_file_size_bytes:fileValue.size,
   p_offline_critical:fd.get('offline_critical')==='on',
  }
- await uploadEventDocumentOnce(()=>s.storage.from('work-media').upload(storagePath,fileValue,{contentType:fileValue.type,upsert:false}))
+ await uploadEventDocumentOnce(storagePath,()=>s.storage.from('work-media').upload(storagePath,fileValue,{contentType:fileValue.type,upsert:false}))
  await confirmUploadedEventDocument(s as unknown as DocumentDb,user.id,args,signal=>s.rpc('upt_create_event_document',args).retry(false).abortSignal(signal))
  await revalidatePath('/events');await revalidatePath('/inventory');await revalidatePath('/notifications');await revalidatePath('/portals/administration/modules/documents')
 }
@@ -1160,7 +1160,7 @@ export async function createInventoryTextEntry(fd:FormData){
   p_file_size_bytes:new TextEncoder().encode(content).byteLength,
   p_offline_critical:true,
  }
- await uploadEventDocumentOnce(()=>s.storage.from('work-media').upload(storagePath,body,{contentType:'text/plain',upsert:false}))
+ await uploadEventDocumentOnce(storagePath,()=>s.storage.from('work-media').upload(storagePath,body,{contentType:'text/plain',upsert:false}))
  await confirmUploadedEventDocument(s as unknown as DocumentDb,user.id,args,signal=>s.rpc('upt_create_event_document',args).retry(false).abortSignal(signal))
  await revalidatePath('/inventory');await revalidatePath('/workplaces')
 }
@@ -1182,7 +1182,7 @@ export async function createPriceListTextEntry(fd:FormData){
   p_file_name:workplaceTextDocumentFileName(workplaceName,'price-list'),
   p_mime_type:'text/plain',p_file_size_bytes:new TextEncoder().encode(content).byteLength,p_offline_critical:true,
  }
- await uploadEventDocumentOnce(()=>s.storage.from('work-media').upload(storagePath,body,{contentType:'text/plain',upsert:false}))
+ await uploadEventDocumentOnce(storagePath,()=>s.storage.from('work-media').upload(storagePath,body,{contentType:'text/plain',upsert:false}))
  await confirmUploadedEventDocument(s as unknown as DocumentDb,user.id,args,signal=>s.rpc('upt_create_event_document',args).retry(false).abortSignal(signal))
  await revalidatePath('/sales');await revalidatePath('/workplaces')
 }

@@ -50,7 +50,7 @@ test('a disconnected upload is attempted once and a late storage receipt never a
  t.mock.timers.enable({apis:['setTimeout']})
  const receipt=Promise.withResolvers(),entered=Promise.withResolvers()
  let uploads=0
- const result=assert.rejects(uploadEventDocumentOnce(()=>{
+ const result=assert.rejects(uploadEventDocumentOnce(args.p_storage_path,()=>{
   uploads++;entered.resolve();return receipt.promise
  }),{name:'EventDocumentUnconfirmed'})
  await entered.promise
@@ -59,7 +59,7 @@ test('a disconnected upload is attempted once and a late storage receipt never a
  receipt.resolve({error:null})
  await new Promise(resolve=>setImmediate(resolve))
  assert.equal(uploads,1)
- await assert.rejects(uploadEventDocumentOnce(async()=>({error:{message:'unconfirmed'}})),{name:'EventDocumentUnconfirmed'})
+ await assert.rejects(uploadEventDocumentOnce(args.p_storage_path,async()=>({error:{message:'unconfirmed'}})),{name:'EventDocumentUnconfirmed'})
 })
 
 test('file cleanup times out after one confirmed archive and never repeats either request',async t=>{

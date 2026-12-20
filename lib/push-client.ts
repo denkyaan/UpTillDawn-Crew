@@ -121,8 +121,8 @@ export async function syncAppBadgeCount(unreadCount:number|null){
     clearAppBadge?:()=>Promise<void>
   }
   try{
-    if(count>0&&badgeNavigator.setAppBadge)await badgeNavigator.setAppBadge(count)
-    else if(count===0&&badgeNavigator.clearAppBadge)await badgeNavigator.clearAppBadge()
+    if(count===0&&badgeNavigator.clearAppBadge)await badgeNavigator.clearAppBadge()
+    else await badgeNavigator.setAppBadge?.(count)
   }catch{}
 }
 

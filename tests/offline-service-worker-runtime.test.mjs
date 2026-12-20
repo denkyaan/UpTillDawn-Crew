@@ -33,7 +33,7 @@ function fixture(){
   handlers.get(name)({...fields,waitUntil:promise=>promises.push(promise),respondWith:value=>{response=value}})
   return {pending:Promise.all(promises),response}
  }
- return {cacheName,history,dispatch,setNetwork:handler=>{network=handler},setOcrCache:value=>{ocrCached=value},setWindows:value=>{windows=value},setPaused:value=>{pushPaused=value}}
+ return {cacheName,history,dispatch,navigator:self.navigator,setNetwork:handler=>{network=handler},setOcrCache:value=>{ocrCached=value},setWindows:value=>{windows=value},setPaused:value=>{pushPaused=value}}
 }
 
 test('offline Worker waits for activation and removes only replaced app cache',async()=>{
@@ -188,4 +188,24 @@ test('automatic notification renewals remain unconfirmed for a placeholder subsc
  await dispatch('pushsubscriptionchange').pending
  assert.deepEqual(write,['/api/push/subscription'])
  assert.deepEqual(history,[['refresh','UPT_PUSH_REFRESH']])
+})
+
+test('service worker updates only numeric confirmed badge counts and preserves notifications if badges are unsupported',async()=>{
+ for(const mode of ['native clear','set only','clear only','no methods','device refuses badges']){
+  const {dispatch,history,navigator}=fixture()
+  if(mode==='set only'||mode==='no methods')delete navigator.clearAppBadge
+  if(mode==='clear only'||mode==='no methods')delete navigator.setAppBadge
+  if(mode==='device refuses badges')navigator.setAppBadge=async()=>{throw Error('Badge permissions unavailable')}
+  for(const badgeCount of [4,0,null,'4',1.25,Infinity,-1,Number.MAX_SAFE_INTEGER+1])
+   await dispatch('push',{data:{json:()=>({title:'Run sheet changed',badgeCount})}}).pending
+  const badges=history.filter(([kind])=>kind==='badge'||kind==='badge-cleared')
+  assert.deepEqual(badges,{
+   'native clear':[['badge',4],['badge-cleared']],
+   'set only':[['badge',4],['badge',0]],
+   'clear only':[['badge-cleared']],
+   'no methods':[],
+   'device refuses badges':[['badge-cleared']],
+  }[mode],mode)
+  assert.equal(history.filter(([kind])=>kind==='notification').length,8,mode)
+ }
 })

@@ -17,9 +17,10 @@ const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode(
  user:{id:actor,app_metadata:{},user_metadata:{}}})
 const path='/api/error-reports'
 const updatedAt='2026-03-16T18:00:00Z'
-function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck,approvalCheck,reportLookup,claimResult=attempt,ai,analysisLookup,finalizeReply=true,message='Synthetic event form failure'}={}){
+function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck,approvalCheck,reportLookup,claimResult=attempt,ai,analysisLookup,finalizeReply=true,message='Synthetic event form failure',detached=false}={}){
  const previous=globalThis.fetch
  const jobs=[], calls=[]
+ const finished=Promise.withResolvers()
  let finish, saved=false
  globalThis.fetch=async (input,init)=>{
   const req=new Request(input,init)
@@ -44,6 +45,7 @@ function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailur
   }
   if(name==='upt_finish_error_report_ai_attempt'){
    finish=await req.json()
+   finished.resolve(finish)
    return Response.json(finalizeReply)
   }
   assert.equal(name,'user_error_reports')
@@ -59,8 +61,8 @@ function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailur
  const call=(method,withCookie=true,signal)=>app.fetch(new Request(MAIN_ORIGIN+path+(method==='GET'?'?id='+id:''),{
   method,signal,headers:{...(withCookie?{Cookie:cookie}:{}),Origin:MAIN_ORIGIN,'Content-Type':'application/json'},
   ...(method==='POST'?{body:JSON.stringify({route:'/events',errorMessage:message})}:{})
- }),ai?{...env,AI:ai}:env,ctx)
- return {call,calls,jobs,finish:()=>finish}
+ }),ai?{...env,AI:ai}:env,detached?undefined:ctx)
+ return {call,calls,jobs,finish:()=>finish,finished:finished.promise}
 }
 test('signed Main Error AI routes acknowledge a valid receipt and classify without confirming repair',async t=>{
  const f=fixture(t)
@@ -388,4 +390,24 @@ test('Error AI keeps an incompletely recorded diagnosis pending without a second
    else assert.equal(f.finish().p_status,'failed')
   }finally{late.resolve(Response.json(true))}
  })
+})
+
+test('Main reports locally classified errors once when the execution context has no background scheduler',async t=>{
+ for(const [message,category] of [['Failed to fetch','network'],
+  ['Hydration failed because the server rendered HTML did not match','client_state']]){
+  await t.test(category,{timeout:1000},async sub=>{
+   const f=fixture(sub,{message,detached:true})
+   const response=await f.call('POST')
+   assert.equal(response.status,202)
+   assert.equal((await response.json()).id,id)
+   const result=await f.finished
+   assert.equal(result.p_category,category)
+   assert.equal(result.p_report,id)
+   assert.notEqual(result.p_status,'resolved')
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(f.jobs,[])
+   assert.deepEqual(f.calls,['upt_current_session_context','upt_is_approved','upt_report_client_error',
+    'upt_claim_error_report_ai','user_error_reports','upt_finish_error_report_ai_attempt'])
+  })
+ }
 })
