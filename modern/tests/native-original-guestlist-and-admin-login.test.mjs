@@ -382,3 +382,75 @@ test('CSV and Excel imports refuse a whole batch if a named guest has an invalid
   }
  }
 })
+
+test('Guestlist worksheet with two values for the same cell does not replace a guest or import a partial list',async()=>{
+ for(const [from,to] of [['C3','B3'],['C2','A2'],['B1','A1']]){
+  const bytes=Buffer.from(buildXlsx([{name:'Guestlist',rows:[
+   ['Naam','Plaatsen','Notitie'],['Fictional Guest','2','Box'],['Other Guest','3','1'],
+  ]}]))
+  // Test fixture writer stores plain XML. Replace a cell reference with
+  // another reference of the same length, without altering the file layout.
+  const finder=Buffer.from('r="'+from+'"'),offset=bytes.indexOf(finder)
+  assert.ok(offset>0)
+  assert.equal(bytes.indexOf(finder,offset+finder.length),-1)
+  Buffer.from('r="'+to+'"').copy(bytes,offset)
+  const fixture=db()
+  const file=new File([bytes],'guests.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+  const result=await nativeGuestlistImport(fixture,event,request('/api/guestlist/import',form(file)))
+  assert.equal(result.status,400,from+' → '+to)
+  assert.equal((await result.json()).code,'guestlist_invalid_worksheet')
+  assert.deepEqual(fixture.calls.map(call=>call.name),['upt_is_approved','upt_is_admin'])
+ }
+})
+
+test('Worker reports the same actionable invalid places code for CSV and Excel',async()=>{
+ const rows=[['Naam','Plaatsen'],['Fictional Guest','101']]
+ for(const file of [
+  new File([rows.map(row=>row.join(';')).join('\n')],'guests.csv',{type:'text/csv'}),
+  new File([buildXlsx([{name:'Guestlist',rows}])],'guests.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),
+ ]){
+  const fixture=db()
+  const response=await nativeGuestlistImport(fixture,event,request('/api/guestlist/import',form(file)))
+  assert.equal(response.status,400)
+  assert.equal((await response.json()).code,'guestlist_invalid_spots')
+  assert.deepEqual(fixture.calls.map(call=>call.name),['upt_is_approved','upt_is_admin'])
+ }
+})
+
+const sampleRichDocument=()=>new File(['%PDF-1.4\nSynthetic test document'],'fixture.pdf',{type:'application/pdf'})
+const artistFromDocument={name:'DJ Fixture',type:'artist',spots:2,notes:null,drinks:' Water ',hospitality_notes:' Room '}
+const writeNames=f=>f.calls.map(call=>call.name)
+for(const [description,output] of [
+ ['undecodable provider reply',{response:'not JSON'}],
+ ['empty result',{response:{entries:[]}}],
+ ['non-table result',{response:{entries:{name:'not a list'}}}],
+ ['wrong sheet shape',[]],
+ ['invalid name',{response:{entries:[artistFromDocument,{name:' ',type:'guest'}]}}],
+ ['invalid count',{response:{entries:[artistFromDocument,{name:'Guest Fixture',type:'guest',spots:2.5}]}}],
+ ['too many guest places',{response:{entries:[artistFromDocument,{name:'Guest Fixture',type:'guest',spots:101}]}}],
+ ['notes assigned as a number',{response:{entries:[artistFromDocument,{name:'Guest Fixture',type:'guest',notes:10}]}}],
+ ['unsupported added field',{response:{entries:[artistFromDocument,{name:'Guest Fixture',type:'guest',email:'guest@example.invalid'}]}}],
+ ['too much booking text',{response:{entries:[artistFromDocument,{name:'Guest Fixture',type:'guest',hospitality_notes:'a'.repeat(3001)}]}}],
+]){
+ test('Rich guestlist rejects the entire batch after '+description,async()=>{
+  const f=db()
+  const provider={toMarkdown:async()=>({format:'text',data:'Fixture guest list and hospitality'}),run:async()=>output}
+  const result=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(sampleRichDocument())),provider)
+  assert.equal(result.status,400)
+  assert.match((await result.json()).error,/geen geldige guestlist/)
+  assert.deepEqual(writeNames(f),['upt_is_approved','upt_is_admin'])
+ })
+}
+test('Rich guestlist keeps hospitality and drinks on the matched artist and defaults only an omitted count',async()=>{
+ const f=db()
+ const provider={toMarkdown:async()=>({format:'text',data:'Fixture guest list and hospitality'}),run:async()=>({
+  entries:[artistFromDocument,{name:' Guest Fixture ',type:'guest',notes:' Front door '}],
+ })}
+ const result=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(sampleRichDocument())),provider)
+ assert.equal(result.status,200)
+ assert.deepEqual(writeNames(f),['upt_is_approved','upt_is_admin','upt_guestlist_import'])
+ assert.deepEqual(f.calls.at(-1).args.p_entries,[
+  {name:'DJ Fixture',type:'artist',spots:'2',notes:'',drinks:'Water',hospitality_notes:'Room'},
+  {name:'Guest Fixture',type:'guest',spots:'1',notes:'Front door',drinks:'',hospitality_notes:''},
+ ])
+})

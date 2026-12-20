@@ -37,6 +37,13 @@ const duplicateColumn={
  de:'Doppelte Spalte: Gib jeder Spalte einen eindeutigen Namen.',
 } as const
 
+const invalidWorksheet={
+ nl:'Ongeldig Excel-werkblad. Exporteer het bestand opnieuw en probeer nog eens. Er is niets geïmporteerd.',
+ fr:'Feuille Excel invalide. Exportez de nouveau le fichier, puis réessayez. Rien n’a été importé.',
+ en:'Invalid Excel worksheet. Export the file again, then retry. Nothing was imported.',
+ de:'Ungültiges Excel-Arbeitsblatt. Exportiere die Datei erneut und versuche es noch einmal. Es wurde nichts importiert.',
+} as const
+
 const invalidSpots={
  nl:'Vul bij Plaatsen een geheel getal van 1 tot 100 in. Er is niets geïmporteerd.',
  fr:'Dans la colonne Places, saisissez un entier de 1 à 100. Rien n’a été importé.',
@@ -80,6 +87,10 @@ export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale
       }
       if(response.status===400&&payload?.code==='guestlist_duplicate_column'){
         setMessage(duplicateColumn[locale])
+        return
+      }
+      if(response.status===400&&payload?.code==='guestlist_invalid_worksheet'){
+        setMessage(invalidWorksheet[locale])
         return
       }
       if(response.status===400&&payload?.code==='guestlist_invalid_spots'){

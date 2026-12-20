@@ -96,6 +96,9 @@ function firstWorksheet(bytes:Buffer,parts:Map<string,Part>){
  }
  return extract(bytes,parts.get(name))??null
 }
+class GuestlistWorksheetConflict extends Error{
+ constructor(){super("Ongeldig Excel-werkblad. Exporteer het bestand opnieuw en probeer nog eens.")}
+}
 export async function nativeGuestlistXlsx(file:File,signal?:AbortSignal):Promise<Entry[]>{
  if(file.size>MAX_FILE)throw Error("Bestand is groter dan 10 MB.")
  const bytes=Buffer.from(await readGuestlistLocal(()=>file.arrayBuffer(),signal))
@@ -120,6 +123,9 @@ export async function nativeGuestlistXlsx(file:File,signal?:AbortSignal):Promise
    if(column)for(const ch of column[1])col=col*26+ch.charCodeAt(0)-64
    if(column)col--
    if(col<0||col>=80)throw Error("Excelbestand bevat te veel kolommen.")
+   // A second value for this coordinate cannot be disambiguated safely.
+   // Preserve the original list instead of quietly replacing a guest or count.
+   if(Object.hasOwn(cols,col))throw new GuestlistWorksheetConflict()
    const content=cell[2]??""
    const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(content)
    const noCachedAnswer=/<f(?:\s|>)/.test(content)&&!value?.[1]&&kind!=="str"
@@ -230,6 +236,7 @@ export async function nativeGuestlistImport(db:Pick<SupabaseClient,"rpc">,userId
   return result.kind==="confirmed"?reply(result.receipt):reply({error:missingGuestlistImportReceipt},502)
  }catch(error){
   if(error instanceof GuestlistLocalReadUnavailable)return reply({error:error.message,code:"guestlist_file_unreadable"},503)
+  if(error instanceof GuestlistWorksheetConflict)return reply({error:error.message,code:"guestlist_invalid_worksheet"},400)
   if(error instanceof GuestlistDuplicateColumn)return reply({error:error.message,code:'guestlist_duplicate_column'},400)
  return reply({error:error instanceof Error?error.message:"Guestlist kon niet worden geïmporteerd."},error instanceof GuestlistDocumentUnavailable?503:400)
  }

@@ -6,6 +6,7 @@ import {resolve} from "node:path"
 import {build} from "esbuild"
 import {chromium} from "playwright"
 import {browserEvidencePlan} from "../tooling/chromium-source-evidence.mjs"
+import {buildXlsx} from "../src/api/worker-xlsx.ts"
 import {nativeGuestlistImport} from "../src/api/native-original-guestlist.ts"
 const root=resolve(import.meta.dirname,"../.."),event="370dbffb-de3c-47b6-a400-f1ee2102be38"
 const origin="http://127.0.0.1:39751"
@@ -15,6 +16,10 @@ const xlsxFile={name:"guestlist.xlsx",
  mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
  buffer:Buffer.from(await readFile(new URL("./fixtures/guestlist-office-empty-cells.base64",import.meta.url),"utf8"),"base64"),
 }
+const invalidWorkbook=Buffer.from(buildXlsx([{name:"Guestlist",rows:[["Naam","Plaatsen","Notitie"],["Synthetic","2","1"]]}]))
+const duplicatePosition=invalidWorkbook.indexOf(Buffer.from('r="C2"'))
+assert.ok(duplicatePosition>0)
+Buffer.from('r="B2"').copy(invalidWorkbook,duplicatePosition)
 const submits=[],writes=[]
 let receiptMode="valid"
 const evidence=plan.track(built.outputFiles),bundle=built.outputFiles.find(file=>!file.path.endsWith(".map"))
@@ -116,6 +121,21 @@ try{
    await page.getByText(duplicateFeedback,{exact:true}).waitFor()
    assert.equal(await button.isEnabled(),true)
    assert.equal(await file.evaluate(input=>input.files[0]?.name),"duplicate.csv")
+   assert.equal(page.url(),view)
+   assert.equal(writes.length,startWrites)
+   assert.equal(submits.length,startSubmits+2)
+   startSubmits++
+   const worksheetFeedback={
+    nl:"Ongeldig Excel-werkblad. Exporteer het bestand opnieuw en probeer nog eens. Er is niets geïmporteerd.",
+    fr:"Feuille Excel invalide. Exportez de nouveau le fichier, puis réessayez. Rien n’a été importé.",
+    en:"Invalid Excel worksheet. Export the file again, then retry. Nothing was imported.",
+    de:"Ungültiges Excel-Arbeitsblatt. Exportiere die Datei erneut und versuche es noch einmal. Es wurde nichts importiert.",
+   }[locale]
+   await file.setInputFiles({...xlsxFile,name:"ambiguous.xlsx",buffer:invalidWorkbook})
+   await button.click()
+   await page.getByRole("status").filter({hasText:worksheetFeedback}).waitFor()
+   assert.equal(await button.isEnabled(),true)
+   assert.equal(await file.evaluate(input=>input.files[0]?.name),"ambiguous.xlsx")
    assert.equal(page.url(),view)
    assert.equal(writes.length,startWrites)
    assert.equal(submits.length,startSubmits+2)
