@@ -11,7 +11,7 @@ import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {requestUiLocale} from '@/lib/server-locale'
 import {guestlistFieldCopy,guestlistScopeCopy} from '@/lib/events/guestlist-scope-copy'
 import {withRequestDeadline} from '@/lib/request-deadline'
-import {guestlistRequestedEvent,observeGuestlistAssignments,observeGuestlistEvents,observeGuestlistShifts} from '@/lib/events/guestlist-event-scope'
+import {guestlistRequestedEvent,observeGuestlistAssignments,observeGuestlistEvents,observeGuestlistShifts,observeGuestlistWorkplaces,observeGuestlistBackstageSetting} from '@/lib/events/guestlist-event-scope'
 
 export const dynamic='force-dynamic'
 
@@ -132,11 +132,13 @@ export default async function GuestlistPage({
   let settingsLoadError=false
   if(settings){
     const [workplaceResult,settingsResult]=settings
-    const workplaceReady=workplaceResult?.error===null&&Array.isArray(workplaceResult.data)
-    settingsLoadError=!workplaceReady||settingsResult?.error!==null
-    workplaces=workplaceReady?workplaceResult.data:[]
-    workplaceContextName=params.workplace?workplaces.find(workplace=>workplace.id===params.workplace)?.name||null:null
-    backstageWorkplaceId=settingsLoadError?'':settingsResult?.data?.backstage_workplace_id||''
+    const verifiedWorkplaces=observeGuestlistWorkplaces(workplaceResult)
+    const verifiedSetting=observeGuestlistBackstageSetting(settingsResult)
+    settingsLoadError=verifiedWorkplaces===null||verifiedSetting===null
+    workplaces=verifiedWorkplaces??[]
+    const requestedWorkplace=guestlistRequestedEvent(params.workplace)
+    workplaceContextName=requestedWorkplace?workplaces.find(workplace=>workplace.id===requestedWorkplace)?.name||null:null
+    backstageWorkplaceId=settingsLoadError?'':verifiedSetting?.workplaceId??''
   }
 
   const locale=await requestUiLocale(), fields=guestlistFieldCopy[locale], copy=guestlistScopeCopy[locale]

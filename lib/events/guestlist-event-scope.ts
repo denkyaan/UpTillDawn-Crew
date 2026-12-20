@@ -53,3 +53,24 @@ export function observeGuestlistEvents(result:Result,allowed?:ReadonlySet<string
   return {id,name:value.name,status:value.status,start_at:value.start_at,end_at:value.end_at}
  })
 }
+
+export function observeGuestlistWorkplaces(result:Result):{id:string;name:string}[]|null{
+ const seen=new Set<string>()
+ return completeList(result,value=>{
+  if(!row(value)||!validId(value.id)||typeof value.name!=='string'||!value.name.trim())return null
+  const id=value.id.toLowerCase()
+  if(seen.has(id))return null
+  seen.add(id)
+  return {id,name:value.name}
+ })
+}
+
+export function observeGuestlistBackstageSetting(result:Result):{workplaceId:string|null}|null{
+ if(result?.error!==null)return null
+ const data=result.data
+ if(data===null)return {workplaceId:null}
+ if(!row(data))return null
+ const id=data.backstage_workplace_id
+ if(id===null)return {workplaceId:null}
+ return validId(id)?{workplaceId:id.toLowerCase()}:null
+}

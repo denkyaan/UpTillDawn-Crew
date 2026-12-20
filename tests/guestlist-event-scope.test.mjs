@@ -121,3 +121,41 @@ test('Original guestlist verifies event, entries, backstage checklist and settin
   }finally{delete globalThis[slot]}
  }
 })
+
+test('Original Guestlist keeps entrance usable while recovering incomplete backstage choices',async()=>{
+ const workplace='d4e22682-f91f-4d6e-85ea-677123ef9162'
+ const choices=[{id:workplace,name:'Fixture backstage'},{id:other,name:'Fixture second workplace'}]
+ for(const [name,workplaceRows,setting,ready,selected] of [
+  ['empty settings row',choices,null,true,''],
+  ['cleared setting',choices,{backstage_workplace_id:null},true,''],
+  ['saved lookup',choices,{backstage_workplace_id:workplace},true,workplace],
+  ['mobile link case',choices.map(row=>({...row,id:row.id.toUpperCase()})),{backstage_workplace_id:workplace.toUpperCase()},true,workplace],
+  ['unnamed workplace',[choices[0],{id:other,name:' '}],null,false],
+  ['duplicate workplace',[choices[0],{...choices[0],id:workplace.toUpperCase()}],null,false],
+  ['incomplete workplace row',[choices[0],null],null,false],
+  ['unknown saved field',choices,{},false],
+  ['invalid saved ID',choices,{backstage_workplace_id:23},false],
+  ['known inventory without workplaces',[],null,true,''],
+ ]){
+  const responses={events:read([event]),event_guestlist_entries:read([]),artist_backstage_checklists:read([]),
+   workplaces:read(workplaceRows),event_guestlist_settings:read(setting)}
+  const context={entryViews:[],checklistViews:[],locale:'nl',db:{from(table){
+   assert.ok(Object.hasOwn(responses,table))
+   const result=responses[table]
+   const q={select:()=>q,neq:()=>q,order:()=>q,eq:()=>q,abortSignal:()=>q,
+    async maybeSingle(){return result},then(resolve,reject){return Promise.resolve(result).then(resolve,reject)},
+   }
+   return q
+  }}}
+  globalThis[slot]=context
+  try{
+   const html=renderToStaticMarkup(await GuestlistPage({searchParams:Promise.resolve({event:id,workplace:name==='mobile link case'?workplace.toUpperCase():workplace})}))
+   assert.equal(context.entryViews.length,1,name)
+   assert.equal(context.checklistViews.length,1,name)
+   assert.equal(html.includes('BACKSTAGE INSTELLEN'),ready,name)
+   assert.equal(html.includes('data-guestlist-read-retry="settings"'),!ready,name)
+   if(ready)assert.ok(html.includes('value="'+selected+'" selected=""'),name)
+   if(ready&&workplaceRows.length)assert.match(html,/Werkplekmodule: Fixture backstage/,name)
+  }finally{delete globalThis[slot]}
+ }
+})

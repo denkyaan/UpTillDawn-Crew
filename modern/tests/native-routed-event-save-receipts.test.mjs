@@ -970,3 +970,92 @@ test('Main local CSV imports distinguish confirmed rejection from an interrupted
   }
  }
 })
+
+test('Main address readiness separates short input, temporary reads and cooldown without contacting an address service',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const [mode,query,status,retryAfter] of [
+  ['short',' X ',200,null],['empty',' ',200,null],['long','é'.repeat(201),400,null],
+  ['session unavailable','Leuven',503,null],['approval unavailable','Liège',503,null],
+  ['approval incomplete','Gent',503,null],['limiter unavailable','Leuven',503,null],
+  ['limiter incomplete','Bruxelles',503,null],['cooldown','Leuven',429,'11'],
+  ['unspecified cooldown','Gent',429,'60'],['invalid cooldown','Bruxelles',429,'60'],
+  ['exact max length','a'.repeat(200),429,'11'],
+ ]){
+  const calls=[]
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin,'These decisions precede any provider fetch')
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   const name=url.pathname.split('/').at(-1)
+   calls.push(name)
+   switch(name){
+    case 'upt_current_session_context':
+     if(mode==='session unavailable')return Response.json({code:'57014'},{status:400})
+     return Response.json([{id:actor,role:'staff',approved:true,account_blocked:false,is_owner:false}])
+    case 'upt_is_approved':
+     if(mode==='approval unavailable')return Response.json({code:'57014'},{status:400})
+     return Response.json(mode==='approval incomplete'?null:true)
+    case 'upt_geoapify_rate_limit':
+     if(mode==='limiter unavailable')return Response.json({code:'57014'},{status:400})
+     if(mode==='limiter incomplete')return Response.json({retry_after:11})
+     return Response.json({allowed:false,...(mode==='unspecified cooldown'?{}:{retry_after:mode==='invalid cooldown'?1.5:11})})
+    default:return assert.fail('Unexpected database call '+name)
+   }
+  }
+  const route=MAIN_ORIGIN+'/api/geocode/autocomplete?'+new URLSearchParams({q:query,lang:'fr'})
+  const res=await app.request(new Request(route,{headers:{Cookie:cookie}}),{},env)
+  const result=await res.json(),label=mode+' '+JSON.stringify(result)
+  assert.equal(res.status,status,label)
+  assert.equal(res.headers.get('retry-after'),retryAfter,label)
+  assert.equal(res.headers.get('location'),null)
+  assert.deepEqual(calls,['upt_current_session_context',...(mode==='session unavailable'?[]:['upt_is_approved']),
+   ...(mode.startsWith('limiter')||mode.includes('cooldown')||mode==='exact max length'?['upt_geoapify_rate_limit']:[])],label)
+  if(status===200)assert.deepEqual(result,{results:[]},label)
+  else{
+   assert.equal(result.results,undefined,label)
+   assert.equal(typeof result.error,'string')
+  }
+ }
+})
+
+test('Main cancels superseded local address lookups during approval or cooldown reads and processes only the new request',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const step of ['upt_is_approved','upt_geoapify_rate_limit']){
+  const started=Promise.withResolvers(),release=Promise.withResolvers(),calls=[]
+  const aborter=new AbortController()
+  let block=true
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin)
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   const name=url.pathname.split('/').at(-1)
+   calls.push(name)
+   if(name==='upt_current_session_context')return Response.json([{id:actor,role:'staff',approved:true,account_blocked:false,is_owner:false}])
+   if(block&&name===step){started.resolve(req.signal);await release.promise}
+   if(name==='upt_is_approved')return Response.json(true)
+   assert.equal(name,'upt_geoapify_rate_limit')
+   return Response.json(block?{allowed:true}:{allowed:false,retry_after:8})
+  }
+  const route=MAIN_ORIGIN+'/api/geocode/autocomplete?q=Leuven'
+  const pending=app.request(new Request(route,{headers:{Cookie:cookie},signal:aborter.signal}),{},env)
+  try{
+   const transport=await started.promise
+   aborter.abort()
+   const cancelled=await pending
+   assert.equal(cancelled.status,503)
+   assert.equal(transport.aborted,true)
+   assert.deepEqual(await cancelled.json(),{error:'Locatiezoeker tijdelijk niet beschikbaar.'})
+   release.resolve()
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(calls,['upt_current_session_context','upt_is_approved',
+    ...(step==='upt_geoapify_rate_limit'?[step]:[])])
+   block=false
+   const response=await app.request(new Request(route,{headers:{Cookie:cookie}}),{},env)
+   assert.equal(response.status,429)
+   assert.equal(response.headers.get('retry-after'),'8')
+   assert.deepEqual(calls.slice(-3),['upt_current_session_context','upt_is_approved','upt_geoapify_rate_limit'])
+  }finally{release.resolve()}
+ }
+})

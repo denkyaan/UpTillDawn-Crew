@@ -1,4 +1,4 @@
-import {readOperationalSource,readAssistantDatabaseQuery,operationalArtistSample,withoutAmbiguousOperationalIdentities} from "@/lib/administration/assistant-evidence"
+import {readOperationalSource,readAssistantDatabaseQuery,operationalArtistSample,operationalInventoryEvidence,withoutAmbiguousOperationalIdentities} from "@/lib/administration/assistant-evidence"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { z } from 'zod'
@@ -76,6 +76,7 @@ export async function POST(request:Request){
   const inEvent=<T extends {event_id?:string|null}>(rows:T[])=>eventId?rows.filter(row=>row.event_id===eventId):rows
   const guestEvidence=withoutAmbiguousOperationalIdentities(inEvent(confirmedRows(guestlist,guestlistError)),row=>row.id)
   const backstageEvidence=withoutAmbiguousOperationalIdentities(inEvent(confirmedRows(backstage,backstageError)),row=>typeof row.artist_received==='boolean'?row.guestlist_entry_id:null)
+  const inventoryEvidence=operationalInventoryEvidence(inEvent(confirmedRows(inventory,inventoryError)))
   const artistPresence=operationalArtistSample(artistsError?null:artists,backstageEvidence.rows,eventId)
   const context={
     activeEventId:eventId||null,
@@ -83,7 +84,7 @@ export async function POST(request:Request){
     events:confirmedRows(events,eventsError).filter(row=>!eventId||row.id===eventId),
     operationalAlerts:inEvent(confirmedRows(alerts as Array<{event_id?:string}>|null,alertsError)).slice(0,50),
     openIncidents:inEvent(confirmedRows(incidents,incidentsError)),
-    inventoryExceptions:inEvent(confirmedRows(inventory,inventoryError)).filter(i=>i.available_quantity<=i.reorder_threshold||i.missing_quantity>0||i.damaged_quantity>0),
+    inventoryExceptions:inventoryEvidence.exceptions,
     artistPresence:artistPresence.items,
     artistPresenceSample:artistPresence.metadata,
     guestlist:guestEvidence.rows.slice(0,300),
@@ -91,7 +92,7 @@ export async function POST(request:Request){
     sales:salesSample,
     cashRegisters:registerSample,
     recovery:recoveryError?null:recovery,
-    unavailableSources:[['events',eventsError],['operationalAlerts',alertsError],['incidents',incidentsError],['inventory',inventoryError],['recovery',recoveryError],['guestlist',guestlistError||guestEvidence.incomplete],['artistPresence',artistPresence.metadata===null],['backstage',backstageError||backstageEvidence.incomplete],['sales',salesSample===null],['registers',registerSample===null]].filter(([,error])=>Boolean(error)).map(([name])=>name),
+    unavailableSources:[['events',eventsError],['operationalAlerts',alertsError],['incidents',incidentsError],['inventory',inventoryError||inventoryEvidence.incomplete],['recovery',recoveryError],['guestlist',guestlistError||guestEvidence.incomplete],['artistPresence',artistPresence.metadata===null],['backstage',backstageError||backstageEvidence.incomplete],['sales',salesSample===null],['registers',registerSample===null]].filter(([,error])=>Boolean(error)).map(([name])=>name),
     salesClassification:operationalSalesClassification,
     dataLimitations:'Operational records and sales are capped samples, not exhaustive totals. Artist presence uses a separate artist-only sample. A missing artist or backstage status in a sample does not establish absence. Do not claim complete revenue, cash balance, inventory, guestlist or incident counts from these samples. Never infer success when a query is unavailable.',
   }

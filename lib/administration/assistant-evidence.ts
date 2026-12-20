@@ -33,6 +33,27 @@ export function hasAssistantEvidence(results:readonly AssistantRead[]):boolean{
   assistantExactCount(result)!==unavailable)
 }
 
+type OperationalInventoryRow={
+ name:unknown;available_quantity:unknown;reorder_threshold:unknown;missing_quantity:unknown;damaged_quantity:unknown
+}
+
+/** Unavailable numbers are not zero, and valid sibling stock stays visible. */
+export function operationalInventoryEvidence<T extends OperationalInventoryRow>(rows:readonly T[]){
+ const exceptions:T[]=[]
+ let incomplete=false
+ const number=(value:unknown):value is number=>typeof value==='number'&&Number.isFinite(value)
+ for(const row of rows){
+  const {name,available_quantity:available,reorder_threshold:threshold,missing_quantity:missing,damaged_quantity:damaged}=row
+  if(typeof name!=='string'||!name.trim()||!number(available)||!number(threshold)||threshold<0||
+    !number(missing)||missing<0||!number(damaged)||damaged<0){
+   incomplete=true
+   continue
+  }
+  if(available<=threshold||missing>0||damaged>0)exceptions.push(row)
+ }
+ return {exceptions,incomplete}
+}
+
 /** Operational AI gets only confirmed response shapes, without holding other reads open. */
 export async function readOperationalSource<T>(
  query:{retry(enabled:boolean):{abortSignal(signal:AbortSignal):PromiseLike<{data:T;error:unknown}>}},

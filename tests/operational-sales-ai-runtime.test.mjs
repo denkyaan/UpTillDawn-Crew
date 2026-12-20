@@ -57,7 +57,11 @@ test('Admin AI scopes operations and validates legacy financial samples before m
       const error=failedSource===table||(failedSource==='artist-only'&&entryType==='artist')||(selling&&saleError)||(register&&registerError)
       const scopedSource=contextRows[table]
       const fixture=manyArtists&&table==='event_guestlist_entries'?Array.from({length:101},(_,i)=>({...selectedArtist,id:'artist-'+i})):crowdedGuestlist&&table==='event_guestlist_entries'?[...Array.from({length:500},(_,i)=>({id:'guest-'+i,event_id:current,name:'Regular guest',entry_type:'guest',spots_total:1,spots_checked_in:0})),selectedArtist]:selling?[...other,...sales]:register?[...otherRegisters,...rows]:scopedSource?
-       [...Array.from({length:scopedSource[0]},(_,i)=>({id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer,...(table==='artist_backstage_checklists'?{guestlist_entry_id:'unrelated-'+i,artist_received:false}:{})})),scopedSource[1]]:[]
+       [...Array.from({length:scopedSource[0]},(_,i)=>({
+        id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer,
+        ...(table==='artist_backstage_checklists'?{guestlist_entry_id:'unrelated-'+i,artist_received:false}:{}),
+        ...(table==='inventory_items'?{name:'Fixture reserve '+i,available_quantity:12,reorder_threshold:3,missing_quantity:0,damaged_quantity:0}:{})
+       })),scopedSource[1]]:[]
       calls.push({table,event,limit,orders,fields,entryType})
       if(extraArtist&&table==='event_guestlist_entries')fixture.push(extraArtist)
       if(extraBackstage&&table==='artist_backstage_checklists')fixture.push(extraBackstage)
@@ -315,6 +319,13 @@ test('Admin AI settles an unavailable source and keeps confirmed operational dat
  for(const runtime of ['Next','Main'])await t.test(runtime,async localTest=>{
   localTest.mock.timers.enable({apis:['setTimeout']})
   let modelContext, ready, reads=0, callbacks=0, shape='normal', modelCalls=0
+  const knownStock={event_id:current,name:'Fixture drinks',available_quantity:2,reorder_threshold:3,missing_quantity:0,damaged_quantity:0}
+  const invalidStock=[
+   {...knownStock,name:'Unknown quantity',available_quantity:null},
+   {...knownStock,name:'Unconfirmed threshold',reorder_threshold:'12'},
+   {...knownStock,name:'Unconfirmed damage',available_quantity:20,damaged_quantity:'2'},
+   {...knownStock,name:'Invalid missing count',missing_quantity:-1},
+  ]
   const started=new Promise(resolve=>{ready=resolve})
   const makeQuery=(data,held=false)=>{
    let signal
@@ -333,7 +344,9 @@ test('Admin AI settles an unavailable source and keeps confirmed operational dat
   }
   const db={
    rpc(name){return makeQuery(name==='upt_is_admin'?true:shape==='none'?null:name==='upt_recovery_readiness'?{physicalRestoreProof:'pending'}:[])},
-   from(name){return makeQuery(shape==='none'||(shape==='partial'&&name==='inventory_items')?[null]:name==='events'?[{id:current,name:'Fixture event'}]:[],shape==='normal'&&name==='inventory_items')},
+   from(name){return makeQuery(shape==='none'||(shape==='partial'&&name==='inventory_items')?[null]:name==='events'?[{id:current,name:'Fixture event'}]:
+    name==='inventory_items'&&shape==='invalid-stock'?[knownStock,...invalidStock]:
+     name==='inventory_items'&&shape==='known-stock'?[knownStock]:[],shape==='normal'&&name==='inventory_items')},
   }
   const ai={run:async(_model,input)=>{modelCalls++;modelContext=JSON.parse(input.messages[1].content).context;return {response:'Unconfirmed inventory'}}}
   globalThis.__operationsFixture={db,ai}
@@ -363,11 +376,19 @@ test('Admin AI settles an unavailable source and keeps confirmed operational dat
    assert.deepEqual(modelContext.unavailableSources,['inventory'])
    assert.deepEqual(modelContext.inventoryExceptions,[])
    assert.equal(modelCalls,2)
+   shape='invalid-stock'
+   assert.equal((await begin()).status,200)
+   assert.deepEqual(modelContext.unavailableSources,['inventory'])
+   assert.deepEqual(modelContext.inventoryExceptions,[knownStock])
+   shape='known-stock'
+   assert.equal((await begin()).status,200)
+   assert.deepEqual(modelContext.unavailableSources,[])
+   assert.deepEqual(modelContext.inventoryExceptions,[knownStock])
    shape='none'
    const none=await begin()
    assert.equal(none.status,503)
    assert.equal(none.headers.get('cache-control'),'no-store')
-   assert.equal(modelCalls,2,'no model call should use completely unavailable operational data')
+   assert.equal(modelCalls,4,'no model call should use completely unavailable operational data')
   }finally{delete globalThis.__operationsFixture}
  })
 })
