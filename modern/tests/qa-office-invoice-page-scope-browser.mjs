@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+import {nativeInvoiceLinesImport} from '../src/api/native-final-imports.ts'
 import {peppolCopy} from '../../lib/administration/peppol-copy.ts'
 const peppolBefore=process.env.UPT_PEPPOL_PREPARATION_BEFORE==='1',peppolOnly=peppolBefore||process.env.UPT_PEPPOL_PREPARATION_ONLY==='1'
 const peppolPageBefore=process.env.UPT_PEPPOL_PAGE_READ_BEFORE==='1',peppolPageOnly=peppolPageBefore||process.env.UPT_PEPPOL_PAGE_READ_ONLY==='1'
@@ -125,12 +126,24 @@ try{
     if(importOnly&&loc.origin===origin&&loc.pathname==='/api/administration/finance/invoice-lines/import'){
      assert.equal(method,'POST')
      const request=new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()})
-     const form=await request.formData(),file=form.get('file')
+     const form=await request.clone().formData(),file=form.get('file')
      imports.push({documentId:form.get('documentId'),requestId:form.get('requestId'),filename:file.name,contents:await file.text()})
      if(importMode==='stall')return
      if(importMode==='wrong')return r.fulfill({status:200,json:{documentId:second.id,inserted:1,skipped:0}})
      if(importMode==='bad-count')return r.fulfill({status:200,json:{documentId:first.id,inserted:-1,skipped:2}})
-     return r.fulfill({status:200,json:{documentId:first.id,inserted:0,skipped:1}})
+     let attempts=0
+     const response=await nativeInvoiceLinesImport({rpc(name,args){
+      assert.equal(name,'upt_admin_import_invoice_lines_csv')
+      assert.equal(args.p_request,form.get('requestId'))
+      assert.equal(args.p_document,form.get('documentId'))
+      attempts++
+      const result=importMode==='unavailable'?{data:null,error:{code:'PGRST000'}}:
+       {data:{documentId:first.id,inserted:0,skipped:1},error:null}
+      return {retry(flag){assert.equal(flag,false);return this},abortSignal(signal){assert.equal(signal.aborted,false);return Promise.resolve(result)}}
+     }},request)
+     assert.equal(attempts,1)
+     assert.equal(response.status,importMode==='unavailable'?503:200)
+     return r.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()})
     }
     if(!['GET','HEAD','OPTIONS'].includes(method)&&(loc.pathname.startsWith('/api/')||(loc.pathname.startsWith('/rest/v1/')&&!loc.pathname.includes('/rpc/'))))writes++
     if(loc.origin!==database){console.error('UNMAPPED',loc.pathname,loc.search,r.request().postData());return r.fulfill({status:404,json:{}})}
@@ -375,7 +388,7 @@ try{
     assert.equal(await chooser.isDisabled(),true)
     assert.equal(await fileInput.evaluate(e=>e.files[0]?.name),'fixture-lines.csv')
     assert.equal(imports.length,1)
-    for(const mode of ['wrong','bad-count']){
+    for(const mode of ['unavailable','wrong','bad-count']){
      importMode=mode
      const before=imports.length
      await tap(again)
@@ -386,11 +399,11 @@ try{
     }
     importMode='verified'
     await tap(again)
-    await until(4)
+    await until(5)
     await warning.waitFor({state:'detached'})
     await panel.getByRole('status').filter({hasText:alreadyImported}).waitFor()
     await page.waitForFunction(()=>document.querySelector('input[type=file][accept=".csv,text/csv"]')?.files.length===0)
-    assert.deepEqual(imports,Array(4).fill({documentId:first.id,requestId:imports[0].requestId,filename:'fixture-lines.csv',contents:csv}))
+    assert.deepEqual(imports,Array(5).fill({documentId:first.id,requestId:imports[0].requestId,filename:'fixture-lines.csv',contents:csv}))
     assert.equal(page.url(),origin+path)
     assert.equal(writes,0)
     await evidence?.finish(page)

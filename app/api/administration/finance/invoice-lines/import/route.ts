@@ -1,3 +1,5 @@
+import {readInvoiceImportForm} from '@/lib/administration/ticket-import-request'
+import {requestQueryOnce,withRequestDeadline} from '@/lib/request-deadline'
 import {createHash} from 'node:crypto'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {NextResponse} from 'next/server'
@@ -12,33 +14,14 @@ const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{
  'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'
 }})
 
-async function boundedForm(request:Request,maxBytes=115_000):Promise<FormData|null>{
- const reader=request.body?.getReader()
- if(!reader)return null
- const chunks:Uint8Array[]=[]
- let size=0
- try{
-  while(true){
-   const {done,value}=await reader.read()
-   if(done)break
-   size+=value.byteLength
-   if(size>maxBytes){await reader.cancel();return null}
-   chunks.push(value)
-  }
-  const bytes=new Uint8Array(size)
-  let offset=0
-  for(const part of chunks){bytes.set(part,offset);offset+=part.byteLength}
-  return await new Response(bytes,{headers:{'Content-Type':request.headers.get('content-type')??''}}).formData()
- }catch{return null}
-}
-
 /** Browser supplies normalized CSV; SQL is responsible for all-or-nothing writes. */
 export async function POST(request:Request){
  if(!sameOrigin(request))return reply({error:'forbidden'},403)
  const access=await administrationAccess()
  if(!access.ok)return reply({error:'access_denied'},access.status)
- const form=await boundedForm(request)
- if(!form)return reply({error:'invalid_or_too_large_upload'},413)
+ const upload=await readInvoiceImportForm(request)
+ if(!upload.ok)return reply({error:upload.error},upload.status)
+ const {form}=upload
  const documentId=form.get('documentId'),requestId=form.get('requestId')
  const file=form.get('file')
  if(typeof documentId!=='string'||typeof requestId!=='string'||
@@ -56,13 +39,18 @@ export async function POST(request:Request){
  const hash=createHash('sha256').update(bytes).digest('hex')
  const name=safeUploadName(file.name).slice(0,200)
  const db=access.db as unknown as SupabaseClient
- const {data,error}=await db.rpc('upt_admin_import_invoice_lines_csv',{
+ const write=await withRequestDeadline(8_000,signal=>requestQueryOnce(db.rpc('upt_admin_import_invoice_lines_csv',{
   p_request:requestId,p_document:documentId,p_sha256:hash,
   p_source_name:name,p_rows:parsed.rows
- })
- if(error)return reply({error:error.code==='23505'?'conflicting_import':
-   error.code==='42501'?'access_denied':'import_rejected'},
-   error.code==='23505'?409:error.code==='42501'?403:422)
+ }),signal),request.signal).catch(()=>null)
+ if(!write||write.error===undefined)return reply({error:'invalid_import_result'},503)
+ const {data,error}=write
+ if(error){
+  if(error.code==='23505')return reply({error:'conflicting_import'},409)
+  if(error.code==='42501')return reply({error:'access_denied'},403)
+  if(error.code==='22023')return reply({error:'import_rejected'},422)
+  return reply({error:'invalid_import_result'},503)
+ }
  const receipt=verifiedImportReceipt(data,parsed.rows.length,{kind:'invoice-lines',documentId})
  if(!receipt)return reply({error:'invalid_import_result'},503)
  return reply({...receipt,documentId,

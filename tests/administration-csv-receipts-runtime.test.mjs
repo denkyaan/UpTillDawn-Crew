@@ -198,3 +198,60 @@ test('Next ticket endpoint does not confirm an incomplete database response and 
  assert.equal(retries,false)
  assert.ok(signal instanceof AbortSignal)
 })
+
+for(const [runtime,run] of [
+ ['Next',(_f,r)=>invoice.POST(r)],
+ ['Main Worker',(f,r)=>nativeInvoiceLinesImport(f.db,r)],
+]){
+ test(runtime+' invoice import aborts a pending upload without posting any lines',async t=>{
+  const f=fixture(t,{}),stop=new AbortController()
+  let started,cancelled=false
+  const pulling=new Promise(resolve=>{started=resolve})
+  const body=new ReadableStream({pull(){started();return new Promise(()=>{})},cancel(){cancelled=true}},{highWaterMark:0})
+  const input=new Request(origin+paths.invoice,{method:'POST',
+   headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Content-Type':'multipart/form-data; boundary=invoice-fixture'},
+   body,duplex:'half',signal:stop.signal})
+  const pending=run(f,input)
+  await pulling
+  stop.abort()
+  const response=await pending
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{error:'import_interrupted'})
+  assert.equal(cancelled,true)
+  assert.deepEqual(f.writes,[])
+ })
+ test(runtime+' invoice import confirms one result at most after a lost write response',async t=>{
+  const f=fixture(t,{}),stop=new AbortController()
+  let dispatch,finish,signal,retries=0
+  const writing=new Promise(resolve=>{dispatch=resolve})
+  f.db.rpc=(name,args)=>{
+   f.writes.push([name,args])
+   const action=new Promise(resolve=>{finish=resolve})
+   return Object.assign(action,{retry(flag){assert.equal(flag,false);retries++;return this},abortSignal(next){signal=next;dispatch();return this}})
+  }
+  const input=new Request(request('invoice'),{signal:stop.signal})
+  const pending=run(f,input)
+  await writing
+  stop.abort()
+  const response=await pending
+  assert.equal(signal.aborted,true)
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{error:'invalid_import_result'})
+  finish({data:{documentId,inserted:1,skipped:0},error:null})
+  await Promise.resolve()
+  expect(f,'invoice')
+  assert.equal(retries,1)
+ })
+ test(runtime+' invoice import distinguishes a known database rejection from an unverified result',async t=>{
+  for(const [code,status,error] of [
+   ['42501',403,'access_denied'],['22023',422,'import_rejected'],
+   ['PGRST000',503,'invalid_import_result'],
+  ]){
+   const f=fixture(t,{error:{code}})
+   const response=await run(f,request('invoice'))
+   assert.equal(response.status,status)
+   assert.deepEqual(await response.json(),{error})
+   expect(f,'invoice')
+  }
+ })
+}

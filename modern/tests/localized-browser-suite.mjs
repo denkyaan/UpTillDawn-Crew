@@ -161,6 +161,8 @@ const targeted=[
   fixtureEnv:{UPT_PLATFORM_SNAPSHOT_ONLY:'1'}},
  {id:'office-invoice-invalid-settlement',file:'modern/tests/qa-admin-finance-workspace-browser.mjs',portGroup:null,
   fixtureEnv:{UPT_FINANCE_INVALID_SETTLEMENT_ONLY:'1'}},
+ {id:'office-invoice-csv-same-request-recovery',file:'modern/tests/qa-office-invoice-page-scope-browser.mjs',portGroup:null,
+  fixtureEnv:{UPT_INVOICE_IMPORT_ONLY:'1'}},
  {id:'office-invoice-detail-deadline',file:'modern/tests/qa-office-invoice-page-scope-browser.mjs',portGroup:null,
   fixtureEnv:{UPT_INVOICE_DETAIL_DEADLINE_ONLY:'1'}},
  {id:'office-invoice-peppol-read-deadline',file:'modern/tests/qa-office-invoice-page-scope-browser.mjs',portGroup:null,
