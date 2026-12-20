@@ -32,10 +32,11 @@ export function previewProviderSettlement(rows:readonly SettlementTransaction[],
  let net=0
  const ids=new Set<string>()
  for(const row of rows){
-  if(!uuid.test(row.id)||ids.has(row.id)||row.provider!==first.provider||row.event_id!==first.event_id
+  const id=typeof row?.id==='string'?row.id.toLowerCase():''
+  if(!uuid.test(id)||ids.has(id)||row.provider!==first.provider||row.event_id!==first.event_id
     ||!['paid','refunded'].includes(row.status)
     ||!Number.isSafeInteger(row.amount_cents)||row.amount_cents<=0||row.amount_cents>maxCents)return null
-  ids.add(row.id)
+  ids.add(id)
   net+=row.status==='refunded'?-row.amount_cents:row.amount_cents
   if(!Number.isSafeInteger(net))return null
  }

@@ -275,3 +275,29 @@ test('original roster assignment defaults to an event shift without overlapping'
  }]])
  assert.deepEqual(f.refresh,['/portals/administration/rosters','/admin/management/rosters'])
 })
+
+for(const runtime of ['original','Main']){
+ test(runtime+' roster preserves the local midnight boundary in winter and summer proposals',async()=>{
+  for(const [date,start,end,expectedStart,expectedEnd] of [
+   ['winter','2027-01-15T23:30','2027-01-16T00:30','2027-01-15T22:30:00.000Z','2027-01-15T23:30:00.000Z'],
+   ['summer','2027-07-15T23:30','2027-07-16T00:30','2027-07-15T21:30:00.000Z','2027-07-15T22:30:00.000Z'],
+  ]){
+   const f=fixture(ok(proposal))
+   await execute(runtime,'createProposal',{event,title:'Fixture '+date,details:'Setup handover',start,end},f)
+   assert.deepEqual(f.calls,[['upt_admin_roster_create',{p_event:event,p_title:'Fixture '+date,p_details:'Setup handover',p_start:expectedStart,p_end:expectedEnd}]])
+  }
+ })
+ test(runtime+' roster preserves explicit teardown and rejects later stale review before any write',async()=>{
+  const ready=fixture(ok(null))
+  await execute(runtime,'planNewShift',{id:proposal,workplace,staff,role:' Last shift ',kind:'breakdown'},ready)
+  assert.deepEqual(ready.calls,[['upt_admin_roster_plan_new',{
+   p_id:proposal,p_workplace:workplace,p_user:staff,p_role_name:'Last shift',p_shift_kind:'breakdown',p_overlap_allowed:false,
+  }]])
+  for(const status of ['draft','approved','rejected','applied']){
+   const stale=fixture(ok(null),{review:{id:proposal,created_by:creator,status}})
+   await execute(runtime,'changeStatus',{id:proposal,action:'approve'},stale,{status:422})
+   assert.deepEqual(stale.calls,[])
+   assert.deepEqual(stale.refresh,[])
+  }
+ })
+}

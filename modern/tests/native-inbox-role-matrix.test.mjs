@@ -160,3 +160,97 @@ for(const [surface,id,handler] of routes){
   }
  })
 }
+
+function localInbox({answers=[],role='staff'}={}){
+ const incoming=answers.slice(),writes=[]
+ const db={
+  auth:{getUser:async()=>({data:{user:{id:current}},error:null})},
+  rpc:async(name,args)=>{
+   if(name==='upt_current_session_context')return {data:[{id:current,role,approved:true,
+    account_blocked:false,is_owner:false,effective_role:role}],error:null}
+   if(name==='upt_is_admin')return {data:role==='admin',error:null}
+   if(name==='upt_my_portal_assignments')return {data:[office],error:null}
+   assert.ok(['upt_mark_notification_read','upt_manage_own_notification_inbox'].includes(name))
+   writes.push([name,args])
+   assert.ok(incoming.length>0,'no automatic inbox replay')
+   const receipt=incoming.shift()
+   if(receipt instanceof Error)throw receipt
+   return receipt
+  },
+  from(){throw Error('An inbox action must not read or update individual rows through the table')},
+ }
+ return {db,writes}
+}
+function mailbox(id,fields,extra={}){
+ const fd=new FormData()
+ for(const [key,value] of Object.entries(fields)){
+  for(const item of Array.isArray(value)?value:[value])fd.append(key,item)
+ }
+ const wire=new FormData()
+ wire.set('_id',id)
+ wire.set('_args',JSON.stringify(encode([fd],wire)))
+ return new Request(origin+'/api/migration/actions',{method:'POST',
+  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin',...extra},body:wire})
+}
+
+test('office marks the chosen notice once and only updates the page for a confirmed receipt',async()=>{
+ const id='app/(app)/portals/administration/modules/[slug]/page.tsx#markAdministrationNotificationRead'
+ const f=localInbox({answers:[
+  {data:true,error:null},{error:null},new Error('Synthetic interrupted reply'),
+  {data:null,error:{code:'P0001',message:'Private fixture row'}},{data:null,error:null},
+ ]})
+ for(const [status,headers,pattern] of [
+  [409,{Cookie:'theme=dark; uptilldawn-language=fr','Accept-Language':'en'},/pas confirm/i],
+  [409,{Cookie:'theme=dark; uptilldawn-language=de','Accept-Language':'en'},/nicht bestätigt/i],
+  [409,{Cookie:'theme=dark; uptilldawn-language=es','Accept-Language':'it'},/niet bevestigd/i],
+  [422,{},null],[200,{},null],
+ ]){
+  const before=f.writes.length
+  const response=await finalOperationsActionResponse(mailbox(id,{notification_id:notice},headers),f.db,id)
+  assert.equal(response.status,status)
+  const result=await response.json()
+  if(pattern){
+   assert.equal(result.code,'crew_confirmation_unconfirmed')
+   assert.match(result.error,pattern)
+   assert.equal(result.refresh,undefined)
+  }
+  if(status===422)assert.equal(result.code,'action_failed')
+  if(status===200)assert.equal(result.refresh,true)
+  assert.deepEqual(f.writes.slice(before),[['upt_mark_notification_read',{p_notification:notice}]])
+ }
+})
+
+for(const [surface,id,handler] of routes){
+ test(surface+' inbox distinguishes ambiguous controls, malformed receipts and a confirmed empty inbox',async()=>{
+  const existing={notification_action:'dismiss_all',confirm:'yes'}
+  const reject=localInbox()
+  for(const fields of [
+   {...existing,confirm:['yes','no']},{...existing,notification_id:notice},
+   {...existing,notification_action:'dismiss_one'},{...existing,notification_action:'read_all'},
+   {...existing,notification_action:'dismiss_one',notification_id:'not selected'},
+   {...existing,notification_id:new File(['Fixture'], 'notification.txt')},
+  ]){
+   const response=await handler(mailbox(id,fields),reject.db,id)
+   assert.equal(response.status,422)
+   assert.deepEqual(reject.writes,[])
+  }
+  const f=localInbox({answers:[
+   {data:2,error:'Offline'},{data:2,error:[]},{data:0},
+   {data:0.5,error:null},{data:2147483648,error:null},{data:0,error:null},{data:2147483647,error:null},
+  ]})
+  for(const [i,expected] of [503,503,503,503,503,200,200].entries()){
+   const response=await handler(mailbox(id,existing,{
+    Cookie:'other=value; uptilldawn-language=fr','Accept-Language':'de',
+   }),f.db,id)
+   assert.equal(response.status,expected)
+   const result=await response.json()
+   assert.equal(result.refresh===true,expected===200)
+   if(expected===503){
+    assert.equal(result.code,'notification_inbox_write_unconfirmed')
+    assert.match(result.error,/boîte de réception/)
+   }
+   assert.equal(f.writes.length,i+1)
+  }
+  assert.ok(f.writes.every(([name,args])=>name==='upt_manage_own_notification_inbox'&&args.p_action==='dismiss_all'))
+ })
+}

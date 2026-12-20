@@ -27,3 +27,23 @@ test('only request owner can cancel an unreviewed correction',()=>{
  assert.throws(()=>cancelTimeCorrection(request,'manager'),/cannot be cancelled/)
  assert.throws(()=>cancelTimeCorrection(cancelled,'worker'),/cannot be cancelled/)
 })
+
+test('a withdrawn correction cannot later become reviewable from a late review receipt',()=>{
+ const cancelled=cancelTimeCorrection(request,'worker')
+ const lateReceipt={...cancelled,reviewedAt:800,reviewedBy:'manager'}
+ assert.equal(timeCorrectionIsValid(lateReceipt),false)
+ assert.equal(timeCorrectionCanReview(lateReceipt),false)
+ assert.throws(()=>reviewTimeCorrection(lateReceipt,'approved','manager',900),{message:'Time correction is not reviewable'})
+})
+
+test('already-reviewed corrections are immutable while a missing clock-out alone is a valid new request',()=>{
+ const endOnly={...request,requestedStartAt:null,reason:'Missed clock-out'}
+ assert.equal(timeCorrectionIsValid(endOnly),true)
+ assert.equal(timeCorrectionCanReview(endOnly),true)
+ const reviewed=reviewTimeCorrection(endOnly,'rejected','manager',600)
+ assert.equal(reviewed.requestedStartAt,null)
+ assert.equal(reviewed.requestedEndAt,request.requestedEndAt)
+ assert.equal(timeCorrectionIsValid(reviewed),true)
+ assert.equal(timeCorrectionCanReview(reviewed),false)
+ assert.throws(()=>cancelTimeCorrection(reviewed,'worker'),{message:'Time correction cannot be cancelled'})
+})
