@@ -113,7 +113,7 @@ function fixture(opts={}){
     async upload(path,file,options){
      storage.push({method:'upload',path,name:file.name,options})
      if(file.name===opts.failedUpload)return {error:{message:'Local storage rejected the file'}}
-     return {data:{path},error:null}
+     return {data:{path,fullPath:bucket+'/'+path,id:key(80+storage.length)},error:null}
     },
     async remove(paths){
      for(const path of paths)storage.push({method:'remove',path})

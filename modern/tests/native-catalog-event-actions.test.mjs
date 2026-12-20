@@ -163,7 +163,7 @@ test("ten action IDs exactly correspond to existing original source names and SQ
   assert.equal(nativeCatalogActionAllowed(bad),false)
 })
 test("catalog CRUD preserves the original sync of all eligible future events",async()=>{
- for(const [name,fields,rpc,args,postAction]of cases.filter(c=>c[4]==="sync-future")){
+ for(const [name,fields,rpc,args]of cases.filter(c=>c[4]==="sync-future")){
   const key=id(name),f=fixture()
   const r=await nativeCatalogActionResponse(post(key,fields),f.db,key)
   assert.equal(r.status,200,name)
@@ -706,4 +706,28 @@ test('event templates preserve section selection and reject ordinary invalid ide
  assert.deepEqual(g.calls.filter(([name])=>['upt_apply_event_template_v2','upt_sync_workplace_catalog_to_event'].includes(name)),
   [['upt_apply_event_template_v2',{p_template:item,p_name:'Fixture copied event',p_start:start,p_end:end,p_venue:undefined,p_address:undefined}],
    ['upt_sync_workplace_catalog_to_event',{p_event:created}]])
+})
+
+test('catalogue corrections never save the first conflicting capacity or stringify an attached note',async()=>{
+ for(const [name,fields,rpc,args] of cases.filter(([name])=>name.startsWith('workplace-catalog.ts#'))){
+  const key=id(name)
+  for(const field of Object.keys(fields)){
+   for(const malformed of ['duplicate','file']){
+    const form=fd(fields)
+    if(malformed==='duplicate')form.append(field,'another selection')
+    else form.set(field,new File(['fixture office notes'],'notes.txt'))
+    const f=fixture({events:[{id:event}]})
+    const response=await nativeCatalogActionResponse(post(key,{}, {args:[form]}),f.db,key)
+    assert.equal(response.status,422,name+' '+field+' '+malformed)
+    assert.ok(!f.calls.some(([called])=>called===rpc||called==='upt_sync_workplace_catalog_to_event'))
+   }
+  }
+  const f=fixture({events:[{id:event}]})
+  const response=await nativeCatalogActionResponse(post(key,fields),f.db,key)
+  assert.equal(response.status,200,name)
+  assert.deepEqual(f.calls.filter(([called])=>called===rpc),[[rpc,args]])
+  assert.deepEqual(f.calls.filter(([called])=>called==='upt_sync_workplace_catalog_to_event'),[
+   ['upt_sync_workplace_catalog_to_event',{p_event:event}],
+  ])
+ }
 })

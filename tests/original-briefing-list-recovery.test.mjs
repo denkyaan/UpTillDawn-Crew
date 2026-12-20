@@ -130,7 +130,14 @@ test('Original manager only opens briefing controls after its selected event and
   ['responsible_lead','responsible_assignments'],['admin','workplaces'],['admin','shifts']]){
   for(const odd of [{data:[]},{data:null,error:null},{data:[],error:{code:'timeout'}}]){
    const blocked=await render({...managerTables,[table]:odd},'en',{role,params:{event,workplace}})
-   assert.match(blocked.html,/data-briefing-scope-unavailable/)
+   if(['workplaces','responsible_assignments'].includes(table)){
+    assert.match(blocked.html,/data-briefing-scope-unavailable/)
+    assert.doesNotMatch(blocked.html,/data-briefing-checklists=/)
+   }else{
+    assert.match(blocked.html,/data-briefing-manager-scope-unavailable/)
+    assert.match(blocked.html,/data-briefing-checklists=/)
+    assert.match(blocked.html,/The staff list could not be verified/)
+   }
    assert.match(blocked.html,/could not be verified/)
    assert.match(blocked.html,/href=""[^>]*>Try again</)
    assert.doesNotMatch(blocked.html,/data-briefing-create=/)

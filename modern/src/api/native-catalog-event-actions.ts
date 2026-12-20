@@ -1,4 +1,4 @@
-import {checklistFormText} from '../../../lib/crew/checklist-form-fields.ts'
+import {checklistFormCheckbox,checklistFormText} from '../../../lib/crew/checklist-form-fields.ts'
 import {EventCreateFormError,parseEventDuplicate} from '../shared/event-create-form.ts'
 // Sixth disabled Main-QA action wave: original catalog maintenance, event
 // templates, event duplication/archive aliases and checklist creation.
@@ -71,9 +71,9 @@ function catalogAccessUnavailable(request:Request){
 }
 
 function capacity(fd:FormData){
- const minimum=nonnegative.parse(fd.get("minimum_staff")||0)
- const target=nonnegative.parse(fd.get("target_staff")||0)
- const maxRaw=String(fd.get("maximum_staff")||"").trim()
+ const minimum=nonnegative.parse(checklistFormText(fd,"minimum_staff")||0)
+ const target=nonnegative.parse(checklistFormText(fd,"target_staff")||0)
+ const maxRaw=String(checklistFormText(fd,"maximum_staff")||"").trim()
  const maximum=maxRaw?nonnegative.parse(maxRaw):undefined
  if(minimum>target||(maximum!==undefined&&target>maximum))
   throw Error("Invalid workplace capacity")
@@ -82,39 +82,39 @@ function capacity(fd:FormData){
  }
 }
 const optional=(fd:FormData,key:string,max:number)=>
- String(fd.get(key)||"").trim().slice(0,max)||undefined
+ String(checklistFormText(fd,key)||"").trim().slice(0,max)||undefined
 export function originalCatalogCommand(id:NativeCatalogActionId,fd:FormData):Command{
  switch(id){
   case "lib/actions/workplace-catalog.ts#createCatalogWorkplace":
    return {rpc:"upt_create_workplace_catalog",post:"sync-future",args:{
-    p_name:title.parse(fd.get("name")),
+    p_name:title.parse(checklistFormText(fd,"name")),
     p_description:optional(fd,"description",1000),
-    p_sort_order:nonnegative.parse(fd.get("sort_order")||0),
+    p_sort_order:nonnegative.parse(checklistFormText(fd,"sort_order")||0),
     ...capacity(fd)
    }}
   case "lib/actions/workplace-catalog.ts#updateCatalogWorkplace":
    return {rpc:"upt_update_workplace_catalog",post:"sync-future",args:{
-    p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_name:title.parse(fd.get("name")),
+    p_workplace:uuid.parse(checklistFormText(fd,"workplace_id")),
+    p_name:title.parse(checklistFormText(fd,"name")),
     p_description:optional(fd,"description",1000),
-    p_sort_order:nonnegative.parse(fd.get("sort_order")||0),
+    p_sort_order:nonnegative.parse(checklistFormText(fd,"sort_order")||0),
     ...capacity(fd),
-    p_is_active:fd.get("is_active")==="on"
+    p_is_active:checklistFormCheckbox(fd,"is_active")
    }}
   case "lib/actions/workplace-catalog.ts#createCatalogItem":
    return {rpc:"upt_create_workplace_catalog_item",post:"sync-future",args:{
-    p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_name:title.parse(fd.get("name")),
+    p_workplace:uuid.parse(checklistFormText(fd,"workplace_id")),
+    p_name:title.parse(checklistFormText(fd,"name")),
     p_category:optional(fd,"category",120),
-    p_quantity:stock.parse(fd.get("quantity")||0)
+    p_quantity:stock.parse(checklistFormText(fd,"quantity")||0)
    }}
   case "lib/actions/workplace-catalog.ts#updateCatalogItem":
    return {rpc:"upt_update_workplace_catalog_item",post:"sync-future",args:{
-    p_item:uuid.parse(fd.get("item_id")),
-    p_name:title.parse(fd.get("name")),
+    p_item:uuid.parse(checklistFormText(fd,"item_id")),
+    p_name:title.parse(checklistFormText(fd,"name")),
     p_category:optional(fd,"category",120),
-    p_quantity:stock.parse(fd.get("quantity")||0),
-    p_is_active:fd.get("is_active")==="on"
+    p_quantity:stock.parse(checklistFormText(fd,"quantity")||0),
+    p_is_active:checklistFormCheckbox(fd,"is_active")
    }}
   case "lib/actions/events.ts#captureEventTemplate":
    return {rpc:"upt_capture_event_template",args:parseTemplateCapture(fd)}

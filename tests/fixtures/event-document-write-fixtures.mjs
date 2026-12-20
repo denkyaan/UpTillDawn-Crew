@@ -59,7 +59,7 @@ function fixture(createClient,mode,hold){
    assert.ok(object.startsWith(scoped))
    calls.push(['upload',object]);uploads.add(object)
    if(hold)await hold()
-   return Response.json({Key:'work-media/'+object})
+   return Response.json({Key:'work-media/'+object,Id:receipt})
   }
   if(mode.startsWith('instruction-')){
    if(path.endsWith('/event_members'))return Response.json({user_id:foreign})

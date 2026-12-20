@@ -16,7 +16,7 @@ import { RoleGuideBriefing } from '@/components/crew/role-guide-briefing'
 import { withRequestDeadline } from '@/lib/request-deadline'
 import { signedWorkMediaWithExpiry } from '@/lib/crew/signed-work-media'
 import { requestUiLocale } from '@/lib/server-locale'
-import { briefingAttachmentListCopy, briefingListUnavailableCopy, briefingScopeCopy } from '@/lib/events/briefing-scope-copy'
+import { briefingAttachmentListCopy, briefingDirectoryUnavailableCopy, briefingListUnavailableCopy, briefingScopeCopy } from '@/lib/events/briefing-scope-copy'
 
 function PhotoGallery({rows,urls,locale,expiresAt}:{rows:Tables<'work_attachments'>[];urls:Map<string,string>;locale:Awaited<ReturnType<typeof requestUiLocale>>;expiresAt:number}){
  if(!rows.length)return null
@@ -74,7 +74,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  visibleBriefs=visibleBriefs.filter(b=>(!params.event||b.event_id===params.event)&&(!params.workplace||b.workplace_id===params.workplace))
  visiblePersonal=visiblePersonal.filter(i=>(!params.event||i.event_id===params.event)&&(!params.workplace||i.workplace_id===params.workplace)&&(!params.user||i.user_id===params.user))
  const hasStaffInstruction=visibleBriefs.length>0||visiblePersonal.length>0
- let scopeReadError=false
+ let scopeReadError=false,directoryReadError=false
  let events:AssignmentEvent[]=[],workplaces:AssignmentWorkplace[]=[],people:AssignmentPerson[]=[],memberships:AssignmentMembership[]=[]
  const acknowledgedRows=(result:{data:unknown;error:unknown})=>result?.error===null&&Array.isArray(result.data)
  if(isAdmin){
@@ -82,7 +82,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
    eventChoices,workplaceChoices,s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').eq('approved',true).order('full_name'),
    s.from('event_members').select('event_id,user_id'),s.from('shifts').select('event_id,workplace_id,user_id').neq('status','cancelled'),
   ])
-  scopeReadError=[eventResult,workplaceResult,personResult,membershipResult,shiftResult].some(result=>!acknowledgedRows(result))
+  scopeReadError=[eventResult,workplaceResult].some(result=>!acknowledgedRows(result))
+  directoryReadError=[personResult,membershipResult,shiftResult].some(result=>!acknowledgedRows(result))
   if(acknowledgedRows(eventResult))events=eventResult.data??[]
   if(acknowledgedRows(workplaceResult))workplaces=workplaceResult.data??[]
   if(acknowledgedRows(personResult))people=personResult.data??[]
@@ -105,7 +106,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     }))
     const uniquePeople=new Map<string,AssignmentPerson>()
     for(const directory of directories){
-     if(!acknowledgedRows(directory.result)){scopeReadError=true;continue}
+     if(!acknowledgedRows(directory.result)){directoryReadError=true;continue}
      for(const person of directory.result.data??[]){
       uniquePeople.set(person.id,{id:person.id,full_name:person.full_name})
       memberships.push({event_id:directory.eventId,workplace_id:directory.workplaceId,user_id:person.id})
@@ -155,7 +156,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  const attachments=[...(generalAttachments??[]),...(personalAttachments??[])]
  const signedAttachments=signedWorkMediaWithExpiry(attachments.map(attachment=>attachment.storage_path),(paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
  const briefingPhotos=(id:string)=>(generalAttachments??[]).filter(item=>item.briefing_id===id),instructionPhotos=(id:string)=>(personalAttachments??[]).filter(item=>item.personal_instruction_id===id)
- const checklistOptions=manager?workplaces.map(workplace=>({
+ const checklistOptions=manager&&!scopeReadError?workplaces.map(workplace=>({
   id:workplace.id,
   eventId:workplace.event_id,
   label:`${eventNames.get(workplace.event_id)||'Evenement'} — ${workplace.name}`,
@@ -168,10 +169,10 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  return <main data-briefing-workspace="true" className="space-y-5 p-4 md:p-8"><div><h1 className="text-3xl font-black">Briefing & checklists</h1>{isResponsible&&<p className="text-sm text-muted-foreground">Je kunt instructies voorbereiden voor evenementen waaraan je als verantwoordelijke bent toegewezen.</p>}<StaffUnavailableMessage available={hasOpenAssignedEvent||audienceUnavailable}><p className="mt-3 rounded-xl border p-4 text-muted-foreground">Instructies worden zichtbaar zodra je aan een evenement bent toegevoegd.</p></StaffUnavailableMessage></div>
  <RoleGuideBriefing role={user.role}/>
  {isAdmin&&<PlatformAiAssistant eventId={defaultEventId||undefined} contextKey="briefing" contextLabel="Briefing & checklists"/>}
- {manager&&scopeReadError&&<p role="status" data-briefing-manager-scope-unavailable data-no-translate className="rounded-xl border p-4">{briefingScopeCopy[locale].notVerified} <a href="" className="font-semibold underline">{briefingScopeCopy[locale].retry}</a></p>}
- {manager&&!scopeReadError&&(isAdmin||events.length>0)&&<ManagerOnly><div className="grid gap-4 lg:grid-cols-2"><form action={createBriefing} className="grid gap-3 rounded-xl border p-4"><h2 className="font-bold">Nieuwe algemene instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect requirePerson={false} workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''}/><BriefingAnalysisFields eventName={eventNames.get(defaultEventId)} eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><BriefingMediaInput/><button data-briefing-create="true" className="rounded-xl bg-violet-600 p-3">Instructie aanmaken</button></form>
+ {manager&&(scopeReadError||directoryReadError)&&<p role="status" data-briefing-manager-scope-unavailable data-no-translate className="rounded-xl border p-4">{directoryReadError?briefingDirectoryUnavailableCopy[locale]:briefingScopeCopy[locale].notVerified} <a href="" className="font-semibold underline">{briefingScopeCopy[locale].retry}</a></p>}
+ {manager&&!scopeReadError&&!directoryReadError&&(isAdmin||events.length>0)&&<ManagerOnly><div className="grid gap-4 lg:grid-cols-2"><form action={createBriefing} className="grid gap-3 rounded-xl border p-4"><h2 className="font-bold">Nieuwe algemene instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect requirePerson={false} workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''}/><BriefingAnalysisFields eventName={eventNames.get(defaultEventId)} eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><BriefingMediaInput/><button data-briefing-create="true" className="rounded-xl bg-violet-600 p-3">Instructie aanmaken</button></form>
  <form action={createPersonalInstruction} className="grid gap-3 rounded-xl border border-violet-500 p-4"><h2 className="font-bold">Persoonlijke instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''} defaultPersonId={params.user||''}/><BriefingAnalysisFields bodyPlaceholder="Persoonlijke instructie" eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><BriefingMediaInput/><button className="rounded-xl bg-violet-600 p-3">Instructie toewijzen</button></form></div></ManagerOnly>}
- {manager&&!scopeReadError&&checklistOptions.length>0&&<div data-briefing-checklists="true">
+ {manager&&checklistOptions.length>0&&<div data-briefing-checklists="true">
   <Suspense fallback={<p role="status" data-briefing-checklists-pending="true" className="rounded-2xl border p-4 text-sm text-muted-foreground">{checklistLoading}</p>}>
    <OperationalChecklistPanel userId={user.id} canManage={manager} canClose={manager} workplaceOptions={checklistOptions} locale={locale} templatesExpanded scope={contextEventId?{eventId:contextEventId,workplaceId:scopeWorkplaceId||undefined}:undefined} kinds={['opening','closing','safety','custom']}/>
   </Suspense>

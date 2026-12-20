@@ -156,18 +156,18 @@ export async function finalOperationsActionResponse(
     if(remove){
      const assignment=uuid(fd.get("assignment_id"))
      const target=await withRequestDeadline(6000,signal=>client.from("task_assignments")
-      .select("id,tasks(event_id)").eq("id",assignment).retry(false).abortSignal(signal).maybeSingle(),req.signal) as
-      {data:{id?:unknown;tasks?:{event_id?:unknown}}|null;error:unknown}
-     if(req.signal.aborted)return failure(503,"action_unavailable")
-     if(target.error!==null||target.data?.id!==assignment||!target.data.tasks?.event_id)throw Error("Event task required")
+      .select("id,tasks(event_id)").eq("id",assignment).retry(false).abortSignal(signal).maybeSingle(),req.signal).catch(()=>null) as
+      {data:{id?:unknown;tasks?:{event_id?:unknown}}|null;error:unknown}|null
+     if(req.signal.aborted||target?.error!==null)return failure(503,"action_unavailable")
+     if(target.data?.id!==assignment||!target.data.tasks?.event_id)throw Error("Event task required")
      if(!await confirmTaskAssignmentRemoval(signal=>platformRpcOnce(client,"upt_remove_task_assignment",{p_assignment:assignment},signal),8000,req.signal))
       throw Error("Task assignment update failed")
     }else{
      const task=uuid(fd.get("task_id")),user=uuid(fd.get("user_id"))
      const target=await withRequestDeadline(6000,signal=>client.from("tasks").select("id,event_id")
-      .eq("id",task).retry(false).abortSignal(signal).maybeSingle(),req.signal) as {data:{id?:unknown;event_id?:unknown}|null;error:unknown}
-     if(req.signal.aborted)return failure(503,"action_unavailable")
-     if(target.error!==null||target.data?.id!==task||!target.data.event_id)throw Error("Event task required")
+      .eq("id",task).retry(false).abortSignal(signal).maybeSingle(),req.signal).catch(()=>null) as {data:{id?:unknown;event_id?:unknown}|null;error:unknown}|null
+     if(req.signal.aborted||target?.error!==null)return failure(503,"action_unavailable")
+     if(target.data?.id!==task||!target.data.event_id)throw Error("Event task required")
      if(!await confirmAdditionalTaskAssignment(task,user,
       (id,recipient,signal)=>platformRpcOnce(client,"upt_assign_task",{p_task:id,p_user:recipient},signal),
       (id,recipient,signal)=>client.from("task_assignments").select("id,task_id,user_id")

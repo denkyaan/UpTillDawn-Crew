@@ -283,3 +283,28 @@ test('roster proposal workflow confirms civil time, exact shift settings and ind
   }
  }
 })
+
+test('native planner distinguishes event task lookup outages from an empty task list and permits a fresh edit',async()=>{
+ for(const [fields,table,matching,rpc] of [
+  [{task_id:task,user_id:user},'tasks',{id:task,event_id:event},'upt_assign_task'],
+  [{operation:'remove',assignment_id:assignment},'task_assignments',{id:assignment,tasks:{event_id:event}},'upt_remove_task_assignment'],
+ ]){
+  for(const [read,expected] of [
+   ['offline',503],[null,422],[{...matching,id:notice},422],
+   [table==='tasks'?{...matching,event_id:null}:{...matching,tasks:null},422],
+  ]){
+   const f=fixture({reads:{[table]:read}})
+   const result=await submit(f,assignmentAction,fields)
+   assert.equal(result.status,expected)
+   assert.equal(result.headers.get('cache-control'),'private, no-store')
+   assert.equal((await result.json()).code,expected===503?'action_unavailable':'action_failed')
+   assert.equal(f.reads.length,1)
+   assert.deepEqual(f.writes,[])
+  }
+  const recovered=fixture()
+  const result=await submit(recovered,assignmentAction,fields)
+  assert.equal(result.status,200)
+  assert.equal((await result.json()).refresh,true)
+  assert.deepEqual(recovered.writes,[[rpc,table==='tasks'?{p_task:task,p_user:user}:{p_assignment:assignment}]])
+ }
+})

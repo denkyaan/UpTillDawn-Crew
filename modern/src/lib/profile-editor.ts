@@ -24,13 +24,15 @@ export async function ownWorkplacePreferences(signal:AbortSignal):Promise<{prefe
   seen.add(id)
   filtered.push({id,name})
  }
+ if(options.length>0&&filtered.length===0)throw new Error("workplace_preference_unavailable")
  const preferred=typeof pref==="string"&&seen.has(pref.toLowerCase())?pref.toLowerCase():null
  return {preferred,options:filtered}
 }
 export async function signedOwnPhoto(path:string):Promise<string|null>{
  if(!path)return null
  const {data,error}=await withRequestDeadline(5000,()=>supabase().storage.from("profile-photos").createSignedUrl(path,180))
- return error?null:data?.signedUrl||null
+ const url=data?.signedUrl
+ return error===null&&typeof url==="string"&&/^https?:\/\//i.test(url)?url:null
 }
 export type SaveOwnProfileInput=Omit<ProfileInput,"hasPhoto">&{preferredOptions:readonly WorkplaceOption[]}
 export async function saveOwnProfile(uid:string,input:SaveOwnProfileInput,photo:File|null,hasExistingPhoto:boolean){
@@ -72,7 +74,7 @@ export async function saveOwnProfile(uid:string,input:SaveOwnProfileInput,photo:
       typeof outcome.data.id!=="string"||!outcome.data.id.trim())throw new Error("photo_upload_failed")
   }
   profileRpcStarted=true
-  const {error}=await withRequestDeadline(7000,signal=>db.rpc("upt_update_own_profile",{
+  const {data:profileReceipt,error}=await withRequestDeadline(7000,signal=>db.rpc("upt_update_own_profile",{
    p_full_name:clean.fullName,
    p_phone_number:clean.phone,
    p_date_of_birth:clean.dateOfBirth,
@@ -82,23 +84,23 @@ export async function saveOwnProfile(uid:string,input:SaveOwnProfileInput,photo:
    // Passing NULL preserves the existing path in the audited server RPC.
    p_profile_photo_path:uploadedPath||undefined
   }).retry(false).abortSignal(signal))
-  if(error)throw new Error("profile_update_rejected")
+  if(error!==null||profileReceipt!==null)throw new Error("profile_update_rejected")
   profileCommitted=true
   if(!input.isAdmin){
-   const {error:preferenceError}=await withRequestDeadline(5000,signal=>db.rpc("upt_set_own_workplace_preference",{
+   const {data:preferenceReceipt,error:preferenceError}=await withRequestDeadline(5000,signal=>db.rpc("upt_set_own_workplace_preference",{
     p_workplace:clean.preferredWorkplace
    }).retry(false).abortSignal(signal))
-   if(preferenceError)throw new Error("profile_preference_rejected")
+   if(preferenceError!==null||preferenceReceipt!==null)throw new Error("profile_preference_rejected")
   }
   const {data:completion,error:completionError}=await withRequestDeadline(5000,signal=>
    db.rpc("upt_current_profile_completion").retry(false).abortSignal(signal))
   const state=Array.isArray(completion)&&completion.length===1?completion[0]:null
-  if(completionError||!state||typeof state.required!=="boolean"||typeof state.completed!=="boolean"||(!state.required&&!state.completed))
+  if(completionError!==null||!state||typeof state.required!=="boolean"||typeof state.completed!=="boolean"||(!state.required&&!state.completed))
    throw new Error("profile_completion_unavailable")
   if(state.required&&!state.completed){
    const {data:ok,error:markError}=await withRequestDeadline(5000,signal=>
     db.rpc("upt_mark_own_profile_complete").retry(false).abortSignal(signal))
-   if(markError||ok!==true)throw new Error("profile_completion_rejected")
+   if(markError!==null||ok!==true)throw new Error("profile_completion_rejected")
   }
   // Never remove the previous photo in the migration candidate: other user
   // records may still reference it and cleanup is not part of this transaction.

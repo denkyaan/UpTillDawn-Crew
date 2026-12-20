@@ -18,3 +18,10 @@ export const briefingListUnavailableCopy={
  fr:'Toutes les instructions n’ont pas pu être chargées. Réessayer ne modifie aucune instruction.',
  de:'Nicht alle Anweisungen konnten geladen werden. Ein erneuter Versuch ändert keine Anweisungen.',
 } as const
+
+export const briefingDirectoryUnavailableCopy={
+ nl:'De personeelslijst kon niet worden gecontroleerd. De bevestigde checklists en instructies blijven beschikbaar.',
+ en:'The staff list could not be verified. Confirmed checklists and instructions are still available.',
+ fr:'Impossible de vérifier la liste du personnel. Les listes de contrôle et consignes confirmées restent disponibles.',
+ de:'Die Personalliste konnte nicht geprüft werden. Bestätigte Checklisten und Anweisungen bleiben verfügbar.',
+} as const

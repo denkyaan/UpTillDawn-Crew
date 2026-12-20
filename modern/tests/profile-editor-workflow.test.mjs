@@ -133,6 +133,8 @@ test('profile options preserve a confirmed preference and filter invalid rows in
  assert.ok(x.calls.every(c=>c.signal instanceof AbortSignal && !c.signal.aborted))
  x.state.replies[pc]={data:null,error:null}
  x.state.replies[oc]={data:[...Array(200).fill(null),option],error:null}
+ await assert.rejects(profile.ownWorkplacePreferences(sig),{message:'workplace_preference_unavailable'})
+ x.state.replies[oc]={data:[],error:null}
  assert.deepEqual(await profile.ownWorkplacePreferences(sig),{preferred:null,options:[]})
  x.state.replies[oc]={data:null,error:null}
  await assert.rejects(profile.ownWorkplacePreferences(sig),{message:'workplace_preference_unavailable'})
@@ -352,4 +354,40 @@ test('an upload without the exact photo path stops before any profile change eve
   assert.equal(await Promise.race([outcome,Promise.resolve('still waiting')]),'photo_upload_failed')
   assert.deepEqual(x.names(),['verify','upload','remove'])
  }finally{removed.resolve();t.mock.timers.reset()}
+})
+
+test('Worker profile never advances on an incomplete or contradictory save receipt',async t=>{
+ const x=setup(t)
+ const stages=[
+  [update,'profile_write_uncertain',['verify','upload',update],[{data:null},{error:null},{data:true,error:null}]],
+  [preference,'profile_partially_saved',['verify','upload',update,preference],[{data:null},{error:null},{data:true,error:null}]],
+  [completion,'profile_partially_saved',['verify','upload',update,preference,completion],[{data:[{required:true,completed:true}]}]],
+  [mark,'profile_partially_saved',['verify','upload',update,preference,completion,mark],[{data:true}]],
+ ]
+ for(const [stage,status,calls,replies] of stages){
+  const confirmed=x.state.replies[stage]
+  for(const reply of replies){
+   x.calls.length=0
+   x.state.replies[stage]=reply
+   await assert.rejects(profile.saveOwnProfile(uid,staff,png,false),{message:status})
+   assert.deepEqual(x.names(),calls)
+  }
+  x.state.replies[stage]=confirmed
+ }
+ x.calls.length=0
+ await profile.saveOwnProfile(uid,staff,null,true)
+ assert.deepEqual(x.names(),['verify',update,preference,completion,mark])
+})
+
+test('Worker profile preview requires an explicit signed URL instead of an incomplete photo response',async t=>{
+ const x=setup(t), path=uid+'/photo.png'
+ for(const photo of [
+  {data:{signedUrl:'https://fixture.invalid/photo'}},
+  {data:{signedUrl:2},error:null},{data:{signedUrl:'not ready'},error:null},
+ ]){
+  x.state.photo=photo
+  assert.equal(await profile.signedOwnPhoto(path),null)
+ }
+ x.state.photo={data:{signedUrl:'https://fixture.invalid/photo'},error:null}
+ assert.equal(await profile.signedOwnPhoto(path),'https://fixture.invalid/photo')
 })
