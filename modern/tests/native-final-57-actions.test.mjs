@@ -888,3 +888,47 @@ test('leaving during an attachment read, upload or link never advances a Worker 
   assert.ok(!f.calls.some(call=>['update','delete','remove'].includes(call[0])),phase)
  }
 })
+
+for(const pause of ["create","details","verification"])test("leaving a manual Driver booking during "+pause+" never acknowledges or continues a late save",async()=>{
+ const selected=finalCrewActionIds.find(id=>id.endsWith("#createDriverTransportTask"))
+ const known={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}
+ const fields={shift_id:subject,direction:"dropoff",passenger_name:"Fixture passenger",passenger_phone:"0000",
+  address:"Fixture address",scheduled_at:"2026-07-18T20:30",manual_travel_minutes:"25",manual_route_km:"12.5"}
+ const parent=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+ const f=fixture({driverShift:known,driverDetailsWrite:()=>({data:null,error:{code:"503"}})})
+ const traces=[]
+ const db={...f.db,
+  rpc(name,args){
+   const stops=name==="upt_create_assigned_task"&&pause==="create"||name==="upt_set_driver_task_details"&&pause==="details"
+   if(!stops)return f.db.rpc(name,args)
+   traces.push(name)
+   let signal
+   return {
+    retry(enabled){assert.equal(enabled,false);return this},
+    abortSignal(value){signal=value;return this},
+    then(resolve,reject){started.resolve(signal);return reply.promise.then(resolve,reject)},
+   }
+  },
+  from(table){
+   if(table!=="driver_task_details"||pause!=="verification")return f.db.from(table)
+   traces.push(table)
+   const q={select:()=>q,eq:()=>q,retry(enabled){assert.equal(enabled,false);return q},
+    abortSignal(signal){started.resolve(signal);return q},maybeSingle:()=>reply.promise}
+   return q
+  },
+ }
+ const pending=finalCrewActionResponse(post(selected,fields,{signal:parent.signal}),db,selected)
+ const signal=await started.promise
+ parent.abort()
+ reply.resolve(pause==="details"?{data:null,error:null}:pause==="create"?{data:subject,error:null}:{
+  data:{task_id:subject,direction:"dropoff",guestlist_entry_id:null,scheduled_at:"2026-07-18T18:30:00.000Z",
+   notify_at:"2026-07-18T17:50:00.000Z",estimated_drive_minutes:25,expected_km:12.5},error:null,
+ })
+ const response=await pending
+ assert.equal(response.status,409)
+ assert.equal((await response.json()).code,"driver_trip_unconfirmed")
+ assert.equal(signal?.aborted,true)
+ assert.equal(traces.length,1)
+ assert.equal(f.calls.some(([kind])=>kind==="delete"||kind==="read"),false)
+ if(pause==="create")assert.equal(f.calls.some(([,name])=>name==="upt_set_driver_task_details"),false)
+})

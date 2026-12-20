@@ -346,29 +346,27 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  const notify=new Date(scheduled.getTime()-(minutes+15)*60000).toISOString()
  const taskTitle=(direction==="pickup"?"Ophalen · ":"Afzetten · ")+passenger
  const description=phone+" · "+address+" · "+scheduled.toLocaleString("nl-BE",{timeZone:"Europe/Brussels"})
- const id=await confirmAssignedTaskCreation(()=>{
-  signal.throwIfAborted()
-  return db.rpc("upt_create_assigned_task",{
+ const id=await confirmAssignedTaskCreation(active=>
+  platformRpcOnce(db,"upt_create_assigned_task",{
    p_event:shift.event_id,p_workplace:shift.workplace_id,p_user:shift.user_id,
    p_title:taskTitle,p_description:description
-  })
- })
+  },active),undefined,signal)
  if(id===null)throw new DriverTripUnconfirmed()
  if(id===false)throw Error("Driver task creation rejected")
  const scheduledIso=scheduled.toISOString()
  const proof={task_id:id,direction,guestlist_entry_id:guestId,scheduled_at:scheduledIso,
   notify_at:notify,estimated_drive_minutes:minutes,expected_km:kilometers}
- const outcome=await confirmDriverTripSave(proof,()=>db.rpc("upt_set_driver_task_details",{
+ const outcome=await confirmDriverTripSave(proof,active=>platformRpcOnce(db,"upt_set_driver_task_details",{
   p_task:id,p_direction:direction,p_passenger_name:passenger,p_passenger_phone:phone,
   p_address:address,p_scheduled_at:scheduledIso,p_estimated_drive_minutes:minutes,p_notify_at:notify,
   p_expected_km:kilometers,p_guestlist_entry:guestId
- }),signal=>db.from("driver_task_details")
+ },active),signal=>db.from("driver_task_details")
   .select("task_id,direction,guestlist_entry_id,scheduled_at,notify_at,estimated_drive_minutes,expected_km")
-  .eq("task_id",id).retry(false).abortSignal(signal).maybeSingle())
+  .eq("task_id",id).retry(false).abortSignal(signal).maybeSingle(),undefined,undefined,signal)
  if(outcome==="saved")return
  if(outcome==="rejected"){
   if(!await confirmedTaskCleanup(id,signal=>db.from("tasks").delete().eq("id",id).select("id")
-   .retry(false).abortSignal(signal).maybeSingle()))throw new DriverTripUnconfirmed()
+   .retry(false).abortSignal(signal).maybeSingle(),undefined,signal))throw new DriverTripUnconfirmed()
   throw Error("Driver trip rejected")
  }
  throw new DriverTripUnconfirmed()

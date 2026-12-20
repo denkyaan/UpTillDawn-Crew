@@ -31,16 +31,16 @@ export const driverTripSaveCopy={
 /** One write, then one bounded read on ambiguity. A transport failure never
  * proves the details were not saved, so callers may only clean up on rejection. */
 export async function confirmDriverTripSave(
- expected:DriverTripProof,write:()=>PromiseLike<Result>,read:(signal:AbortSignal)=>PromiseLike<Result>,
- writeMs=8_000,readMs=6_000,
+ expected:DriverTripProof,write:(signal:AbortSignal)=>PromiseLike<Result>,read:(signal:AbortSignal)=>PromiseLike<Result>,
+ writeMs=8_000,readMs=6_000,parent?:AbortSignal,
 ):Promise<'saved'|'rejected'|'unconfirmed'>{
  try{
-  const result=await withRequestDeadline(writeMs,()=>write())
+  const result=await withRequestDeadline(writeMs,write,parent)
   if(result?.error===null&&result.data===null)return 'saved'
   if(explicitlyRejected(result?.error))return 'rejected'
  }catch{/* The completed write may have lost its response. */}
  try{
-  const result=await withRequestDeadline(readMs,read)
+  const result=await withRequestDeadline(readMs,read,parent)
   if(result?.error===null&&matchesDriverTripProof(result.data,expected))return 'saved'
  }catch{/* Leave the task intact when the check is unavailable. */}
  return 'unconfirmed'

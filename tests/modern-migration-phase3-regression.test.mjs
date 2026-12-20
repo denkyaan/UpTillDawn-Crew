@@ -47,7 +47,7 @@ test('offline chat uses a user scoped bounded outbox, stable operation ID and FI
  assert.ok(outbox.includes('MAX_PER_USER=50'))
  assert.ok(outbox.includes('EXPIRES_MS=7*86400_000'))
  assert.ok(outbox.includes('crypto.randomUUID()'))
- assert.ok(outbox.includes('await sendOwnChatMessage({operationId:item.id,channelId:item.channelId,body:item.body})'))
+ assert.ok(outbox.includes('await sendOwnChatMessage({operationId:item.id,channelId:item.channelId,body:item.body},uid)'))
  assert.ok(outbox.includes('if(user?.id!==uid)throw new Error("offline_user_mismatch")'))
  assert.ok(outbox.includes('if(current.uid!==uid)throw new Error("offline_user_mismatch")'))
  assert.ok(outbox.includes('for(const stale of all.filter'))

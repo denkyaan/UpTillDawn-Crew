@@ -68,7 +68,7 @@ test('missing or failed session has no write side effects',async t=>{
 })
 test('identity reads must confirm the active person before the requested operation',async t=>{
  const {calls,state,active}=fixture(t)
- for(const data of [null,[{...active,approved:false}],[{...active,account_blocked:true}],[{...active,id:responseId}]]){
+ for(const data of [null,[],[active,active],[active,{...active,approved:false}],[{...active,approved:false}],[{...active,account_blocked:true}],[{...active,id:responseId}]]){
   state.identity={data,error:null}; calls.length=0
   await assert.rejects(writes.markOwnChatRead(channel),/authorization_failed/)
   assert.deepEqual(calls,[['session'],['upt_current_session_context',undefined]])
@@ -101,7 +101,7 @@ test('the chat receipt preserves a single operation and accepts the UUID returne
 })
 test('a missing or malformed chat receipt never acknowledges an outbox send',async t=>{
  const {calls,state}=fixture(t)
- for(const data of [null,'','pending']){
+ for(const data of [null,'','pending','00000000-0000-0000-0000-000000000000']){
   state.ack={data,error:null}
   calls.length=0
   await assert.rejects(writes.sendOwnChatMessage(input),/chat_send_rejected/)
@@ -154,4 +154,24 @@ test('standalone chat accepts a full-length message and retries the same operati
   await assert.rejects(writes.sendOwnChatMessage({...input,...fields}),/invalid_identifier/)
   assert.deepEqual(calls,[])
  }
+})
+
+test('the outbox retains the previous account draft if the browser session changes after the user read',async t=>{
+ const {state,calls,active}=fixture(t)
+ for(const [key,value] of Object.entries({indexedDB:memoryDB(),navigator:{onLine:true}})){
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,key)
+  Object.defineProperty(globalThis,key,{configurable:true,value})
+  t.after(()=>descriptor?Object.defineProperty(globalThis,key,descriptor):delete globalThis[key])
+ }
+ const item=await chat.enqueueText(person,channel,'Private draft stays with its own account')
+ state.session={data:{session:{user:{id:responseId}}},error:null}
+ state.identity={data:[{...active,id:responseId}],error:null}
+ await assert.rejects(chat.flushOwnText(person),/offline_user_mismatch/)
+ assert.deepEqual(calls,[['session']])
+ assert.deepEqual((await chat.pendingText(person)).map(row=>[row.id,row.attempts,row.body]),[[item.id,0,item.body]])
+ assert.deepEqual(await chat.pendingText(responseId),[])
+ state.session={data:{session:{user:{id:person}}},error:null}
+ state.identity={data:[active],error:null}
+ assert.equal(await chat.flushOwnText(person),1)
+ assert.deepEqual(calls.filter(([name])=>name==='upt_send_chat_message_operation_v2').map(([,args])=>args.p_operation),[item.id])
 })

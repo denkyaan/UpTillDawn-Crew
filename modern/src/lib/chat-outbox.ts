@@ -71,7 +71,7 @@ export async function flushOwnText(uid:string):Promise<number>{
     const {supabase}=await import("./supabase")
     const {data:{user}}=await supabase().auth.getUser()
     if(user?.id!==uid)throw new Error("offline_user_mismatch")
-    await sendOwnChatMessage({operationId:item.id,channelId:item.channelId,body:item.body})
+    await sendOwnChatMessage({operationId:item.id,channelId:item.channelId,body:item.body},uid)
     await store("readwrite",s=>s.delete(item.id))
     delivered++
    }catch(error){

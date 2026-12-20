@@ -204,3 +204,116 @@ test('Event templates capture exact selected sections and synchronize only a con
   }
  }
 })
+
+async function runNativeCatalog(selected,input,db){
+ const body=new FormData()
+ body.set('_id',selected)
+ body.set('_args',JSON.stringify(encode([fields(input)],body)))
+ const request=new Request('https://fixture.invalid/api/migration/actions',{method:'POST',
+  headers:{origin:'https://fixture.invalid','accept-language':'en'},body})
+ const response=await nativeCatalogActionResponse(request,db,selected)
+ assert.equal(response.headers.get('cache-control'),'private, no-store')
+ return [response,await response.json()]
+}
+
+test('Native catalog saves normal setup edits exactly once and only follows confirmed writes with scoped future refresh',async()=>{
+ const workplace=id(25),item=id(26),second=id(27)
+ const notice='upt-save-success=catalog_sync_incomplete;'
+ for(const [operation,rpc,input,expected,receipt,result] of [
+  ['createCatalogWorkplace','upt_create_workplace_catalog',{name:'  Door team  ',description:'  Left gate  ',minimum_staff:'2',target_staff:'3',maximum_staff:'4',sort_order:'1'},
+   {p_name:'Door team',p_description:'Left gate',p_minimum_staff:2,p_target_staff:3,p_maximum_staff:4,p_sort_order:1},ok(workplace),200],
+  ['updateCatalogWorkplace','upt_update_workplace_catalog',{workplace_id:workplace,name:'Door crew',is_active:'on'},
+   {p_workplace:workplace,p_name:'Door crew',p_description:undefined,p_minimum_staff:0,p_target_staff:0,p_maximum_staff:undefined,p_sort_order:0,p_is_active:true},ok(null),200],
+  ['createCatalogItem','upt_create_workplace_catalog_item',{workplace_id:workplace,name:' Scanner ',category:' Devices ',quantity:'6'},
+   {p_workplace:workplace,p_name:'Scanner',p_category:'Devices',p_quantity:6},ok(item),200],
+  ['updateCatalogItem','upt_update_workplace_catalog_item',{item_id:item,name:'Old scanner',category:' ',quantity:'0'},
+   {p_item:item,p_name:'Old scanner',p_category:undefined,p_quantity:0,p_is_active:false},ok(null),200],
+  ['createCatalogWorkplace',null,{name:'Door',minimum_staff:'3',target_staff:'2'},null,null,422],
+  ['updateCatalogWorkplace',null,{workplace_id:workplace,name:'Door',target_staff:'4',maximum_staff:'2'},null,null,422],
+  ['createCatalogItem',null,{workplace_id:workplace,name:'Scanner',quantity:'-1'},null,null,422],
+  ['createCatalogItem','upt_create_workplace_catalog_item',{workplace_id:workplace,name:'Scanner'},
+   {p_workplace:workplace,p_name:'Scanner',p_category:undefined,p_quantity:0},ok(null),409],
+  ['updateCatalogItem','upt_update_workplace_catalog_item',{item_id:item,name:'Scanner'},
+   {p_item:item,p_name:'Scanner',p_category:undefined,p_quantity:0,p_is_active:false},{data:null,error:{code:'23514'}},422],
+ ]){
+  for(const partial of result===200?[false,true]:[false]){
+   const desk=fixture({receipt,sync:ok({workplaces:2,items:6})})
+   let readers=0
+   desk.db.from=table=>{
+    readers++
+    assert.equal(table,'events')
+    return {select(columns,options){
+     assert.deepEqual([columns,options],['id',{count:'exact'}])
+     return {neq(key,value){
+      assert.deepEqual([key,value],['status','archived'])
+      return {gte(key,value){
+       assert.equal(key,'end_at')
+       assert.ok(Number.isFinite(Date.parse(value)))
+       return Promise.resolve({...ok([{id:second}]),count:partial?2:1})
+      }}
+     }}
+    }}
+   }
+   const [response,payload]=await runNativeCatalog('lib/actions/workplace-catalog.ts#'+operation,input,desk.db)
+   assert.equal(response.status,result,operation)
+   assert.deepEqual(desk.sends,[...(rpc?[[rpc,expected]]:[]),...(result===200?[['upt_sync_workplace_catalog_to_event',{p_event:second}]]:[])])
+   assert.equal(readers,result===200?1:0)
+   if(result===200){
+    assert.equal(payload.refresh,true)
+    assert.equal(decode(payload.value,new FormData()),undefined)
+   }else{
+    assert.equal(payload.code,result===409?'workplace_catalog_creation_unconfirmed':'action_failed')
+    assert.notEqual(payload.refresh,true)
+   }
+   assert.equal(response.headers.get('set-cookie')?.startsWith(notice)??false,partial)
+  }
+ }
+})
+
+test('Native checklist creation distinguishes unavailable and missing workplace lookup from a confirmed write or rejection',async()=>{
+ const workplace=id(29),checklist=id(30)
+ const lookup=ok({id:workplace,event_id:event})
+ for(const [kind,role,read,receipt,status,code,write] of [
+  ['opening','responsible_lead',lookup,ok(checklist),200,null,true],
+  ['closing','admin',lookup,ok(checklist),200,null,true],
+  ['safety','',lookup,ok(checklist),200,null,true],
+  ['custom','responsible_lead',lookup,{data:null,error:{code:'23505'}},422,'action_failed',true],
+  ['safety','responsible_lead',lookup,ok(null),409,'checklist_creation_unconfirmed',true],
+  ['opening','responsible_lead',ok(null),null,422,'action_failed',false],
+  ['opening','responsible_lead',{data:null,error:{code:'PGRST000'}},null,503,'checklist_workplace_unavailable',false],
+  ['opening','responsible_lead',ok({id:workplace,event_id:null}),null,503,'checklist_workplace_unavailable',false],
+  ['opening','responsible_lead',()=>{throw Error('Temporary workplace response interruption')},null,503,'checklist_workplace_unavailable',false],
+  ['weekly','responsible_lead',lookup,null,422,'action_failed',false],
+ ]){
+  const desk=fixture({receipt})
+  const rpc=desk.db.rpc
+  desk.db.rpc=(name,args)=>name==='upt_current_profile'
+   ?Promise.resolve(ok([{approved:true,role:'responsible_lead'}]))
+   :name==='upt_current_effective_role'?Promise.resolve(ok(role)):rpc(name,args)
+  let reads=0
+  desk.db.from=table=>{
+   assert.equal(table,'workplaces')
+   return {select(columns){
+    assert.equal(columns,'id,event_id')
+    return {eq(key,value){
+     assert.deepEqual([key,value],['id',workplace])
+     return {retry(flag){assert.equal(flag,false);return this},abortSignal(signal){assert.equal(signal.aborted,false);return this},async maybeSingle(){
+      reads++
+      return typeof read==='function'?read():read
+     }}
+    }}
+   }}
+  }
+  const [response,payload]=await runNativeCatalog('lib/actions/uptilldawn.ts#createOperationalChecklist',
+   {kind,workplace_id:workplace,title:'  Check lighting  ',description:'  Inspect aisle  '},desk.db)
+  assert.equal(response.status,status,kind)
+  assert.equal(reads,kind==='weekly'?0:1)
+  assert.equal(payload.code,code??undefined)
+  assert.equal(Boolean(payload.refresh),status===200)
+  if(status===503)assert.match(payload.error,/Nothing was saved/)
+  if(status===409)assert.match(payload.error,/Check the checklist on this page/)
+  assert.deepEqual(desk.sends,write?[['upt_create_operational_checklist',{
+   p_event:event,p_workplace:workplace,p_kind:kind,p_title:'Check lighting',p_description:'Inspect aisle',
+  }]]:[])
+ }
+})

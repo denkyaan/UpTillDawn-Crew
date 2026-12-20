@@ -13,7 +13,7 @@ function request(action,fields,signal){
  const body=new FormData();body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
  return [new Request(origin+'/api/migration/actions',{method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body,signal}),id]
 }
-function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=false,assignmentRead=null,cleanupId=task,creation={data:task,error:null},updateFails=false,role='admin',leadAssignment=true,featureAllowed=true,leadMembers=true,shiftUsers=[first,second]}={}){
+function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=false,assignmentRead=null,cleanupId=task,creation={data:task,error:null},updateFails=false,role='admin',leadAssignment=true,featureAllowed=true,leadMembers=true,shiftUsers=[first,second],workplaceReply}={}){
  const changes=[],reads=[]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
@@ -56,6 +56,7 @@ function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=fals
      }
      reads.push([table,filters])
      assert.ok(['workplaces','briefings'].includes(table))
+     if(table==='workplaces'&&workplaceReply!==undefined)return workplaceReply
      return {data:{event_id:event,is_active:true,workplace_id:workplace},error:null}
     },
     then(resolve,reject){
@@ -237,4 +238,40 @@ for(const blocked of ['upt_create_assigned_task','upt_assign_task'])test('leavin
  assert.deepEqual(f.changes.map(([op])=>op),blocked==='upt_create_assigned_task'?
   ['upt_create_assigned_task']:['upt_create_assigned_task','upt_assign_task'])
  assert.equal(f.reads.some(([name])=>name==='task_assignments'),false)
+})
+
+test('crew tasks reject unavailable or archived workplace settings and recover only on the current active workplace',async()=>{
+ for(const [workplaceReply,status] of [
+  [{data:null,error:null},422],
+  [{data:null,error:{code:'503'}},422],
+  [{data:{event_id:event,is_active:false},error:null},422],
+  [{data:{event_id:briefing,is_active:true},error:null},422],
+  [{data:{event_id:event,is_active:true},error:null},200],
+ ]){
+  const f=fixture({workplaceReply})
+  assert.equal((await call(f,'createTask',taskFields)).status,status)
+  assert.deepEqual(f.reads[0],['workplaces',[['id',workplace]]])
+  if(status===422){
+   assert.equal(f.reads.length,1)
+   assert.deepEqual(f.changes,[])
+  }else{
+   assert.equal(f.changes[0][1].p_event,event)
+   assert.equal(f.changes[0][1].p_workplace,workplace)
+  }
+ }
+})
+
+test('event-wide briefing reads feature readiness for the selected event without inventing a workplace',async()=>{
+ const fields=[['event_id',event],['title','General crew briefing'],['body','Review front of house plan']]
+ for(const [featureAllowed,status] of [[false,422],[true,200]]){
+  const f=fixture({role:'responsible_lead',featureAllowed})
+  const response=await call(f,'createBriefing',fields)
+  assert.equal(response.status,status)
+  assert.deepEqual(f.reads,[
+   ['event_members',[['event_id',event],['user_id',actor],['event_role',['responsible_lead','admin']]]],
+   ['upt_feature_allowed',{p_feature:'briefings',p_event:event,p_workplace:undefined}],
+  ])
+  if(status===200)assert.equal(f.changes[0][2].workplace_id,null)
+  else assert.deepEqual(f.changes,[])
+ }
 })
