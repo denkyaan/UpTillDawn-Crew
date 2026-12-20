@@ -19,6 +19,8 @@ const record=(id,name)=>({id,name,status:'published',start_at:new Date(Date.now(
 const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
 const workplace='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
 const locales=['nl','en','fr','de']
+const thresholdLabel={nl:'Voorraaddrempel',en:'Stock threshold',fr:'Seuil de stock',de:'Bestandsschwelle'}
+const assetInputs=['asset_code','barcode','serial_number','location_label','maintenance_due_at','reorder_threshold','unit_cost','asset_notes']
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
  const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
@@ -72,7 +74,16 @@ try{
      await item.click()
      const field=panel.locator('input[name="maintenance_due_at"]')
      assert.equal(await field.inputValue(),'2026-12-20T00:30')
-     assert.equal(await panel.locator('label').first().getAttribute('for'),await field.getAttribute('id'))
+     for(const name of assetInputs){
+      const input=panel.locator('input[name="'+name+'"]')
+      const id=await input.getAttribute('id'),description=await input.getAttribute('aria-describedby')
+      assert.ok(id&&description,name+' must have a persistent label and help')
+      assert.ok((await panel.locator('label[for="'+id+'"]').innerText()).trim())
+      assert.ok((await panel.locator('[id="'+description+'"]').innerText()).trim())
+     }
+     const threshold=panel.getByLabel(thresholdLabel[locale],{exact:true})
+     assert.equal(await threshold.inputValue(),'0','a zero threshold is valid')
+
      const recommendation=page.locator('time[datetime="2026-12-19T23:30:00Z"]')
      assert.match(await recommendation.innerText(),/00:30/)
      await field.fill('2026-03-29T02:30')

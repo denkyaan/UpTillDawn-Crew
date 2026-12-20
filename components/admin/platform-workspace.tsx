@@ -70,6 +70,14 @@ const releaseTexts={
  }
 } as const
 
+const assetFieldNames=['asset_code','barcode','serial_number','location_label','reorder_threshold','unit_cost','asset_notes'] as const
+const assetFormCopy={
+ nl:[['Assetcode','Interne code om dit materiaal terug te vinden.'],['Barcode of QR','De code op het etiket.'],['Serienummer','Het nummer van de fabrikant.'],['Locatie','Waar het materiaal normaal ligt.'],['Voorraaddrempel','Waarschuw bij dit aantal beschikbare stuks of minder.'],['Eenheidskost (€)','Kostprijs van één stuk.'],['Notitie','Bijvoorbeeld de staat van het materiaal of afspraken.'],'Asset opslaan'],
+ en:[['Asset code','Internal code for finding this asset.'],['Barcode or QR','The code on the label.'],['Serial number','The number assigned by the manufacturer.'],['Location','Where the asset is normally kept.'],['Stock threshold','Warn when available stock reaches this quantity or less.'],['Unit cost (€)','Cost of one item.'],['Notes','For example, asset condition or handling instructions.'],'Save asset'],
+ fr:[['Code du matériel','Code interne pour retrouver le matériel.'],['Code-barres ou QR','Le code sur l’étiquette.'],['Numéro de série','Le numéro attribué par le fabricant.'],['Emplacement','L’endroit où le matériel est normalement rangé.'],['Seuil de stock','Alerte à ce nombre d’unités disponibles ou en dessous.'],['Coût unitaire (€)','Coût d’une unité.'],['Note','Par exemple, l’état du matériel ou les consignes.'],'Enregistrer le matériel'],
+ de:[['Inventarcode','Interner Code zum Wiederfinden des Materials.'],['Barcode oder QR','Der Code auf dem Etikett.'],['Seriennummer','Die vom Hersteller vergebene Nummer.'],['Lagerort','Wo das Material normalerweise aufbewahrt wird.'],['Bestandsschwelle','Warnung bei dieser verfügbaren Menge oder weniger.'],['Stückpreis (€)','Kosten für ein Stück.'],['Notiz','Zum Beispiel Zustand oder Hinweise zur Nutzung.'],'Material speichern'],
+} as const
+
 const assetPageText={
  nl:{nav:'Paginering inventaris',prev:'Vorige',next:'Volgende',page:'Pagina',none:'Geen inventarisitems op deze pagina.',failed:'Inventaris kon niet worden geladen.',retry:'Opnieuw proberen'},
  en:{nav:'Inventory pagination',prev:'Previous',next:'Next',page:'Page',none:'No inventory items on this page.',failed:'Inventory could not be loaded.',retry:'Try again'},
@@ -248,7 +256,29 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
         <div><h2 className="text-xl font-black">{platformModuleHelp('assets').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('assets').description}</p></div>
         {assetUnavailable?<div data-no-translate className="space-y-2"><p role="status">{assets.failed}</p><RetryPlatformAssetPage label={assets.retry}/></div>:
           !inventoryPage.length&&<p data-no-translate className="text-sm text-muted-foreground">{assets.none}</p>}
-        {inventoryPage.slice(0,assetPageSize).map(item=><details key={item.id} className="rounded-xl border p-3"><summary className="cursor-pointer font-semibold">{item.name} · {item.available_quantity}/{item.total_quantity}</summary><ConfirmedWriteForm createAction={updateAssetMetadata} messages={settingsMessages} className="mt-3 grid gap-2 sm:grid-cols-2" submitLabel="ASSET OPSLAAN" submitClassName="rounded-xl border p-3 font-bold sm:col-span-2" keepValues><input type="hidden" name="item_id" value={item.id}/><input name="asset_code" defaultValue={item.asset_code||''} placeholder="Assetcode" className={input}/><input name="barcode" defaultValue={item.barcode||''} placeholder="Barcode / QR" className={input}/><input name="serial_number" defaultValue={item.serial_number||''} placeholder="Serienummer" className={input}/><input name="location_label" defaultValue={item.location_label||''} placeholder="Locatie" className={input}/><AssetMaintenanceField key={item.maintenance_due_at??'none'} stored={item.maintenance_due_at} locale={locale}/><input name="reorder_threshold" type="number" min="0" defaultValue={item.reorder_threshold} className={input}/><input name="unit_cost" type="number" min="0" step="0.01" defaultValue={item.unit_cost_cents==null?'':item.unit_cost_cents/100} placeholder="Eenheidskost €" className={input}/><input name="asset_notes" defaultValue={item.asset_notes||''} placeholder="Assetnotitie" className={input}/></ConfirmedWriteForm></details>)}
+        {inventoryPage.slice(0,assetPageSize).map(item=>{
+          const copy=assetFormCopy[locale]
+          const values=[item.asset_code,item.barcode,item.serial_number,item.location_label,item.reorder_threshold,
+            item.unit_cost_cents==null?'':item.unit_cost_cents/100,item.asset_notes]
+          const field=(index:0|1|2|3|4|5|6)=>{
+            const name=assetFieldNames[index],id=item.id+'-'+name,[label,help]=copy[index],numeric=index===4||index===5
+            return <div key={name} data-no-translate className="space-y-1">
+              <label htmlFor={id} className="block text-sm">{label}</label>
+              <input id={id} name={name} type={numeric?'number':'text'} min={numeric?0:undefined} step={index===5?'0.01':undefined}
+                defaultValue={values[index]??''} aria-describedby={id+'-help'} className={input}/>
+              <p id={id+'-help'} className="text-xs text-muted-foreground">{help}</p>
+            </div>
+          }
+          return <details key={item.id} className="rounded-xl border p-3">
+            <summary className="cursor-pointer font-semibold">{item.name} · {item.available_quantity}/{item.total_quantity}</summary>
+            <ConfirmedWriteForm createAction={updateAssetMetadata} messages={settingsMessages} className="mt-3 grid gap-2 sm:grid-cols-2" submitLabel={copy[7]} submitClassName="rounded-xl border p-3 font-bold sm:col-span-2" keepValues>
+              <input type="hidden" name="item_id" value={item.id}/>
+              {([0,1,2,3] as const).map(field)}
+              <AssetMaintenanceField key={item.maintenance_due_at??'none'} stored={item.maintenance_due_at} locale={locale}/>
+              {([4,5,6] as const).map(field)}
+            </ConfirmedWriteForm>
+          </details>
+        })}
         {(assetPage>1||inventoryPage.length>assetPageSize)&&<nav data-no-translate aria-label={assets.nav} className="flex flex-wrap items-center gap-3 text-sm">
           {assetPage>1&&<Link className="rounded-lg border px-3 py-2" href={assetLink(assetPage-1)}>{assets.prev}</Link>}
           <span>{assets.page} {assetPage}</span>

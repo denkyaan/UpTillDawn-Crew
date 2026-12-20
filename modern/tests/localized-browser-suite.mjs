@@ -40,6 +40,7 @@ const files=[
   'tests/shift-request-form-recovery-browser.mjs',
   'modern/tests/qa-workplace-shift-read-recovery-browser.mjs',
   'modern/tests/qa-operations-read-recovery-browser.mjs',
+  'modern/tests/qa-platform-belgian-maintenance-browser.mjs',
   'modern/tests/qa-chat-route-recovery-browser.mjs',
   'modern/tests/qa-chat-receipts-browser.mjs',
   'modern/tests/qa-chat-send-lock-browser.mjs',
