@@ -47,6 +47,33 @@ function openTile(tile:CatalogTile):Draft{
 
 /** Editor surface only. Authorized integration must upload through the approved
  * media pipeline and archive tiles without deleting stock or booking history. */
+function useCatalogueWrite(){
+ const saveInFlight=useRef(false)
+ const mounted=useRef(false)
+ useEffect(()=>{
+  mounted.current=true
+  return()=>{mounted.current=false}
+ },[])
+ const [pending,setPending]=useState(false)
+ const [failed,setFailed]=useState(false)
+ async function execute(action:()=>Promise<boolean>,onSaved?:()=>void){
+  if(saveInFlight.current||!mounted.current)return
+  saveInFlight.current=true
+  setPending(true);setFailed(false)
+  try{
+   const saved=await action()
+   if(!mounted.current)return
+   if(saved)onSaved?.()
+   else setFailed(true)
+  }catch{if(mounted.current)setFailed(true)}
+  finally{
+   saveInFlight.current=false
+   if(mounted.current)setPending(false)
+  }
+ }
+ return {pending,failed,setFailed,execute}
+}
+
 export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTile,templateActions,reorderTiles,station,readOnly=false,canArchive=true,gridOrder,stockIndependent=false,stockLookupName,onDraftChange}:{
  locale:keyof typeof labels
  tiles:readonly CatalogTile[]
@@ -82,8 +109,6 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
    }})
   return()=>controller.abort()
  },[photo])
- const [pending,setPending]=useState(false)
- const [failed,setFailed]=useState(false)
  const [title,add,edit,deleteLabel,name,text,category,stock,voucherPrice,cents,upload,save,cancel,confirm,error]=labels[locale]
  const [colorLabel,up,down,previewLabel,barPreview,merchPreview,previewNote,photoError,noStock]=controls[locale]
  const photoOf=(id:string)=>tiles.find(tile=>tile.id===id)?.imageSrc
@@ -91,16 +116,11 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
  const photoReady=!photo||Boolean(previewPhoto)
  const availableStock=(station:CatalogDraft['station'],tileId:string|null)=>
   inventory.filter(item=>!tiles.some(tile=>tile.id!==tileId&&tile.station===station&&tile.inventoryItemId===item.id))
+ const {pending,failed,setFailed,execute:runWrite}=useCatalogueWrite()
  function reset(next:Draft|null){
   setDraft(next);setRemove(null);setPhoto(null);setPhotoState(null);setFailed(false);onDraftChange?.(Boolean(next))
  }
- async function execute(action:()=>Promise<boolean>,close=true){
-  if(pending)return
-  setPending(true);setFailed(false)
-  try{if(await action()){if(close)reset(null)}else setFailed(true)}
-  catch{setFailed(true)}
-  finally{setPending(false)}
- }
+ const execute=(action:()=>Promise<boolean>,close=true)=>runWrite(action,close?()=>reset(null):undefined)
  const stationTitle=(station:CatalogDraft['station'])=>station==='bar'?barPreview:merchPreview
  const menus=draft?.fields.station==='bar'?barMenus:merchMenus
  const menuNames=draft?.fields.station==='bar'?['Softs','Strongs','Food']:merchLabels[locale]

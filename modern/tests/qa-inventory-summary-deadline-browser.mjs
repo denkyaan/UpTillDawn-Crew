@@ -6,7 +6,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
-const origin='http://127.0.0.1:55320'
+const origin='http://127.0.0.1:'+(process.env.UPT_INVENTORY_LABELS_ONLY==='1'?'55324':process.env.UPT_INVENTORY_DETAILS_ONLY==='1'?'55323':process.env.UPT_INVENTORY_SCOPE_ONLY==='1'?'55322':'55320')
 const database=process.env.UPT_UI_FIXTURE_DB_ORIGIN||'http://127.0.0.1:55321'
 assert.ok(['http://127.0.0.1:55321','http://127.0.0.1:54321'].includes(database),'ISOLATED_UI_FIXTURE_DATABASE_ONLY')
 if(database.endsWith(':54321'))assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -23,12 +23,15 @@ const server=createServer(async(req,res)=>{
  try{res.setHeader('content-type',types[file.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(root+file))}
  catch{res.statusCode=404;res.end()}
 })
-await new Promise(r=>server.listen(55320,'127.0.0.1',r))
+await new Promise(r=>server.listen(Number(new URL(origin).port),'127.0.0.1',r))
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'inventory-summary-deadline-routed',
  tracked:['app/(app)/portals/administration/modules/[slug]/page.tsx'],
 }):null
 const baseline=process.env.UPT_INVENTORY_SUMMARY_BEFORE==='1'
+const scopeOnly=process.env.UPT_INVENTORY_SCOPE_ONLY==='1'
+const detailsOnly=process.env.UPT_INVENTORY_DETAILS_ONLY==='1'
+const labelsOnly=process.env.UPT_INVENTORY_LABELS_ONLY==='1'
 const words={
  nl:['Afwijkingstotalen zijn tijdelijk niet beschikbaar.','Opnieuw proberen','Volgende'],
  fr:['Les totaux des écarts sont temporairement indisponibles.','Réessayer','Suivante'],
@@ -47,7 +50,7 @@ try{
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     const selected={id:eventId,name:'Fixture active event'}
-    let writes=0,mode='stalled',started=0,details=0
+    let writes=0,mode='stalled',started=0,details=0,catalogueReads=0,scopedReads=0,labelsReads=0
     await ctx.route('**/*',async r=>{
      const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
      if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
@@ -58,8 +61,20 @@ try{
       key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:[]
      if(key==='events'){
       json=[selected]
-      if((r.request().headers().prefer||'').includes('count=exact'))
+      if(url.searchParams.get('id')?.startsWith('in.')){
+       labelsReads++
+       if(mode==='details-labels-stalled')return
+       if(mode==='details-labels-invalid')return r.fulfill({json:[null,{id:eventId,name:'Unconfirmed fixture event'}],headers})
+      }
+      if(url.searchParams.get('id')==='eq.'+eventId&&url.searchParams.get('select')==='id,name'){
+       scopedReads++
+       if(mode==='scope-both-stalled')return
+      }
+      if((r.request().headers().prefer||'').includes('count=exact')){
+       catalogueReads++
+       if(mode==='scope-catalogue-stalled'||mode==='scope-both-stalled')return
        return r.fulfill({status:200,json,headers:{...headers,'content-range':'0-0/1','access-control-expose-headers':'Content-Range'}})
+      }
      }
      if(key==='upt_administration_inventory_discrepancy_summary'){
       assert.equal(url.searchParams.get('p_event'),eventId)
@@ -75,6 +90,8 @@ try{
      if(key==='inventory_items'&&url.searchParams.get('select')?.startsWith('id,name,missing_quantity')){
       assert.equal(url.searchParams.get('event_id'),'eq.'+eventId)
       details++
+      if(mode==='details-stalled')return
+      if(mode==='details-invalid')return r.fulfill({json:[{id:'inventory-unknown-row',name:'Fixture broken item',damaged_quantity:0,event_id:eventId}],headers})
       const offset=Number(url.searchParams.get('offset')||0),limit=Number(url.searchParams.get('limit')||100)
       const total=mode==='failed'?100:101
       json=Array.from({length:total},(_,i)=>({id:'inventory-fixture-'+i,name:'Fixture material '+(i+1),missing_quantity:0,damaged_quantity:0,event_id:eventId})).slice(offset,offset+limit)
@@ -87,6 +104,102 @@ try{
     const touch=l=>mobile?l.tap():l.click()
     for(const path of ['/admin/management/inventory','/portals/administration/modules/inventory']){
      const url=origin+path+'?event='+eventId
+     if(labelsOnly){
+      mode='details-labels-invalid';details=0;labelsReads=0
+      await evidence?.start(page)
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      const records=page.locator('#administration-live-records')
+      await records.getByText('Fixture material 1',{exact:false}).first().waitFor({timeout:5_000})
+      assert.equal(labelsReads,1)
+      assert.ok(await records.getByText('Fixture active event',{exact:false}).count()>0)
+      assert.equal(await records.getByText('Unconfirmed fixture event',{exact:false}).count(),0)
+      assert.equal(page.url(),url)
+      assert.equal(writes,0)
+      await evidence?.finish(page)
+      console.log('PASS invalid supplemental event labels do not erase the confirmed material list',path,locale,mobile?'mobile':'desktop')
+      continue
+     }
+     if(detailsOnly){
+      await evidence?.start(page)
+      const records=page.locator('#administration-live-records')
+      const first=records.getByText('Fixture material 1',{exact:false}).first()
+      const warning=records.locator('[data-inventory-records-unavailable]')
+      for(const problem of ['details-stalled','details-invalid','details-labels-stalled']){
+       mode=problem;details=0;labelsReads=0
+       await page.goto(url,{waitUntil:'domcontentloaded'})
+       for(let i=0;i<60&&details===0;i++)await new Promise(r=>setTimeout(r,50))
+       assert.equal(details,1)
+       if(problem==='details-labels-stalled'){
+        for(let i=0;i<60&&labelsReads===0;i++)await new Promise(r=>setTimeout(r,50))
+        assert.equal(labelsReads,1)
+        await page.clock.fastForward(3_200)
+        await first.waitFor({timeout:5_000})
+        assert.equal(await warning.count(),0)
+        continue
+       }
+       if(problem==='details-stalled')await page.clock.fastForward(6_600)
+       await warning.getByRole('alert').waitFor({timeout:5_000})
+       assert.equal(await records.getByText('Fixture broken item',{exact:false}).count(),0)
+       assert.equal(await first.count(),0)
+       assert.equal(page.url(),url)
+       mode='recovered'
+       await touch(warning.getByRole('link',{name:retry,exact:true}))
+       await first.waitFor()
+       await warning.waitFor({state:'hidden'})
+       assert.equal(page.url(),url)
+       assert.equal(writes,0)
+      }
+      await evidence?.finish(page)
+      console.log('PASS stalled or invalid material lists and optional labels recover safely',path,locale,mobile?'mobile':'desktop')
+      continue
+     }
+     if(scopeOnly){
+      mode='scope-catalogue-stalled';catalogueReads=0;scopedReads=0;details=0
+      await evidence?.start(page)
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      for(let i=0;i<60&&catalogueReads===0;i++)await new Promise(r=>setTimeout(r,50))
+      assert.equal(catalogueReads,1)
+      await page.clock.fastForward(5_500)
+      const section=page.locator('section').filter({has:page.getByRole('heading',{name:({
+       nl:'Filter op evenement',fr:'Filtrer par événement',en:'Filter by event',de:'Nach Veranstaltung filtern',
+      })[locale],exact:true})})
+      const outage=section.getByRole('alert')
+      await outage.waitFor({timeout:5_000})
+      await page.locator('#administration-live-records').getByText('Fixture material 1',{exact:false}).first().waitFor()
+      assert.equal(catalogueReads,1)
+      assert.equal(scopedReads,1)
+      assert.equal(details,1)
+      assert.equal(page.url(),url)
+      mode='recovered'
+      const retryControl=section.getByRole('link',{name:retry,exact:true})
+      await touch(retryControl)
+      await section.getByRole('link',{name:'Fixture active event',exact:true}).waitFor()
+      await outage.waitFor({state:'hidden'})
+      assert.equal(page.url(),url)
+      assert.equal(writes,0)
+      mode='scope-both-stalled';catalogueReads=0;scopedReads=0;details=0
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      for(let i=0;i<60&&catalogueReads===0;i++)await new Promise(r=>setTimeout(r,50))
+      assert.equal(catalogueReads,1)
+      await page.clock.fastForward(4_300)
+      for(let i=0;i<60&&scopedReads===0;i++)await new Promise(r=>setTimeout(r,50))
+      assert.equal(scopedReads,1)
+      await page.clock.fastForward(2_900)
+      await outage.waitFor({timeout:5_000})
+      assert.equal(await page.locator('#administration-live-records').count(),0)
+      assert.equal(await page.locator('[data-inventory-scope-unavailable]').count(),0,'unconfirmed is not confirmed missing')
+      assert.equal(details,0)
+      assert.equal(page.url(),url)
+      mode='recovered'
+      await touch(retryControl)
+      await outage.waitFor({state:'hidden'})
+      await page.locator('#administration-live-records').getByText('Fixture material 1',{exact:false}).first().waitFor()
+      assert.equal(page.url(),url)
+      assert.equal(writes,0)
+      await evidence?.finish(page)
+      console.log('PASS stalled inventory event catalogue recovers without switching scope',path,locale,mobile?'mobile':'desktop')
+      continue
+     }
      mode='stalled';started=0;details=0
      await evidence?.start(page)
      await page.goto(url,{waitUntil:'domcontentloaded'})

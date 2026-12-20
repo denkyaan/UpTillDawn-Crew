@@ -5,7 +5,7 @@ import {salesInstant,salesExportTime} from '../lib/sales/recorded-time.ts'
 test('Excel uses Belgian wall time across midnight, while preserving the original instant',()=>{
  for(const [input,wallClock,utc] of [
   ['2026-12-05T23:30:00Z','2026-12-06T00:30:00.000Z','2026-12-05T23:30:00.000Z'],
-  ['2026-07-03T22:30:00.123456+00:00','2026-07-04T00:30:00.123Z','2026-07-03T22:30:00.123Z'],
+  ['2026-07-03T22:30:00.123456+00:00','2026-07-04T00:30:00.123Z','2026-07-03T22:30:00.123456Z'],
   ['2026-03-29T00:30:00Z','2026-03-29T01:30:00.000Z','2026-03-29T00:30:00.000Z'],
   ['2026-03-29T01:30:00Z','2026-03-29T03:30:00.000Z','2026-03-29T01:30:00.000Z'],
   ['2026-10-25T02:30:00+02:00','2026-10-25T02:30:00.000Z','2026-10-25T00:30:00.000Z'],
@@ -44,4 +44,15 @@ test('valid leap days and offset crossings preserve the receipt timestamp',()=>{
   ['2026-04-30T23:59:59Z','2026-04-30T23:59:59.000Z'],
   ['2026-12-31T23:59:59-03:30','2027-01-01T03:29:59.000Z'],
  ]) assert.equal(salesInstant(input)?.toISOString(),utc,input)
+})
+
+test('The audit column keeps distinct sub-millisecond sales while their spreadsheet wall clock remains identical',()=>{
+ const first=salesExportTime('2026-12-31T23:59:59.001001-03:30')
+ const next=salesExportTime('2026-12-31T23:59:59.001002-03:30')
+ const same=salesExportTime('2027-01-01T04:29:59.001001+01:00')
+ assert.equal(first.wallClock.getTime(),next.wallClock.getTime())
+ assert.equal(first.utc,'2027-01-01T03:29:59.001001Z')
+ assert.equal(next.utc,'2027-01-01T03:29:59.001002Z')
+ assert.equal(same.utc,first.utc)
+ assert.equal(salesExportTime('2026-12-31T24:00:00Z'),null)
 })

@@ -3,23 +3,19 @@
 import { redirect } from 'next/navigation'
 import { eventWorkplaceRecoveryPath } from '@/lib/events/event-command-navigation'
 
-import { revalidatePath } from '@/lib/save-success'
+import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
+import { confirmWorkplaceCatalogCreation, confirmWorkplaceCatalogUpdate } from '@/lib/events/workplace-catalog-creation-receipt'
+import { tryEventWorkplaceSetup } from '@/lib/events/workplace-setup'
+import { syncFutureWorkplaceCatalog } from '@/lib/events/workplace-catalog-sync'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/crew-server'
+import {requireConfirmedAdminAction} from '../administration/confirmed-action-admin.ts'
 
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
 
 async function adminClient(){
-  const s=await createClient()
-  const {data:{user}}=await s.auth.getUser()
-  if(!user)throw new Error('Aanmelden vereist.')
-  const [{data:approved},{data:isAdmin}]=await Promise.all([
-    s.rpc('upt_is_approved'),
-    s.rpc('upt_is_admin',{uid:user.id}),
-  ])
-  if(!approved||!isAdmin)throw new Error('Geen toegang.')
-  return s
+  return (await requireConfirmedAdminAction(createClient)).s
 }
 
 function capacity(fd:FormData){
@@ -32,10 +28,16 @@ function capacity(fd:FormData){
 }
 
 async function syncFutureEvents(s:Awaited<ReturnType<typeof createClient>>){
-  const {data:events}=await s.from('events').select('id').neq('status','archived').gte('end_at',new Date().toISOString())
-  for(const event of events||[]){
-    await s.rpc('upt_sync_workplace_catalog_to_event',{p_event:event.id})
-  }
+  return syncFutureWorkplaceCatalog(signal=>s.from('events').select('id',{count:'exact'})
+    .neq('status','archived').gte('end_at',new Date().toISOString()).retry(false).abortSignal(signal),
+   (event,signal)=>s.rpc('upt_sync_workplace_catalog_to_event',{p_event:event}).retry(false).abortSignal(signal))
+}
+
+async function finishCatalogSave(s:Awaited<ReturnType<typeof createClient>>,retry=false){
+  const status=await syncFutureEvents(s)
+  await refresh()
+  if(status==='incomplete')await markSaveSuccess('catalog_sync_incomplete')
+  else if(retry)await markSaveSuccess('catalog_synced')
 }
 
 async function refresh(){
@@ -48,23 +50,22 @@ async function refresh(){
 export async function createCatalogWorkplace(fd:FormData){
   const s=await adminClient()
   const c=capacity(fd)
-  const {error}=await s.rpc('upt_create_workplace_catalog',{
+  const receipt=await confirmWorkplaceCatalogCreation(signal=>s.rpc('upt_create_workplace_catalog',{
     p_name:text.parse(fd.get('name')),
     p_description:String(fd.get('description')||'').trim().slice(0,1000)||undefined,
     p_sort_order:z.coerce.number().int().min(0).max(10000).parse(fd.get('sort_order')||0),
     p_minimum_staff:c.minimum,
     p_target_staff:c.target,
     p_maximum_staff:c.maximum,
-  })
-  if(error)throw new Error(error.message)
-  await syncFutureEvents(s)
-  await refresh()
+  }).retry(false).abortSignal(signal))
+  if(!receipt)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
+  await finishCatalogSave(s)
 }
 
 export async function updateCatalogWorkplace(fd:FormData){
   const s=await adminClient()
   const c=capacity(fd)
-  const {error}=await s.rpc('upt_update_workplace_catalog',{
+  const confirmed=await confirmWorkplaceCatalogUpdate(signal=>s.rpc('upt_update_workplace_catalog',{
     p_workplace:uuid.parse(fd.get('workplace_id')),
     p_name:text.parse(fd.get('name')),
     p_description:String(fd.get('description')||'').trim().slice(0,1000)||undefined,
@@ -73,44 +74,45 @@ export async function updateCatalogWorkplace(fd:FormData){
     p_target_staff:c.target,
     p_maximum_staff:c.maximum,
     p_is_active:fd.get('is_active')==='on',
-  })
-  if(error)throw new Error(error.message)
-  await syncFutureEvents(s)
-  await refresh()
+  }).retry(false).abortSignal(signal))
+  if(!confirmed)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
+  await finishCatalogSave(s)
 }
 
 export async function createCatalogItem(fd:FormData){
   const s=await adminClient()
-  const {error}=await s.rpc('upt_create_workplace_catalog_item',{
+  const receipt=await confirmWorkplaceCatalogCreation(signal=>s.rpc('upt_create_workplace_catalog_item',{
     p_workplace:uuid.parse(fd.get('workplace_id')),
     p_name:text.parse(fd.get('name')),
     p_category:String(fd.get('category')||'').trim().slice(0,120)||undefined,
     p_quantity:z.coerce.number().int().min(0).max(100000).parse(fd.get('quantity')||0),
-  })
-  if(error)throw new Error(error.message)
-  await syncFutureEvents(s)
-  await refresh()
+  }).retry(false).abortSignal(signal))
+  if(!receipt)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
+  await finishCatalogSave(s)
 }
 
 export async function updateCatalogItem(fd:FormData){
   const s=await adminClient()
-  const {error}=await s.rpc('upt_update_workplace_catalog_item',{
+  const confirmed=await confirmWorkplaceCatalogUpdate(signal=>s.rpc('upt_update_workplace_catalog_item',{
     p_item:uuid.parse(fd.get('item_id')),
     p_name:text.parse(fd.get('name')),
     p_category:String(fd.get('category')||'').trim().slice(0,120)||undefined,
     p_quantity:z.coerce.number().int().min(0).max(100000).parse(fd.get('quantity')||0),
     p_is_active:fd.get('is_active')==='on',
-  })
-  if(error)throw new Error(error.message)
-  await syncFutureEvents(s)
-  await refresh()
+  }).retry(false).abortSignal(signal))
+  if(!confirmed)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
+  await finishCatalogSave(s)
 }
 
 export async function syncCatalogToEvent(fd:FormData){
   const s=await adminClient()
+  if(fd.get('catalog_sync_scope')==='future'){
+    await finishCatalogSave(s,true)
+    return
+  }
   const eventId=uuid.parse(fd.get('event_id'))
-  const {error}=await s.rpc('upt_sync_workplace_catalog_to_event',{p_event:eventId})
-  if(error)throw new Error(error.message)
+  const confirmed=await tryEventWorkplaceSetup(()=>s.rpc('upt_sync_workplace_catalog_to_event',{p_event:eventId}))
+  if(!confirmed)throw new Error('Synchronisatie niet bevestigd. Probeer opnieuw.')
   await refresh()
   if(fd.get('workplace_setup')==='retry')redirect(eventWorkplaceRecoveryPath(fd.get('event_workspace'),eventId,false))
 }

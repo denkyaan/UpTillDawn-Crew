@@ -29,13 +29,43 @@ test('empty and over-limit financial attachment payloads cannot be hashed and up
  await assert.rejects(financialAttachmentPayload(new Blob([new Uint8Array(20*1024*1024+1)])),/Invalid financial attachment size/)
 })
 
+test('oversized attachments are rejected before allocation and truncated payloads are not returned',async t=>{
+ const oversized=new Blob(['Synthetic invoice'])
+ Object.defineProperty(oversized,'size',{value:20*1024*1024+1})
+ const read=t.mock.method(oversized,'arrayBuffer')
+ await assert.rejects(financialAttachmentPayload(oversized),{message:'Invalid financial attachment size'})
+ assert.equal(read.mock.callCount(),0)
+ const truncated=new Blob(['Synthetic invoice'])
+ t.mock.method(truncated,'arrayBuffer',async()=>new Uint8Array([69]).buffer)
+ await assert.rejects(financialAttachmentPayload(truncated),{message:'Invalid financial attachment size'})
+})
+
+test('an unfinished attachment read expires; late bytes cannot resume the retired attempt',async t=>{
+ const synthetic=new Blob(['Synthetic invoice content'])
+ const expected=await synthetic.arrayBuffer()
+ const entered=Promise.withResolvers(),late=Promise.withResolvers()
+ let calls=0
+ t.mock.method(synthetic,'arrayBuffer',()=>{if(++calls===1){entered.resolve();return late.promise}return Promise.resolve(expected)})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const stalled=assert.rejects(financialAttachmentPayload(synthetic),{name:'TimeoutError'})
+  await entered.promise
+  t.mock.timers.tick(5000)
+  await stalled
+  late.resolve(new Uint8Array([69]).buffer)
+  assert.deepEqual(Buffer.from((await financialAttachmentPayload(synthetic)).bytes),Buffer.from(expected))
+  assert.equal(calls,2)
+ }finally{late.resolve(expected)}
+})
+
 test('finance upload stores the exact hashed bytes and applies a preflight and database race guard',()=>{
  const source=readFileSync('app/(app)/portals/administration/finance/page.tsx','utf8')
  const action=source.slice(source.indexOf('async function uploadFinancialAttachment('),source.indexOf('export const dynamic'))
  assert.match(action,/validateUploadSecurity\(file\)/)
  assert.match(action,/financialAttachmentPayload\(file\)/)
  assert.match(action,/payload\.bytes\.byteLength!==validation\.size/)
- assert.match(action,/\.eq\('document_id',documentId\)\.eq\('sha256',payload\.sha256\)/)
+ assert.match(action,/inspectFinancialAttachmentDuplicate\(metadata[^\n]*,documentId,payload\.sha256\)/)
+ assert.ok(action.indexOf("if(preflight==='unconfirmed')")<action.indexOf('.upload('))
  assert.match(action,/\.upload\(path,payload\.bytes,\{contentType:validation\.mime,upsert:false\}\)/)
  assert.match(action,/sha256:payload\.sha256/)
  assert.match(action,/\.remove\(\[path\]\)/)
@@ -44,6 +74,7 @@ test('finance upload stores the exact hashed bytes and applies a preflight and d
  assert.match(action,/if\(outcome==='unconfirmed'\)redirect\(location\+'\?attachmentUnconfirmed=1'\)/)
  const confirmation=readFileSync('lib/administration/financial-attachment-confirmation.ts','utf8')
  assert.match(confirmation,/result\.error\.code==='23505'/)
+ assert.match(confirmation,/\.eq\('document_id',documentId\)\.eq\('sha256',sha256\)/)
  assert.match(confirmation,/\.eq\('document_id',attachment\.document_id\)\.eq\('sha256',attachment\.sha256\)/)
  assert.match(confirmation,/\.eq\('storage_path',attachment\.storage_path\)\.eq\('uploaded_by',attachment\.uploaded_by\)/)
  for(const locale of ['nl','fr','en','de']){

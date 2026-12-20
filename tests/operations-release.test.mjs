@@ -27,7 +27,11 @@ test('god mode publish and restore remain CI gated',async()=>{
  const route=await source('app/api/god/source/route.ts')
  assert.match(route,/action: z\.enum\(\['save','restore','publish'\]\)/)
  assert.match(route,/latest\.conclusion !== 'success'/)
- assert.match(route,/behind_by !== 0/)
+ assert.match(route,/godPublicationMainDistance\(await github<unknown>/)
+ assert.match(route,/comparison === null/)
+ assert.match(route,/comparison !== 0/)
+ const receipt=await source('lib/god-source-proposal-receipt.ts')
+ assert.match(receipt,/const distance=record\(input\)\?\.behind_by/)
  assert.match(route,/merge_method: 'squash'/)
 })
 

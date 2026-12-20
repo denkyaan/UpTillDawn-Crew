@@ -1,9 +1,15 @@
+import {checklistFormText,checklistFormCheckbox} from '../../../lib/crew/checklist-form-fields.ts'
+import {inventoryFormQuantity,inventoryFormText,inventoryFormValue} from "../../../lib/crew/inventory-form-fields.ts"
+import {confirmChecklistLifecycle,ChecklistLifecycleUnconfirmed,checklistLifecycleUnconfirmedResponse} from '../../../lib/crew/checklist-lifecycle-receipt.ts'
 // Fourth disabled native action wave: inventory tracking and checklist
 // lifecycle. Original action IDs, field names and audited RPCs only.
+import {ChecklistCreationUnconfirmed,checklistCreationUnconfirmedResponse,requireChecklistCreation} from "../../../lib/crew/checklist-creation-receipt.ts"
+import {confirmInventoryWrite,confirmVoidInventoryWrite,InventoryWriteUnconfirmed,inventoryWriteUnconfirmedResponse,requiresInventoryWriteReceipt,requiresVoidInventoryReceipt} from "../../../lib/crew/inventory-write-receipt.ts"
 import {z} from "zod"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 
 export const nativeInventoryManagerActionIds=[
  "lib/actions/uptilldawn.ts#createInventoryItem",
@@ -32,13 +38,12 @@ export const nativeInventoryActionAllowed=(id:string|null):id is NativeInventory
 
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
-const count=z.coerce.number().int().min(1).max(100000)
 const kind=z.enum(["asset","consumable"])
 const condition=z.enum(["returned","damaged","missing"])
 const badCondition=z.enum(["damaged","missing"])
 const phase=z.enum(["opening","closing"])
 const decision=z.enum(["approved","rejected"])
-const notes=(fd:FormData)=>String(fd.get("notes")||"").trim().slice(0,1000)||undefined
+const notes=(fd:FormData)=>inventoryFormText(fd,"notes",1000)
 const failure=(status:number,code:string)=>Response.json(
  {error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code},
  {status,headers:{"Cache-Control":"private, no-store"}}
@@ -49,82 +54,82 @@ export function originalInventoryCommand(id:NativeInventoryActionId,fd:FormData)
  switch(id){
   case "lib/actions/uptilldawn.ts#createInventoryItem":
    return {rpc:"upt_create_inventory_item",args:{
-    p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_name:text.parse(fd.get("name")),
-    p_category:String(fd.get("category")||"").trim().slice(0,120)||undefined,
-    p_quantity:count.parse(fd.get("quantity")),
-    p_item_kind:kind.parse(fd.get("item_kind")||"consumable")
+    p_workplace:uuid.parse(inventoryFormValue(fd,"workplace_id")),
+    p_name:text.parse(inventoryFormValue(fd,"name")),
+    p_category:inventoryFormText(fd,"category",120),
+    p_quantity:inventoryFormQuantity(fd),
+    p_item_kind:kind.parse(inventoryFormValue(fd,"item_kind")||"consumable")
    }}
   case "lib/actions/uptilldawn.ts#updateInventoryAssetDetails":
    return {rpc:"upt_set_inventory_asset_details",args:{
-    p_item:uuid.parse(fd.get("item_id")),
-    p_kind:kind.parse(fd.get("item_kind")),
-    p_asset_code:String(fd.get("asset_code")||"").trim().slice(0,120)||undefined,
-    p_barcode:String(fd.get("barcode")||"").trim().slice(0,120)||undefined,
-    p_serial_number:String(fd.get("serial_number")||"").trim().slice(0,200)||undefined
+    p_item:uuid.parse(inventoryFormValue(fd,"item_id")),
+    p_kind:kind.parse(inventoryFormValue(fd,"item_kind")),
+    p_asset_code:inventoryFormText(fd,"asset_code",120),
+    p_barcode:inventoryFormText(fd,"barcode",120),
+    p_serial_number:inventoryFormText(fd,"serial_number",200)
    }}
   case "lib/actions/uptilldawn.ts#reportWorkplaceInventoryCondition":
    return {rpc:"upt_report_workplace_inventory_condition",args:{
-    p_item:uuid.parse(fd.get("item_id")),
-    p_phase:phase.parse(fd.get("phase")),
-    p_condition:badCondition.parse(fd.get("condition")),
-    p_quantity:count.parse(fd.get("quantity")),
+    p_item:uuid.parse(inventoryFormValue(fd,"item_id")),
+    p_phase:phase.parse(inventoryFormValue(fd,"phase")),
+    p_condition:badCondition.parse(inventoryFormValue(fd,"condition")),
+    p_quantity:inventoryFormQuantity(fd),
     p_notes:notes(fd)
    }}
   case "lib/actions/uptilldawn.ts#restockInventoryItem":
    return {rpc:"upt_restock_inventory_item",args:{
-    p_item:uuid.parse(fd.get("item_id")),p_quantity:count.parse(fd.get("quantity")),
+    p_item:uuid.parse(inventoryFormValue(fd,"item_id")),p_quantity:inventoryFormQuantity(fd),
     p_notes:notes(fd)
    }}
   case "lib/actions/uptilldawn.ts#issueInventoryItem":
    return {rpc:"upt_issue_inventory",args:{
-    p_item:uuid.parse(fd.get("item_id")),
-    p_user:uuid.parse(fd.get("user_id")),p_quantity:count.parse(fd.get("quantity")),
+    p_item:uuid.parse(inventoryFormValue(fd,"item_id")),
+    p_user:uuid.parse(inventoryFormValue(fd,"user_id")),p_quantity:inventoryFormQuantity(fd),
     p_notes:notes(fd)
    }}
   case "lib/actions/uptilldawn.ts#settleInventoryIssue":
    return {rpc:"upt_settle_inventory_issue",args:{
-    p_issue:uuid.parse(fd.get("issue_id")),
-    p_condition:condition.parse(fd.get("condition")),
-    p_quantity:count.parse(fd.get("quantity")),p_notes:notes(fd)
+    p_issue:uuid.parse(inventoryFormValue(fd,"issue_id")),
+    p_condition:condition.parse(inventoryFormValue(fd,"condition")),
+    p_quantity:inventoryFormQuantity(fd),p_notes:notes(fd)
    }}
   case "lib/actions/uptilldawn.ts#requestInventorySettlement":
    return {rpc:"upt_request_inventory_settlement",args:{
-    p_issue:uuid.parse(fd.get("issue_id")),
-    p_condition:condition.parse(fd.get("condition")),
-    p_quantity:count.parse(fd.get("quantity")),p_notes:notes(fd)
+    p_issue:uuid.parse(inventoryFormValue(fd,"issue_id")),
+    p_condition:condition.parse(inventoryFormValue(fd,"condition")),
+    p_quantity:inventoryFormQuantity(fd),p_notes:notes(fd)
    }}
   case "lib/actions/uptilldawn.ts#cancelInventorySettlement":
    return {rpc:"upt_cancel_inventory_settlement",args:{
-    p_request:uuid.parse(fd.get("request_id"))
+    p_request:uuid.parse(inventoryFormValue(fd,"request_id"))
    }}
   case "lib/actions/uptilldawn.ts#decideInventorySettlement":{
-   const outcome=decision.parse(fd.get("decision"))
-   const note=String(fd.get("note")||"").trim().slice(0,1000)
-   if(outcome==="rejected"&&note.length<3)throw Error("Invalid rejection reason")
+   const outcome=decision.parse(inventoryFormValue(fd,"decision"))
+   const note=inventoryFormText(fd,"note",1000)??""
+   if(outcome==="rejected"&&note.length<3)throw Error("Invalid rejection reason",{cause:"inventory_decision_note"})
    return {rpc:"upt_decide_inventory_settlement",args:{
-    p_request:uuid.parse(fd.get("request_id")),
+    p_request:uuid.parse(inventoryFormValue(fd,"request_id")),
     p_decision:outcome,...(note?{p_note:note}:{})
    }}
   }
   case "lib/actions/uptilldawn.ts#restoreInventoryQuantity":
    return {rpc:"upt_restore_inventory_quantity",args:{
-    p_item:uuid.parse(fd.get("item_id")),
-    p_condition:badCondition.parse(fd.get("condition")),
-    p_quantity:count.parse(fd.get("quantity")),p_notes:notes(fd)
+    p_item:uuid.parse(inventoryFormValue(fd,"item_id")),
+    p_condition:badCondition.parse(inventoryFormValue(fd,"condition")),
+    p_quantity:inventoryFormQuantity(fd),p_notes:notes(fd)
    }}
   case "lib/actions/uptilldawn.ts#applyOperationalChecklistTemplate":
    return {rpc:"upt_apply_operational_checklist_template",args:{
-    p_template:uuid.parse(fd.get("template_id")),
-    p_event:uuid.parse(fd.get("event_id")),
-    p_workplace:uuid.parse(fd.get("workplace_id"))
+    p_template:uuid.parse(checklistFormText(fd,"template_id")),
+    p_event:uuid.parse(checklistFormText(fd,"event_id")),
+    p_workplace:uuid.parse(checklistFormText(fd,"workplace_id"))
    }}
   case "lib/actions/uptilldawn.ts#addOperationalChecklistItem":
    return {rpc:"upt_add_operational_checklist_item",args:{
-    p_checklist:uuid.parse(fd.get("checklist_id")),
-    p_label:z.string().trim().min(1).max(300).parse(fd.get("label")),
-    p_required:fd.get("required")==="on",
-    p_requires_photo:fd.get("requires_photo")==="on"
+    p_checklist:uuid.parse(checklistFormText(fd,"checklist_id")),
+    p_label:z.string().trim().min(1).max(300).parse(checklistFormText(fd,"label")),
+    p_required:checklistFormCheckbox(fd,"required"),
+    p_requires_photo:checklistFormCheckbox(fd,"requires_photo")
    }}
   case "lib/actions/uptilldawn.ts#closeOperationalChecklist":
    return {rpc:"upt_close_operational_checklist",args:{
@@ -158,23 +163,52 @@ export async function nativeInventoryActionResponse(
  if(!Array.isArray(args)||args.length!==1||!(args[0] instanceof FormData))
   return failure(400,"invalid_arguments")
  try{
-  const {data:{user},error:authError}=await db.auth.getUser()
-  if(authError||!user)return failure(401,"authentication_required")
-  const {data:profiles,error:profileError}=await db.rpc("upt_current_profile")
-  const profile=Array.isArray(profiles)?profiles[0]:null
-  if(profileError||profile?.approved!==true||profile?.account_blocked===true)
-   return failure(422,"action_failed")
-  if(managerIds.has(selected)){
-   const {data:effectiveRole,error:roleError}=await db.rpc("upt_current_effective_role")
-   if(roleError||!(["admin","responsible_lead"].includes(
-    typeof effectiveRole==="string"&&effectiveRole?effectiveRole:String(profile.role||"")
-   )))return failure(422,"action_failed")
-  }
+  const access=await withRequestDeadline(6000,async signal=>{
+   const {data:{user},error:authError}=await db.auth.getUser()
+   signal.throwIfAborted()
+   if(authError||!user)return "unauthenticated"
+   const {data:profiles,error:profileError}=await platformRpcOnce(db,"upt_current_profile",undefined,signal)
+   signal.throwIfAborted()
+   if(profileError!==null||!Array.isArray(profiles)||profiles.length>1)return "unavailable"
+   if(profiles.length===0)return "denied"
+   const profile=profiles[0]
+   if(typeof profile?.approved!=="boolean"||typeof profile?.account_blocked!=="boolean")return "unavailable"
+   if(!profile.approved||profile.account_blocked)return "denied"
+   if(managerIds.has(selected)){
+    const {data:effectiveRole,error:roleError}=await platformRpcOnce(db,"upt_current_effective_role",undefined,signal)
+    signal.throwIfAborted()
+    // A profile role is not a substitute for the confirmed active role.
+    if(roleError!==null||typeof effectiveRole!=="string"||!effectiveRole.trim())return "unavailable"
+    if(!["admin","responsible_lead"].includes(effectiveRole))return "denied"
+   }
+   return "ready"
+  },request.signal).catch(()=>"unavailable" as const)
+  if(access==="unavailable")return failure(503,"access_unavailable")
+  if(access==="unauthenticated")return failure(401,"authentication_required")
+  if(access==="denied")return failure(422,"action_failed")
   const command=originalInventoryCommand(selected,args[0])
-  const {error}=await db.rpc(command.rpc,command.args)
-  if(error)return failure(422,"action_failed")
-  return Response.json({value:encode(undefined,new FormData()),refresh:true},{
+  const write=(signal:AbortSignal)=>platformRpcOnce(db,command.rpc,command.args,signal)
+  if(command.rpc==="upt_apply_operational_checklist_template"||command.rpc==="upt_add_operational_checklist_item"){
+   const saved=await requireChecklistCreation(write,request.signal)
+   if(!saved)return failure(422,"action_failed")
+  }else if(command.rpc==="upt_close_operational_checklist"||command.rpc==="upt_reopen_operational_checklist"){
+   const saved=await confirmChecklistLifecycle(write,{signal:request.signal})
+   if(!saved)return failure(422,"action_failed")
+  }else if(requiresVoidInventoryReceipt(command.rpc)){
+   const saved=await confirmVoidInventoryWrite(write,request.signal)
+   if(!saved)return failure(422,command.rpc==="upt_decide_inventory_settlement"?"inventory_decision_rejected":"action_failed")
+  }else{
+   const saved=requiresInventoryWriteReceipt(command.rpc)&&await confirmInventoryWrite(write,request.signal)
+   if(!saved)return failure(422,"action_failed")
+  }
+  const value=command.rpc==="upt_set_inventory_asset_details"||command.rpc==="upt_decide_inventory_settlement"?{saved:true}:undefined
+  return Response.json({value:encode(value,new FormData()),refresh:true},{
    headers:{"Cache-Control":"private, no-store"}
   })
- }catch{return failure(422,"action_failed")}
+ }catch(error){
+  if(error instanceof Error&&error.cause==="inventory_decision_note")return failure(422,"inventory_decision_note")
+  if(error instanceof ChecklistLifecycleUnconfirmed)return checklistLifecycleUnconfirmedResponse(request)
+  if(error instanceof InventoryWriteUnconfirmed)return inventoryWriteUnconfirmedResponse(request)
+  return error instanceof ChecklistCreationUnconfirmed?checklistCreationUnconfirmedResponse(request):failure(422,"action_failed")
+ }
 }

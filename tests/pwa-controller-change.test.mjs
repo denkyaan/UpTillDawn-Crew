@@ -7,11 +7,11 @@ import ts from 'typescript'
 const source=readFileSync('components/pwa-register.tsx','utf8')
 const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
 
-function mount({controller=null,user=null,pending=false,online=true,waiting=null,update=async()=>{},onSync=null}={}){
+function mount({controller=null,user=null,pending=false,online=true,waiting=null,update=async()=>{},onSync=null,workerMode="full"}={}){
  const events=new Map(),windowEvents=new Map()
- let reloads=0,queued=pending,syncs=0,refreshes=0
+ let reloads=0,queued=pending,syncs=0,refreshes=0;const logs=[]
  const registration={update,addEventListener:()=>{},waiting}
- const worker={controller,ready:new Promise(()=>{}),register:async()=>registration,getRegistration:async()=>registration,
+ const worker={controller,ready:new Promise(()=>{}),register:async()=>workerMode==="disabled"?undefined:registration,getRegistration:async()=>workerMode==="disabled"?undefined:registration,
   addEventListener:(name,handler)=>events.set(name,handler),removeEventListener:name=>events.delete(name)}
  const modules={
   react:{useEffect:effect=>effect()},
@@ -21,14 +21,15 @@ function mount({controller=null,user=null,pending=false,online=true,waiting=null
   '@/lib/crew-queue':{queued:async()=>queued?[{}]:[],queuedUploads:async()=>[],synchronize:async()=>{syncs++;await onSync?.({syncs,setQueued:value=>{queued=value},emit:()=>windowEvents.get('crew-queue-change')()})}},
  }
  const exports={}
- const navigator={serviceWorker:worker,onLine:online}
+ const navigator={...(workerMode==="absent"?{}:{serviceWorker:workerMode==="undefined"?undefined:worker}),onLine:online}
  runInNewContext(compiled,{exports,require:name=>{
   assert.ok(modules[name],'Unexpected import: '+name)
   return modules[name]
  },navigator,document:{visibilityState:'visible',addEventListener:()=>{},removeEventListener:()=>{}},
- window:{location:{reload:()=>reloads++},addEventListener:(name,handler)=>windowEvents.set(name,handler),removeEventListener:name=>windowEvents.delete(name),setInterval:()=>1,clearInterval:()=>{}},console})
+ window:{location:{reload:()=>reloads++},addEventListener:(name,handler)=>windowEvents.set(name,handler),removeEventListener:name=>windowEvents.delete(name),setInterval:()=>1,clearInterval:()=>{}},console:{error:(...args)=>logs.push(args)}})
  exports.PwaRegister()
  return {
+  logs,
   get reloads(){return reloads},
   get syncs(){return syncs},
   get refreshes(){return refreshes},
@@ -104,3 +105,15 @@ test('a replacement received offline replays once and reloads safely on reconnec
  assert.equal(page.syncs,1)
  assert.equal(page.reloads,1)
 })
+
+for(const workerMode of ['absent','undefined','disabled']){
+ test('reconnect runs without a usable service worker: '+workerMode,async()=>{
+  const page=mount({workerMode,user:{id:'qa-user'},online:false})
+  await new Promise(setImmediate)
+  assert.deepEqual(page.logs,[],'unavailable service workers are not registration errors')
+  await page.online()
+  assert.equal(page.syncs,1)
+  assert.equal(page.refreshes,1)
+  assert.equal(page.reloads,0)
+ })
+}

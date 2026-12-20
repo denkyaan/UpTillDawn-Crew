@@ -13,10 +13,10 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
  import {createRoot} from 'react-dom/client'
  import {IncidentForm} from './components/crew/incident-form'
  createRoot(document.querySelector('main')).render(<IncidentForm userId="fixture-staff"
-  events={[{id:'one',name:'Fixture event'},{id:'two',name:'Other fixture event'}]}
+  events={location.hash==='#no-event'?[]:[{id:'one',name:'Fixture event'},{id:'two',name:'Other fixture event'}]}
   contexts={[{event_id:'one',workplace_id:'first',event_name:'Fixture event',workplace_name:'First station'},
    {event_id:'two',workplace_id:'second',event_name:'Other fixture event',workplace_name:'Second station'}]}
-  defaultEventId="one" defaultWorkplaceId="first"/>)
+  defaultEventId="one" defaultWorkplaceId="first" locale={document.documentElement.lang}/>)
  `},define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'fixture-queue',setup(b){
   b.onResolve({filter:/^(next\/navigation|@\/lib\/crew-queue)$/},a=>({path:a.path,namespace:'stub'}))
   b.onLoad({filter:/.*/,namespace:'stub'},a=>({loader:'js',contents:a.path==='next/navigation'
@@ -25,6 +25,12 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
      export async function enqueueIncidentPhoto(user,payload,file){window.queued.push({user,type:'media',payload,file:file.name});if(window.failQueue)throw Error('Fixture queue unavailable')}`}))
  }}]})
 const bundle=outputFiles.find(file=>!file.path.endsWith('.map')),evidence=plan.track(outputFiles)
+const copy={
+ nl:['Urgent versturen','Melding op dit toestel bewaard','De melding kon niet worden bewaard','Bijlage verwijderen'],
+ fr:['Envoyer en urgence','Signalement enregistré sur cet appareil','Le signalement n’a pas pu être enregistré','Retirer la pièce jointe'],
+ en:['Send urgent report','Report saved on this device','The report could not be saved','Remove attachment'],
+ de:['Dringende Meldung senden','Meldung auf diesem Gerät gespeichert','Die Meldung konnte nicht gespeichert werden','Anhang entfernen'],
+}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const locale of ['nl','fr','en','de'])for(const mobile of [false,true]){
@@ -55,12 +61,25 @@ try{
    const tap=target=>mobile?target.tap():target.click()
    const button=page.locator('[data-action="incident-submit"]')
    const message=page.locator('textarea[name="message"]')
+   const [label,saved,failed,remove]=copy[locale]
+   assert.equal(await button.textContent(),label)
+   const status=page.locator('[role="status"]')
+   const send=async(count)=>{
+    await message.fill('  Fixture incident  ')
+    await tap(button)
+    await expectCount(count)
+    await status.filter({hasText:saved}).waitFor()
+    assert.equal(await message.inputValue(),'')
+   }
    const queued=()=>page.evaluate(()=>window.queued)
    const expectCount=n=>page.waitForFunction(count=>window.queued.length===count,n)
    await message.fill('  Fixture incident  ')
    await button.evaluate(el=>{el.click();el.click()})
    await expectCount(1)
-   await page.locator('[role="status"]').waitFor()
+   await status.filter({hasText:saved}).waitFor()
+   assert.equal(await message.inputValue(),'')
+   await tap(button)
+   assert.equal((await queued()).length,1)
    assert.deepEqual((await queued())[0],{user:'fixture-staff',type:'incident',payload:{event_id:'one',workplace_id:'first',message:'Fixture incident',category:'general',urgency:'normal',people_involved:''}})
    await page.evaluate(()=>window.finishLocation?.({coords:{latitude:50.2,longitude:4.3,accuracy:13}}))
    assert.equal((await queued()).length,1)
@@ -68,29 +87,44 @@ try{
    await page.locator('select[name="event"]').selectOption('two')
    assert.equal(await page.locator('select[name="workplace"]').inputValue(),'')
    await page.evaluate(()=>window.locationMode='throw')
-   await tap(button);await expectCount(2)
+   await send(2)
    assert.equal((await queued())[1].payload.event_id,'two')
    assert.equal('workplace_id' in (await queued())[1].payload,false)
    assert.equal('latitude' in (await queued())[1].payload,false)
    await page.evaluate(()=>window.locationMode='available')
-   await tap(button);await expectCount(3)
+   await send(3)
    assert.equal((await queued())[2].payload.latitude,50.1)
    assert.equal((await queued())[2].payload.accuracy,13)
    await page.evaluate(()=>window.locationMode='denied')
-   await tap(button);await expectCount(4)
+   await send(4)
    assert.equal('latitude' in (await queued())[3].payload,false)
    await page.evaluate(()=>window.offlineFixture=true)
    await page.locator('input[type="file"]').setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:Buffer.from('fixture')})
-   await tap(button);await expectCount(5)
+   await send(5)
    assert.equal((await queued())[4].file,'fixture.png')
    assert.equal(await page.evaluate(()=>window.geoCalls),4)
    assert.equal(await page.locator('input[type="file"]').evaluate(el=>el.files.length),0)
    await page.evaluate(()=>window.failQueue=true)
+   await message.fill('  Fixture incident  ')
    await tap(button);await expectCount(6)
-   await page.locator('[role="status"]').filter({hasText:'Fixture queue unavailable'}).waitFor()
+   await status.filter({hasText:failed}).waitFor()
    assert.equal(await message.inputValue(),'  Fixture incident  ')
    assert.equal(await page.evaluate(()=>window.refreshed),5)
+   const file=page.locator('input[type="file"]')
+   await file.setInputFiles({name:'unavailable.png',mimeType:'image/png',buffer:Buffer.from('fixture')})
+   const removeButton=page.getByRole('button',{name:remove,exact:true})
+   await tap(removeButton)
+   assert.equal(await file.evaluate(el=>el.files.length),0)
+   assert.equal(await message.inputValue(),'  Fixture incident  ')
+   assert.equal(await removeButton.count(),0)
+   assert.equal((await queued()).length,6,'Removing a draft attachment must not submit the form')
    await evidence?.finish(page)
+   await page.goto(origin+'/incidents#no-event')
+   await page.reload()
+   await button.waitFor()
+   assert.equal(await button.isDisabled(),true)
+   assert.ok(await page.locator('[role="status"]').textContent())
+   assert.equal((await queued()).length,0)
    console.log(JSON.stringify({locale,mobile,locationCases:5,queueFailureRetained:true,localOnly:true}))
   }finally{await page.close()}
  }

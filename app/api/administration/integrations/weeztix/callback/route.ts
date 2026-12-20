@@ -1,3 +1,4 @@
+import {confirmedWeeztixEvent,weeztixClientPair} from "@/lib/administration/weeztix-oauth-selection"
 import {providerReturnPath,readProviderWorkspacePayload} from "@/lib/administration/provider-return-workspace"
 import {canUseAdminFinance} from "@/lib/administration/finance-workspace"
 import {NextRequest,NextResponse} from "next/server"
@@ -38,14 +39,18 @@ export async function GET(request:NextRequest){
  if(code.length<6||code.length>2048||/[\u0000-\u001f\u007f]/.test(code))return outcome(request,"failed",adminTool)
  // The provider application credentials are maintained once by the platform
  // (legacy managed config is supported to avoid breaking existing accounts).
- let config
- try{config=await getManagedIntegrationConfig(access.db,"weeztix")}
- catch{return outcome(request,"failed",adminTool)}
- const clientId=process.env.UPT_WEEZTIX_OAUTH_CLIENT_ID||config?.WEEZTIX_CLIENT_ID
- const clientSecret=process.env.UPT_WEEZTIX_OAUTH_CLIENT_SECRET||config?.WEEZTIX_CLIENT_SECRET
- if(!clientId||!clientSecret)return outcome(request,"failed",adminTool)
- const {data:event,error:eventError}=await access.db.from("events").select("id").eq("id",eventId).maybeSingle()
- if(eventError||!event)return outcome(request,"failed",adminTool)
+ const platformClient=process.env.UPT_WEEZTIX_OAUTH_CLIENT_ID
+ const platformSecret=process.env.UPT_WEEZTIX_OAUTH_CLIENT_SECRET
+ let credentials=weeztixClientPair(platformClient,platformSecret)
+ if(!credentials){
+  try{credentials=weeztixClientPair(platformClient,platformSecret,await getManagedIntegrationConfig(access.db,"weeztix"))}
+  catch{return outcome(request,"failed",adminTool)}
+ }
+ if(!credentials)return outcome(request,"failed",adminTool)
+ const selected=await confirmedWeeztixEvent(eventId,request.signal,signal=>
+  access.db.from("events").select("id").eq("id",eventId).abortSignal(signal).maybeSingle())
+ if(selected!=="confirmed")return outcome(request,"failed",adminTool)
+ const {clientId,clientSecret}=credentials
  const tokens=await requestWeeztixOAuthTokens({
   grant_type:"authorization_code",
   client_id:clientId,

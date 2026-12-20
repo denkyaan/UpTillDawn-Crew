@@ -1,3 +1,4 @@
+import {TaskCreateForm} from '@/components/crew/task-create-form'
 import { ResponsibleNotificationFocus } from '@/components/responsible/responsible-notification-focus'
 import { findResponsibleNotificationTarget, notificationTargetId, responsibleNotificationUnavailable } from '@/lib/responsible-notification-target'
 import { requestUiLocale } from '@/lib/server-locale'
@@ -5,6 +6,8 @@ import { createTask, removeTaskAssignment } from '@/lib/actions/uptilldawn'
 import { createClient } from '@/lib/supabase/crew-server'
 import { readCompleteRowPages } from '@/lib/complete-row-pages'
 import { boundedQueries } from '@/lib/administration/bounded-queries'
+import { requestQueryOnce, withRequestDeadline } from '@/lib/request-deadline'
+import { signedWorkMedia } from '@/lib/crew/signed-work-media'
 import { TaskControls } from '@/components/crew/task-controls'
 import { taskStatusLabel } from '@/lib/crew-task-copy'
 import { ManagerOnly } from '@/components/auth/manager-only'
@@ -25,6 +28,13 @@ const taskFormCopy={
  en:['Task name','Use a short, recognisable name.','Description (optional)','Describe what needs to happen and by when.'],
  fr:['Nom de la tâche','Choisissez un nom court et facile à reconnaître.','Description (facultative)','Indiquez ce qui doit être fait et pour quand.'],
  de:['Aufgabenname','Verwende einen kurzen, eindeutigen Namen.','Beschreibung (optional)','Beschreibe, was bis wann erledigt werden soll.'],
+} as const
+
+const taskShiftRetry={
+ nl:['Je shift kon niet worden gecontroleerd. Probeer opnieuw.','Opnieuw proberen'],
+ en:['Your shift could not be checked. Try again.','Try again'],
+ fr:['Votre service n’a pas pu être vérifié. Réessayez.','Réessayer'],
+ de:['Deine Schicht konnte nicht überprüft werden. Versuche es erneut.','Erneut versuchen'],
 } as const
 
 type CrewOption = { id: string; full_name: string | null }
@@ -51,6 +61,18 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     .order('created_at')
   const roleTaskAssignments=isAdmin||isResponsible?taskAssignmentQuery:taskAssignmentQuery.eq('user_id',user.id)
 
+  const readActiveShifts=()=>withRequestDeadline(8_000,signal=>s.from('shifts')
+    .select('event_id,workplace_id')
+    .eq('user_id',user.id)
+    .neq('status','cancelled')
+    .lte('scheduled_start','now')
+    .gte('scheduled_end','now')
+    .retry(false).abortSignal(signal)).catch(()=>null)
+  // Keep the request lazy so it still uses one of the three query slots.
+  const activeShiftQuery:PromiseLike<Awaited<ReturnType<typeof readActiveShifts>>>={
+    then(resolve,reject){return readActiveShifts().then(resolve,reject)}
+  }
+
   // One RLS-authorized event listing supplies the names and all time-based
   // visibility checks. Do not ask Supabase for the same events three times
   // on every navigation. Staff does not need the manager-wide availability
@@ -61,7 +83,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     { data, error },
     { data: ownMemberships },
     { data: availabilityRows },
-    { data: ownActiveShifts },
+    shiftRead,
   ] = await boundedQueries([
     s.from('events').select('id,name,start_at,end_at').neq('status','archived').order('start_at'),
     roleTaskAssignments,
@@ -69,13 +91,19 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     manager
       ? s.from('event_availability').select('event_id,user_id').eq('response','can')
       : Promise.resolve({data:[] as {event_id:string;user_id:string}[]}),
-    s.from('shifts')
-      .select('event_id,workplace_id')
-      .eq('user_id',user.id)
-      .neq('status','cancelled')
-      .lte('scheduled_start','now')
-      .gte('scheduled_end','now'),
+    activeShiftQuery,
   ],3)
+  const ownActiveShifts=shiftRead?.data??null
+  if(isResponsible&&(!shiftRead||shiftRead.error||!Array.isArray(ownActiveShifts))){
+    const [message,retry]=taskShiftRetry[locale]
+    return <main className="space-y-4 p-4 md:p-8">
+      <h1 className="text-3xl font-black">Taken</h1>
+      <section data-manager-task-shift-retry data-no-translate className="space-y-2 rounded-xl border p-4">
+        <p role="alert">{message}</p>
+        <a href="" className="inline-flex rounded-lg border px-3 py-2">{retry}</a>
+      </section>
+    </main>
+  }
   const now=new Date().getTime()
   const activeEvents=(events||[]).filter(event=>
     Date.parse(event.start_at)<=now&&Date.parse(event.end_at)>=now)
@@ -157,27 +185,27 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   })
   const hasActiveAssignedEvent = (ownMemberships || []).some(member => activeEventIds.has(member.event_id))
 
-  const attachmentRows: Tables<'work_attachments'>[] = []
-  const taskIds = visibleAssignments.map(item => item.tasks?.id).filter((id): id is string => Boolean(id))
-  if (taskIds.length) {
-    const { data: media } = await s.from('work_attachments').select('*').in('task_id', taskIds).order('created_at')
-    attachmentRows.push(...(media || []))
-  }
-
-  // Sign only the paths the current session can access, in bounded batches.
-  // Avoid one Cloudflare/Supabase Storage round trip per attachment.
-  const photoUrls = new Map<string, string>()
-  const attachmentPaths=[...new Set(attachmentRows.map(item=>item.storage_path).filter(Boolean))]
-  const allowedPaths=new Set(attachmentPaths)
-  for(let offset=0;offset<attachmentPaths.length;offset+=100){
-    const {data:signed,error:signError}=await s.storage.from('work-media')
-      .createSignedUrls(attachmentPaths.slice(offset,offset+100),300)
-    if(signError||!signed)continue
-    for(const item of signed){
-      if(item.path&&item.signedUrl&&allowedPaths.has(item.path))
-        photoUrls.set(item.path,item.signedUrl)
-    }
-  }
+  const taskIds=[...new Set(visibleAssignments.map(item=>item.tasks?.id).filter((id):id is string=>Boolean(id)))]
+  const scope=new Set(taskIds)
+  const attachmentRead=taskIds.length?await withRequestDeadline(3400,signal=>requestQueryOnce(
+    s.from('work_attachments').select('id,task_id,storage_path,mime_type').in('task_id',taskIds).order('created_at'),signal,
+  )).catch(()=>null):{data:[],error:null}
+  type Attachment=Pick<Tables<'work_attachments'>,'id'|'task_id'|'storage_path'|'mime_type'>
+  const listed=attachmentRead?.error===null&&Array.isArray(attachmentRead.data)?attachmentRead.data:null
+  const attachmentRows:Attachment[]=(listed??[]).filter(row=>row&&typeof row.id==='string'&&
+    typeof row.task_id==='string'&&scope.has(row.task_id)&&typeof row.storage_path==='string'&&Boolean(row.storage_path)&&
+    (row.mime_type===null||typeof row.mime_type==='string'))
+  // Private media is optional; task titles and actions remain usable when Storage stalls.
+  const photoUrls=await signedWorkMedia(attachmentRows.map(row=>row.storage_path),
+    (paths,ttl)=>s.storage.from('work-media').createSignedUrls(paths,ttl))
+  const attachmentsUnavailable=!listed||listed.length!==attachmentRows.length||
+    attachmentRows.some(row=>!photoUrls.has(row.storage_path))
+  const mediaRetry=({
+    nl:['Niet alle taakbijlagen konden worden geladen.','Opnieuw proberen'],
+    fr:['Certaines pièces jointes de la tâche n’ont pas pu être chargées.','Réessayer'],
+    en:['Some task attachments could not be loaded.','Try again'],
+    de:['Einige Aufgabenanhänge konnten nicht geladen werden.','Erneut versuchen'],
+  } as const)[locale]
 
   let selectableEvents: {id:string;name:string}[] = events || []
   let workplaces: WorkplaceOption[] = []
@@ -261,7 +289,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
       </StaffUnavailableMessage>
     </div>
 
-    {manager && (isAdmin || selectableEvents.length > 0) && <ManagerOnly><form action={createTask} className="grid gap-3 rounded-xl border p-4 md:grid-cols-2">
+    {manager && (isAdmin || selectableEvents.length > 0) && <ManagerOnly><TaskCreateForm createAction={createTask} locale={locale} className="grid gap-3 rounded-xl border p-4 md:grid-cols-2" submitLabel="TAAK AANMAKEN & TOEWIJZEN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold md:col-span-2">
       <AssignmentScopeFields
         events={selectableEvents}
         workplaces={workplaces.map(workplace => ({ id: workplace.id, name: workplace.name, event_id: workplace.event_id }))}
@@ -293,8 +321,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
         <input name="photos" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" multiple className="rounded-lg border bg-background p-2"/>
         <span className="text-xs text-muted-foreground">Maximaal 5 bestanden per taak. Foto maximaal 10 MB, video maximaal 50 MB.</span>
       </label>
-      <button className="rounded-xl bg-violet-600 p-3 font-bold md:col-span-2">TAAK AANMAKEN & TOEWIJZEN</button>
-    </form></ManagerOnly>}
+      </TaskCreateForm></ManagerOnly>}
 
     {!manager&&<OperationalChecklistPanel
       userId={user.id}
@@ -308,6 +335,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
       canManage={false}
       workplaceOptions={[]}
       crewOptions={[]}
+      locale={locale}
     />}
 
     {taskAnchor&&<ResponsibleNotificationFocus anchor={taskAnchor}/>}
@@ -315,6 +343,9 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
       <p role="alert">{targetLoadCopy[0]}</p><a href="" className="inline-flex rounded-lg border px-3 py-2">{targetLoadCopy[1]}</a>
     </section>}
     {unavailableCopy&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{unavailableCopy}</p>}
+    {attachmentsUnavailable&&<section data-no-translate className="space-y-2 rounded-xl border p-3 text-sm">
+      <p role="alert">{mediaRetry[0]}</p><a href="" className="inline-flex rounded-lg border px-3 py-2">{mediaRetry[1]}</a>
+    </section>}
     {error
       ? <p>Taken konden niet worden geladen.</p>
       : !visibleAssignments.length

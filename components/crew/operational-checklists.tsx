@@ -1,4 +1,7 @@
+import {ConfirmedWriteForm} from './task-create-form'
+import {checklistCompletionMessages} from '@/lib/crew/checklist-completion-result'
 import {withRequestDeadline} from '@/lib/request-deadline'
+import {validOperationalChecklists,validOperationalChecklistTemplates,validOperationalChecklistItems} from '@/lib/crew/checklist-read-shapes'
 import {readChecklistItemPages} from '@/lib/crew/checklist-item-pages'
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import { signedWorkMedia } from '@/lib/crew/signed-work-media'
@@ -38,7 +41,7 @@ async function checklistLabels<Row>(ids:string[],read:(chunk:string[])=>PromiseL
   const rows:Row[]=[]
   for(let offset=0;offset<ids.length&&!deadline.aborted;offset+=100){
     const {data}=await read(ids.slice(offset,offset+100))
-    if(data)rows.push(...data)
+    if(Array.isArray(data))rows.push(...data.filter(row=>row!==null&&typeof row==='object'))
   }
   return rows
 }
@@ -70,6 +73,7 @@ export async function OperationalChecklistPanel({
   templatesExpanded?:boolean
 }){
   const copy=operationalCopy[locale]
+  const completionCopy=checklistCompletionMessages(locale)
   const readFailure=(what:'read'|'items')=><section data-operational-checklist-error="true" data-no-translate className="rounded-2xl border p-4">
     <h2 className="text-xl font-black">{copy.heading}</h2>
     <p role="status" className="mt-2 text-sm text-muted-foreground">{copy[what]}</p>
@@ -80,42 +84,45 @@ export async function OperationalChecklistPanel({
   // Read only allowed checklist rows before looking up related labels.
   // PostgREST relationship embedding makes this read depend on both
   // unrelated RLS joins even when there are no matching checklists.
-  const checklistQuery=s.from('operational_checklists')
-    .select('id,event_id,workplace_id,kind,title,description,status,completed_at,created_at')
-    .order('created_at',{ascending:false}).abortSignal(deadline)
-  if(kinds?.length)checklistQuery.in('kind',kinds)
-  if(scope){
-    checklistQuery.eq('event_id',scope.eventId)
-    if(scope.workplaceId)checklistQuery.eq('workplace_id',scope.workplaceId)
-  }
-  const [{data:checklists,error},{data:templates,error:templateError}]=await Promise.all([
-    checklistQuery,
-    canManage&&workplaceOptions.length?s.from('operational_checklist_templates')
+  const unavailable={data:null,error:true} as const
+  // Existing work must not wait on a stalled optional template catalogue.
+  const templateRead=canManage&&workplaceOptions.length
+    ?withRequestDeadline(3500,signal=>s.from('operational_checklist_templates')
       .select('id,catalog_workplace_id,kind,title,description')
-      .eq('is_active',true)
-      .order('kind')
-      .order('title').abortSignal(deadline):{data:[],error:null},
-  ])
-
-  if(error)return readFailure('read')
+      .eq('is_active',true).order('kind').order('title').retry(false).abortSignal(signal),deadline).catch(()=>unavailable)
+    :Promise.resolve({data:[],error:null})
+  const {data:checklists,error}=await withRequestDeadline(7000,signal=>{
+    const checklistQuery=s.from('operational_checklists')
+      .select('id,event_id,workplace_id,kind,title,description,status,completed_at,created_at')
+      .order('created_at',{ascending:false}).retry(false).abortSignal(signal)
+    if(kinds?.length)checklistQuery.in('kind',kinds)
+    if(scope){
+      checklistQuery.eq('event_id',scope.eventId)
+      if(scope.workplaceId)checklistQuery.eq('workplace_id',scope.workplaceId)
+    }
+    return checklistQuery
+  },deadline).catch(()=>unavailable)
+  if(error||!validOperationalChecklists(checklists))return readFailure('read')
 
   const visibleChecklists=(checklists||[]).filter(row=>(!kinds||kinds.includes(row.kind as ChecklistKind)) &&
     (!scope||(row.event_id===scope.eventId&&(!scope.workplaceId||row.workplace_id===scope.workplaceId))))
   const checklistIds=visibleChecklists.map(row=>row.id)
   const eventIds=[...new Set(visibleChecklists.map(row=>row.event_id))]
   const workplaceIds=[...new Set([...workplaceOptions.map(option=>option.id),...visibleChecklists.map(row=>row.workplace_id)])]
-  const [workplaceRows,eventRows,items]=await Promise.all([
+  const [workplaceRows,eventRows,items,{data:templates,error:templateError}]=await Promise.all([
     checklistLabels(workplaceIds,ids=>s.from('workplaces').select('id,name,catalog_workplace_id').in('id',ids).abortSignal(deadline),deadline),
     checklistLabels(eventIds,ids=>s.from('events').select('id,name').in('id',ids).abortSignal(deadline),deadline),
     checklistIds.length?withRequestDeadline(7000,signal=>readChecklistItemPages(checklistIds,(ids,from,to)=>s.from('checklist_items')
       .select('id,checklist_id,label,required,requires_photo,sort_order,completed_at,completed_by,photo_path')
       .in('checklist_id',ids).order('sort_order').order('id').range(from,to).abortSignal(signal)),deadline)
       .catch(()=>null):Promise.resolve([]),
+    templateRead,
   ])
+  const templatesUnavailable=Boolean(templateError)||!validOperationalChecklistTemplates(templates)
   const workplacesById=new Map(workplaceRows.map(row=>[row.id,row]))
   const eventsById=new Map(eventRows.map(row=>[row.id,row.name]))
 
-  if(!items)return readFailure('items')
+  if(!items||!validOperationalChecklistItems(items))return readFailure('items')
 
   const photoUrls=await signedWorkMedia(items.flatMap(item=>item.photo_path?[item.photo_path]:[]),
     (paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
@@ -128,7 +135,7 @@ export async function OperationalChecklistPanel({
 
     {canManage&&<ChecklistTemplatePanel
       workplaces={workplaceOptions.map(option=>({...option,catalogWorkplaceId:workplacesById.get(option.id)?.catalog_workplace_id??null}))}
-      templates={templates||[]} failed={Boolean(templateError)} locale={locale} expanded={templatesExpanded}/>}
+      templates={templatesUnavailable?[]:(templates||[]).filter(row=>!kinds||kinds.includes(row.kind as ChecklistKind))} failed={templatesUnavailable} locale={locale} expanded={templatesExpanded}/>}
 
     {canManage&&workplaceOptions.length>0&&<details data-checklist-create data-no-translate className="rounded-xl border p-3">
       <summary className="cursor-pointer font-semibold">{copy.create}</summary>
@@ -210,7 +217,7 @@ export async function OperationalChecklistPanel({
 
                   {photoUrl&&<a href={photoUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold underline">Bekijk bewijsfoto</a>}
 
-                  {!completed&&!done&&<form action={completeOperationalChecklistItem} className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                  {!completed&&!done&&<ConfirmedWriteForm createAction={completeOperationalChecklistItem} messages={completionCopy} className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" submitLabel="PUNT VOLTOOIEN" submitClassName="rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white">
                     <input type="hidden" name="item_id" value={item.id}/>
                     {item.requires_photo
                       ? <div data-no-translate className="grid gap-1">
@@ -220,8 +227,7 @@ export async function OperationalChecklistPanel({
                          <span id={'checklist-photo-help-'+item.id} className="text-xs text-muted-foreground">{copy.photoHelp}</span>
                        </div>
                       : <span className="self-center text-xs text-muted-foreground">Geen foto vereist.</span>}
-                    <button className="rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white">PUNT VOLTOOIEN</button>
-                  </form>}
+                  </ConfirmedWriteForm>}
 
                   {!completed&&done&&canReopen&&<form action={reopenOperationalChecklistItem} className="mt-3">
                     <input type="hidden" name="item_id" value={item.id}/>

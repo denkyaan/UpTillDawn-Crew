@@ -32,6 +32,13 @@ const translations={
  fr:['Réessayer','Lien temporairement indisponible'],
  de:['Erneut versuchen','Dateilink vorübergehend nicht verfügbar'],
 }
+const documentFields={
+ nl:['Zichtbaarheid','Documenttype','Wie mag dit lezen?','Documentnaam','Omschrijving (optioneel)','Bestand','Kies een PDF, Office-bestand, tekstbestand, CSV of afbeelding.'],
+ en:['Visibility','Document type','Who can read this?','Document name','Description (optional)','File','Choose a PDF, Office document, text file, CSV or image.'],
+ fr:['Visibilité','Type de document','Qui peut lire ce document ?','Nom du document','Description (facultative)','Fichier','Choisissez un PDF, un fichier Office, texte ou CSV, ou une image.'],
+ de:['Sichtbarkeit','Dokumenttyp','Wer darf das lesen?','Dokumentname','Beschreibung (optional)','Datei','Wähle eine PDF-, Office-, Text- oder CSV-Datei oder ein Bild.'],
+}
+
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -61,6 +68,7 @@ try{
      assert.ok(docs.some(x=>x.storage_path==='fixture-event/'+key),'only a confirmed, scoped document can be signed')
      opened.push(key)
      if(key==='held.pdf'&&phase==='held-link')return
+     if(key==='held.pdf'&&phase==='unavailable')return r.fulfill({status:503,json:{message:'unavailable'},headers})
      if(key==='held.pdf'&&phase==='denied')return r.fulfill({status:403,json:{message:'restricted'},headers})
      return r.fulfill({json:{signedURL:'/object/sign/work-media/fixture-event/'+key+'?token=loopback-fixture'},headers})
     }
@@ -68,6 +76,9 @@ try{
     if(key==='event_documents'){
      if(loc.searchParams.get('event_id')!=='eq.'+event)return r.fulfill({json:[],headers})
      if(phase==='held-list')return
+     if(phase==='invalid-list')return r.fulfill({json:{},headers})
+     if(phase==='invalid-rows')return r.fulfill({json:[...docs,null],headers})
+     if(phase==='invalid-title')return r.fulfill({json:[{...docs[0],title:{unexpected:true}},docs[1]],headers})
     }
     const selected={id:event,name:'Controlled event'}
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
@@ -95,6 +106,18 @@ try{
    await page.clock.fastForward(6500)
    await listRetry.waitFor()
    assert.deepEqual(opened,[])
+   phase='invalid-list'
+   await click(listRetry)
+   await listRetry.waitFor()
+   assert.deepEqual(opened,[])
+   for(const malformed of ['invalid-rows','invalid-title']){
+    phase=malformed
+    const request=step('/event_documents')
+    await click(listRetry)
+    await request
+    await listRetry.waitFor()
+    assert.deepEqual(opened,[])
+   }
    phase='held-link'
    const sign=step('/held.pdf')
    const healthy=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/ready.pdf'))
@@ -105,6 +128,23 @@ try{
    await linkRetry.waitFor()
    await held.getByText(heldCopy,{exact:true}).waitFor()
    await ready.locator('a[target="_blank"]').waitFor()
+   const upload=page.locator('details').filter({has:page.locator('input[name="document"]')})
+   if(admin){
+    await click(upload.locator('summary'))
+    const expected=documentFields[locale]
+    for(const [index,name] of ['workplace_id','kind','audience','title','description','document'].entries()){
+     const field=upload.getByLabel(expected[index],{exact:true})
+     assert.equal(await field.getAttribute('name'),name)
+     const help=await field.evaluate(input=>document.getElementById(input.getAttribute('aria-describedby'))?.textContent?.trim())
+     assert.ok(help,locale+' '+name)
+     if(name==='document')assert.equal(help,expected[6])
+    }
+    assert.equal(await upload.locator('select[name="kind"]').inputValue(),'safety')
+    assert.equal(await upload.locator('select[name="audience"]').inputValue(),'employee')
+    await upload.getByLabel(expected[3],{exact:true}).fill('Briefing fixture')
+    assert.equal(await upload.getByLabel(expected[3],{exact:true}).inputValue(),'Briefing fixture')
+    assert.equal(await upload.getByLabel(expected[5],{exact:true}).getAttribute('required'),'')
+   }else assert.equal(await upload.count(),0,'read-only Administration cannot upload')
    assert.equal(await held.locator('a[target="_blank"]').count(),0)
    assert.equal(page.url(),target)
    phase='available'
@@ -112,6 +152,16 @@ try{
    await held.locator('a[target="_blank"]').waitFor()
    assert.match(await held.locator('a[target="_blank"]').getAttribute('href'),/^http:\/\/127\.0\.0\.1:54321\/storage\/v1\/object\/sign\/work-media\/fixture-event\/held\.pdf\?token=loopback-fixture$/)
    assert.equal(await linkRetry.count(),0)
+   assert.equal(page.url(),target)
+   phase='unavailable'
+   await page.reload({waitUntil:'domcontentloaded'})
+   await ready.locator('a[target="_blank"]').waitFor()
+   assert.equal(await held.locator('a[target="_blank"]').count(),0)
+   await linkRetry.waitFor()
+   await held.getByText(heldCopy,{exact:true}).waitFor()
+   phase='available'
+   await click(linkRetry)
+   await held.locator('a[target="_blank"]').waitFor()
    assert.equal(page.url(),target)
    phase='denied'
    await page.reload({waitUntil:'domcontentloaded'})

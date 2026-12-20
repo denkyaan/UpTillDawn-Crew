@@ -34,8 +34,9 @@ const messages={
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,confirmed] of Object.entries(messages))for(const mobile of [false,true]){
-  if(before&&(locale!=='nl'||mobile))continue
+ for(const [locale,confirmed] of Object.entries(messages)){
+  if(before&&locale!=='nl')break
+  await Promise.all((before?[false]:[false,true]).map(async mobile=>{
   const ctx=await browser.newContext({locale,serviceWorkers:'allow',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    const external=[]
@@ -88,9 +89,33 @@ try{
     await page.waitForFunction(()=>document.querySelector('#queueBody').textContent.includes('2 actie(s)'))
     assert.equal((await read()).length,2)
     console.log('Reproduced identical urgent offline reports queued twice on duplicate submit')
-    continue
+    return
    }
    assert.equal((await read()).length,1)
+   const locker=await ctx.newPage()
+   try{
+    await locker.goto(origin+'/setup')
+    await locker.evaluate(async()=>{
+     const db=await new Promise((ok,no)=>{
+      const r=indexedDB.open('uptilldawn-operations',2)
+      r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)
+     })
+     const tx=db.transaction('operations','readwrite'),store=tx.objectStore('operations')
+     window.releaseUrgentQueue=()=>{tx.abort();db.close()}
+     await new Promise(ok=>{
+      const keep=()=>{const r=store.get('fixture-lock');r.onsuccess=()=>{keep();ok()}}
+      keep()
+     })
+    })
+    await form.locator('#urgentEvent').selectOption('sample-event')
+    await message.fill('Locked synthetic incident draft')
+    await (mobile?form.locator('button[type=submit]').tap():form.locator('button[type=submit]').click())
+    await result.and(page.locator('.bad')).waitFor({timeout:6500})
+    assert.equal(await message.inputValue(),'Locked synthetic incident draft')
+    assert.equal(await form.locator('button[type=submit]').isEnabled(),true)
+    await locker.evaluate(()=>window.releaseUrgentQueue())
+    assert.equal((await read()).length,1,'Aborted incident must not appear after release')
+   }finally{await locker.close()}
    await form.locator('#urgentEvent').selectOption('sample-event')
    await message.fill('A different synthetic report')
    await page.evaluate(()=>{window.fixtureReadDown=true})
@@ -104,6 +129,7 @@ try{
    await evidence?.finish(page)
    console.log('PASS offline urgent save is single and durable even if the status refresh fails',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
+  }))
  }
  evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

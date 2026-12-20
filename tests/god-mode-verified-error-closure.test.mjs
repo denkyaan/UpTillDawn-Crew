@@ -75,6 +75,17 @@ test('God Mode: production requires independently confirmed live tag and product
  }
 })
 
+test('Maker accepts differently cased copies of the same commit, not a different release',()=>{
+ const mixed='Ab'.repeat(20),canonical=mixed.toLowerCase()
+ assert.deepEqual(check({sha:mixed,runs:[run(canonical)]}),{ok:true,runId:12345,sha:canonical,environment:'main'})
+ assert.equal(check({sha:mixed,runs:[run(SHA_B)]}).ok,false)
+ const production={environment:'production',sha:mixed,report,productionCurrentSha:canonical,
+  runs:[{...run(SHA_B,'production'),published_sha:canonical,rollout_started_at:gt(23)}]}
+ assert.deepEqual(evaluateReleaseEvidence(production),{ok:true,runId:12345,sha:canonical,environment:'production',runAttempt:1})
+ assert.equal(evaluateReleaseEvidence({...production,productionCurrentSha:SHA_B}).ok,false)
+ assert.equal(evaluateReleaseEvidence({...production,runs:[{...production.runs[0],published_sha:SHA_B}]}).ok,false)
+})
+
 test('God Mode: resolving a report requires a real manually entered retest and verified release',()=>{
  const api=readFileSync('app/api/god/error-reports/route.ts','utf8')
  const ui=readFileSync('components/god-mode/god-studio.tsx','utf8')
@@ -106,8 +117,8 @@ test('Maker publication loader preserves production pinned SHA mismatch as unver
 test('Maker opens a linked log diagnosis only in its own signed environment and surfaces write failure',()=>{
  const ui=readFileSync('components/god-mode/god-studio.tsx','utf8')
  const api=readFileSync('app/api/god/text-execution/route.ts','utf8')
- assert.match(ui,/<MakerLogs key=\{environment\} environment=\{environment\} onDiagnose=\{\(reportId,prompt\)=>\{\s*if\(environment===localEnvironment\)\{\s*if\(reportId\)selectErrorReport\(reportId,prompt\)/)
- assert.match(api,/const \{error\}=await context\.client\.rpc\('upt_god_error_report_mark_working',[\s\S]*?if\(error\)throw new StudioError\('Foutrapport kon niet worden bijgewerkt\.',503\)/)
+ assert.match(ui,/<MakerLogs key=\{environment\} environment=\{environment\} onDiagnose=\{\(reportId,prompt\)=>\{\s*if\(environment===localEnvironment&&!pendingTextAiResult&&!busy\)\{\s*if\(reportId\)selectErrorReport\(reportId,prompt\)/)
+ assert.match(api,/confirmMakerWorking\(body.errorReportId,request.signal,[\s\S]*?upt_god_error_report_mark_working[\s\S]*?upt_god_open_error_report[\s\S]*?if\(receipt!==200\)return studioResponse\(\{code:'incident_status_unconfirmed'/)
 })
 
 test('verified production release is bound to the exact successful workflow step, not dispatch SHA or tag only',async()=>{
@@ -212,3 +223,85 @@ test('a later attempted Main publication blocks older evidence, but an audit-onl
   assert.equal(check(evidence).ok,allowed)
  }
 })
+
+for(const environment of ['main','production']){
+ test(environment+' incident evidence stops an interrupted lookup without a follow-up read',async t=>{
+  const controller=new AbortController()
+  if(environment==='main')t.mock.timers.enable({apis:['setTimeout']})
+  const paths=[]
+  let giveReply,signal
+  let settled=false
+  const listing={workflow_runs:[{...run(SHA_A,environment),head_branch:'main'}]}
+  const result=readIncidentDeploymentEvidence(environment,(path,attempt)=>{
+   paths.push(path)
+   if(environment==='production'&&paths.length===1)return Promise.resolve(listing)
+   signal=attempt
+   return new Promise(resolve=>{giveReply=resolve})
+  },controller.signal).catch(error=>error).then(value=>{settled=true;return value})
+  await new Promise(setImmediate)
+  assert.equal(typeof giveReply,'function')
+  if(environment==='main')t.mock.timers.tick(10_000)
+  else controller.abort()
+  await new Promise(setImmediate)
+  const endedWithoutNetwork=settled
+  giveReply(environment==='main'?{workflow_runs:[]}:{object:{sha:SHA_A}})
+  await new Promise(setImmediate)
+  assert.equal(endedWithoutNetwork,true)
+  assert.equal(signal?.aborted,true)
+  assert.match((await result).message,/foutrapport blijft open/)
+  assert.equal(paths.length,environment==='main'?1:2)
+ })
+}
+
+test('Maker resolution rejects impossible report and rollout dates without silently picking another release',async()=>{
+ const feb={...report,created_at:'2026-02-28T10:00:00Z',last_reported_at:'2026-02-29T10:00:00Z'}
+ assert.equal(check({report:feb}).ok,false)
+ const valid={...report,created_at:'2026-02-28T09:00:00Z',last_reported_at:'2026-02-28T10:00:00Z'}
+ const impossible={...run(),created_at:'2026-02-29T10:20:00Z',updated_at:'2026-03-01T10:30:00Z'}
+ assert.equal(check({report:valid,runs:[impossible]}).ok,false)
+ assert.equal(check({report:valid,runs:[run(),{...impossible,id:12346,updated_at:'invalid'}]}).ok,false)
+ const requests=[]
+ await assert.rejects(readIncidentDeploymentEvidence('production',async path=>{
+  requests.push(path)
+  return {workflow_runs:[{...impossible,head_branch:'main',event:'workflow_dispatch'}]}
+ }),/Deploymentbewijs is tijdelijk niet controleerbaar/)
+ assert.deepEqual(requests,['/actions/workflows/deploy-cloudflare.yml/runs?per_page=50'])
+})
+
+test('incident closure compares persisted precision and rejects an impossible report history',()=>{
+ const micro=(part)=>'2026-11-12T10:00:00.00000'+part+'Z'
+ const first={...report,created_at:micro(1),last_reported_at:micro(2)}
+ const later={...run(),created_at:micro(3)}
+ assert.equal(check({report:first,runs:[later]}).ok,true)
+ assert.equal(check({report:{...first,last_reported_at:micro(1),created_at:micro(2)}}).ok,false)
+ assert.equal(check({report:first,runs:[{...later,created_at:micro(2)}]}).ok,false)
+ assert.equal(check({report:first,runs:[{...later,created_at:micro(1)}]}).ok,false)
+ assert.equal(check({report:first,runs:[{...later,updated_at:micro(2)}]}).ok,false)
+})
+
+test('verified release selection does not let a stale run win within a shared millisecond',()=>{
+ const later='2026-11-12T10:30:00.000002Z',earlier='2026-11-12T10:30:00.000001Z'
+ const stale={...run(SHA_B,'main',earlier),id:12344},active=run(SHA_A,'main',later)
+ for(const runs of [[stale,active],[active,stale]]){
+  assert.equal(check({runs}).ok,true)
+  assert.equal(check({runs,sha:SHA_B}).ok,false)
+ }
+})
+
+test('verified rollout steps cannot finish ahead of their exact start or overlap',async()=>{
+ const completed={...prodJob(),steps:prodJob().steps.map(step=>({...step}))}
+ completed.steps[0].completed_at='2026-11-12T10:24:00.000002Z'
+ const query=async jobs=>readIncidentDeploymentEvidence('production',async path=>{
+  if(path.endsWith('/production-current'))return {object:{sha:SHA_A}}
+  if(path===jobsPath)return {jobs,total_count:jobs.length}
+  return {workflow_runs:[{...run(SHA_B,'production'),head_branch:'main'}]}
+ })
+ assert.deepEqual((await query([completed])).runs,[])
+ completed.steps[1].started_at='2026-11-12T10:24:00.000002Z'
+ assert.equal((await query([completed])).runs.length,1)
+ completed.steps[1].completed_at='2026-11-12T10:24:00.000001Z'
+ assert.deepEqual((await query([completed])).runs,[])
+})
+
+import {releaseIncidentDecisionCases} from './support/release-incident-decision-cases.mjs'
+releaseIncidentDecisionCases()

@@ -1,9 +1,10 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {createRequire} from 'node:module'
+import {registerHooks} from 'node:module'
+import {existsSync} from 'node:fs'
+import {pathToFileURL} from 'node:url'
 import {resolve} from 'node:path'
-import {build} from 'esbuild'
 import ExcelJS from 'exceljs'
 import {nativeSalesXlsx} from '../modern/src/api/native-original-xlsx-exports.ts'
 
@@ -31,65 +32,84 @@ const paperReport={status:'confirmed',report:{source:'own-register-receipts',sco
 const rows=Array.from({length:1001},(_,i)=>({id:String(i),event_id:event,created_at:time,product_name:'Token '+i,workplace_id:'post',sale_category:'token',transaction_type:i===1000?'refund':'sale',quantity:1,unit_price_cents:200,total_cents:200,payment_method:'cash',notes:null,seller_id:null}))
 
 test('Next XLSX includes same-time rows beyond the API cap, including a refund, or declines to export',async()=>{
- const {outputFiles}=await build({
-  entryPoints:[process.env.UPT_TEST_SALES_ROUTE??'app/api/uptilldawn/sales-export/route.ts'],platform:'node',bundle:true,format:'cjs',write:false,
-  external:['exceljs','next/server','zod'],
-  plugins:[{name:'fixture-db',setup(b){
-   b.onResolve({filter:/^@\/lib\/supabase\/crew-server$/},()=>({namespace:'fixture-db',path:'db'}))
-   b.onLoad({filter:/.*/,namespace:'fixture-db'},()=>({contents:'export const createClient=async()=>globalThis.__salesExportDb'}))
-   b.onResolve({filter:/^@\//},args=>b.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
-  }}],
+ const source=pathToFileURL(resolve(process.env.UPT_TEST_SALES_ROUTE??'app/api/uptilldawn/sales-export/route.ts'))
+ const libRoot=new URL('../lib/',import.meta.url).href
+ const hooks=registerHooks({resolve(id,context,next){
+  const parent=context.parentURL??''
+  if(parent===source.href||parent.startsWith(libRoot)){
+   if(id==='@/lib/supabase/crew-server')return {
+    url:'data:text/javascript,export const createClient=async()=>globalThis.__salesExportDb',shortCircuit:true,
+   }
+   if(id==='next/server')return next('next/server.js',context)
+   if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',libRoot).href,context)
+   if(id.startsWith('.')&&!/\.[a-z]+$/i.test(id)){
+    const candidate=new URL(id+'.ts',parent)
+    if(existsSync(candidate))return next(candidate.href,context)
+   }
+  }
+  return next(id,context)
+ }})
+ const {GET}=await import(source.href).finally(()=>hooks.deregister())
+ const calls=[],transactionPages=[]
+ const withSignal=target=>Object.assign(target,{
+  retry(value){assert.equal(value,false);return this},
+  abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
  })
- const mod={exports:{}}
- new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
- const {GET}=mod.exports
- const calls=[]
- let personnelCalls=0,outage=false,approved=true,own=paperReport,patch=null,openingCash=500,reviewPage=null
+ const reconciliationRows=[rows[0],rows[1],rows.at(-1)]
+ let activeRows=rows
+ let personnelCalls=0,outage=false,approved=true,own=paperReport,patch=null,openingCash=500,reviewPage=null,failedSource=null
+ let sellerReply={data:[{id:event,full_name:'Verkoper A'}],error:null}
  globalThis.__salesExportDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
   rpc(name,args){
    if(name==='upt_admin_personnel_details_v2'){
     personnelCalls++
     return {select(columns){
-     assert.equal(columns,'id,full_name');return {async in(column,ids){
-      assert.equal(column,'id');assert.deepEqual(ids,[event]);return {data:[{id:event,full_name:'Verkoper A'}],error:null}
+     assert.equal(columns,'id,full_name');return {in(column,ids){
+      assert.equal(column,'id');assert.deepEqual(ids,[event]);return withSignal(Promise.resolve(sellerReply))
      }}
     }}
    }
-   if(name==='upt_own_register_admin_review_page')return {abortSignal(signal){
+   if(name==='upt_own_register_admin_review_page')return {retry(value){assert.equal(value,false);return this},abortSignal(signal){
     assert.ok(signal instanceof AbortSignal)
     assert.deepEqual(args,{p_event:event,p_after_case:reviewPage.afterCase})
     return Promise.resolve({data:reviewPage,error:null})
    }}
-   return (async()=>{
+   return withSignal((async()=>{
    if(name==='upt_own_register_admin_report'){
     assert.deepEqual(args,{p_event:event})
     return own===null?{data:null,error:{code:'timeout'}}:{data:own,error:null}
    }
    return {error:null,data:approved}
-  })()},
+  })())},
   from(table){
    calls.push(table)
-   const values=table==='sales_transactions'?rows:table==='events'?[{id:event,name:'Event',start_at:time,end_at:time}]:table==='sales_registers'&&openingCash!==null?[{event_id:event,workplace_id:'post',opening_cash_cents:openingCash}]:[]
+   const values=table==='sales_transactions'?activeRows:table==='events'?[{id:event,name:'Event',start_at:time,end_at:time}]:table==='sales_registers'&&openingCash!==null?[{event_id:event,workplace_id:'post',opening_cash_cents:openingCash}]:[]
    const ordering=[]
-   const query={
+   const query=withSignal({
     eq(key,value){assert.equal(value,event);assert.equal(key,table==='events'?'id':'event_id');return query},
     order(key){ordering.push(key);return query},
     single:async()=>({data:values[0],error:null}),
     range:async(from,to)=>{
      assert.deepEqual(ordering,table==='sales_transactions'?['created_at','id']:table==='sales_registers'?['workplace_id']:['id'])
+     const failure=failedSource
+     if(failure&&table==='sales_registers'){failure.started.resolve();await failure.hold.promise}
+     if(failure&&table==='sales_transactions'){await failure.started.promise;return {data:null,error:{code:'timeout'},count:null}}
+     if(table==='sales_transactions')transactionPages.push([from,to])
      return outage&&table==='sales_transactions'&&from===1000
       ?{data:null,error:{code:'timeout'},count:null}
       :{data:values.slice(from,to+1).map(row=>table==='sales_transactions'&&patch&&row.id==='1000'?{...row,...patch}:row),count:values.length,error:null}
     },
     then(resolve){resolve({data:values.slice(0,1000),error:null})},
-   }
+   })
+   query.abortSignal=signal=>{assert.ok(signal instanceof AbortSignal);if(table==='sales_registers'&&failedSource)failedSource.signal=signal;return query}
    return {select:()=>query}
   },
  }
  try{
   const result=await GET(request)
   assert.equal(result.status,200)
+  assert.deepEqual(transactionPages,[[0,499],[500,999],[1000,1499]])
   assert.equal(personnelCalls,0,'an event without sellers must not read the personnel details')
   const workbook=new ExcelJS.Workbook()
   await workbook.xlsx.load(Buffer.from(await result.arrayBuffer()))
@@ -107,7 +127,11 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   assert.deepEqual([14,15,16].map(row=>refundSummary.getRow(row).values.slice(1)),[
    ['Bruto verkoop vóór terugbetalingen',2000],['Terugbetaald via cash',2],['Terugbetaald via kaart',0],
   ])
-  for(const [opening,expected] of [[null,'Niet bevestigd'],[0,1998]]){
+  // Subsequent scenarios test reconciliation independently of the page
+  // boundary. Keep a sale, the same refund and its exact ID while avoiding
+  // serializing/deserializing thousands of unrelated spreadsheet cells each time.
+  activeRows=reconciliationRows
+  for(const [opening,expected] of [[null,'Niet bevestigd'],[0,2]]){
    openingCash=opening
    const response=await GET(request)
    assert.equal(response.status,200)
@@ -115,10 +139,11 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
    await result.xlsx.load(Buffer.from(await response.arrayBuffer()))
    const closeout=result.getWorksheet('Samenvatting')
    assert.equal(closeout.getCell('B12').value,opening===null?'Niet ingesteld':opening)
-   assert.equal(closeout.getCell('C12').value,1998)
+   assert.equal(closeout.getCell('C12').value,2)
    assert.equal(closeout.getCell('D12').value,expected)
   }
   openingCash=500
+  activeRows=rows
   patch={seller_id:event}
   const scopedResponse=await GET(request)
   assert.equal(scopedResponse.status,200)
@@ -126,7 +151,32 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   await scopedWorkbook.xlsx.load(Buffer.from(await scopedResponse.arrayBuffer()))
   assert.equal(scopedWorkbook.getWorksheet('Transacties').getCell('K1002').value,'Verkoper A')
   assert.equal(personnelCalls,1)
+  // The download is a full event snapshot, not an approximation reconstructed
+  // from only the rows containing a known name or a cash sale.
+  activeRows=[rows[1000]]
+  patch={seller_id:event,sale_category:'merch',payment_method:'card',product_name:'+ Crew refreshment'}
+  sellerReply={data:[{id:event,full_name:null}],error:null}
+  const discreet=await GET(request)
+  assert.equal(discreet.status,200)
+  const discreetWorkbook=new ExcelJS.Workbook()
+  await discreetWorkbook.xlsx.load(Buffer.from(await discreet.arrayBuffer()))
+  const discreetRows=discreetWorkbook.getWorksheet('Transacties')
+  assert.deepEqual(['C2','D2','E2','F2','I2','J2','K2'].map(cell=>discreetRows.getCell(cell).value),
+   ['Werkplek',"'+ Crew refreshment",'Merch','Refund',-2,'Kaart','Personeelslid'])
+  assert.notEqual(discreetRows.getCell('D2').type,ExcelJS.ValueType.Formula)
+  for(const unavailable of [
+   {data:null,error:{code:'timeout'}},
+   {data:[{id:desks[0],full_name:'Other fixture seller'}],error:null},
+   {data:[{id:event,full_name:'Fixture A'},{id:event,full_name:'Fixture B'}],error:null},
+  ]){
+   sellerReply=unavailable
+   const response=await GET(request)
+   assert.equal(response.status,503)
+   assert.equal(response.headers.get('content-disposition'),null)
+  }
+  sellerReply={data:[{id:event,full_name:'Verkoper A'}],error:null}
   patch=null
+  activeRows=reconciliationRows
   const paper=workbook.getWorksheet('Eigen kassa')
   assert.ok(paper,'a valid mixed export cannot leave out the separate signed register ledger')
   const physicalDesks=workbook.getWorksheet('Eigen kassa per werkplek')
@@ -150,7 +200,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
    assert.match(sheets.getCell('A3').value,/niet bevestigd/)
    assert.equal(sheets.rowCount,3,'no incomplete drawer amounts may be exported')
    assert.equal(unresolved.getWorksheet('Eigen kassa').getCell('D8').value,44.75)
-   assert.equal(unresolved.getWorksheet('Samenvatting').getCell('B5').value,1998)
+   assert.equal(unresolved.getWorksheet('Samenvatting').getCell('B5').value,2)
   }
   own=paperReport
   assert.equal(paper.getCell('C8').value,44.73)
@@ -241,6 +291,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   own=paperReport
   for(const malformed of [{total_cents:null},{total_cents:'200.0'},{total_cents:-200},{total_cents:201},
    {transaction_type:'unknown'},{sale_category:'unknown'},{payment_method:'unknown'},{quantity:0},{event_id:'other-event'}]){
+   activeRows=malformed.total_cents===null?rows:reconciliationRows
    patch=malformed
    const missing=await GET(request)
    assert.equal(missing.status,503,JSON.stringify(malformed))
@@ -251,8 +302,11 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
    const mismatched=await GET(new Request(request.url+suffix))
    assert.equal(mismatched.status,400,'an event-wide workbook must not silently broaden a filtered request')
   }
+  activeRows=rows
+  transactionPages.length=0
   outage=true
   const unavailable=await GET(request)
+  assert.deepEqual(transactionPages,[[0,499],[500,999],[1000,1499]])
   assert.equal(unavailable.status,503)
   assert.equal(unavailable.headers.get('cache-control'),'private, no-store')
   assert.equal(unavailable.headers.get('content-disposition'),null)
@@ -260,5 +314,16 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   calls.length=0
   assert.equal((await GET(request)).status,403)
   assert.deepEqual(calls,[])
+  approved=true;outage=false;own=paperReport;openingCash=500
+  for(const [label,download] of [['Next',()=>GET(request)],['Main',()=>nativeSalesXlsx(globalThis.__salesExportDb,request,event)]]){
+   failedSource={started:Promise.withResolvers(),hold:Promise.withResolvers()}
+   calls.length=0
+   try{
+    const response=await download()
+    assert.equal(response.status,503,label)
+    assert.equal(response.headers.get('content-disposition'),null,label)
+    assert.equal(failedSource.signal?.aborted,true,label+' '+calls.join(','))
+   }finally{failedSource.hold.resolve();failedSource=null}
+  }
  }finally{delete globalThis.__salesExportDb}
 })

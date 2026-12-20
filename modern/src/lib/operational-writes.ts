@@ -8,13 +8,14 @@ export function requireUuid(id:string):string{
  if(!UUID.test(id))throw new Error("invalid_identifier")
  return id
 }
-export async function verifyOwnSession():Promise<string>{
+export async function verifyOwnSession(expectedUserId?:string):Promise<string>{
  if(!MIGRATION_WRITES_ENABLED)throw new Error("migration_writes_not_enabled")
  const db=supabase()
  const {data:{session},error}=await db.auth.getSession()
  if(error||!session)throw new Error("authentication_required")
+ if(expectedUserId!==undefined&&session.user.id!==expectedUserId)throw new Error("offline_user_mismatch")
  const {data:rows,error:identityError}=await db.rpc("upt_current_session_context")
- const identity=parseIdentity(Array.isArray(rows)?rows[0]:null)
+ const identity=parseIdentity(Array.isArray(rows)&&rows.length===1?rows[0]:null)
  if(identityError||!identity||!isActive(identity)||identity.id!==session.user.id)
   throw new Error("authorization_failed")
  return identity.id
@@ -42,17 +43,17 @@ export async function updateOwnTaskStatus(assignmentId:string,status:TaskStatus)
 // A timeout never automatically generates a second operation ID.
 export async function sendOwnChatMessage(input:{
  operationId:string;channelId:string;body:string;replyTo?:string|null;
-}):Promise<string>{
+},expectedUserId?:string):Promise<string>{
  requireUuid(input.operationId);requireUuid(input.channelId)
  const body=input.body.trim()
  if(!body||body.length>4000)throw new Error("invalid_message")
  if(input.replyTo)requireUuid(input.replyTo)
- await verifyOwnSession()
+ await verifyOwnSession(expectedUserId)
  const {data,error}=await supabase().rpc("upt_send_chat_message_operation_v2",{
   p_operation:input.operationId,p_channel:input.channelId,p_body:body,
   p_reply_to:input.replyTo||undefined,p_mention_ids:[],
  })
- if(error||typeof data!=="string")throw new Error("chat_send_rejected")
+ if(error||typeof data!=="string"||!UUID.test(data)||!/[1-9a-f]/i.test(data))throw new Error("chat_send_rejected")
  return data
 }
 export async function markOwnChatRead(channelId:string):Promise<void>{

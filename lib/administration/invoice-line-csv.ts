@@ -1,4 +1,4 @@
-import {parseCsv} from './ticket-import.ts'
+import {CsvSyntaxError,parseCsv} from './ticket-import.ts'
 
 export type InvoiceCsvLine={description:string;quantity:string;unitPrice:string;vatRate:string}
 export type InvoiceCsvResult={rows:InvoiceCsvLine[];errors:{line:number;message:string}[];netCents:number;taxCents:number}
@@ -21,31 +21,34 @@ export function validateInvoiceLinesCsv(csv:string):InvoiceCsvResult{
  if(typeof csv!=='string'||new TextEncoder().encode(csv).byteLength>100_000)
   return {...result,errors:[{line:1,message:'File is too large'}]}
  let records:string[][]
- try{records=parseCsv(csv)}catch{return {...result,errors:[{line:1,message:'Malformed CSV'}]}}
- if(!records.length||records[0].map(v=>v.trim().toLowerCase()).join(',')!==invoiceCsvHeader)
+ const lines:number[]=[]
+ try{records=parseCsv(csv,{onRecordLine:line=>lines.push(line)})}
+ catch(error){return {...result,errors:[{line:error instanceof CsvSyntaxError?error.line:1,message:'Malformed CSV'}]}}
+ const expected=invoiceCsvHeader.split(',')
+ if(records[0]?.length!==expected.length||!expected.every((column,i)=>records[0][i].trim().toLowerCase()===column))
   return {...result,errors:[{line:1,message:'Invalid CSV header'}]}
  if(records.length<2||records.length>101)
   return {...result,errors:[{line:1,message:'Batch must contain 1 to 100 lines'}]}
  let netScaled=BigInt(0),taxCents=BigInt(0)
  for(let i=1;i<records.length;i++){
   const fields=records[i]
-  if(fields.length!==4){result.errors.push({line:i+1,message:'Invalid column count'});continue}
+  if(fields.length!==4){result.errors.push({line:lines[i],message:'Invalid column count'});continue}
   const [description,quantity,unitPrice,vatRate]=fields.map(v=>v.trim())
   if(!description||description.length>500||control.test(description)||/^[=+@-]/.test(description)){
-   result.errors.push({line:i+1,message:'Unsafe or invalid description'});continue
+   result.errors.push({line:lines[i],message:'Unsafe or invalid description'});continue
   }
   if(!qty.test(quantity)||!price.test(unitPrice)||!vat.test(vatRate)){
-   result.errors.push({line:i+1,message:'Invalid decimal precision'});continue
+   result.errors.push({line:lines[i],message:'Invalid decimal precision'});continue
   }
   const q=scaled(quantity,3),p=scaled(unitPrice,4),r=scaled(vatRate,2)
   if(q<=BigInt(0)||q>BigInt(100000000)||p>BigInt(99999990000)||r>BigInt(10000)){
-   result.errors.push({line:i+1,message:'Amount outside allowed bounds'});continue
+   result.errors.push({line:lines[i],message:'Amount outside allowed bounds'});continue
   }
   const lineNet=q*p
   netScaled+=lineNet
   taxCents+=(lineNet*r+BigInt(500000000))/BigInt(1000000000)
   if(netScaled/BigInt(100000)>maxCentTotal||taxCents>maxCentTotal){
-   result.errors.push({line:i+1,message:'Invoice total exceeds safe bounds'});continue
+   result.errors.push({line:lines[i],message:'Invoice total exceeds safe bounds'});continue
   }
   result.rows.push({description,quantity,unitPrice,vatRate})
  }

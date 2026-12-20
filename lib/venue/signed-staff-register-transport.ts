@@ -16,7 +16,7 @@ type StaffRegisterCommand=
  | (Reference & {p_command:'receipt'|'tile-photo'})
  | (Reference & {p_command:'close';p_tender_clear:true})
  | (Reference & {p_command:'checkout';p_received:number;p_tiles:ReturnType<typeof registerSettlementItems>;p_tariff?:number;p_half_pieces?:number})
-export type StaffRegisterRpc=(name:typeof STAFF_REGISTER_RPC,args:StaffRegisterCommand)=>
+export type StaffRegisterRpc=(name:typeof STAFF_REGISTER_RPC,args:StaffRegisterCommand,signal:AbortSignal)=>
  PromiseLike<{data:unknown;error:unknown}>
 
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
@@ -37,9 +37,11 @@ export function staffRegisterCloseResult(value:unknown){
 /** For the caller's signed employee client only. The SQL migration grants no
  * execute permission and the switch remains off. Responses need the separately
  * validated HTTP boundary. Errors must not become confirmed missing receipts. */
-export function signedStaffRegisterTransport(rpc:StaffRegisterRpc):StaffRegisterBackend{
+export function signedStaffRegisterTransport(rpc:StaffRegisterRpc,signal=new AbortController().signal):StaffRegisterBackend{
  const dispatch=async(args:StaffRegisterCommand)=>{
-  const reply=await rpc(STAFF_REGISTER_RPC,args)
+  signal.throwIfAborted()
+  const reply=await rpc(STAFF_REGISTER_RPC,args,signal)
+  signal.throwIfAborted()
   if(!reply||reply.error!==null||!Object.hasOwn(reply,'data'))throw new Error('Staff register unavailable')
   return reply.data
  }

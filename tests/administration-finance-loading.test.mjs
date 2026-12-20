@@ -1,3 +1,4 @@
+import {readFinanceLedgerSummary} from '../lib/administration/finance-summary.ts'
 import {creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId} from '../lib/administration/credit-note-source.ts'
 import {financeWorkspaceField,financeWorkspacePath} from '../lib/administration/finance-workspace.ts'
 import test from 'node:test'
@@ -8,12 +9,19 @@ import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
 import {peppolFieldLabels,localeIndex} from '../lib/administration/peppol-copy.ts'
 import {parseDocumentBalanceEvidence} from '../lib/administration/document-balance-evidence.ts'
-import {withRequestDeadline} from '../lib/request-deadline.ts'
+import {requestQueryOnce,withRequestDeadline} from '../lib/request-deadline.ts'
 import {boundedQueries} from '../lib/administration/bounded-queries.ts'
 import {readCompleteRowPages} from '../lib/complete-row-pages.ts'
 import {eligiblePaymentReminder} from '../lib/administration/payment-reminder-draft.ts'
 
 const require=createRequire(import.meta.url)
+function DraftCreateFixture(){assert.fail('Server component proof must not execute the interactive client form')}
+function findDraftCreate(value){
+ if(!value||typeof value!=='object')return null
+ if(Array.isArray(value))return value.map(findDraftCreate).find(Boolean)??null
+ if(value.type===DraftCreateFixture)return value.props
+ return findDraftCreate(value.props?.children)
+}
 const source=readFileSync('app/(app)/portals/administration/finance/page.tsx','utf8')
 function financePage(db,deadline=withRequestDeadline){
  const constants=source.slice(source.indexOf('const copy ='),source.indexOf('async function financeAccess('))
@@ -22,10 +30,10 @@ function financePage(db,deadline=withRequestDeadline){
  const exported={}
  const actions=Object.fromEntries([...source.matchAll(/async function (\w+)\(/g)].map(match=>[match[1],()=>null]))
  runInNewContext(compiled,{
-  ...actions,exports:exported,require,boundedQueries,withRequestDeadline:deadline,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
+  ...actions,exports:exported,require,readFinanceLedgerSummary,boundedQueries,requestQueryOnce,withRequestDeadline:deadline,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
   creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId,
   financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
-  Link:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,CloudmersiveOcrPreview:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
+  Link:()=>null,FinancialAttachmentDownload:()=>null,randomUUID:()=> "87654321-0000-4000-8000-000000000001",FinanceDraftCreateForm:DraftCreateFixture,FinanceCsvDownload:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
  })
  return exported.default
 }
@@ -90,6 +98,12 @@ test('an empty ledger does not issue any document-related reads',async()=>{
  }
  const result=await financePage(db)({searchParams:Promise.resolve({})})
  assert.ok(result)
+ assert.match(JSON.stringify(result),/Export finance CSV report/)
+ const create=findDraftCreate(result)
+ assert.equal(typeof create?.createAction,'function','an empty ledger still exposes the draft action')
+ assert.equal(create.canSave,true)
+ assert.match(JSON.stringify(create.children),/net_amount/)
+ assert.match(JSON.stringify(create.children),/tax_amount/)
  assert.deepEqual(queried.sort(),['admin_counterparties','events','upt_administration_finance_summary'])
 })
 
@@ -116,6 +130,19 @@ test('an unavailable ledger offers an in-place retry before querying more financ
  assert.match(tree,/data-finance-ledger-unavailable/)
  assert.match(tree,/href":""/)
  assert.doesNotMatch(tree,/PRIVATE diagnostic|Mark as paid/)
+})
+
+test('a malformed ledger does not initiate downstream reads or render unconfirmed amounts',async()=>{
+ const queried=[]
+ const db={
+  from:()=>assert.fail('document data must not load before all ledger amounts are confirmed'),
+  rpc:name=>{queried.push(name);return query({data:{...summary,paid_cents:'invalid'},error:null})},
+ }
+ const tree=JSON.stringify(await financePage(db)({searchParams:Promise.resolve({})}))
+ assert.deepEqual(queried,['upt_administration_finance_summary'])
+ assert.match(tree,/data-finance-ledger-unavailable/)
+ assert.match(tree,/href":""/)
+ assert.doesNotMatch(tree,/invalid|Mark as paid/)
 })
 
 test('a stalled ledger aborts and renders the same in-place retry before other reads',async()=>{
@@ -207,4 +234,110 @@ test('credit-note invoice choices use their own eligible, complete catalogue',as
  assert.ok(!short.includes(archive.id))
  assert.match(short,/"value":"credit_note","disabled":true/)
  assert.match(short,/"value":"sales_invoice","disabled":false/)
+})
+
+test('finance keeps confirmed totals when balances or invoice lines never reply',async()=>{
+ const id='10000000-0000-4000-8000-000000000001'
+ const document={id,kind:'sales_invoice',status:'void',gross_amount:10,currency:'EUR',document_number:'FIXTURE'}
+ for(const source of ['upt_administration_document_balances','admin_financial_lines']){
+  const signals=[],calls=[],release=Promise.withResolvers(),entered=Promise.withResolvers()
+  function load(name,result){
+   calls.push(name)
+   return name===source?query(result,resolve=>{
+    entered.resolve();release.promise.then(()=>resolve(result))
+   },(key,args)=>{if(key==='abortSignal')signals.push(args[0]);if(key==='retry')assert.equal(args[0],false)}):query(result)
+  }
+  const db={
+   from:name=>load(name,{data:name==='admin_financial_documents'?[document]:[],error:null,count:0}),
+   rpc:name=>load(name,{data:name==='upt_administration_finance_summary'?{...summary,documents:'1'}:
+    [{id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}],error:null}),
+  }
+  const render=financePage(db,(ms,load)=>{assert.equal(ms,7500);return withRequestDeadline(30,load)})
+  const pending=render({searchParams:Promise.resolve({})})
+  await entered.promise
+  let safety
+  const output=await Promise.race([pending,new Promise(resolve=>{safety=setTimeout(()=>resolve(null),500)})])
+  clearTimeout(safety)
+  release.resolve()
+  await pending
+  assert.ok(output,'a stalled '+source+' must not hold or re-run the register')
+  assert.equal(signals.length,1)
+  assert.equal(signals[0].aborted,true)
+  assert.equal(calls.filter(name=>name===source).length,1)
+  const tree=JSON.stringify(output)
+  assert.match(tree,/Export finance CSV report/)
+  assert.match(tree,source==='admin_financial_lines'?/data-finance-lines-unavailable/:/data-finance-document-balance-unavailable/)
+ }
+})
+
+test('finance still renders when a related payment list or counterparty catalogue never replies',async()=>{
+ const id='10000000-0000-4000-8000-000000000001'
+ const document={id,kind:'sales_invoice',status:'issued',gross_amount:10,currency:'EUR',document_number:'FIXTURE'}
+ for(const source of ['admin_financial_payments','admin_counterparties']){
+  const signals=[],calls=[],release=Promise.withResolvers(),entered=Promise.withResolvers()
+  function load(name,result){
+   calls.push(name)
+   return name===source?query(result,resolve=>{
+    entered.resolve();release.promise.then(()=>resolve(result))
+   },(key,args)=>{if(key==='abortSignal')signals.push(args[0]);if(key==='retry')assert.equal(args[0],false)}):query(result)
+  }
+  const db={
+   from:name=>load(name,{data:name==='admin_financial_documents'?[document]:[],error:null,count:0}),
+   rpc:name=>load(name,{data:name==='upt_administration_finance_summary'?{...summary,documents:'1'}:
+    [{id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}],error:null}),
+  }
+  const render=financePage(db,(_,load)=>withRequestDeadline(35,load))
+  const pending=render({searchParams:Promise.resolve({conflict:'1'})})
+  await entered.promise
+  let safety
+  const output=await Promise.race([pending,new Promise(resolve=>{safety=setTimeout(()=>resolve(null),300)})])
+  clearTimeout(safety)
+  release.resolve()
+  await pending
+  assert.ok(output,'a stalled '+source+' must not hold or re-run the register')
+  assert.equal(signals.length,1)
+  assert.equal(signals[0].aborted,true)
+  assert.equal(calls.filter(name=>name===source).length,1)
+  const tree=JSON.stringify(output)
+  assert.match(tree,/Export finance CSV report/)
+  assert.match(tree,source==='admin_financial_payments'?/data-finance-related-unavailable":"payments"/:/data-finance-catalogue-unavailable/)
+ }
+})
+
+test('finance keeps attachment metadata and a same-portal retry when scan verification stalls',async()=>{
+ const id='10000000-0000-4000-8000-000000000001'
+ const document={id,kind:'sales_invoice',status:'void',gross_amount:10,currency:'EUR',document_number:'FIXTURE'}
+ const attachment={id:'20000000-0000-4000-8000-000000000001',document_id:id,original_name:'Test invoice.pdf',storage_path:'fixture/invoice.pdf',sha256:null}
+ const release=Promise.withResolvers(),entered=Promise.withResolvers()
+ let scanning=0,scanSignal
+ const db={
+  from(name){
+   if(name==='upload_security_scans'){
+    return query(null,resolve=>{
+     scanning++;entered.resolve();release.promise.then(()=>resolve({data:[{storage_path:attachment.storage_path,status:'clean'}],error:null}))
+    },(key,args)=>{if(key==='abortSignal')scanSignal=args[0];if(key==='retry')assert.equal(args[0],false)})
+   }
+   const data=name==='admin_financial_documents'?[document]:name==='admin_financial_attachments'?[attachment]:[]
+   return query({data,count:data.length,error:null})
+  },
+  rpc:name=>query({data:name==='upt_administration_finance_summary'?{...summary,documents:'1'}:
+   [{id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}],error:null}),
+ }
+ const page=financePage(db,(_,load)=>withRequestDeadline(35,load))
+ const pending=page({adminTool:true,searchParams:Promise.resolve({attachmentUnconfirmed:'1'})})
+ await entered.promise
+ let safety
+ const output=await Promise.race([pending,new Promise(resolve=>{safety=setTimeout(()=>resolve(null),300)})])
+ clearTimeout(safety)
+ release.resolve()
+ await pending
+ assert.ok(output,'a stalled attachment scan must not hold the register')
+ const html=JSON.stringify(output)
+ assert.equal(scanning,1)
+ assert.equal(scanSignal?.aborted,true)
+ assert.match(html,/Test invoice.pdf/)
+ assert.match(html,/Scan status unavailable/)
+ assert.match(html,/data-finance-scan-status-unavailable/)
+ assert.match(html,/href":"\/admin\/management\/finance\?attachmentUnconfirmed=1"/)
+ assert.doesNotMatch(html,/"name":"Test invoice.pdf"/,'no download control without a clean result')
 })

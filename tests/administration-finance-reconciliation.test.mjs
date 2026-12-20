@@ -12,8 +12,21 @@ test('paid invoice with balance and overpayment are flagged',()=>{
  assert.deepEqual(reconcileFinanceInvoice(10000,9000,0,'paid').issues,['marked_paid_with_balance'])
  assert.deepEqual(reconcileFinanceInvoice(10000,10001,0,'paid').issues,['overpayment'])
 })
-test('draft with recorded payment is flagged',()=>{
- assert.deepEqual(reconcileFinanceInvoice(10000,100,0,'draft').issues,['unapproved_document_has_settlement'])
+test('draft, in-review and void invoices never treat recorded payments or credits as legitimate settlement',()=>{
+ for(const [status,issue] of [['draft','unapproved_document_has_settlement'],['review','unapproved_document_has_settlement'],['void','void_document_has_settlement']]){
+  assert.deepEqual(reconcileFinanceInvoice(10000,0,0,status).issues,[])
+  for(const [paid,credited] of [[10000,0],[0,10000],[4000,6000],[10,0]]){
+   const actual=reconcileFinanceInvoice(10000,paid,credited,status)
+   assert.deepEqual(actual.issues,[issue])
+   assert.equal(actual.outstandingCents,10000-paid-credited)
+  }
+ }
+})
+test('many stored payments and credits remain exact, including a zero invoice',()=>{
+ const paid=totalFinancialCents(Array.from({length:2000},()=> '0.01'))
+ const credited=totalFinancialCents(['5.01','4.99'])
+ assert.deepEqual(reconcileFinanceInvoice(3000,paid,credited,'paid'),{outstandingCents:0,overpaymentCents:0,issues:[]})
+ assert.deepEqual(reconcileFinanceInvoice(0,0,0,'approved'),{outstandingCents:0,overpaymentCents:0,issues:[]})
 })
 test('invalid cents and overflow fail closed',()=>{
  for(const amount of [-1,0.1,Infinity,NaN,Number.MAX_SAFE_INTEGER+1])

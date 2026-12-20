@@ -1,3 +1,5 @@
+import {confirmedGodProposalPull,confirmedGodProposalRef,godProposalUnconfirmed,godPublicationBranch,godPublicationMainDistance,godPublicationReceipt,godPublicationUnconfirmed} from "../../../lib/god-source-proposal-receipt.ts"
+import {godRepositoryCredential} from "../../../lib/god-repository-credential.ts"
 import {godGitHubRequest,godBoundedJson} from "../../../lib/god-github-read.ts"
 // Original Maker source change proposals, history restore and CI-gated Main
 // publication. No Next/OpenNext or Node Buffer. The public QA write gate in
@@ -26,8 +28,6 @@ type Commit={sha:string;tree:{sha:string};message?:string}
 type Tree={sha:string;truncated?:boolean;tree:Array<{
  path:string;type:string;mode:string;sha:string;size?:number
 }>}
-type Pull={number:number;html_url:string;state:string;merged:boolean;
- head:{sha:string;ref:string;repo?:{full_name?:string}};base:{ref:string}}
 type Run={id:number;event:string;head_branch:string;head_sha:string;
  status:string;conclusion:string|null}
 async function githubMutation(url:string,credential:string,method:"POST"|"PUT",payload:unknown){
@@ -46,11 +46,14 @@ async function githubMutation(url:string,credential:string,method:"POST"|"PUT",p
  }))
  return godBoundedJson(response,500_000)
 }
-async function repositoryKey(db:Pick<SupabaseClient,"rpc">,token:string){
- const {data,error}=await db.rpc("upt_god_repository_secret",{p_token:token})
- if(error||typeof data!=="string"||!data)
-  throw new MakerExecutionError("Koppel eerst een GitHub-sleutel in God Mode.",428)
- return data
+async function repositoryKey(db:Pick<SupabaseClient,"rpc">,token:string,parent:AbortSignal){
+ const result=await godRepositoryCredential(signal=>{
+  const query=db.rpc("upt_god_repository_secret",{p_token:token})
+  return query.retry(false).abortSignal(signal)
+ },parent)
+ if(result.status==="unavailable")throw new MakerExecutionError("De repositorykoppeling kon niet worden gelezen.",503)
+ if(result.status==="missing")throw new MakerExecutionError("Koppel eerst een GitHub-sleutel in God Mode.",428)
+ return result.key
 }
 async function mainHead(key:string):Promise<string>{
  const data=await makerGithubRead("/git/ref/heads/main",key) as {object?:{sha?:unknown}}
@@ -61,17 +64,18 @@ async function mainHead(key:string):Promise<string>{
 async function propose(key:string,base:string,tree:string,title:string){
  const commit=await githubMutation("/git/commits",key,"POST",{message:title,tree,parents:[base]}) as
   {sha:unknown}
- const committed=sha.safeParse(commit.sha)
+ const committed=sha.safeParse(commit?.sha)
  if(!committed.success)throw new MakerExecutionError("GitHub gaf geen geldige commit terug.",503)
  const branch="god-mode/"+Date.now()+"-"+crypto.randomUUID().slice(0,8)
- await githubMutation("/git/refs",key,"POST",{ref:"refs/heads/"+branch,sha:committed.data})
+ const ref=await githubMutation("/git/refs",key,"POST",{ref:"refs/heads/"+branch,sha:committed.data})
+ if(!confirmedGodProposalRef(ref,branch,committed.data))throw new MakerExecutionError(godProposalUnconfirmed,503)
  const pull=await githubMutation("/pulls",key,"POST",{
   title,head:branch,base:"main",
   body:"Gemaakt in God Mode. Controleer gewijzigde code en CI-resultaten vóór publicatie."
- }) as Partial<Pull>
- if(typeof pull.number!=="number"||typeof pull.html_url!=="string")
-  throw new MakerExecutionError("Het voorstel kon niet als pull request worden geopend.",503)
- return {sha:committed.data,branch,number:pull.number,url:pull.html_url}
+ })
+ const confirmed=confirmedGodProposalPull(pull,repository,branch,committed.data)
+ if(!confirmed)throw new MakerExecutionError(godProposalUnconfirmed,503)
+ return {sha:committed.data,branch,...confirmed}
 }
 async function save(key:string,body:z.infer<typeof set>){
  if(new Set(body.changes.map(c=>c.path)).size!==body.changes.length)
@@ -114,28 +118,28 @@ async function restore(key:string,target:string,base:string){
  })
 }
 async function publish(key:string,number:number,headSha:string){
- const pull=await makerGithubRead("/pulls/"+number,key) as Pull
- if(pull.head?.repo?.full_name!==repository||
-  !pull.head.ref.startsWith("god-mode/")||
-  pull.base?.ref!=="main"||pull.head.sha!==headSha||pull.state!=="open")
+ const pull=godPublicationBranch(await makerGithubRead("/pulls/"+number,key),repository,number,headSha)
+ if(pull.status==="unavailable")throw new MakerExecutionError("GitHub heeft het voorstelnummer niet bevestigd.",503)
+ if(pull.status!=="confirmed")
   throw new MakerExecutionError("Het voorstel is gewijzigd of al gesloten.",409)
  const x=await makerGithubRead("/actions/workflows/fast-change-validation.yml/runs?head_sha="+headSha+"&per_page=100",key) as
   {workflow_runs?:Run[]}
  if(!Array.isArray(x.workflow_runs))throw new MakerExecutionError("CI-bewijs ontbreekt.",409)
  const latest=x.workflow_runs.filter(run=>run.head_sha===headSha&&
-  run.head_branch===pull.head.ref&&run.event==="pull_request").sort((a,b)=>b.id-a.id)[0]
+  run.head_branch===pull.branch&&run.event==="pull_request").sort((a,b)=>b.id-a.id)[0]
  if(!latest||latest.status!=="completed"||latest.conclusion!=="success")
   throw new MakerExecutionError("Publiceren kan pas nadat CI main voor precies deze voorstelversie is geslaagd.",409)
- const compare=await makerGithubRead("/compare/main..."+headSha,key) as {behind_by?:number}
- if(compare.behind_by!==0)
+ const compare=godPublicationMainDistance(await makerGithubRead("/compare/main..."+headSha,key))
+ if(compare===null)throw new MakerExecutionError("GitHub heeft de vergelijking met Main niet bevestigd.",503)
+ if(compare!==0)
   throw new MakerExecutionError("Main is intussen gewijzigd. Werk het voorstel bij op GitHub en laat de tests opnieuw lopen.",409)
  // The original source merges only into Main. Production workflows and
  // Production tags are never touched here.
- const merged=await githubMutation("/pulls/"+number+"/merge",key,"PUT",{
+ const merged=godPublicationReceipt(await githubMutation("/pulls/"+number+"/merge",key,"PUT",{
   sha:headSha,merge_method:"squash"
- }) as {merged?:boolean;sha?:unknown}
- if(merged.merged!==true||!sha.safeParse(merged.sha).success)
-  throw new MakerExecutionError("GitHub heeft de wijziging niet samengevoegd.",409)
+ }))
+ if(merged.status==="refused")throw new MakerExecutionError("GitHub heeft de wijziging niet samengevoegd.",409)
+ if(merged.status!=="confirmed")throw new MakerExecutionError(godPublicationUnconfirmed,503)
  return makerJson({ok:true,sha:merged.sha,
   notice:"Code is samengevoegd naar main-test. Eerst CI main en daarna Deploy main; productie blijft onaangeroerd."})
 }
@@ -147,7 +151,7 @@ export async function nativeMakerSourcePost(
   const token=await makerAuthorization(db,request,cookies,env)
   const parsed=action.safeParse(await makerRequestBody(request,1_800_000))
   if(!parsed.success)return makerJson({error:"Ongeldige wijziging."},400)
-  const key=await repositoryKey(db,token)
+  const key=await repositoryKey(db,token,request.signal)
   const value=parsed.data
   if(value.action==="save")return await save(key,value)
   if(value.action==="restore")return await restore(key,value.target,value.base)

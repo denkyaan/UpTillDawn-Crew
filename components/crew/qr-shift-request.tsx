@@ -7,82 +7,17 @@ import { humanizeAppError } from '@/lib/client-error-message'
 import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '@/lib/locale-preferences'
 import { operationalClock } from '@/lib/events/operational-clock'
 import { qrAttendanceCopy } from '@/lib/qr-attendance-copy'
+import { parseQrAttendance, type MissingItem, type QrAttendanceResult, type RequestKind } from '@/lib/qr-attendance-status'
+import { withRequestDeadline } from '@/lib/request-deadline'
+import { operationalWriteOutcome } from '@/lib/crew-operational-write-receipt'
 
-type RequestKind = 'start' | 'stop'
-type MissingItem = { id: string; title: string }
-type Result =
-  | { action: 'outside_window'; nextStart: string | null }
-  | { action: 'confirm_required'; kind: 'shift' | 'briefings'; items: MissingItem[] }
-  | { action: 'early_reason_required' }
-  | { action: 'contact'; kind: RequestKind }
-  | { action: 'remote_required'; kind: RequestKind; noResponsible: boolean }
-  | { action: 'pending'; kind: RequestKind }
-  | { action: 'requested'; kind: RequestKind; reviewer: 'responsible' | 'admin'; early: boolean }
-
-const uuid = (value: unknown): value is string => typeof value === 'string' &&
-  /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)
-
-function parseAttendance(value: unknown): Result {
-  const invalid = () => { throw new Error('invalid_qr_status') }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid()
-  const row = value as Record<string, unknown>
-  const kind = row.kind
-  if (row.action === 'outside_window') {
-    const nextStart = row.next_start
-    if (nextStart == null) return { action: row.action, nextStart: null }
-    if (typeof nextStart === 'string' && Number.isFinite(Date.parse(nextStart))) return { action: row.action, nextStart }
-  }
-  if (row.action === 'confirm_required' && (kind === 'shift' || kind === 'briefings')) {
-    if (!Array.isArray(row.items) || !row.items.length) return invalid()
-    if (kind === 'shift' && (row.items.length !== 1 || row.items[0]?.id !== row.shift_id)) return invalid()
-    if (kind === 'briefings' && (!uuid(row.event_id) || row.count !== row.items.length)) return invalid()
-    const seen = new Set<string>()
-    const items = row.items.map(item => {
-      if (!item || !uuid(item.id) || typeof item.title !== 'string' || seen.has(item.id)) return invalid()
-      seen.add(item.id)
-      return { id: item.id, title: item.title }
-    })
-    return { action: row.action, kind, items }
-  }
-  if (row.action === 'early_reason_required' && uuid(row.shift_id)) return { action: row.action }
-  if (kind === 'start' || kind === 'stop') {
-    if (row.action === 'contact' && uuid(row.shift_id)) return { action: row.action, kind }
-    if (row.action === 'remote_required' && (uuid(row.shift_id) || (kind === 'stop' && row.shift_id === null)) &&
-        ((row.reviewer === 'admin' && row.no_responsible === true) ||
-         (row.reviewer === 'responsible' && row.no_responsible == null))) {
-      return { action: row.action, kind, noResponsible: row.no_responsible === true }
-    }
-    if (row.action === 'pending' && uuid(row.request_id)) return { action: row.action, kind }
-    if (row.action === 'requested' && uuid(row.request_id) && (row.reviewer === 'admin' || row.reviewer === 'responsible')) {
-      if (kind === 'start' && typeof row.early !== 'boolean') return invalid()
-      return { action: row.action, kind, reviewer: row.reviewer, early: row.early === true }
-    }
-  }
-  return invalid()
-}
-
-async function bounded<T>(start: (signal: AbortSignal) => PromiseLike<T>): Promise<T> {
-  const controller = new AbortController()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([
-      Promise.resolve(start(controller.signal)),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error('QR request timeout'))
-          controller.abort()
-        }, 15_000)
-      }),
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
-}
+const qrDeadlineMs = 15_000
+const qrConfirmationUnconfirmed = 'confirmation_unconfirmed'
 
 export default function QrShiftRequest({ initialLocale = 'nl' }: { initialLocale?: SupportedUiLocale } = {}) {
   const s = useMemo(() => createClient(), [])
   const [locale, setLocale] = useState(initialLocale)
-  const [result, setResult] = useState<Result | null>(null)
+  const [result, setResult] = useState<QrAttendanceResult | null>(null)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -100,21 +35,21 @@ export default function QrShiftRequest({ initialLocale = 'nl' }: { initialLocale
   }, [])
 
   useEffect(() => {
-    let active = true
+    const request = new AbortController()
     void (async () => {
       try {
-        const response = await bounded(signal => s.rpc('upt_qr_request').abortSignal(signal))
+        const response = await withRequestDeadline(qrDeadlineMs, signal => s.rpc('upt_qr_request').abortSignal(signal), request.signal)
         if (response.error) throw response.error
-        const data = parseAttendance(response.data)
+        const data = parseQrAttendance(response.data)
         if (data.action === 'requested') throw new Error('invalid_qr_status')
-        if (active) setResult(data)
+        if (!request.signal.aborted) setResult(data)
       } catch {
-        if (active) setError('unavailable')
+        if (!request.signal.aborted) setError('unavailable')
       } finally {
-        if (active) setBusy(false)
+        if (!request.signal.aborted) setBusy(false)
       }
     })()
-    return () => { active = false }
+    return () => request.abort()
   }, [s])
 
   async function perform(options: { contact?: boolean; remote?: true; item?: MissingItem; itemKind?: 'shift' | 'briefings'; recovery?: true } = {}) {
@@ -128,19 +63,21 @@ export default function QrShiftRequest({ initialLocale = 'nl' }: { initialLocale
     try {
       if (options.item && options.itemKind) {
         const item = options.item
-        const confirmation = await bounded(signal => (options.itemKind === 'shift'
+        const confirmation = await withRequestDeadline(qrDeadlineMs, signal => (options.itemKind === 'shift'
           ? s.rpc('upt_confirm_shift', { p_shift: item.id })
-          : s.rpc('upt_acknowledge_briefing', { p_briefing: item.id })).abortSignal(signal))
-        if (confirmation.error) throw confirmation.error
+          : s.rpc('upt_acknowledge_briefing', { p_briefing: item.id })).retry(false).abortSignal(signal)).catch(()=>null)
+        const outcome=operationalWriteOutcome(confirmation,null)
+        if(outcome==='unconfirmed'){setError(qrConfirmationUnconfirmed);return}
+        if(outcome==='rejected')throw confirmation?.error
       }
       // Recovery may include the draft reason but never a contact decision or remote submission.
-      const { data, error: responseError } = await bounded(signal => s.rpc('upt_qr_request', {
+      const { data, error: responseError } = await withRequestDeadline(qrDeadlineMs, signal => s.rpc('upt_qr_request', {
         p_contact_confirmed: options.recovery ? undefined : options.contact,
         p_remote: !options.recovery && options.remote === true,
         p_early_reason: reason.trim() || undefined,
-      }).abortSignal(signal))
+      }).retry(false).abortSignal(signal))
       if (responseError) throw responseError
-      const checked = parseAttendance(data)
+      const checked = parseQrAttendance(data)
       if ((checked.action === 'requested' || checked.action === 'pending') && maySubmit && checked.kind !== maySubmit) {
         throw new Error('invalid_qr_status')
       }
@@ -165,7 +102,7 @@ export default function QrShiftRequest({ initialLocale = 'nl' }: { initialLocale
     {busy && <p role="status">{t.loading}</p>}
 
     {!busy && (error || mustCheck) && <section role="alert" className="space-y-3 rounded-xl border border-red-500 p-4">
-      <p>{mustCheck ? (result ? t.unresolved : t.uncertain) : error === 'unavailable' ? t.unavailable : error}</p>
+      <p>{mustCheck ? (result ? t.unresolved : t.uncertain) : error === 'unavailable' ? t.unavailable : error === qrConfirmationUnconfirmed ? t.uncertain : error}</p>
       <button type="button" className="rounded-lg border px-3 py-2" onClick={() => perform({ recovery: true })}>{t.retry}</button>
       <Link className="ml-3 underline" href="/operations">{t.openHours}</Link>
     </section>}

@@ -103,3 +103,87 @@ test('Ponto read handles an unavailable or oversized provider response without r
  for(let i=0;i<5;i++)await assert.rejects(pontoReadOnlyJson(url,token,1024),/ponto_read_unavailable/)
  assert.equal(calls.length,5)
 })
+
+const native=await import('../modern/src/api/native-provider-probes.ts')
+const runtimes=[['Original',checkProviderConnection],['Main Worker',native.checkProviderConnection]]
+for(const [runtime,check] of runtimes)for(const held of ['fetch','token-body','account-body']){
+ test(runtime+' connection checks stop an unfinished '+held+' at the shared deadline',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const started=Promise.withResolvers(),pendingFetch=Promise.withResolvers()
+  let cancelled=0,controller
+  const stream=new ReadableStream({
+   start(value){controller=value},
+   pull(){started.resolve()},
+   cancel(){cancelled++},
+  },{highWaterMark:0})
+  const calls=[]
+  t.mock.method(globalThis,'fetch',(url,options)=>{
+   calls.push({url,signal:options.signal})
+   const name=new URL(url).pathname
+   assert.equal(name,calls.length===1?'/oauth2/token':'/accounts')
+   if(held==='fetch'){started.resolve();return pendingFetch.promise}
+   if(held==='account-body'&&calls.length===1)return Promise.resolve(json({access_token:token,scope:'ai'}))
+   return Promise.resolve(new Response(stream,{headers:{'content-type':'application/json'}}))
+  })
+  let outcome
+  const checking=check('banking',bank).then(result=>{outcome=result})
+  try{
+   await started.promise
+   t.mock.timers.tick(6499)
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(outcome,undefined)
+   t.mock.timers.tick(1)
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(outcome,'unavailable')
+   assert.equal(calls.at(-1)?.signal.aborted,true)
+   assert.equal(cancelled,held==='fetch'?0:1)
+  }finally{
+   if(held==='fetch')pendingFetch.resolve(json({access_token:token,scope:'ai'}))
+   else if(!cancelled){
+    controller.close()
+   }
+   await checking
+  }
+  assert.equal(calls.length,held==='account-body'?2:1)
+ })
+}
+
+for(const [runtime,check] of runtimes)test(runtime+' cancels an abandoned probe and discards a late provider response',async t=>{
+ const controller=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+ let calls=0,cancels=0
+ t.mock.method(globalThis,'fetch',(_url,options)=>{
+  calls++
+  started.resolve(options.signal)
+  return reply.promise
+ })
+ const result=check('banking',bank,controller.signal)
+ const signal=await started.promise
+ controller.abort()
+ assert.equal(await result,'unavailable')
+ assert.equal(signal.aborted,true)
+ reply.resolve(new Response(new ReadableStream({cancel(){cancels++}})))
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(calls,1)
+ assert.equal(cancels,1)
+})
+
+for(const [runtime,check] of runtimes)test(runtime+' reports provider downtime without leaking the response or retrying',async t=>{
+ let discarded=0
+ const outage=status=>new Response(new ReadableStream({
+  pull(){assert.fail('provider outage body should not be read')},
+  cancel(){discarded++},
+ },{highWaterMark:0}),{status})
+ const calls=fixture(t,outage(503),outage(429))
+ const billit={BILLIT_SANDBOX_PARTY_ID:'2040',BILLIT_SANDBOX_API_KEY:'synthetic-sandbox-key'}
+ for(let i=0;i<2;i++)assert.equal(await check('peppol',billit),'unavailable')
+ assert.deepEqual(calls.map(x=>[x.method,x.url]),Array(2).fill(['GET','https://api.sandbox.billit.be/v1/orders']))
+ assert.equal(discarded,2)
+})
+
+test('signing health stays unconfigured for a local development address or an unavailable connector',async t=>{
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('Unconfigured services must not make a network request'))
+ const local={DOCUMENSO_BASE_URL:'https://192.168.10.11',DOCUMENSO_API_KEY:'synthetic-fixture-key'}
+ assert.equal(await checkProviderConnection('documenso',local),'not_configured')
+ assert.equal(await checkProviderConnection('unlisted-fixture-service',local),'not_configured')
+ assert.equal(network.mock.callCount(),0)
+})

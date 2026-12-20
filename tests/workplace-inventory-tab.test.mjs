@@ -15,7 +15,7 @@ test('inventory is a workplace-scoped role navigation feature', async () => {
   assert.match(roles,/navRule\("staff","inventory","Inventaris",\d+,"assigned_workplace_role"\)/)
   assert.equal(featureForShellPath('/inventory'),'inventory')
   assert.equal(featureForShellPath('/inventory/fixture'),'inventory')
-  assert.ok(layout.includes('inventory:showInventory'))
+  assert.ok(layout.includes('inventory:feature("inventory",context.assignedWorkplaceRole)'))
 })
 
 test('inventory stays workplace scoped while operational checklists live in briefing', async () => {
@@ -30,7 +30,7 @@ test('inventory stays workplace scoped while operational checklists live in brie
   assert.ok(!workplaces.includes('OperationalChecklistPanel'))
   assert.ok(briefing.includes('OperationalChecklistPanel'))
   assert.ok(briefing.includes("kinds={['opening','closing','safety','custom']}"))
-  assert.ok(briefing.includes('const checklistOptions=manager?workplaces.map'))
+  assert.ok(briefing.includes('const checklistOptions=manager&&!scopeReadError?workplaces.map'))
   assert.ok(briefing.includes('workplaceOptions={checklistOptions}'))
   assert.ok(documents.includes("query=query.eq('workplace_id',workplaceId)"))
   assert.ok(documents.includes('createInventoryTextEntry'))
@@ -55,7 +55,7 @@ test('admin inventory stays directly accessible as a nested workplace module and
   const migration = await readFile(new URL('../supabase/migrations/20260928014432_inventory_workplace_condition_reporting.sql', import.meta.url), 'utf8')
 
   assert.ok(layout.includes('pathname.startsWith("/inventory")'))
-  assert.ok(layout.includes('const showInventory=feature("inventory",context.assignedWorkplaceRole)'))
+  assert.ok(layout.includes('inventory:feature("inventory",context.assignedWorkplaceRole)'))
   assert.match(roles,/navRule\("admin","inventory","Inventaris",\d+,"never",false,false\)/)
   assert.match(workplaces,/ContextLink href=\{contextHref\("inventory"\)\}/)
   assert.ok(page.includes("from('inventory_items')"))

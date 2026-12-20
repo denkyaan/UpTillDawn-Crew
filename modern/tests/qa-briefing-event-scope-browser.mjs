@@ -5,6 +5,11 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const verifyChecklistItemShape=process.env.UPT_CHECKLIST_ITEM_SHAPE_ONLY==='1'
+const beforeChecklistItemShape=verifyChecklistItemShape&&process.env.UPT_CHECKLIST_ITEM_SHAPE_BEFORE==='1'
+const templateDeadlineOnly=process.env.UPT_CHECKLIST_TEMPLATE_DEADLINE_ONLY==='1'
+const verifyChecklistReadShape=templateDeadlineOnly||process.env.UPT_CHECKLIST_SHAPES_ONLY==='1'
+const beforeChecklistReadShape=verifyChecklistReadShape&&process.env.UPT_CHECKLIST_SHAPES_BEFORE==='1'
 const verifyEventContext=process.env.UPT_BRIEFING_EVENT_CONTEXT_ONLY==='1'
 const reproduceEventContext=verifyEventContext&&process.env.UPT_BRIEFING_EVENT_CONTEXT_BEFORE==='1'
 const verifyScopedInstructions=process.env.UPT_BRIEFING_SCOPED_INSTRUCTIONS_ONLY==='1'
@@ -102,7 +107,7 @@ await new Promise(r=>server.listen(port,'127.0.0.1',r))
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- const old=process.env.UPT_BRIEFING_BEFORE==='1'
+ const old=process.env.UPT_BRIEFING_BEFORE==='1'||beforeChecklistItemShape
  const paths=['/briefings','/portals/administration/modules/briefings']
  for(const [locale,[missing,retry]] of Object.entries(labels)){
   await Promise.all((old?[false]:[false,true]).map(async mobile=>{
@@ -189,6 +194,10 @@ try{
        headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(key==='operational_checklists')reads.push([loc.searchParams.get('event_id'),loc.searchParams.get('workplace_id')])
      if(method==='POST'&&/checklist.*(set|create|complete|apply)|briefing.*create/.test(key))writes.push(key)
+     if(key==='operational_checklist_templates'&&templateMode==='stall'){
+      await new Promise(resolve=>setTimeout(resolve,9000))
+      return r.fulfill({status:200,json:templates,headers}).catch(()=>{})
+     }
      if(key==='operational_checklist_templates'&&templateMode==='outage')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
       headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      const scopeCatalogue=key==='events'&&loc.searchParams.get('select')?.includes('timezone')
@@ -205,7 +214,7 @@ try{
       mediaActive&&key==='work_attachments'?[photoFixture]:
       key==='events'?(role==='admin'?events:[events[1]]):
       key==='workplaces'?(role==='admin'?posts:[posts[1]]):
-      key==='operational_checklists'?lists:key==='checklist_items'?[photoItem]:key==='operational_checklist_templates'?(templateMode==='foreign'?[templates[1]]:templates):[]
+      key==='operational_checklists'?(checklistMode==='malformed'?[null]:checklistMode==='missing'?null:lists):key==='checklist_items'?(checklistMode==='invalid-requirement'?[{...photoItem,required:null}]:[photoItem]):key==='operational_checklist_templates'?(templateMode==='malformed'?[null]:templateMode==='missing'?null:templateMode==='foreign'?[templates[1]]:templates):[]
      // An extra row deliberately proves UI validation as well as the actual query's event filter.
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
@@ -217,6 +226,64 @@ try{
     const create=page.locator('form').filter({has:page.locator('[data-briefing-create]')})
     const chooser=create.locator('select[name=event_id]')
     const checklist=page.locator('[data-operational-checklist-ready]')
+    if(verifyChecklistItemShape){
+     const path=origin+'/briefings?event='+two+'&workplace='+postTwo
+     checklistMode='invalid-requirement'
+     await goto(path)
+     if(beforeChecklistItemShape){
+      const close=checklist.getByRole('button',{name:'CHECKLIST AFRONDEN',exact:true})
+      await close.waitFor()
+      assert.equal(await close.isEnabled(),true)
+      console.log('REPRO: missing required-flag enables closing an unfinished checklist')
+      return
+     }
+     const failure=page.locator('[data-operational-checklist-error]')
+     await failure.getByRole('status').filter({hasText:checklistHealthCopy[locale][7]}).waitFor()
+     assert.equal(await checklist.count(),0)
+     checklistMode='normal'
+     await Promise.all([page.waitForNavigation(),touch(failure.locator('a'))])
+     await checklist.getByRole('heading',{name:'Checklist Bravo',exact:true}).waitFor()
+     assert.equal(await checklist.locator('button[disabled]').count(),1)
+     assert.equal(page.url(),path)
+     assert.deepEqual(writes,[])
+     console.log('PASS unknown required flag blocks checklist controls until verified retry',locale,mobile?'mobile':'desktop')
+     return
+    }
+    if(verifyChecklistReadShape){
+     const path=origin+'/briefings?event='+two+'&workplace='+postTwo+'&templates=1'
+     const failure=page.locator('[data-operational-checklist-error]')
+     const template=page.locator('[data-checklist-template-panel]')
+     for(const mode of templateDeadlineOnly?['stall']:['malformed','missing']){
+      templateMode=mode
+      await goto(path)
+      if(beforeChecklistReadShape){
+       await template.getByText(notMatched,{exact:true}).or(page.getByText(/niet laden|unexpected error/i)).first().waitFor({timeout:4000}).catch(()=>{})
+       assert.equal(await template.getByText(templateFailed,{exact:true}).count(),0)
+       console.log('REPRO: malformed template was not isolated as a read failure',locale)
+       return
+      }
+      await template.getByRole('status').filter({hasText:templateFailed}).waitFor({timeout:templateDeadlineOnly?5500:undefined})
+      await checklist.getByRole('heading',{name:'Checklist Bravo',exact:true}).waitFor()
+      assert.equal(await template.locator('select').count(),0)
+      templateMode='normal'
+      const summary=template.locator(':scope > summary')
+      if(await template.getAttribute('open')===null)await touch(summary)
+      await Promise.all([page.waitForNavigation(),touch(template.locator('a'))])
+      await template.locator('select').waitFor({state:'attached'})
+      if(templateDeadlineOnly)break
+      checklistMode=mode
+      await goto(path)
+      await failure.getByRole('status').filter({hasText:checklistHealthCopy[locale][6]}).waitFor()
+      assert.equal(await checklist.count(),0)
+      checklistMode='normal'
+      await Promise.all([page.waitForNavigation(),touch(failure.locator('a'))])
+      await checklist.getByRole('heading',{name:'Checklist Bravo',exact:true}).waitFor()
+      assert.equal(page.url(),path)
+     }
+     assert.deepEqual(writes,[])
+     console.log('PASS checklist and template read failures stay isolated and retry exact scope',locale,mobile?'mobile':'desktop')
+     return
+    }
     if(verifyEventContext){
      await page.addInitScript(({one,two,postOne,actorId})=>{
       if(new URLSearchParams(location.search).get('event')===two&&location.pathname.endsWith('/events'))
@@ -499,16 +566,19 @@ try{
      await goto(exact)
      await checklist.getByText(notMatched,{exact:true}).waitFor()
      assert.equal(await page.locator('select[name=template_id]').count(),0)
-     templateMode='outage'
-     await goto(exact)
-     await checklist.getByRole('status').getByText(templateFailed,{exact:true}).waitFor()
-     assert.equal(await page.locator('select[name=template_id]').count(),0)
-     assert.doesNotMatch(await checklist.textContent(),/PRIVATE/)
-     assert.equal(page.url(),exact)
-     templateMode='normal'
-     await touch(checklist.locator('[data-checklist-template-panel]').getByRole('link',{name:retry,exact:true}))
-     await checklist.getByLabel(templateField,{exact:true}).waitFor()
-     assert.equal(page.url(),exact)
+     for(const failureMode of ['outage','malformed','missing']){
+      templateMode=failureMode
+      await goto(exact)
+      await checklist.getByRole('status').getByText(templateFailed,{exact:true}).waitFor()
+      assert.equal(await page.locator('select[name=template_id]').count(),0)
+      await checklist.getByRole('heading',{name:'Checklist Bravo',exact:true}).waitFor()
+      assert.doesNotMatch(await checklist.textContent(),/PRIVATE/)
+      assert.equal(page.url(),exact)
+      templateMode='normal'
+      await touch(checklist.locator('[data-checklist-template-panel]').getByRole('link',{name:retry,exact:true}))
+      await checklist.getByLabel(templateField,{exact:true}).waitFor()
+      assert.equal(page.url(),exact)
+     }
      assert.deepEqual(writes,[])
     }
     if(!old){
@@ -539,7 +609,7 @@ try{
      assert.deepEqual(writes,[])
      await evidence?.finish(page)
      const failure=page.locator('[data-operational-checklist-error]')
-     for(const [mode,description] of [['list',readFailed],['items',itemsFailed]]){
+     for(const [mode,description] of [['list',readFailed],['malformed',readFailed],['missing',readFailed],['invalid-requirement',itemsFailed],['items',itemsFailed]]){
       checklistMode=mode
       await evidence?.start(page)
       await goto(exact)

@@ -68,7 +68,9 @@ test('normalized imports expose a fully audited atomic SQL boundary and no autom
  const route=read('../app/api/administration/finance/invoice-lines/import/route.ts')
  assert.match(route,/sameOrigin\(request\)/)
  assert.match(route,/administrationAccess\(\)/)
- assert.match(route,/boundedForm\(request\)/)
+ assert.match(route,/readInvoiceImportForm\(request\)/)
+ assert.match(read('../lib/administration/ticket-import-request.ts'),/readBoundedFormData\(request,115_000,false,signal\)/)
+ assert.match(route,/requestQueryOnce\(db\.rpc\('upt_admin_import_invoice_lines_csv'/)
  assert.match(route,/validateInvoiceLinesCsv\(csv\)/)
  assert.match(route,/createHash\('sha256'\)/)
  assert.match(route,/upt_admin_import_invoice_lines_csv/)
@@ -83,4 +85,13 @@ test('import UI has four languages, explicit confirmation, and no automatic inve
  const page=read('../app/(app)/portals/administration/finance/page.tsx')
  assert.match(page,/<InvoiceLineCsvImport/)
  assert.match(page,/d\.status==='draft'&&d\.currency==='EUR'/)
+})
+
+test('large invoice batches cannot return partially rounded lines after exceeding the documented limits',()=>{
+ const rows=Array.from({length:11},(_,i)=>line('Fixture item '+i,'1000','9999999','0'))
+ const result=validateInvoiceLinesCsv(csv(...rows))
+ assert.deepEqual(result,{
+  rows:[],netCents:0,taxCents:0,
+  errors:[{line:12,message:'Invoice total exceeds safe bounds'}],
+ })
 })

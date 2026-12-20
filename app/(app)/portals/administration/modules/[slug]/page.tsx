@@ -1,3 +1,9 @@
+import {confirmedBankPayments,confirmedBankReminders} from "@/lib/administration/bank-payment-observation"
+import {VerifiedXlsxDownload} from '@/components/administration/verified-xlsx-download'
+import {readAutomationRuns,readAutomationTasks} from "@/lib/administration/automation-observations"
+import {confirmedArtistRegister} from '@/lib/administration/artist-register-observation'
+import {confirmedPayrollEventPage} from '@/lib/administration/payroll-event-page'
+import {PayrollDownload} from '@/components/administration/payroll-download'
 import {operationalClock} from '@/lib/events/operational-clock'
 import {financeWorkspacePath,invoiceWorkspacePath} from "@/lib/administration/finance-workspace"
 import {adminArtistRegisterPath,adminContractRegisterPath,eventArtistId,eventArtistWorkspacePath} from "@/lib/events/event-artist-workspace"
@@ -6,10 +12,13 @@ import {eventTasksHref} from '@/lib/event-tasks-workspace'
 import {eventCommandPath,eventManagementPath} from '@/lib/events/event-command-navigation'
 import { GeoapifyPlaceFields } from "@/components/events/geoapify-place-fields"
 import { administrationDraftLocation } from "@/lib/administration/event-draft-location"
+import { administrationDraftFields } from "@/lib/administration/event-draft-input"
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
 import {EventChoiceReadFailure} from '@/components/administration/event-choice-read-failure'
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
+import {NotificationWriteForm} from "@/components/notification-write-form"
 import {withRequestDeadline} from "@/lib/request-deadline"
+import {confirmInventoryEventLabels,confirmInventoryMaterialPage} from "@/lib/administration/inventory-material-page"
 import {readAdministrationInventorySummary} from "@/lib/administration/inventory-discrepancy-summary"
 import {listPage} from "@/lib/list-query"
 import {readCompleteRowPages} from "@/lib/complete-row-pages"
@@ -21,6 +30,7 @@ import {integrationServicesForWorkspace} from "@/lib/administration/integration-
 import {ExternalServicesReadiness} from "@/components/admin/external-services-readiness"
 import { revalidatePath } from 'next/cache'
 import {invoiceDateRange} from "@/lib/administration/invoice-filter-validation"
+import {confirmInvoiceRegisterPage} from "@/lib/administration/invoice-register-observation"
 import FinanceReconciliationSummary from "@/components/administration/finance-reconciliation-summary"
 import OperationalWorkQueue from "@/components/administration/operational-work-queue"
 import InventoryReceipts from "@/components/administration/inventory-receipts"
@@ -46,7 +56,8 @@ import { createClient } from "@/lib/supabase/crew-server"
 import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access"
 import { currentPortalAssignments } from "@/lib/portal-access-server"
 import {administrationWorkspaceIntro} from "@/lib/administration/workspace-copy"
-import {administrationDraftReturnPath,selectedAdministrationDraft} from '@/lib/administration/event-draft-return'
+import {selectedAdministrationDraft} from '@/lib/administration/event-draft-return'
+import {confirmedDraftReturn} from '@/lib/administration/event-draft-receipt'
 import {unavailableDocumentEvent} from '@/lib/administration/document-event-scope-copy'
 import {invoiceStatuses,invoiceStatusLabels,isOverdueInvoice} from "@/lib/administration/invoice-status"
 
@@ -62,24 +73,14 @@ async function saveAdministrationEventDraft(formData:FormData){
   if(error)throw Error('Administration access temporarily unavailable')
   if(!canOpenPortal('administration',(data??[]) as PortalAssignment[],{approved:current.approved,blocked:Boolean(current.account_blocked)}))redirect('/portals')
  }
- const value=(key:string)=>String(formData.get(key)??'').trim()
- const name=value('name'),venue=value('venue')
- const rawStart=value('start_at'),rawEnd=value('end_at'),id=value('event_id')
- const start=new Date(rawStart),end=new Date(rawEnd)
- if(name.length<3||name.length>200||venue.length>200||!rawStart||!rawEnd
-  ||!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end.getTime()<=start.getTime()
-  ||(id&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))){
-  throw new Error('Controleer de evenementnaam, locatie, start- en eindtijd.')
- }
+ const fields=administrationDraftFields(formData)
  const location=administrationDraftLocation(formData)
- const {data,error}=await (db as unknown as SupabaseClient).rpc(
-  location?'upt_administration_save_located_event_draft':'upt_administration_save_event_draft',{
-   p_event_id:id||null,p_name:name,p_start_at:start.toISOString(),p_end_at:end.toISOString(),p_venue:venue||null,...location
-  })
- if(error)throw new Error('Evenementconcept kon niet worden opgeslagen. Controleer je rechten en probeer opnieuw.')
+ const returnTo=await confirmedDraftReturn(()=>(db as unknown as SupabaseClient).rpc(
+  location?'upt_administration_save_located_event_draft':'upt_administration_save_event_draft',{...fields,...location}
+ ),fields.p_event_id??'')
  revalidatePath('/portals/administration/modules/events')
  revalidatePath('/events')
- redirect(administrationDraftReturnPath(data))
+ redirect(returnTo)
 }
 
 async function markAdministrationNotificationRead(formData:FormData){
@@ -158,7 +159,7 @@ const payrollPageCopy={
 } as const
 
 function payrollSection(locale:keyof typeof ui,events:readonly {id:string;name:string}[]|null,page:number,route:string){
- return <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Payroll-export van goedgekeurde uren",fr:"Export des heures approuvées pour la paie",en:"Approved hours for payroll export",de:"Genehmigte Stunden für Lohnexport"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Alleen afgesloten sessies van goedgekeurde of vergrendelde werkstaten. De export bevat geregistreerde tijd en pauzes; loon en wettelijke overuren worden niet berekend.",fr:"Uniquement les sessions closes des feuilles approuvées ou verrouillées. Temps et pauses enregistrés, sans calcul salarial ni heures supplémentaires légales.",en:"Closed sessions from approved or locked timesheets only. Exports recorded time and breaks; wages and statutory overtime are not calculated.",de:"Nur abgeschlossene Sitzungen genehmigter oder gesperrter Zeitnachweise. Erfasste Zeit und Pausen; keine Lohn- oder gesetzliche Überstundenberechnung."} as const)[locale]}</p>{events===null?<EventChoiceReadFailure locale={locale}/>:events.length?<div className="flex flex-wrap gap-2">{events.slice(0,payrollPageSize).map(event=><a key={event.id} href={`/api/administration/payroll/export?event=${event.id}`} className="rounded-lg border px-3 py-2 text-sm">{event.name} · CSV</a>)}</div>:<p data-no-translate className="text-sm">{page>1?payrollPageCopy[locale].empty:({nl:'Geen evenementen beschikbaar voor loonexport.',fr:'Aucun événement disponible pour l’export de paie.',en:'No events are available for payroll export.',de:'Keine Veranstaltungen für den Lohnexport verfügbar.'} as const)[locale]}</p>}{events!==null&&(page>1||events.length>payrollPageSize)&&<nav data-no-translate aria-label={payrollPageCopy[locale].nav} className="flex flex-wrap gap-2">
+ return <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Payroll-export van goedgekeurde uren",fr:"Export des heures approuvées pour la paie",en:"Approved hours for payroll export",de:"Genehmigte Stunden für Lohnexport"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Alleen afgesloten sessies van goedgekeurde of vergrendelde werkstaten. De export bevat geregistreerde tijd en pauzes; loon en wettelijke overuren worden niet berekend.",fr:"Uniquement les sessions closes des feuilles approuvées ou verrouillées. Temps et pauses enregistrés, sans calcul salarial ni heures supplémentaires légales.",en:"Closed sessions from approved or locked timesheets only. Exports recorded time and breaks; wages and statutory overtime are not calculated.",de:"Nur abgeschlossene Sitzungen genehmigter oder gesperrter Zeitnachweise. Erfasste Zeit und Pausen; keine Lohn- oder gesetzliche Überstundenberechnung."} as const)[locale]}</p>{events===null?<EventChoiceReadFailure locale={locale}/>:events.length?<div className="flex flex-wrap gap-2">{events.slice(0,payrollPageSize).map(event=><PayrollDownload key={event.id} event={event.id} locale={locale} className="rounded-lg border px-3 py-2 text-sm">{event.name} · CSV</PayrollDownload>)}</div>:<p data-no-translate className="text-sm">{page>1?payrollPageCopy[locale].empty:({nl:'Geen evenementen beschikbaar voor loonexport.',fr:'Aucun événement disponible pour l’export de paie.',en:'No events are available for payroll export.',de:'Keine Veranstaltungen für den Lohnexport verfügbar.'} as const)[locale]}</p>}{events!==null&&(page>1||events.length>payrollPageSize)&&<nav data-no-translate aria-label={payrollPageCopy[locale].nav} className="flex flex-wrap gap-2">
   {page>1&&<Link prefetch={false} href={route+'?page='+(page-1)} className="rounded-lg border px-3 py-2 text-sm">{payrollPageCopy[locale].previous}</Link>}
   {page<payrollMaxPage&&events.length>payrollPageSize&&<Link prefetch={false} href={route+'?page='+(page+1)} className="rounded-lg border px-3 py-2 text-sm">{payrollPageCopy[locale].next}</Link>}
  </nav>}</section>
@@ -245,25 +246,29 @@ export default async function AdministrationModulePage({params,searchParams,admi
   const route=adminTool?'/admin/management/payroll':'/portals/administration/modules/staff'
   const [locale,payrollEvents]=await Promise.all([
    requestUiLocale(),
-   supabase.from("events").select("id,name").order("start_at",{ascending:false,nullsFirst:false}).order("id",{ascending:true}).range(offset,offset+payrollPageSize),
+   withRequestDeadline(6500,signal=>supabase.from("events").select("id,name").order("start_at",{ascending:false,nullsFirst:false}).order("id",{ascending:true}).range(offset,offset+payrollPageSize).retry(false).abortSignal(signal)).catch(()=>null),
   ])
   return <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
    {moduleHeading(adminModule.title[locale],intro[locale],locale,adminTool)}
-   {payrollSection(locale,payrollEvents.error?null:payrollEvents.data,page,route)}
-   {canUseAdminTools&&<a href="/api/uptilldawn/export" className="inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:'Uren exporteren (Excel)',fr:'Exporter les heures (Excel)',en:'Export work hours (Excel)',de:'Arbeitsstunden exportieren (Excel)'} as const)[locale]}</a>}
+   {payrollSection(locale,confirmedPayrollEventPage(payrollEvents,payrollPageSize+1),page,route)}
+   {canUseAdminTools&&<VerifiedXlsxDownload href="/api/uptilldawn/export" filename="uptilldawn-uren.xlsx" locale={locale} className="rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:'Uren exporteren (Excel)',fr:'Exporter les heures (Excel)',en:'Export work hours (Excel)',de:'Arbeitsstunden exportieren (Excel)'} as const)[locale]}</VerifiedXlsxDownload>}
   </main>
  }
  const parsedPage=Number(requestedPage)
  const inventoryPage=typeof requestedPage==="string"&&/^[1-9][0-9]{0,3}$/.test(requestedPage)&&Number.isSafeInteger(parsedPage)?parsedPage:1
  const inventoryPageSize=100
  const inventoryStart=(inventoryPage-1)*inventoryPageSize
- const inventoryFilterEvents=slug==="inventory"?await readCompleteRowPages((from,to)=>
-  supabase.from("events").select("id,name",{count:"exact"}).order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to),
-  event=>event?.id).catch(()=>null):null
+ const inventoryFilterEvents=slug==="inventory"?await withRequestDeadline(4_000,signal=>readCompleteRowPages((from,to)=>
+  supabase.from("events").select("id,name",{count:"exact"}).order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal),
+  event=>typeof event?.name==="string"?event.id:null,"inventory_events_unavailable",signal)).catch(()=>null):null
  const candidateEvent=slug==="inventory"&&typeof requestedEvent==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEvent)?requestedEvent.toLowerCase():null
  const listedEvent=candidateEvent?inventoryFilterEvents?.find(event=>event.id===candidateEvent):null
- const olderEvent=candidateEvent&&!listedEvent?await supabase.from("events").select("id,name").eq("id",candidateEvent).maybeSingle():null
- const confirmedInventoryEvent=listedEvent??(!olderEvent?.error&&olderEvent?.data?.id===candidateEvent?olderEvent.data:null)
+ const olderEvent=candidateEvent&&!listedEvent?await withRequestDeadline(2_500,signal=>
+  supabase.from("events").select("id,name").eq("id",candidateEvent).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null):null
+ const olderEventUnavailable=Boolean(candidateEvent&&!listedEvent&&(
+  !olderEvent||olderEvent.error||olderEvent.data!==null&&(olderEvent.data.id!==candidateEvent||typeof olderEvent.data.name!=="string")
+ ))
+ const confirmedInventoryEvent=listedEvent??(!olderEventUnavailable&&olderEvent?.data?.id===candidateEvent?olderEvent.data:null)
  const selectedEvent=confirmedInventoryEvent?.id??null
  const inventoryPath=adminTool?"/admin/management/inventory":"/portals/administration/modules/inventory"
  const inventoryScopeUnavailable=slug==="inventory"&&Boolean(requestedEvent)&&!selectedEvent
@@ -273,7 +278,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
  // The discrepancy totals are supplemental; start the bounded request
  // before the items read so a failed summary cannot prevent that read.
  const inventorySummaryRequest=slug==="inventory"&&!inventoryScopeUnavailable
-  ? withRequestDeadline(7000,signal=>supabase.rpc("upt_administration_inventory_discrepancy_summary",selectedEvent?{p_event:selectedEvent}:{},{get:true}).abortSignal(signal)).catch(()=>null)
+  ? withRequestDeadline(7000,signal=>supabase.rpc("upt_administration_inventory_discrepancy_summary",selectedEvent?{p_event:selectedEvent}:{},{get:true}).retry(false).abortSignal(signal)).catch(()=>null)
   : null
  // Both registers are scoped to this signed request, but financial data
  // does not decide which event paperwork the operator can open.
@@ -304,12 +309,14 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const relationshipOffset=(relationshipPage-1)*relationshipPageSize
  const counterpartyRows=slug==="sponsors"?await supabase.from("admin_counterparties").select("id,name,kind")
   .order("name").order("id").range(relationshipOffset,relationshipOffset+relationshipPageSize):null
- const movementRows=slug==="logistics"?await supabase.from("inventory_movements").select("*").limit(50):null
+ const movementRequest=slug==="logistics"?withRequestDeadline(3500,signal=>supabase.from("inventory_movements").select("id").limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
+ const permitEventRequest=slug==="permits"?withRequestDeadline(3500,signal=>supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
+ const taskRequest=slug==="tasks"?withRequestDeadline(3500,signal=>supabase.from("tasks").select("id,title,status").order("id",{ascending:false}).limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
  const ticketEvents=slug==="ticketing"
-  ?await readCompleteRowPages((from,to)=>supabase.from("events").select("id,name,status,start_at",{count:"exact"})
-   .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to),event=>event?.id).catch(()=>null)
+  ?await withRequestDeadline(4_500,signal=>readCompleteRowPages((from,to)=>supabase.from("events").select("id,name,status,start_at",{count:"exact"})
+   .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal),
+   event=>event?.id,"ticket_event_catalogue_unavailable",signal)).catch(()=>null)
   :null
- const permitEventRows=slug==="permits"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const marketingEventRows=slug==="marketing"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const settingsAssignmentRows=slug==="settings"?await supabase.from("portal_role_assignments").select("id,user_id,approved,revoked_at").eq("portal","administration").order("created_at",{ascending:false}).order("id").limit(50):null
  const settingsUserIds=[...new Set((settingsAssignmentRows?.data??[]).map(row=>row.user_id))]
@@ -318,19 +325,28 @@ export default async function AdministrationModulePage({params,searchParams,admi
   :null
  const settingsUserNames=new Map((settingsNames?.data??[]).map(row=>[row.id,row.full_name]))
  const workQueueEvents=["logistics","permits","tasks"].includes(slug)
-  ?await readCompleteRowPages((from,to)=>supabase.from("events").select("id,name",{count:"exact"})
-   .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to),event=>event?.id).catch(()=>null)
+  ?await withRequestDeadline(3700,signal=>readCompleteRowPages((from,to)=>supabase.from("events").select("id,name",{count:"exact"})
+   .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal),
+   event=>event?.id,undefined,signal)).catch(()=>null)
   :null
  // The manually followed task list and automatic-run history can recover independently.
  const [automationRuns,automationTaskRows]=slug==="automations"?await Promise.all([
   withRequestDeadline(4200,signal=>(supabase as unknown as SupabaseClient).from("admin_automation_runs").select("id,completed_at,delivered,error_code").order("completed_at",{ascending:false}).limit(20).abortSignal(signal)).catch(()=>({data:null,error:true})),
   withRequestDeadline(4200,signal=>supabase.from("tasks").select("id,title,status").order("id",{ascending:false}).limit(50).abortSignal(signal)).catch(()=>({data:null,error:true})),
  ]):[null,null]
- const reportTimesheetRows=slug==="reports"?await supabase.from("timesheets").select("id,status").limit(100):null
- const aiFinancialRows=slug==="ai"?await supabase.from("admin_financial_documents").select("id,kind,status").eq("status","review").limit(50):null
- const aiTimesheetRows=slug==="ai"?await supabase.from("timesheets").select("id,status").eq("status","submitted").limit(50):null
- const paymentRows=slug==="banking"?await supabase.from("admin_financial_payments").select("id,document_id,amount,paid_on").order("paid_on",{ascending:false}).limit(50):null
- const reminderRows=slug==="banking"?await supabase.from("admin_payment_reminders").select("id,document_id,status,reminder_number,subject,recipient_email,created_at").order("created_at",{ascending:false}).limit(50):null
+ const confirmedAutomationRuns=readAutomationRuns(automationRuns)
+ const confirmedAutomationTasks=readAutomationTasks(automationTaskRows)
+ const reportTimesheetRows=slug==="reports"?await withRequestDeadline(6500,signal=>
+  supabase.from("timesheets").select("id,status").limit(100).retry(false).abortSignal(signal)).catch(()=>null):null
+ const reportTimesheetCount=reportTimesheetRows?.error===null&&Array.isArray(reportTimesheetRows.data)&&
+  reportTimesheetRows.data.length<=100&&reportTimesheetRows.data.every(row=>row&&typeof row.id==="string"&&typeof row.status==="string")
+  ?reportTimesheetRows.data.length:null
+ const [paymentRows,reminderRows]=slug==="banking"?await Promise.all([
+  withRequestDeadline(3250,signal=>supabase.from("admin_financial_payments").select("id,amount,paid_on").order("paid_on",{ascending:false}).order("id").limit(50).retry(false).abortSignal(signal)).catch(()=>null),
+  withRequestDeadline(3250,signal=>supabase.from("admin_payment_reminders").select("id,status,subject,recipient_email").order("created_at",{ascending:false}).order("id").limit(50).retry(false).abortSignal(signal)).catch(()=>null),
+ ]):[null,null]
+ const confirmedPayments=slug==="banking"?confirmedBankPayments(paymentRows):null
+ const confirmedReminders=slug==="banking"?confirmedBankReminders(reminderRows):null
  const invoiceKindFilter=invoiceKind==="sales_invoice"||invoiceKind==="purchase_invoice"?invoiceKind:null
  const invoiceStatusFilter=invoiceStatus&&invoiceStatuses.some(status=>status===invoiceStatus)?invoiceStatus:null
  const invoiceNumberFilter=typeof invoiceNumber==="string"?invoiceNumber.trim().slice(0,80):""
@@ -342,18 +358,47 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const currentInvoicePage=typeof invoicePage==="string"&&/^[1-9][0-9]{0,3}$/.test(invoicePage)&&Number.isSafeInteger(invoicePageNumber)?invoicePageNumber:1
  const invoicePageSize=50
  const invoiceOffset=(currentInvoicePage-1)*invoicePageSize
- const invoiceSummaryRows=slug==="invoices"?await (()=>{let query=supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date,document_number,currency,issue_date",{count:"exact"}).in("kind",["sales_invoice","purchase_invoice"]);if(invoiceKindFilter)query=query.eq("kind",invoiceKindFilter);if(invoiceStatusFilter)query=query.eq("status",invoiceStatusFilter);if(invoiceNumberFilter)query=query.ilike("document_number",`%${invoiceNumberFilter.replace(/[%,_\\]/g,"")}%`);if(invoiceFromFilter)query=query.gte("issue_date",invoiceFromFilter);if(invoiceToFilter)query=query.lte("issue_date",invoiceToFilter);if(invoiceOverdueFilter)query=query.lt("due_date",invoiceToday).in("status",["approved","issued"]);return query.order(invoiceSortFilter.startsWith("amount")?"gross_amount":invoiceSortFilter==="issued_desc"?"issue_date":"due_date",{ascending:invoiceSortFilter==="due_asc"||invoiceSortFilter==="amount_asc",nullsFirst:false}).order("id",{ascending:true}).range(invoiceOffset,invoiceOffset+invoicePageSize-1)})():null
- const taskRows=slug==="tasks"?await supabase.from("tasks").select("id,title,status").limit(50):null
+ const invoiceSummaryRead=slug==="invoices"?await withRequestDeadline(3600,signal=>{let query=supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date,document_number,currency,issue_date",{count:"exact"}).in("kind",["sales_invoice","purchase_invoice"])
+  if(invoiceKindFilter)query=query.eq("kind",invoiceKindFilter)
+  if(invoiceStatusFilter)query=query.eq("status",invoiceStatusFilter)
+  if(invoiceNumberFilter)query=query.ilike("document_number",`%${invoiceNumberFilter.replace(/[%,_\\]/g,"")}%`)
+  if(invoiceFromFilter)query=query.gte("issue_date",invoiceFromFilter)
+  if(invoiceToFilter)query=query.lte("issue_date",invoiceToFilter)
+  if(invoiceOverdueFilter)query=query.lt("due_date",invoiceToday).in("status",["approved","issued"])
+  return query.order(invoiceSortFilter.startsWith("amount")?"gross_amount":invoiceSortFilter==="issued_desc"?"issue_date":"due_date",{ascending:invoiceSortFilter==="due_asc"||invoiceSortFilter==="amount_asc",nullsFirst:false}).order("id",{ascending:true}).range(invoiceOffset,invoiceOffset+invoicePageSize-1).retry(false).abortSignal(signal)
+ }).catch(()=>null):null
+ const invoiceSummaryRows=confirmInvoiceRegisterPage(invoiceSummaryRead,invoiceOffset,invoicePageSize)
+ const invoiceRegisterHref=(page:number)=>`${invoiceWorkspacePath(adminTool)}?${new URLSearchParams({
+  ...(invoiceKindFilter?{invoiceKind:invoiceKindFilter}:{}),...(invoiceStatusFilter?{invoiceStatus:invoiceStatusFilter}:{}),
+  ...(invoiceNumberFilter?{invoiceNumber:invoiceNumberFilter}:{}),...(invoiceFromFilter?{invoiceFrom:invoiceFromFilter}:{}),
+  ...(invoiceToFilter?{invoiceTo:invoiceToFilter}:{}),...(invoiceOverdueFilter?{invoiceOverdue:"1"}:{}),
+  ...(invoiceSortFilter!=="due_asc"?{invoiceSort:invoiceSortFilter}:{}),invoicePage:String(page),
+ })}`
+ const [movementRows,permitEventRows,taskRows]=await Promise.all([movementRequest,permitEventRequest,taskRequest])
+ const confirmedTaskRows=readAutomationTasks(taskRows)
+ const confirmedMovementRows=!movementRows?.error&&Array.isArray(movementRows?.data)&&movementRows.data.every(item=>item&&typeof item.id==="string")?movementRows.data:null
+ const confirmedPermitEventRows=!permitEventRows?.error&&Array.isArray(permitEventRows?.data)&&permitEventRows.data.every(item=>item&&typeof item.id==="string"&&typeof item.name==="string"&&typeof item.status==="string")?permitEventRows.data:null
+ const summaryEventRows=slug==="permits"?confirmedPermitEventRows:marketingEventRows?.error?null:marketingEventRows?.data??[]
+ const summaryReadAlert=(message:string)=><div className="mt-3 space-y-2" data-no-translate data-qa-control="work-queue-summary-retry"><p role="alert" className="text-sm text-muted-foreground">{message}</p><a href="" className="font-semibold">{readRetryLabel}</a></div>
  const eventColumns='id,name,status,start_at,end_at,venue,address,latitude,longitude,created_by'
- const eventRows=slug==="events"?await supabase.from("events").select(eventColumns).order("start_at",{ascending:false}).limit(50):null
+ const eventReadFailure={data:null,error:true} as const
+ const eventRows=slug==="events"?await withRequestDeadline(3400,signal=>supabase.from("events").select(eventColumns)
+  .order("start_at",{ascending:false}).limit(50).retry(false).abortSignal(signal)).catch(()=>eventReadFailure):null
+ const confirmedEventRows=!eventRows?.error&&Array.isArray(eventRows?.data)&&eventRows.data.every(item=>eventArtistId(item?.id)&&typeof item?.name==='string')
+  ?eventRows.data:null
  const draftId=slug==='events'?selectedAdministrationDraft(requestedDraft):null
- const listedDraft=eventRows?.data?.find(event=>event.id===draftId&&event.status==='draft'&&(event.created_by===current.id||current.isOwner||current.realIsAdmin))
- const olderDraft=draftId&&!listedDraft?await (() => {
+ const mayEditDraft=(event:{id:string;status:string;created_by:string|null})=>eventArtistId(event.id)===draftId&&event.status==='draft'
+  &&(event.created_by===current.id||current.isOwner||current.realIsAdmin)
+ const listedDraft=confirmedEventRows?.find(mayEditDraft)
+ const olderDraft=draftId&&!listedDraft?await withRequestDeadline(3400,signal=>{
   const request=supabase.from('events').select(eventColumns).eq('id',draftId).eq('status','draft')
-  return (current.isOwner||current.realIsAdmin?request:request.eq('created_by',current.id)).maybeSingle()
- })():null
- const selectedDraft=listedDraft??olderDraft?.data??null
- const registerEvents=[...(selectedDraft?[selectedDraft]:[]),...(eventRows?.data??[]).filter(event=>event.id!==selectedDraft?.id)]
+  return (current.isOwner||current.realIsAdmin?request:request.eq('created_by',current.id))
+   .retry(false).abortSignal(signal).maybeSingle()
+ }).catch(()=>eventReadFailure):null
+ const exactDraft=!olderDraft?.error&&olderDraft?.data&&mayEditDraft(olderDraft.data)&&typeof olderDraft.data.name==='string'?olderDraft.data:null
+ const draftReadUnavailable=Boolean(olderDraft&&(olderDraft.error||(olderDraft.data!==null&&!exactDraft)))
+ const selectedDraft=listedDraft??exactDraft
+ const registerEvents=[...(selectedDraft?[selectedDraft]:[]),...(confirmedEventRows??[]).filter(event=>event.id!==selectedDraft?.id)]
  const notificationPageNumber=listPage(notificationPage,99999)
  const notificationPageSize=50
  const notificationOffset=(notificationPageNumber-1)*notificationPageSize
@@ -364,12 +409,14 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const artistPages={bookingPage:listPage(bookingPage,artistMaxPage),followUpPage:listPage(followUpPage,artistMaxPage)}
  const artistBookingOffset=(artistPages.bookingPage-1)*artistPageSize.bookingPage
  const followUpOffset=(artistPages.followUpPage-1)*artistPageSize.followUpPage
- const [artistBookings,artistFollowUps]=slug==="artists"?await Promise.all([
-  supabase.from("admin_artist_bookings").select("id,artist_name,status,event_id,performance_at,fee_amount,currency,follow_up_at")
-   .order("created_at",{ascending:false}).order("id",{ascending:false}).range(artistBookingOffset,artistBookingOffset+artistPageSize.bookingPage),
-  supabase.from("admin_artist_bookings").select("id,artist_name,status,follow_up_at,event_id").not("follow_up_at","is",null)
-   .in("status",["enquiry","negotiating"]).order("follow_up_at").order("id").range(followUpOffset,followUpOffset+artistPageSize.followUpPage),
+ const [artistBookingResult,artistFollowUpResult]=slug==="artists"?await Promise.all([
+  withRequestDeadline(6500,signal=>supabase.from("admin_artist_bookings").select("id,artist_name,status,event_id,performance_at")
+   .order("created_at",{ascending:false}).order("id",{ascending:false}).range(artistBookingOffset,artistBookingOffset+artistPageSize.bookingPage).retry(false).abortSignal(signal)).catch(()=>null),
+  withRequestDeadline(6500,signal=>supabase.from("admin_artist_bookings").select("id,artist_name,status,follow_up_at,event_id").not("follow_up_at","is",null)
+   .in("status",["enquiry","negotiating"]).order("follow_up_at").order("id").range(followUpOffset,followUpOffset+artistPageSize.followUpPage).retry(false).abortSignal(signal)).catch(()=>null),
  ]):[null,null]
+ const artistBookings=confirmedArtistRegister(artistBookingResult,artistPageSize.bookingPage+1,false)
+ const artistFollowUps=confirmedArtistRegister(artistFollowUpResult,artistPageSize.followUpPage+1,true)
  const artistRegisterHref=(kind:ArtistListPage,page:number)=>{
   const pages={...artistPages,[kind]:page}
   const query=new URLSearchParams()
@@ -381,15 +428,20 @@ export default async function AdministrationModulePage({params,searchParams,admi
   return (adminTool?adminArtistRegisterPath:'/portals/administration/modules/artists')+(search?'?'+search:'')
  }
  const artistNow=new Date().getTime()
-  const liveRecords = slug==="inventory"&&!inventoryScopeUnavailable
-    ? await (selectedEvent?supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id").eq("event_id",selectedEvent):supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id")).order("id").range(inventoryStart,inventoryStart+inventoryPageSize)
+ const liveRecords = slug==="inventory"&&!inventoryScopeUnavailable
+    ? await withRequestDeadline(6_000,signal=>(selectedEvent?supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id").eq("event_id",selectedEvent):supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id"))
+     .order("id").range(inventoryStart,inventoryStart+inventoryPageSize).retry(false).abortSignal(signal)).catch(()=>({data:null,error:true}))
     : null
- const visibleInventoryRows=liveRecords?.data?.slice(0,inventoryPageSize)??[]
+ const confirmedInventoryRows=liveRecords&&!liveRecords.error
+  ?confirmInventoryMaterialPage(liveRecords.data,selectedEvent,inventoryPageSize+1):null
+ const visibleInventoryRows=confirmedInventoryRows?.slice(0,inventoryPageSize)??[]
  const inventoryEventIds=[...new Set(visibleInventoryRows.flatMap(record=>record.event_id?[record.event_id]:[]))]
  const inventoryEvents=inventoryEventIds.length
-  ? await supabase.from("events").select("id,name").in("id",inventoryEventIds)
+  ? await withRequestDeadline(2_500,signal=>supabase.from("events").select("id,name").in("id",inventoryEventIds).retry(false).abortSignal(signal))
+   .catch(()=>({data:null,error:true}))
   : null
- const inventoryEventNames=new Map([...inventoryEventChoices,...(inventoryEvents?.data??[])].map(event=>[event.id,event.name]))
+ const inventoryLabels=inventoryEvents&&!inventoryEvents.error?confirmInventoryEventLabels(inventoryEvents.data,inventoryEventIds):null
+ const inventoryEventNames=new Map([...inventoryEventChoices,...(inventoryLabels??[])].map(event=>[event.id,event.name]))
  const inventorySummaryResponse=await inventorySummaryRequest
  const inventorySummary=inventorySummaryResponse?.error?null:readAdministrationInventorySummary(inventorySummaryResponse?.data)
  const locale=await requestUiLocale()
@@ -419,29 +471,32 @@ export default async function AdministrationModulePage({params,searchParams,admi
     <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white">{({nl:"Filter toepassen",fr:"Appliquer les filtres",en:"Apply filters",de:"Filter anwenden"} as const)[locale]}</button>
     <Link prefetch={false} href={invoiceWorkspacePath(adminTool)} className="rounded-lg border px-4 py-2 text-sm">{({nl:"Wissen",fr:"Effacer",en:"Clear",de:"Zurücksetzen"} as const)[locale]}</Link>
    </form>
-   {invoiceSummaryRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Facturen konden niet worden geladen.",fr:"Impossible de charger les factures.",en:"Unable to load invoices.",de:"Rechnungen konnten nicht geladen werden."} as const)[locale]}</p>:invoiceSummaryRows?.data?.length?<div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="py-2 pr-3">{({nl:"Type",fr:"Type",en:"Type",de:"Typ"} as const)[locale]}</th><th className="py-2 pr-3">{({nl:"Nummer",fr:"Numéro",en:"Number",de:"Nummer"} as const)[locale]}</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">{({nl:"Bedrag",fr:"Montant",en:"Amount",de:"Betrag"} as const)[locale]}</th><th className="py-2 pr-3">{({nl:"Factuurdatum",fr:"Date de facture",en:"Invoice date",de:"Rechnungsdatum"} as const)[locale]}</th><th className="py-2">{({nl:"Vervaldatum",fr:"Échéance",en:"Due date",de:"Fälligkeit"} as const)[locale]}</th></tr></thead><tbody>{invoiceSummaryRows.data.slice(0,invoicePageSize).map(doc=><tr key={doc.id} className="border-b"><td className="py-2 pr-3">{doc.kind==="sales_invoice"?({nl:"Verkoop",fr:"Vente",en:"Sales",de:"Verkauf"} as const)[locale]:({nl:"Aankoop",fr:"Achat",en:"Purchase",de:"Einkauf"} as const)[locale]}</td><td className="py-2 pr-3"><Link prefetch={false} className="font-medium text-violet-700 underline underline-offset-2 dark:text-violet-300" href={`${invoiceWorkspacePath(adminTool)}/${doc.id}`}>{doc.document_number??doc.id.slice(0,8)}</Link></td><td className="py-2 pr-3">{invoiceStatusLabels[locale][doc.status as keyof typeof invoiceStatusLabels.nl]??doc.status}</td><td className="py-2 pr-3">{Number(doc.gross_amount).toLocaleString(locale==="nl"?"nl-BE":locale==="fr"?"fr-BE":locale==="de"?"de-DE":"en-GB",{minimumFractionDigits:2,maximumFractionDigits:2})} {doc.currency??"EUR"}</td><td className="py-2 pr-3">{doc.issue_date??"—"}</td><td className="py-2">{doc.due_date??"—"}</td></tr>)}</tbody></table></div>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen facturen gevonden.",fr:"Aucune facture.",en:"No invoices found.",de:"Keine Rechnungen gefunden."} as const)[locale]}</p>}
-   {!invoiceSummaryRows?.error&&Boolean(invoiceSummaryRows?.data?.length)&&<div className="mt-4 flex flex-wrap gap-3 text-sm">
+   {!invoiceSummaryRows?<div data-invoice-register-unavailable data-no-translate className="mt-3 space-y-1">
+    <p role="alert" className="text-sm text-muted-foreground">{({nl:"Facturen konden niet worden geladen.",fr:"Impossible de charger les factures.",en:"Unable to load invoices.",de:"Rechnungen konnten nicht geladen werden."} as const)[locale]}</p>
+    <Link prefetch={false} href={invoiceRegisterHref(currentInvoicePage)} className="underline">{({nl:"Opnieuw proberen",fr:"Réessayer",en:"Try again",de:"Erneut versuchen"} as const)[locale]}</Link>
+   </div>:invoiceSummaryRows.data.length?<div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="py-2 pr-3">{({nl:"Type",fr:"Type",en:"Type",de:"Typ"} as const)[locale]}</th><th className="py-2 pr-3">{({nl:"Nummer",fr:"Numéro",en:"Number",de:"Nummer"} as const)[locale]}</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">{({nl:"Bedrag",fr:"Montant",en:"Amount",de:"Betrag"} as const)[locale]}</th><th className="py-2 pr-3">{({nl:"Factuurdatum",fr:"Date de facture",en:"Invoice date",de:"Rechnungsdatum"} as const)[locale]}</th><th className="py-2">{({nl:"Vervaldatum",fr:"Échéance",en:"Due date",de:"Fälligkeit"} as const)[locale]}</th></tr></thead><tbody>{invoiceSummaryRows.data.slice(0,invoicePageSize).map(doc=><tr key={doc.id} className="border-b"><td className="py-2 pr-3">{doc.kind==="sales_invoice"?({nl:"Verkoop",fr:"Vente",en:"Sales",de:"Verkauf"} as const)[locale]:({nl:"Aankoop",fr:"Achat",en:"Purchase",de:"Einkauf"} as const)[locale]}</td><td className="py-2 pr-3"><Link prefetch={false} className="font-medium text-violet-700 underline underline-offset-2 dark:text-violet-300" href={`${invoiceWorkspacePath(adminTool)}/${doc.id}`}>{doc.document_number??doc.id.slice(0,8)}</Link></td><td className="py-2 pr-3">{invoiceStatusLabels[locale][doc.status as keyof typeof invoiceStatusLabels.nl]??doc.status}</td><td className="py-2 pr-3">{Number(doc.gross_amount).toLocaleString(locale==="nl"?"nl-BE":locale==="fr"?"fr-BE":locale==="de"?"de-DE":"en-GB",{minimumFractionDigits:2,maximumFractionDigits:2})} {doc.currency??"EUR"}</td><td className="py-2 pr-3">{doc.issue_date??"—"}</td><td className="py-2">{doc.due_date??"—"}</td></tr>)}</tbody></table></div>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen facturen gevonden.",fr:"Aucune facture.",en:"No invoices found.",de:"Keine Rechnungen gefunden."} as const)[locale]}</p>}
+   {Boolean(invoiceSummaryRows?.data.length)&&<div className="mt-4 flex flex-wrap gap-3 text-sm">
     {[...new Set(invoiceSummaryRows?.data?.slice(0,invoicePageSize).map(doc=>doc.currency??"EUR")??[])].map(currency=><span key={currency} className="rounded-lg border px-3 py-2">{({nl:"Zichtbaar totaal",fr:"Total affiché",en:"Visible total",de:"Sichtbare Summe"} as const)[locale]} ({currency}): {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>(doc.currency??"EUR")===currency).reduce((sum,doc)=>sum+Number(doc.gross_amount??0),0).toLocaleString(locale==="nl"?"nl-BE":locale==="fr"?"fr-BE":locale==="de"?"de-DE":"en-GB",{minimumFractionDigits:2,maximumFractionDigits:2})}</span>)}
     <span className="rounded-lg border px-3 py-2">{({nl:"Vervallen openstaande facturen op deze pagina",fr:"Factures impayées échues sur cette page",en:"Overdue unpaid invoices on this page",de:"Überfällige unbezahlte Rechnungen auf dieser Seite"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>isOverdueInvoice(doc.status,doc.due_date,invoiceToday)).length}</span>
     <span className="rounded-lg border px-3 py-2">{({nl:"Facturen zonder vervaldatum op deze pagina",fr:"Factures sans échéance sur cette page",en:"Invoices without a due date on this page",de:"Rechnungen ohne Fälligkeitsdatum auf dieser Seite"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>!doc.due_date).length}</span>
    </div>}
-   {!invoiceSummaryRows?.error&&Boolean(invoiceSummaryRows?.data?.length)&&<div className="mt-3 flex flex-wrap gap-3 text-sm">
+   {Boolean(invoiceSummaryRows?.data.length)&&<div className="mt-3 flex flex-wrap gap-3 text-sm">
     <span className="rounded-lg border px-3 py-2">{({nl:"Zichtbare verkoopfacturen",fr:"Factures de vente affichées",en:"Visible sales invoices",de:"Angezeigte Verkaufsrechnungen"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>doc.kind==="sales_invoice").length}</span>
     <span className="rounded-lg border px-3 py-2">{({nl:"Zichtbare aankoopfacturen",fr:"Factures d’achat affichées",en:"Visible purchase invoices",de:"Angezeigte Einkaufsrechnungen"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>doc.kind==="purchase_invoice").length}</span>
     <span className="rounded-lg border px-3 py-2">{({nl:"Zonder factuurnummer",fr:"Sans numéro de facture",en:"Without invoice number",de:"Ohne Rechnungsnummer"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>!doc.document_number).length}</span>
     <span className="rounded-lg border px-3 py-2">{({nl:"Zonder factuurdatum",fr:"Sans date de facture",en:"Without invoice date",de:"Ohne Rechnungsdatum"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>!doc.issue_date).length}</span>
    </div>}
-   {!invoiceSummaryRows?.error&&Boolean(invoiceSummaryRows?.data?.length)&&<div className="mt-3 flex flex-wrap gap-3 text-sm">
+   {Boolean(invoiceSummaryRows?.data.length)&&<div className="mt-3 flex flex-wrap gap-3 text-sm">
     <span className="rounded-lg border px-3 py-2">{({nl:"Conceptfacturen",fr:"Factures brouillon",en:"Draft invoices",de:"Rechnungsentwürfe"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>doc.status==="draft").length}</span>
     <span className="rounded-lg border px-3 py-2">{({nl:"Ter beoordeling",fr:"En cours de vérification",en:"Pending review",de:"In Prüfung"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>doc.status==="review").length}</span>
     <span className="rounded-lg border px-3 py-2">{({nl:"Betaalde facturen",fr:"Factures payées",en:"Paid invoices",de:"Bezahlte Rechnungen"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>doc.status==="paid").length}</span>
     <span className="rounded-lg border px-3 py-2">{({nl:"Geannuleerde facturen",fr:"Factures annulées",en:"Cancelled invoices",de:"Stornierte Rechnungen"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>doc.status==="void").length}</span>
    </div>}
-   <div className="mt-3 text-sm text-muted-foreground" role="status">{({nl:"Getoonde facturen",fr:"Factures affichées",en:"Displayed invoices",de:"Angezeigte Rechnungen"} as const)[locale]}: {Math.min(invoiceSummaryRows?.data?.length??0,invoicePageSize)}</div>
+   {invoiceSummaryRows&&<div className="mt-3 text-sm text-muted-foreground" role="status">{({nl:"Getoonde facturen",fr:"Factures affichées",en:"Displayed invoices",de:"Angezeigte Rechnungen"} as const)[locale]}: {invoiceSummaryRows.data.length}</div>}
    <nav aria-label={({nl:"Facturenpagina’s",fr:"Pagination des factures",en:"Invoice pagination",de:"Rechnungsseiten"} as const)[locale]} className="mt-4 flex flex-wrap items-center gap-3 text-sm">
-    {currentInvoicePage>1&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${invoiceWorkspacePath(adminTool)}?${new URLSearchParams({...(invoiceKindFilter?{invoiceKind:invoiceKindFilter}:{}),...(invoiceStatusFilter?{invoiceStatus:invoiceStatusFilter}:{}),...(invoiceNumberFilter?{invoiceNumber:invoiceNumberFilter}:{}),...(invoiceFromFilter?{invoiceFrom:invoiceFromFilter}:{}),...(invoiceToFilter?{invoiceTo:invoiceToFilter}:{}),...(invoiceOverdueFilter?{invoiceOverdue:"1"}:{}),...(invoiceSortFilter!=="due_asc"?{invoiceSort:invoiceSortFilter}:{}),invoicePage:String(currentInvoicePage-1)}).toString()}`}>{({nl:"Vorige",fr:"Précédent",en:"Previous",de:"Zurück"} as const)[locale]}</Link>}
+    {currentInvoicePage>1&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={invoiceRegisterHref(currentInvoicePage-1)}>{({nl:"Vorige",fr:"Précédent",en:"Previous",de:"Zurück"} as const)[locale]}</Link>}
     <span>{({nl:"Pagina",fr:"Page",en:"Page",de:"Seite"} as const)[locale]} {currentInvoicePage}</span>
-    {(invoiceSummaryRows?.count??0)>currentInvoicePage*invoicePageSize&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${invoiceWorkspacePath(adminTool)}?${new URLSearchParams({...(invoiceKindFilter?{invoiceKind:invoiceKindFilter}:{}),...(invoiceStatusFilter?{invoiceStatus:invoiceStatusFilter}:{}),...(invoiceNumberFilter?{invoiceNumber:invoiceNumberFilter}:{}),...(invoiceFromFilter?{invoiceFrom:invoiceFromFilter}:{}),...(invoiceToFilter?{invoiceTo:invoiceToFilter}:{}),...(invoiceOverdueFilter?{invoiceOverdue:"1"}:{}),...(invoiceSortFilter!=="due_asc"?{invoiceSort:invoiceSortFilter}:{}),invoicePage:String(currentInvoicePage+1)}).toString()}`}>{({nl:"Volgende",fr:"Suivant",en:"Next",de:"Weiter"} as const)[locale]}</Link>}
+    {invoiceSummaryRows&&invoiceSummaryRows.count>currentInvoicePage*invoicePageSize&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={invoiceRegisterHref(currentInvoicePage+1)}>{({nl:"Volgende",fr:"Suivant",en:"Next",de:"Weiter"} as const)[locale]}</Link>}
    </nav>
    <p className="mt-3 text-xs text-muted-foreground">{({nl:"50 facturen per pagina; bedragen volgen de geregistreerde documentwaarden.",fr:"50 factures par page ; montants selon les documents enregistrés.",en:"50 invoices per page; amounts reflect recorded document values.",de:"50 Rechnungen pro Seite; Beträge entsprechen den gespeicherten Dokumentwerten."} as const)[locale]}</p>
   </section>}
@@ -449,32 +504,28 @@ export default async function AdministrationModulePage({params,searchParams,admi
   {slug==="banking"&&<BankStatementWorkspace locale={locale}/>} 
   {slug==="banking"&&<ProviderBankSettlementWorkspace locale={locale}/>} 
   {slug==="banking"&&<ProviderTransactionWorkspace locale={locale}/>}
-  {slug==="banking"&&<section className="rounded-2xl border bg-card p-5">
+  {slug==="banking"&&<section data-qa-control="office-payment-summary" className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Betalingen en herinneringen",fr:"Paiements et rappels",en:"Payments and reminders",de:"Zahlungen und Mahnungen"} as const)[locale]}</h2>
-   {paymentRows?.error||reminderRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Betalingsgegevens konden niet volledig worden geladen.",fr:"Impossible de charger toutes les données de paiement.",en:"Unable to load all payment records.",de:"Zahlungsdaten konnten nicht vollständig geladen werden."} as const)[locale]}</p>:<div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="rounded-xl border p-4"><p className="text-2xl font-bold">{paymentRows?.data?.length??0}</p><p className="text-sm text-muted-foreground">{({nl:"Betalingsrecords (max. 50)",fr:"Paiements (max. 50)",en:"Payment records (max 50)",de:"Zahlungsdatensätze (max. 50)"} as const)[locale]}</p></div><div className="rounded-xl border p-4"><p className="text-2xl font-bold">{reminderRows?.data?.length??0}</p><p className="text-sm text-muted-foreground">{({nl:"Herinneringen (max. 50)",fr:"Rappels (max. 50)",en:"Reminders (max 50)",de:"Mahnungen (max. 50)"} as const)[locale]}</p></div></div>}
-   {!paymentRows?.error&&Boolean(paymentRows?.data?.length)&&<div className="mt-5"><h3 className="font-semibold">{({nl:"Recente betalingen",fr:"Paiements récents",en:"Recent payments",de:"Letzte Zahlungen"} as const)[locale]}</h3><ul className="mt-2 divide-y">{paymentRows?.data?.slice(0,10).map(payment=><li key={payment.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"><span className="font-medium">{Number(payment.amount).toLocaleString(locale==="nl"?"nl-BE":locale==="fr"?"fr-BE":locale==="de"?"de-DE":"en-GB",{minimumFractionDigits:2,maximumFractionDigits:2})}</span><span className="text-muted-foreground">{payment.paid_on?new Date(payment.paid_on).toLocaleDateString(locale==="nl"?"nl-BE":locale==="fr"?"fr-BE":locale==="de"?"de-DE":"en-GB"):"—"}</span></li>)}</ul></div>}
-   {!reminderRows?.error&&Boolean(reminderRows?.data?.length)&&<div className="mt-5"><h3 className="font-semibold">{({nl:"Recente betalingsherinneringen",fr:"Rappels récents",en:"Recent payment reminders",de:"Letzte Zahlungserinnerungen"} as const)[locale]}</h3><ul className="mt-2 divide-y">{reminderRows?.data?.slice(0,10).map(reminder=><li key={reminder.id} className="flex flex-wrap items-start justify-between gap-2 py-2 text-sm"><span><span className="block font-medium">{reminder.subject}</span><span className="text-xs text-muted-foreground">{reminder.recipient_email}</span></span><span className="rounded border px-2 py-1 text-xs">{reminder.status}</span></li>)}</ul></div>}
+   {(confirmedPayments===null||confirmedReminders===null)&&summaryReadAlert(({nl:"Betalingsgegevens konden niet volledig worden geladen.",fr:"Impossible de charger toutes les données de paiement.",en:"Unable to load all payment records.",de:"Zahlungsdaten konnten nicht vollständig geladen werden."} as const)[locale])}
+   <div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="rounded-xl border p-4"><p data-payment-summary-count="payments" className="text-2xl font-bold">{confirmedPayments?.length??"—"}</p><p className="text-sm text-muted-foreground">{({nl:"Betalingsrecords (max. 50)",fr:"Paiements (max. 50)",en:"Payment records (max 50)",de:"Zahlungsdatensätze (max. 50)"} as const)[locale]}</p></div><div className="rounded-xl border p-4"><p data-payment-summary-count="reminders" className="text-2xl font-bold">{confirmedReminders?.length??"—"}</p><p className="text-sm text-muted-foreground">{({nl:"Herinneringen (max. 50)",fr:"Rappels (max. 50)",en:"Reminders (max 50)",de:"Mahnungen (max. 50)"} as const)[locale]}</p></div></div>
+   {Boolean(confirmedPayments?.length)&&<div className="mt-5"><h3 className="font-semibold">{({nl:"Recente betalingen",fr:"Paiements récents",en:"Recent payments",de:"Letzte Zahlungen"} as const)[locale]}</h3><ul className="mt-2 divide-y">{confirmedPayments?.slice(0,10).map(payment=><li key={payment.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"><span className="font-medium">{Number(payment.amount).toLocaleString(locale==="nl"?"nl-BE":locale==="fr"?"fr-BE":locale==="de"?"de-DE":"en-GB",{minimumFractionDigits:2,maximumFractionDigits:2})}</span><span className="text-muted-foreground">{new Date(payment.paid_on).toLocaleDateString(locale==="nl"?"nl-BE":locale==="fr"?"fr-BE":locale==="de"?"de-DE":"en-GB",{timeZone:"UTC"})}</span></li>)}</ul></div>}
+   {Boolean(confirmedReminders?.length)&&<div className="mt-5"><h3 className="font-semibold">{({nl:"Recente betalingsherinneringen",fr:"Rappels récents",en:"Recent payment reminders",de:"Letzte Zahlungserinnerungen"} as const)[locale]}</h3><ul className="mt-2 divide-y">{confirmedReminders?.slice(0,10).map(reminder=><li key={reminder.id} className="flex flex-wrap items-start justify-between gap-2 py-2 text-sm"><span><span className="block font-medium">{reminder.subject}</span><span className="text-xs text-muted-foreground">{reminder.recipient_email}</span></span><span className="rounded border px-2 py-1 text-xs">{reminder.status}</span></li>)}</ul></div>}
    <FinanceReconciliationSummary locale={locale}/>
    <Link prefetch={false} href={financeWorkspacePath(adminTool)} className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Betalingen beheren",fr:"Gérer les paiements",en:"Manage payments",de:"Zahlungen verwalten"} as const)[locale]}</Link>
   </section>}
-  {slug==="ai"&&<section className="rounded-2xl border bg-card p-5">
-   <h2 className="text-lg font-semibold">{({nl:"Dossiers voor menselijke controle",fr:"Dossiers à vérifier",en:"Cases requiring human review",de:"Vorgänge zur menschlichen Prüfung"} as const)[locale]}</h2>
-   {aiFinancialRows?.error||aiTimesheetRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Controleoverzicht kon niet volledig worden geladen.",fr:"Impossible de charger toute la liste de contrôle.",en:"Unable to load the full review overview.",de:"Die Prüfungsübersicht konnte nicht vollständig geladen werden."} as const)[locale]}</p>:<div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="rounded-xl border p-4"><p className="text-2xl font-bold">{aiFinancialRows?.data?.length??0}</p><p className="text-sm text-muted-foreground">{({nl:"Financiële documenten ter controle (max. 50)",fr:"Documents financiers à vérifier (max. 50)",en:"Financial documents in review (max 50)",de:"Finanzdokumente in Prüfung (max. 50)"} as const)[locale]}</p></div><div className="rounded-xl border p-4"><p className="text-2xl font-bold">{aiTimesheetRows?.data?.length??0}</p><p className="text-sm text-muted-foreground">{({nl:"Ingediende werkstaten (max. 50)",fr:"Feuilles de temps soumises (max. 50)",en:"Submitted timesheets (max 50)",de:"Eingereichte Arbeitszeitnachweise (max. 50)"} as const)[locale]}</p></div></div>}
-   <p className="mt-3 text-xs text-muted-foreground">{({nl:"Dit is een controleoverzicht en geen automatische AI-beoordeling.",fr:"Il s’agit d’un aperçu de contrôle, pas d’une évaluation automatique par IA.",en:"This is a review overview, not an automated AI assessment.",de:"Dies ist eine Prüfungsübersicht, keine automatische KI-Bewertung."} as const)[locale]}</p>
-  </section>}
   {slug==="automations"&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Op te volgen taken",fr:"Tâches à suivre",en:"Tasks to follow up",de:"Nachzuverfolgende Aufgaben"} as const)[locale]}</h2>
-   {automationTaskRows?.error?<div data-no-translate className="space-y-1"><p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Taken konden niet worden geladen.",fr:"Impossible de charger les tâches.",en:"Unable to load tasks.",de:"Aufgaben konnten nicht geladen werden."} as const)[locale]}</p><a className="underline" href="">{readRetryLabel}</a></div>:automationTaskRows?.data?.length?<ul className="mt-3 divide-y">{automationTaskRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.title}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen taken gevonden.",fr:"Aucune tâche.",en:"No tasks found.",de:"Keine Aufgaben gefunden."} as const)[locale]}</p>}
+   {confirmedAutomationTasks===null?<div data-no-translate className="space-y-1"><p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Taken konden niet worden geladen.",fr:"Impossible de charger les tâches.",en:"Unable to load tasks.",de:"Aufgaben konnten nicht geladen werden."} as const)[locale]}</p><a className="underline" href="">{readRetryLabel}</a></div>:confirmedAutomationTasks.length?<ul className="mt-3 divide-y">{confirmedAutomationTasks.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.title}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen taken gevonden.",fr:"Aucune tâche.",en:"No tasks found.",de:"Keine Aufgaben gefunden."} as const)[locale]}</p>}
    <p className="mt-3 text-xs text-muted-foreground">{({nl:"Gebruik dit takenoverzicht voor menselijke opvolging. De automatische deadlinecontrole en uitvoeringen staan hieronder.",fr:"Utilisez cette liste pour le suivi humain. Le contrôle automatique des échéances et les exécutions sont présentés ci-dessous.",en:"Use this task overview for human follow-up. Automatic deadline checks and execution history are shown below.",de:"Diese Aufgabenübersicht dient der menschlichen Nachverfolgung. Automatische Fristprüfungen und Ausführungen stehen unten."} as const)[locale]}</p>
   </section>}
-  {slug==="automations"&&<section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Automatische deadlineopvolging",fr:"Suivi automatique des échéances",en:"Automatic deadline tracking",de:"Automatische Fristüberwachung"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Openstaande dossiers worden elke minuut gecontroleerd. Administratie en Admin ontvangen per deadline één melding. Mislukte uitvoeringen blijven zichtbaar en worden bij de volgende controle opnieuw geprobeerd.",fr:"Les dossiers ouverts sont vérifiés chaque minute. L’Administration et l’Admin reçoivent une notification par échéance. Les échecs sont visibles et réessayés au contrôle suivant.",en:"Open cases are checked every minute. Administration and Admin receive one notification per deadline. Failed runs remain visible and retry on the next check.",de:"Offene Vorgänge werden jede Minute geprüft. Verwaltung und Admin erhalten eine Meldung pro Frist. Fehler bleiben sichtbar und werden bei der nächsten Prüfung erneut versucht."} as const)[locale]}</p>{automationRuns?.error?<div data-no-translate className="space-y-1"><p role="alert">{ui[locale].notAvailable}</p><a className="underline" href="">{readRetryLabel}</a></div>:<ul className="divide-y">{(automationRuns?.data??[]).map(run=><li key={run.id} className="flex justify-between gap-2 py-2 text-sm"><span>{new Date(run.completed_at).toLocaleString(locale)}</span><span>{run.error_code?({nl:"Mislukt",fr:"Échec",en:"Failed",de:"Fehlgeschlagen"} as const)[locale]:`${run.delivered} ${({nl:"meldingen",fr:"notifications",en:"notifications",de:"Meldungen"} as const)[locale]}`}</span></li>)}</ul>}</section>}
+  {slug==="automations"&&<section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Automatische deadlineopvolging",fr:"Suivi automatique des échéances",en:"Automatic deadline tracking",de:"Automatische Fristüberwachung"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Openstaande dossiers worden elke minuut gecontroleerd. Administratie en Admin ontvangen per deadline één melding. Mislukte uitvoeringen blijven zichtbaar en worden bij de volgende controle opnieuw geprobeerd.",fr:"Les dossiers ouverts sont vérifiés chaque minute. L’Administration et l’Admin reçoivent une notification par échéance. Les échecs sont visibles et réessayés au contrôle suivant.",en:"Open cases are checked every minute. Administration and Admin receive one notification per deadline. Failed runs remain visible and retry on the next check.",de:"Offene Vorgänge werden jede Minute geprüft. Verwaltung und Admin erhalten eine Meldung pro Frist. Fehler bleiben sichtbar und werden bei der nächsten Prüfung erneut versucht."} as const)[locale]}</p>{confirmedAutomationRuns===null?<div data-no-translate className="space-y-1"><p role="alert">{ui[locale].notAvailable}</p><a className="underline" href="">{readRetryLabel}</a></div>:confirmedAutomationRuns.length?<ul className="divide-y">{confirmedAutomationRuns.map(run=><li key={run.id} className="flex justify-between gap-2 py-2 text-sm"><span>{new Date(run.completed_at).toLocaleString(locale)}</span><span>{run.error_code?({nl:"Mislukt",fr:"Échec",en:"Failed",de:"Fehlgeschlagen"} as const)[locale]:`${run.delivered} ${({nl:"meldingen",fr:"notifications",en:"notifications",de:"Meldungen"} as const)[locale]}`}</span></li>)}</ul>:<p className="text-sm text-muted-foreground" data-no-translate>{({nl:"Nog geen uitvoeringen geregistreerd.",fr:"Aucune exécution enregistrée.",en:"No runs recorded yet.",de:"Noch keine Ausführungen erfasst."} as const)[locale]}</p>}</section>}
   {slug==="reports"&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Werkstaten voor rapportage",fr:"Feuilles de temps pour rapports",en:"Timesheets for reporting",de:"Arbeitszeitnachweise für Berichte"} as const)[locale]}</h2>
-   {reportTimesheetRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Werkstaten konden niet worden geladen.",fr:"Impossible de charger les feuilles de temps.",en:"Unable to load timesheets.",de:"Arbeitszeitnachweise konnten nicht geladen werden."} as const)[locale]}</p>:<p className="mt-3 text-sm">{reportTimesheetRows?.data?.length??0} {({nl:"werkstaten in deze steekproef (maximaal 100)",fr:"feuilles dans cet échantillon (100 maximum)",en:"timesheets in this sample (up to 100)",de:"Arbeitszeitnachweise in dieser Stichprobe (maximal 100)"} as const)[locale]}</p>}
+   {reportTimesheetCount===null?<div className="mt-3 space-y-2" data-no-translate><p role="alert" className="text-sm text-muted-foreground">{({nl:"Werkstaten konden niet worden geladen.",fr:"Impossible de charger les feuilles de temps.",en:"Unable to load timesheets.",de:"Arbeitszeitnachweise konnten nicht geladen werden."} as const)[locale]}</p><a className="underline" href="">{readRetryLabel}</a></div>:<p className="mt-3 text-sm">{reportTimesheetCount} {({nl:"werkstaten in deze steekproef (maximaal 100)",fr:"feuilles dans cet échantillon (100 maximum)",en:"timesheets in this sample (up to 100)",de:"Arbeitszeitnachweise in dieser Stichprobe (maximal 100)"} as const)[locale]}</p>}
   </section>}
   {(slug==="permits"||slug==="marketing")&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{slug==="permits"?({nl:"Evenementen voor vergunningen",fr:"Événements pour les permis",en:"Events for permits",de:"Veranstaltungen für Genehmigungen"} as const)[locale]:({nl:"Evenementen voor promotie",fr:"Événements pour la promotion",en:"Events for promotion",de:"Veranstaltungen für Werbung"} as const)[locale]}</h2>
-   {(slug==="permits"?permitEventRows:marketingEventRows)?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>:(slug==="permits"?permitEventRows:marketingEventRows)?.data?.length?<ul className="mt-3 divide-y">{(slug==="permits"?permitEventRows:marketingEventRows)?.data?.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>}
+   {summaryEventRows===null?summaryReadAlert(({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]):summaryEventRows?.length?<ul className="mt-3 divide-y">{summaryEventRows.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>}
   </section>}
   {slug==="settings"&&<section className="rounded-2xl border bg-card p-5">
    {canUseAdminTools&&<Link prefetch={false} href="/portals/administration/modules/settings?platform=1" data-qa-control="office-platform-open" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Platformbeheer',fr:'Gestion de la plateforme',en:'Platform management',de:'Plattformverwaltung'} as const)[locale]}</Link>}
@@ -511,7 +562,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
     ] as const).map(([key,title])=><Link prefetch={false} key={key} data-qa-control="office-logistics-workspace" href={adminTool?'/'+key:'/portals/administration/modules/'+key} className="rounded-lg border px-3 py-2 text-sm font-semibold">{title[locale]}</Link>)}
    </nav>}
    <h2 className="text-lg font-semibold">{({nl:"Inventarisbewegingen",fr:"Mouvements de stock",en:"Inventory movements",de:"Lagerbewegungen"} as const)[locale]}</h2>
-   {movementRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Bewegingen konden niet worden geladen.",fr:"Impossible de charger les mouvements.",en:"Unable to load movements.",de:"Bewegungen konnten nicht geladen werden."} as const)[locale]}</p>:movementRows?.data?.length?<p className="mt-3 text-sm">{movementRows.data.length} {({nl:"recente bewegingen beschikbaar",fr:"mouvements récents disponibles",en:"recent movements available",de:"aktuelle Bewegungen verfügbar"} as const)[locale]}</p>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen inventarisbewegingen gevonden.",fr:"Aucun mouvement de stock.",en:"No inventory movements found.",de:"Keine Lagerbewegungen gefunden."} as const)[locale]}</p>}
+   {confirmedMovementRows===null?summaryReadAlert(({nl:"Bewegingen konden niet worden geladen.",fr:"Impossible de charger les mouvements.",en:"Unable to load movements.",de:"Bewegungen konnten nicht geladen werden."} as const)[locale]):confirmedMovementRows?.length?<p className="mt-3 text-sm">{confirmedMovementRows.length} {({nl:"recente bewegingen beschikbaar",fr:"mouvements récents disponibles",en:"recent movements available",de:"aktuelle Bewegungen verfügbar"} as const)[locale]}</p>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen inventarisbewegingen gevonden.",fr:"Aucun mouvement de stock.",en:"No inventory movements found.",de:"Keine Lagerbewegungen gefunden."} as const)[locale]}</p>}
    <Link prefetch={false} href={adminTool?"/admin/management/inventory":"/portals/administration/modules/inventory"} className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Inventaris openen",fr:"Ouvrir le stock",en:"Open inventory",de:"Inventar öffnen"} as const)[locale]}</Link>
   </section>}
   {slug==="sponsors"&&<RelationshipRegister locale={locale} rows={counterpartyRows?.error?null:counterpartyRows?.data??[]} page={relationshipPage} adminTool={adminTool}/>}
@@ -539,7 +590,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
   {slug==="tasks"&&<section className="rounded-2xl border bg-card p-5">
    {canUseAdminTools&&<Link prefetch={false} href={eventTasksHref(true)} data-qa-control="office-event-tasks-open" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Evenementtaken beheren',fr:'Gérer les tâches événementielles',en:'Manage event tasks',de:'Veranstaltungsaufgaben verwalten'} as const)[locale]}</Link>}
    <h2 className="text-lg font-semibold">{({nl:"Actuele taken",fr:"Tâches actuelles",en:"Current tasks",de:"Aktuelle Aufgaben"} as const)[locale]}</h2>
-   {taskRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Taken konden niet worden geladen.",fr:"Impossible de charger les tâches.",en:"Unable to load tasks.",de:"Aufgaben konnten nicht geladen werden."} as const)[locale]}</p>:taskRows?.data?.length?<ul className="mt-3 divide-y">{taskRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.title}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen taken gevonden.",fr:"Aucune tâche.",en:"No tasks found.",de:"Keine Aufgaben gefunden."} as const)[locale]}</p>}
+   {confirmedTaskRows===null?summaryReadAlert(({nl:"Taken konden niet worden geladen.",fr:"Impossible de charger les tâches.",en:"Unable to load tasks.",de:"Aufgaben konnten nicht geladen werden."} as const)[locale]):confirmedTaskRows?.length?<ul className="mt-3 divide-y">{confirmedTaskRows.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.title}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen taken gevonden.",fr:"Aucune tâche.",en:"No tasks found.",de:"Keine Aufgaben gefunden."} as const)[locale]}</p>}
    <Link prefetch={false} href="#administration-work-queue" className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Taken beheren",fr:"Gérer les tâches",en:"Manage tasks",de:"Aufgaben verwalten"} as const)[locale]}</Link>
   </section>}
   {slug==="events"&&<section className="rounded-2xl border bg-card p-5">
@@ -556,8 +607,9 @@ export default async function AdministrationModulePage({params,searchParams,admi
     </form>
    </details>
    <h2 className="text-lg font-semibold">{({nl:"Evenementenregister",fr:"Registre des événements",en:"Event register",de:"Veranstaltungsregister"} as const)[locale]}</h2>
-   {eventRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>:null}
-   {requestedDraft&&!selectedDraft&&<p role="status" className="mt-3 text-sm text-muted-foreground">{({nl:"Dit concept is niet beschikbaar. Probeer opnieuw of open een concept uit het register.",fr:"Ce brouillon est indisponible. Réessayez ou ouvrez un brouillon du registre.",en:"This draft is unavailable. Try again or open a draft in the register.",de:"Dieser Entwurf ist nicht verfügbar. Versuche es erneut oder öffne einen Entwurf im Register."} as const)[locale]}</p>}
+   {confirmedEventRows===null&&<div className="mt-3 space-y-2" data-no-translate><p role="alert" className="text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p><a href="" className="font-semibold">{readRetryLabel}</a></div>}
+   {draftReadUnavailable&&confirmedEventRows!==null&&<div className="mt-3 space-y-2" data-no-translate><p role="alert" data-draft-read-unavailable className="text-sm text-muted-foreground">{({nl:"Het gekozen concept kon niet worden geladen.",fr:"Impossible de charger le brouillon sélectionné.",en:"Unable to load the selected draft.",de:"Der gewählte Entwurf konnte nicht geladen werden."} as const)[locale]}</p><a href="" className="font-semibold">{readRetryLabel}</a></div>}
+   {requestedDraft&&!selectedDraft&&!draftReadUnavailable&&<p role="status" className="mt-3 text-sm text-muted-foreground">{({nl:"Dit concept is niet beschikbaar. Probeer opnieuw of open een concept uit het register.",fr:"Ce brouillon est indisponible. Réessayez ou ouvrez un brouillon du registre.",en:"This draft is unavailable. Try again or open a draft in the register.",de:"Dieser Entwurf ist nicht verfügbar. Versuche es erneut oder öffne einen Entwurf im Register."} as const)[locale]}</p>}
    {registerEvents.length?<ul className="mt-3 divide-y">{registerEvents.map(item=><li key={item.id} className="space-y-2 py-3 text-sm">
      <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></div>
      <p className="text-xs text-muted-foreground">{item.venue||"—"} · {operationalClock(item.start_at,locale)}</p>
@@ -574,10 +626,10 @@ export default async function AdministrationModulePage({params,searchParams,admi
       </form>
      </details>}
      {canUseAdminTools&&<Link prefetch={false} href={eventManagementPath('administration',item.id)} data-qa-control="office-event-row" data-office-event-state={item.status==='archived'?'archived':'active'} className="inline-block text-xs font-semibold text-violet-400">{({nl:"Evenement beheren",fr:"Gérer l’événement",en:"Manage event",de:"Veranstaltung verwalten"} as const)[locale]}</Link>}
-    </li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>}
+    </li>)}</ul>:confirmedEventRows!==null&&!draftReadUnavailable?<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>:null}
   </section>}
   {slug==="notifications"&&<section id="administration-notifications" className="scroll-mt-24 rounded-2xl border bg-card p-5">
-   <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">{({nl:"Mijn meldingen",fr:"Mes notifications",en:"My notifications",de:"Meine Benachrichtigungen"} as const)[locale]}</h2>{!notificationRows?.error&&!unreadNotificationCount?.error&&(unreadNotificationCount?.count??0)>0&&<form action={markAllAdministrationNotificationsRead}><button type="submit" className="rounded-lg border px-3 py-2 text-sm font-medium">{({nl:"Alle meldingen als gelezen markeren (ook andere pagina’s)",fr:"Marquer toutes les notifications comme lues (toutes les pages)",en:"Mark all notifications as read (all pages)",de:"Alle Benachrichtigungen als gelesen markieren (alle Seiten)"} as const)[locale]}</button></form>}{!notificationRows?.error&&visibleNotifications.length>0&&<NotificationDismissButton action={markAllAdministrationNotificationsRead} locale={locale}/>}</div>
+   <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">{({nl:"Mijn meldingen",fr:"Mes notifications",en:"My notifications",de:"Meine Benachrichtigungen"} as const)[locale]}</h2>{!notificationRows?.error&&!unreadNotificationCount?.error&&(unreadNotificationCount?.count??0)>0&&<NotificationWriteForm action={markAllAdministrationNotificationsRead} locale={locale}><button type="submit" className="rounded-lg border px-3 py-2 text-sm font-medium">{({nl:"Alle meldingen als gelezen markeren (ook andere pagina’s)",fr:"Marquer toutes les notifications comme lues (toutes les pages)",en:"Mark all notifications as read (all pages)",de:"Alle Benachrichtigungen als gelesen markieren (alle Seiten)"} as const)[locale]}</button></NotificationWriteForm>}{!notificationRows?.error&&visibleNotifications.length>0&&<NotificationDismissButton action={markAllAdministrationNotificationsRead} locale={locale}/>}</div>
    {notificationRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Meldingen konden niet worden geladen.",fr:"Impossible de charger les notifications.",en:"Unable to load notifications.",de:"Benachrichtigungen konnten nicht geladen werden."} as const)[locale]}</p>:visibleNotifications.length?<ul className="mt-3 divide-y">{visibleNotifications.map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><div className="min-w-0"><span className="font-medium">{item.kind}</span>{administrationNotificationHref(item.link)&&<Link prefetch={false} href={administrationNotificationHref(item.link)!} className="ml-3 inline-flex rounded-lg border px-3 py-2 text-xs text-violet-400">{({nl:"Openen",fr:"Ouvrir",en:"Open",de:"Öffnen"} as const)[locale]}</Link>}</div><div className="flex items-center gap-3"><span className="text-xs text-muted-foreground">{item.read_at?({nl:"Gelezen",fr:"Lu",en:"Read",de:"Gelesen"} as const)[locale]:({nl:"Ongelezen",fr:"Non lu",en:"Unread",de:"Ungelesen"} as const)[locale]}</span>{!item.read_at&&<form action={markAdministrationNotificationRead}><input type="hidden" name="notification_id" value={item.id}/><button type="submit" className="rounded-lg border px-3 py-2 text-xs font-medium">{({nl:"Markeer gelezen",fr:"Marquer comme lu",en:"Mark read",de:"Als gelesen markieren"} as const)[locale]}</button></form>}</div></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen meldingen gevonden.",fr:"Aucune notification.",en:"No notifications found.",de:"Keine Benachrichtigungen gefunden."} as const)[locale]}</p>}
    {!notificationRows?.error&&(notificationPageNumber>1||notificationHasNext)&&<nav aria-label={({nl:"Meldingspagina’s",fr:"Pages des notifications",en:"Notification pages",de:"Benachrichtigungsseiten"} as const)[locale]} className="mt-4 flex items-center justify-between gap-3"><span className="text-sm">{({nl:"Pagina",fr:"Page",en:"Page",de:"Seite"} as const)[locale]} {notificationPageNumber}</span><div className="flex gap-2">{notificationPageNumber>1&&<Link prefetch={false} href={`/portals/administration/modules/notifications?notificationPage=${notificationPageNumber-1}`} className="rounded-lg border px-3 py-2 text-sm">{({nl:"Vorige",fr:"Précédent",en:"Previous",de:"Zurück"} as const)[locale]}</Link>}{notificationHasNext&&<Link prefetch={false} href={`/portals/administration/modules/notifications?notificationPage=${notificationPageNumber+1}`} className="rounded-lg border px-3 py-2 text-sm">{({nl:"Volgende",fr:"Suivant",en:"Next",de:"Weiter"} as const)[locale]}</Link>}</div></nav>}
    <p className="mt-4 text-xs text-muted-foreground">{({nl:"Meldingen zijn hierboven zichtbaar. Open een melding via de bijbehorende veilige doelpagina.",fr:"Les notifications sont affichées ci-dessus. Ouvrez leur destination autorisée.",en:"Notifications are listed above. Open their authorized destination when available.",de:"Benachrichtigungen stehen oben. Öffnen Sie bei Bedarf das zulässige Ziel."} as const)[locale]}</p>
@@ -586,8 +638,8 @@ export default async function AdministrationModulePage({params,searchParams,admi
    <Link prefetch={false} href={(adminTool?adminArtistRegisterPath:"/portals/administration/modules/artists")+"/new"} className="mb-3 inline-flex rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white">{({nl:"DJ-boeking toevoegen",fr:"Ajouter une réservation DJ",en:"Add DJ booking",de:"DJ-Buchung hinzufügen"} as const)[locale]}</Link>
    <div data-artist-follow-up-register className="mb-5 rounded-xl border p-4">
     <h3 className="font-semibold">{({nl:"Openstaande DJ-opvolgingen",fr:"Suivis DJ en attente",en:"Pending DJ follow-ups",de:"Offene DJ-Nachverfolgungen"} as const)[locale]}</h3>
-    {artistFollowUps?.error?null
-    :artistFollowUps?.data?.length?<ul className="mt-3 divide-y">{artistFollowUps.data.slice(0,artistPageSize.followUpPage).map(item=>{
+    {artistFollowUps===null?null
+    :artistFollowUps?.length?<ul className="mt-3 divide-y">{artistFollowUps.slice(0,artistPageSize.followUpPage).map(item=>{
      const overdue=!!item.follow_up_at&&new Date(item.follow_up_at).getTime()<artistNow
      const detailHref=adminTool?adminArtistDetail(item.event_id,item.id,"booking"):`/portals/administration/modules/artists/${item.id}`
      return <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
@@ -595,14 +647,14 @@ export default async function AdministrationModulePage({params,searchParams,admi
       <span className={overdue?"font-semibold text-red-500":"text-muted-foreground"}>{overdue?({nl:"Achterstallig",fr:"En retard",en:"Overdue",de:"Überfällig"} as const)[locale]:({nl:"Gepland",fr:"Planifié",en:"Scheduled",de:"Geplant"} as const)[locale]} · {item.follow_up_at?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(item.follow_up_at)):"—"}</span>
      </li>
     })}</ul>:<p className="mt-2 text-sm text-muted-foreground">{({nl:"Geen openstaande opvolgingen.",fr:"Aucun suivi en attente.",en:"No pending follow-ups.",de:"Keine offenen Nachverfolgungen."} as const)[locale]}</p>}
-    <ArtistRegisterNavigation kind="followUpPage" locale={locale} page={artistPages.followUpPage} received={artistFollowUps?.error?null:artistFollowUps?.data?.length??0} href={page=>artistRegisterHref('followUpPage',page)}/>
+    <ArtistRegisterNavigation kind="followUpPage" locale={locale} page={artistPages.followUpPage} received={artistFollowUps?.length??null} href={page=>artistRegisterHref('followUpPage',page)}/>
    </div>
    <div data-artist-booking-register>
    <h2 className="text-lg font-semibold">{({nl:"DJ-boekingsregister",fr:"Registre des réservations DJ",en:"DJ booking register",de:"DJ-Buchungsregister"} as const)[locale]}</h2>
-   {artistBookings?.error?null
-   :artistBookings?.data?.length?<ul className="mt-3 divide-y">{artistBookings.data.slice(0,artistPageSize.bookingPage).map(booking=>{const href=adminTool?adminArtistDetail(booking.event_id,booking.id,"booking"):`/portals/administration/modules/artists/${booking.id}`;return <li key={booking.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><div>{href?<Link prefetch={false} href={href} className="font-semibold text-violet-400 hover:underline">{booking.artist_name}</Link>:<span className="font-semibold">{booking.artist_name}</span>}<p className="text-muted-foreground">{booking.performance_at?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(booking.performance_at)):"—"}</p></div><span className="rounded-full border px-3 py-1 text-xs">{({enquiry:({nl:"Aanvraag",fr:"Demande",en:"Enquiry",de:"Anfrage"} as const)[locale],negotiating:({nl:"Onderhandeling",fr:"Négociation",en:"Negotiating",de:"Verhandlung"} as const)[locale],confirmed:({nl:"Bevestigd",fr:"Confirmé",en:"Confirmed",de:"Bestätigt"} as const)[locale],cancelled:({nl:"Geannuleerd",fr:"Annulé",en:"Cancelled",de:"Storniert"} as const)[locale]} as Record<string,string>)[booking.status]??booking.status}</span></li>})}</ul>
+   {artistBookings===null?null
+   :artistBookings?.length?<ul className="mt-3 divide-y">{artistBookings.slice(0,artistPageSize.bookingPage).map(booking=>{const href=adminTool?adminArtistDetail(booking.event_id,booking.id,"booking"):`/portals/administration/modules/artists/${booking.id}`;return <li key={booking.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><div>{href?<Link prefetch={false} href={href} className="font-semibold text-violet-400 hover:underline">{booking.artist_name}</Link>:<span className="font-semibold">{booking.artist_name}</span>}<p className="text-muted-foreground">{booking.performance_at?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(booking.performance_at)):"—"}</p></div><span className="rounded-full border px-3 py-1 text-xs">{({enquiry:({nl:"Aanvraag",fr:"Demande",en:"Enquiry",de:"Anfrage"} as const)[locale],negotiating:({nl:"Onderhandeling",fr:"Négociation",en:"Negotiating",de:"Verhandlung"} as const)[locale],confirmed:({nl:"Bevestigd",fr:"Confirmé",en:"Confirmed",de:"Bestätigt"} as const)[locale],cancelled:({nl:"Geannuleerd",fr:"Annulé",en:"Cancelled",de:"Storniert"} as const)[locale]} as Record<string,string>)[booking.status]??booking.status}</span></li>})}</ul>
    :<p className="mt-3 text-sm text-muted-foreground">{({nl:"Nog geen DJ-boekingen geregistreerd.",fr:"Aucune réservation DJ enregistrée.",en:"No DJ bookings registered yet.",de:"Noch keine DJ-Buchungen erfasst."} as const)[locale]}</p>}
-   <ArtistRegisterNavigation kind="bookingPage" locale={locale} page={artistPages.bookingPage} received={artistBookings?.error?null:artistBookings?.data?.length??0} href={page=>artistRegisterHref('bookingPage',page)}/>
+   <ArtistRegisterNavigation kind="bookingPage" locale={locale} page={artistPages.bookingPage} received={artistBookings?.length??null} href={page=>artistRegisterHref('bookingPage',page)}/>
    </div>
   </section>}
   {slug==="artists"&&<section className="rounded-2xl border bg-card p-5">
@@ -621,12 +673,12 @@ export default async function AdministrationModulePage({params,searchParams,admi
     {(current.realIsAdmin||current.isOwner)&&<Link prefetch={false} href={adminTool?"/admin/management/promotion-discipline":"/portals/administration/promotion-discipline"} className="rounded-lg border px-4 py-2 text-sm font-semibold hover:border-violet-400">{({nl:"Strikes en blokkeringen",fr:"Avertissements et blocages",en:"Strikes and restrictions",de:"Verwarnungen und Sperren"} as const)[locale]}</Link>}
    </div>
   </section>}
-  {inventoryScopeUnavailable&&!olderEvent?.error&&<p role="status" data-inventory-scope-unavailable="true" className="rounded-xl border p-4 text-sm">
+  {inventoryScopeUnavailable&&!olderEventUnavailable&&<p role="status" data-inventory-scope-unavailable="true" className="rounded-xl border p-4 text-sm">
    {({nl:"Dit evenement is niet beschikbaar. Kies een ander evenement of open alle materialen.",fr:"Cet événement n’est pas disponible. Choisissez un autre événement ou ouvrez tous les articles.",en:"This event is unavailable. Choose another event or open all items.",de:"Diese Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung oder öffne alle Artikel."} as const)[locale]}
   </p>}
   {slug==="inventory"&&<section className="rounded-2xl border bg-card p-5" data-no-translate>
    <h2 className="text-lg font-semibold">{({nl:"Filter op evenement",fr:"Filtrer par événement",en:"Filter by event",de:"Nach Veranstaltung filtern"} as const)[locale]}</h2>
-   {(inventoryFilterEvents===null||olderEvent?.error)&&<EventChoiceReadFailure locale={locale}/>}
+   {(inventoryFilterEvents===null||olderEventUnavailable)&&<EventChoiceReadFailure locale={locale}/>}
    {useInventoryPicker&&inventoryFilterEvents&&<form method="get" action={inventoryPath} data-inventory-event-picker className="mt-3 flex flex-wrap items-end gap-3">
     <label className="grid flex-1 gap-1 text-sm">{inventoryPickerCopy[0]}
      <select name="event" defaultValue={selectedEvent??""} required className="rounded-lg border bg-background p-2">
@@ -641,7 +693,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
     {inventoryEventChoices.map(event=><Link prefetch={false} key={event.id} href={`${inventoryPath}?event=${encodeURIComponent(event.id)}`} aria-current={selectedEvent===event.id?"page":undefined} className={`rounded-lg border px-3 py-2 text-sm ${selectedEvent===event.id?"border-violet-500 font-semibold":"hover:border-violet-400"}`}>{event.name}</Link>)}
    </div>
   </section>}
-  {slug==="inventory"&&!inventoryScopeUnavailable&&!inventorySummary&&!liveRecords?.error&&<div data-inventory-summary-unavailable data-no-translate className="space-y-2 rounded-xl border p-3 text-sm text-muted-foreground"><p role="status">{({nl:"Afwijkingstotalen zijn tijdelijk niet beschikbaar. De materialenlijst blijft bruikbaar.",fr:"Les totaux des écarts sont temporairement indisponibles. La liste reste accessible.",en:"Discrepancy totals are temporarily unavailable. The item list remains available.",de:"Abweichungssummen sind vorübergehend nicht verfügbar. Die Artikelliste bleibt verfügbar."} as const)[locale]}</p><a href="" className="font-semibold underline">{({nl:"Opnieuw proberen",fr:"Réessayer",en:"Try again",de:"Erneut versuchen"} as const)[locale]}</a></div>}
+  {slug==="inventory"&&!inventoryScopeUnavailable&&!inventorySummary&&confirmedInventoryRows!==null&&<div data-inventory-summary-unavailable data-no-translate className="space-y-2 rounded-xl border p-3 text-sm text-muted-foreground"><p role="status">{({nl:"Afwijkingstotalen zijn tijdelijk niet beschikbaar. De materialenlijst blijft bruikbaar.",fr:"Les totaux des écarts sont temporairement indisponibles. La liste reste accessible.",en:"Discrepancy totals are temporarily unavailable. The item list remains available.",de:"Abweichungssummen sind vorübergehend nicht verfügbar. Die Artikelliste bleibt verfügbar."} as const)[locale]}</p><a href="" className="font-semibold underline">{({nl:"Opnieuw proberen",fr:"Réessayer",en:"Try again",de:"Erneut versuchen"} as const)[locale]}</a></div>}
   {slug==="inventory"&&!!inventorySummary?.groups.length&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Afwijkingen per evenement",fr:"Écarts par événement",en:"Discrepancies by event",de:"Abweichungen pro Veranstaltung"} as const)[locale]}</h2>
    <div className="mt-3 space-y-2">{inventorySummary.groups.map(group=><div key={group.eventId??"__unassigned__"} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
@@ -651,15 +703,17 @@ export default async function AdministrationModulePage({params,searchParams,admi
   </section>}
   {liveRecords&&<section id="administration-live-records" className="scroll-mt-24 rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Actuele gegevens",fr:"Données actuelles",en:"Live records",de:"Aktuelle Daten"} as const)[locale]}</h2>
-   {liveRecords.error?<p className="mt-3 text-sm text-muted-foreground">{({nl:"Gegevens niet beschikbaar voor deze gebruiker.",fr:"Données indisponibles pour cet utilisateur.",en:"Records unavailable for this user.",de:"Daten für diesen Benutzer nicht verfügbar."} as const)[locale]}</p>
-    :!liveRecords.data?.length?<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen records gevonden.",fr:"Aucun enregistrement trouvé.",en:"No records found.",de:"Keine Einträge gefunden."} as const)[locale]}</p>
-    :<div className="mt-3 space-y-2">{visibleInventoryRows.map((record,index)=><div key={String(record.id??index)} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm"><span className="min-w-0 truncate font-medium">{String(record.name ?? record.id)}{slug==="inventory"&&"event_id" in record&&record.event_id&&<span className="block text-xs font-normal text-muted-foreground">{({nl:"Evenement",fr:"Événement",en:"Event",de:"Veranstaltung"} as const)[locale]}: {inventoryEvents?.error ? ({nl:"Evenementgegevens niet beschikbaar",fr:"Données événement indisponibles",en:"Event details unavailable",de:"Veranstaltungsdaten nicht verfügbar"} as const)[locale] : inventoryEventNames.get(record.event_id)??({nl:"Onbekend evenement",fr:"Événement inconnu",en:"Unknown event",de:"Unbekannte Veranstaltung"} as const)[locale]}</span>}</span><span className="shrink-0 text-xs text-muted-foreground">{slug==="inventory" ? `${({nl:"Ontbreekt",fr:"Manquant",en:"Missing",de:"Fehlt"} as const)[locale]}: ${"missing_quantity" in record ? record.missing_quantity ?? 0 : 0} · ${({nl:"Beschadigd",fr:"Endommagé",en:"Damaged",de:"Beschädigt"} as const)[locale]}: ${"damaged_quantity" in record ? record.damaged_quantity ?? 0 : 0}` : String("status" in record ? record.status ?? "—" : "—")}</span></div>)}</div>}
+   {confirmedInventoryRows===null?<div className="mt-3 space-y-2 text-sm text-muted-foreground" data-no-translate data-inventory-records-unavailable>
+    <p role="alert">{ui[locale].notAvailable}</p><a href="" className="font-semibold underline">{({nl:"Opnieuw proberen",fr:"Réessayer",en:"Try again",de:"Erneut versuchen"} as const)[locale]}</a>
+   </div>
+    :!confirmedInventoryRows.length?<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen records gevonden.",fr:"Aucun enregistrement trouvé.",en:"No records found.",de:"Keine Einträge gefunden."} as const)[locale]}</p>
+    :<div className="mt-3 space-y-2">{visibleInventoryRows.map((record,index)=><div key={String(record.id??index)} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm"><span className="min-w-0 truncate font-medium">{String(record.name ?? record.id)}{slug==="inventory"&&"event_id" in record&&record.event_id&&<span className="block text-xs font-normal text-muted-foreground">{({nl:"Evenement",fr:"Événement",en:"Event",de:"Veranstaltung"} as const)[locale]}: {inventoryEventNames.get(record.event_id)??(inventoryLabels===null?({nl:"Evenementgegevens niet beschikbaar",fr:"Données événement indisponibles",en:"Event details unavailable",de:"Veranstaltungsdaten nicht verfügbar"} as const)[locale]:({nl:"Onbekend evenement",fr:"Événement inconnu",en:"Unknown event",de:"Unbekannte Veranstaltung"} as const)[locale])}</span>}</span><span className="shrink-0 text-xs text-muted-foreground">{slug==="inventory" ? `${({nl:"Ontbreekt",fr:"Manquant",en:"Missing",de:"Fehlt"} as const)[locale]}: ${"missing_quantity" in record ? record.missing_quantity ?? 0 : 0} · ${({nl:"Beschadigd",fr:"Endommagé",en:"Damaged",de:"Beschädigt"} as const)[locale]}: ${"damaged_quantity" in record ? record.damaged_quantity ?? 0 : 0}` : String("status" in record ? record.status ?? "—" : "—")}</span></div>)}</div>}
   </section>}
-  {slug==="inventory"&&liveRecords&&!liveRecords.error&&<nav data-no-translate aria-label={({nl:"Inventarispagina's",fr:"Pages d’inventaire",en:"Inventory pages",de:"Inventarseiten"} as const)[locale]} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm">
+  {slug==="inventory"&&confirmedInventoryRows!==null&&<nav data-no-translate aria-label={({nl:"Inventarispagina's",fr:"Pages d’inventaire",en:"Inventory pages",de:"Inventarseiten"} as const)[locale]} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm">
    <span>{({nl:"Pagina",fr:"Page",en:"Page",de:"Seite"} as const)[locale]} {inventoryPage}{inventorySummary?` · ${inventorySummary.totalItems} ${({nl:"materialen",fr:"articles",en:"items",de:"Artikel"} as const)[locale]}`:""}</span>
    <div className="flex gap-2">
     {inventoryPage>1&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${inventoryPage-1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Vorige",fr:"Précédente",en:"Previous",de:"Zurück"} as const)[locale]}</Link>}
-    {(inventorySummary?BigInt(inventoryPage*inventoryPageSize)<BigInt(inventorySummary.totalItems):(liveRecords.data?.length??0)>inventoryPageSize)&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Volgende",fr:"Suivante",en:"Next",de:"Weiter"} as const)[locale]}</Link>}
+    {(inventorySummary?BigInt(inventoryPage*inventoryPageSize)<BigInt(inventorySummary.totalItems):confirmedInventoryRows.length>inventoryPageSize)&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Volgende",fr:"Suivante",en:"Next",de:"Weiter"} as const)[locale]}</Link>}
    </div>
   </nav>}
  </main>

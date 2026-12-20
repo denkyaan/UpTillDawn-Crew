@@ -87,9 +87,9 @@ export async function recognizeLocally(
  file:File,language:LocalOcrLang,
  onProgress?:(progress:number,status:string)=>void,
  isCancelled?:()=>boolean,
- options?:{maxBytes?:number},
+ options?:{maxBytes?:number;signal?:AbortSignal},
 ):Promise<LocalOcrResult>{
- return withRequestDeadline(180_000,signal=>recognizeWithDeadline(file,language,signal,onProgress,isCancelled,options))
+ return withRequestDeadline(180_000,signal=>recognizeWithDeadline(file,language,signal,onProgress,isCancelled,options),options?.signal)
 }
 async function recognizeWithDeadline(
  file:File,language:LocalOcrLang,signal:AbortSignal,

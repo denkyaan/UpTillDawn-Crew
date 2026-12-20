@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 const proxy=readFileSync('lib/supabase/middleware.ts','utf8')
 const allAuth=readFileSync('lib/actions/auth.ts','utf8')
-const current=allAuth.slice(allAuth.indexOf('export const getCurrentUser = cache('),allAuth.indexOf('export async function verifyAdminSettingsCode'))
+const current=allAuth.slice(allAuth.indexOf('export const getCurrentUser = cache('))
 test('Supabase proxy enforces verified claims before any protected page and owner guard',()=>{
  assert.match(proxy,/await supabase\.auth\.getClaims\(\)/)
  assert.match(proxy,/!isPublicPath\(pathname\) && !authenticated/)

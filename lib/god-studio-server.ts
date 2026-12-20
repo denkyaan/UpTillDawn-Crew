@@ -1,3 +1,7 @@
+import {withRequestDeadline} from './request-deadline.ts'
+import {godRequestJsonFailure,readGodRequestJson} from './god-request-json.ts'
+import {godRepositoryCredential} from '@/lib/god-repository-credential'
+import {GOD_SESSION_UNAVAILABLE,godSessionState} from '@/lib/god-session-check'
 import {getCloudflareContext} from '@opennextjs/cloudflare'
 import type {ManagedGodGitHubBindings} from '@/lib/god-managed-github-read'
 import {ManagedGodGitHubError} from '@/lib/god-github-installation'
@@ -7,7 +11,8 @@ import { STUDIO_REPOSITORY } from '@/lib/god-studio'
 import { canReadPublicRepository, githubRetryHeaders, godGitHubRequest, GodGitHubError, godBoundedJson, publicGodRepositoryReader, validGodGitHubPath } from '@/lib/god-github-read'
 
 export class StudioError extends Error {
-  constructor(message: string, public status = 400) { super(message) }
+  readonly status: number
+  constructor(message: string, status = 400) { super(message); this.status=status }
 }
 
 export async function authorizeStudio(request: Request) {
@@ -15,19 +20,25 @@ export async function authorizeStudio(request: Request) {
   if (request.headers.get('sec-fetch-site') === 'cross-site' || (origin && origin !== new URL(request.url).origin)) {
     throw new StudioError('Ongeldige oorsprong.', 403)
   }
-  const token = (await cookies()).get('uptilldawn-god-session')?.value
-  if (!token) throw new StudioError('Meld opnieuw aan bij God Mode.', 401)
-  const client = await createClient()
-  const {data, error} = await client.rpc('upt_god_session_valid', {p_token: token})
-  if (error || data !== true) throw new StudioError('God Mode sessie verlopen.', 401)
-  return {client, token}
+  const context=await withRequestDeadline(3500,async signal=>{
+    const token=(await cookies()).get('uptilldawn-god-session')?.value
+    signal.throwIfAborted()
+    return token?{token,client:await createClient()}:null
+  },request.signal).catch(()=>{throw new StudioError(GOD_SESSION_UNAVAILABLE,503)})
+  if(!context)throw new StudioError('Meld opnieuw aan bij God Mode.',401)
+  const {client,token}=context
+  const state=await godSessionState(signal=>client.rpc('upt_god_session_valid',{p_token:token}).retry(false).abortSignal(signal),request.signal)
+  if(state==='unavailable')throw new StudioError(GOD_SESSION_UNAVAILABLE,503)
+  if(state==='expired')throw new StudioError('God Mode sessie verlopen.',401)
+  return {client, token, signal:request.signal}
 }
 
 export async function repositoryCredential(context: Awaited<ReturnType<typeof authorizeStudio>>) {
-  const {data, error} = await context.client.rpc('upt_god_repository_secret', {p_token: context.token})
-  if (error) throw new StudioError('De repositorykoppeling kon niet worden gelezen.', 503)
-  if (!data) throw new StudioError('Koppel GitHub in het tabblad Koppeling om code op te slaan.', 428)
-  return data
+  const result=await godRepositoryCredential(signal=>context.client.rpc('upt_god_repository_secret',
+    {p_token:context.token}).retry(false).abortSignal(signal),context.signal)
+  if(result.status==='unavailable')throw new StudioError('De repositorykoppeling kon niet worden gelezen.',503)
+  if(result.status==='missing')throw new StudioError('Koppel GitHub in het tabblad Koppeling om code op te slaan.',428)
+  return result.key
 }
 
 export async function github<T>(path: string, credential?: string, method = 'GET', body?: unknown, signal=AbortSignal.timeout(25_000)): Promise<T> {
@@ -45,9 +56,9 @@ export async function github<T>(path: string, credential?: string, method = 'GET
     cache: 'no-store',
     redirect: 'manual',
     signal,
-  }))
+  }),signal)
   if (response.status === 204) return undefined as T
-  return await godBoundedJson(response) as T
+  return await godBoundedJson(response,undefined,signal) as T
 }
 
 export function studioManagedGitHubEnv():ManagedGodGitHubBindings {
@@ -58,8 +69,12 @@ export function studioManagedGitHubEnv():ManagedGodGitHubBindings {
   }
 }
 
-export function studioPublicRepositoryReader(credential?: string,allowFallback=true,failure:unknown=null) {
-  const reader = publicGodRepositoryReader(credential, async (path, key) => {if(failure)throw failure;return github<unknown>(path,key)},
+export function studioPublicRepositoryReader(credential?: string,allowFallback=true,failure:unknown=null,signal?:AbortSignal) {
+  const reader = publicGodRepositoryReader(credential, async (path, key) => {
+    signal?.throwIfAborted()
+    if(failure)throw failure
+    return github<unknown>(path,key,'GET',undefined,signal)
+  },
     error=>allowFallback&&canReadPublicRepository(error))
   return {
     get degraded() { return reader.degraded },
@@ -79,20 +94,6 @@ export function studioFailure(error: unknown) {
 }
 
 export async function studioBody(request: Request) {
-  if (Number(request.headers.get('content-length') || 0) > 2_000_000) throw new StudioError('Aanvraag te groot.', 413)
-  const reader = request.body?.getReader()
-  if (!reader) throw new StudioError('Lege aanvraag.')
-  const decoder = new TextDecoder()
-  let size = 0, text = ''
-  try {
-    while (true) {
-      const {done, value} = await reader.read()
-      if (done) break
-      size += value.byteLength
-      if (size > 2_000_000) { await reader.cancel(); throw new StudioError('Aanvraag te groot.', 413) }
-      text += decoder.decode(value, {stream: true})
-    }
-    text += decoder.decode()
-  } finally { reader.releaseLock() }
-  try { return JSON.parse(text) as unknown } catch { throw new StudioError('Ongeldige aanvraag.') }
+  try{return await readGodRequestJson(request,2_000_000)}
+  catch(error){const failure=godRequestJsonFailure(error);throw new StudioError(failure.copy,failure.status)}
 }

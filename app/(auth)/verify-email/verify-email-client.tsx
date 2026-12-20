@@ -26,11 +26,15 @@ export default function VerifyEmailClient() {
     setSent(false)
     const formData = new FormData(e.currentTarget)
     startTransition(async () => {
-      const result = await resendVerificationEmail(formData)
-      if (result?.error) {
-        setError(result.error)
-      } else {
-        setSent(true)
+      try {
+        const result = await resendVerificationEmail(formData)
+        if (result && "success" in result && result.success === true) {
+          setSent(true)
+        } else {
+          setError(result?.error || "De verificatiemail kon niet worden verstuurd. Probeer opnieuw.")
+        }
+      } catch {
+        setError("De verificatiemail kon niet worden verstuurd. Probeer opnieuw.")
       }
     })
   }

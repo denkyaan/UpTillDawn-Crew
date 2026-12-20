@@ -27,7 +27,7 @@ test('draft and approval both reconcile credit notes before permitting reminders
  assert.match(page,/reminderOutstanding\(supabase as unknown as SupabaseClient,documentId/)
  assert.match(page,/reminderOutstanding\(supabase as unknown as SupabaseClient,reminder\.document_id/)
  assert.match(page,/outstanding===null\|\|outstanding<=0\.005/)
- assert.match(page,/invoice\.due_date>=belgianToday\(\)/)
+ assert.match(page,/overdueCustomerInvoice\(invoice,belgianToday\(\)\)/)
 })
 
 test('database trigger enforces credit-adjusted overdue sales invoices',()=>{

@@ -1,4 +1,9 @@
-import {adminFinancePath,officeFinancePath} from '../lib/administration/finance-workspace.ts'
+import {financialAmountCents,financialPaymentCents,totalFinancialCents,reconcileFinanceInvoice} from '../lib/administration/finance-reconciliation.ts'
+import {withRequestDeadline} from '../lib/request-deadline.ts'
+import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from '../lib/administration/finance-payment-receipt.ts'
+import {confirmPaymentReminder,overdueCustomerInvoice} from '../lib/administration/payment-reminder-draft.ts'
+import {hasUnambiguousFinanceDraft} from '../lib/administration/finance-draft-form.ts'
+import {adminFinancePath,officeFinancePath,financeWorkspaceField} from '../lib/administration/finance-workspace.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -20,12 +25,15 @@ function action(name,next,db,overrides={}){
  const compiled=ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None})
  return runInNewContext(`${compiled}\n${name}`,{
   requireAdministration:async()=>({supabase:db,isAdmin:true,location:officeFinancePath}),
-  adminFinancePath,officeFinancePath,
+  adminFinancePath,officeFinancePath,financeWorkspaceField,hasUnambiguousFinanceDraft,
   redirect:path=>{throw new Redirect(path)},
   revalidatePath:()=>{},
   financialAmountCents:amount=>Math.round(amount*100),
+  financialPaymentCents,
   loadFinancialSettlement:async()=>({status:'approved',outstandingCents:10000}),
   reminderOutstanding:async()=>100,
+  withRequestDeadline,
+  confirmPaymentReminder,overdueCustomerInvoice,financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields,
   belgianToday:()=> '2026-11-07',
   ...overrides,
  })
@@ -41,12 +49,14 @@ test('repeated payment submissions reuse the rendered ledger ID, including witho
   const query={
    select:()=>query,
    eq:(_key,value)=>{id=value;return query},
+   retry(value){assert.equal(value,false);return query},
+   abortSignal:()=>query,
    maybeSingle:async()=>({data:rows.get(id)??null,error:null}),
-   insert:async row=>{
-   if(rows.has(row.id))return {error:{code:'23505'}}
-   rows.set(row.id,row)
-   return {error:null}
-   },
+   insert:row=>({retry(value){assert.equal(value,false);return this},async abortSignal(){
+    if(rows.has(row.id))return {error:{code:'23505'}}
+    rows.set(row.id,row)
+    return {error:null}
+   }}),
   }
   return query
  }}
@@ -70,13 +80,23 @@ test('missing or malformed payment submission IDs cannot create ledger entries',
  }
 })
 
+test("payment amounts stay exact at the cent and bound, without touching the ledger on invalid input",async()=>{
+ assert.equal(financialPaymentCents('0.01'),1)
+ assert.equal(financialPaymentCents('999999998.99'),99999999899)
+ assert.equal(financialPaymentCents('999999999.00'),99999999900)
+ const record=action('recordFinancialPayment','updateFinancialStatus',{from:()=>assert.fail('Unexpected ledger read or write')})
+ for(const amount of ['0','00.01','0.001','1e2','3,15','999999999.01','1000000000'])
+  await redirectsTo(()=>record(form({document_id:invoiceId,payment_id:paymentId,amount,paid_on:'2026-11-07'})),failure)
+})
 test('a full-payment replay succeeds when another request settles the invoice during the balance check',async()=>{
  let lookups=0
  const db={from:()=>{
   const query={
    select:()=>query,
    eq:()=>query,
-   maybeSingle:async()=>({data:++lookups===1?null:{document_id:invoiceId,amount:'100.00',paid_on:'2026-11-07',bank_reference:null},error:null}),
+   retry(value){assert.equal(value,false);return query},
+   abortSignal:()=>query,
+   maybeSingle:async()=>({data:++lookups===1?null:{id:paymentId,document_id:invoiceId,amount:'100.00',paid_on:'2026-11-07',bank_reference:null},error:null}),
    insert:()=>assert.fail('A replay must not insert another payment'),
   }
   return query
@@ -88,14 +108,14 @@ test('a full-payment replay succeeds when another request settles the invoice du
 
 test('an unrelated payment insert failure cannot be reported as a successful replay',async()=>{
  const db={from:()=>{
-  const query={select:()=>query,eq:()=>query,maybeSingle:async()=>({data:null,error:null}),insert:async()=>({error:{code:'23505'}})}
+  const query={select:()=>query,eq:()=>query,retry(value){assert.equal(value,false);return query},abortSignal:()=>query,maybeSingle:async()=>({data:null,error:null}),insert:()=>({retry:()=>({abortSignal:async()=>({error:{code:'23505'}})})})}
   return query
  }}
  const record=action('recordFinancialPayment','updateFinancialStatus',db)
  await redirectsTo(()=>record(form({document_id:invoiceId,payment_id:paymentId,amount:'10',paid_on:'2026-11-07'})),failure)
 })
 
-function reminderDatabase(){
+function reminderDatabase({dueDate='2026-11-01',selectedInvoice=invoiceId}={}){
  const row={id:reminderId,document_id:invoiceId,status:'draft',revision:2,subject:'Changed since page load'}
  const db={
   auth:{getUser:async()=>({data:{user:{id:invoiceId}}})},
@@ -104,15 +124,21 @@ function reminderDatabase(){
    let patch
    const query={
     update:value=>{patch=value;return query},
+    retry:active=>{assert.equal(active,false);return query},
+    abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return query},
     eq:(key,value)=>{filters.push([key,value]);return query},
-    select:()=>patch?Promise.resolve().then(()=>{
-     if(!filters.every(([key,value])=>row[key]===value))return {data:[],error:null}
-     Object.assign(row,patch,{revision:row.revision+1})
-     return {data:[{id:row.id}],error:null}
-    }):query,
+    select:()=>query,
+    then(resolve,reject){
+     return Promise.resolve().then(()=>{
+      assert.ok(patch,'Expected a reminder update')
+      if(!filters.every(([key,value])=>row[key]===value))return {data:[],error:null}
+      Object.assign(row,patch,{revision:row.revision+1})
+      return {data:[{id:row.id}],error:null}
+     }).then(resolve,reject)
+    },
     maybeSingle:async()=>table==='admin_payment_reminders'
      ?{data:filters.every(([key,value])=>row[key]===value)?{document_id:invoiceId}:null,error:null}
-     :{data:{kind:'sales_invoice',status:'approved',due_date:'2026-11-01',gross_amount:100},error:null},
+     :{data:{id:selectedInvoice,kind:'sales_invoice',status:'approved',due_date:dueDate,gross_amount:100},error:null},
    }
    return query
   },
@@ -159,5 +185,64 @@ test('reminder mutations reject missing, coercible and out-of-range revisions',a
  for(const revision of ['', '0', '-1', '1.0', '1e0', '2147483648']){
   await redirectsTo(()=>edit(form({expected_revision:revision})),failure)
   await redirectsTo(()=>finalize(form({expected_revision:revision})),failure)
+ }
+})
+
+test('financial settlement binds the selected invoice and returns unavailable for a slow or incomplete ledger',async()=>{
+ const other='44444444-4444-4444-8444-444444444444'
+ for(const mode of ['exact','different','partial','offline']){
+  const reads=[]
+  const db={from(table){
+   let fields='',filters=[],signal
+   const q={select(value){fields=value;return q},eq(...pair){filters.push(pair);return q},
+    in:(...pair)=>{filters.push(pair);return q},limit:n=>{assert.equal(n,1000);return q},
+    abortSignal:value=>{signal=value;return q},retry:on=>{assert.equal(on,false);return q},
+    maybeSingle:async()=>({data:{id:mode==='different'?other:invoiceId,status:'issued',kind:'sales_invoice',gross_amount:'100.00'},error:null}),
+    then(resolve,reject){
+     reads.push({table,fields,filters,signal})
+     const reply=table==='admin_financial_payments'
+      ?{data:[{amount:'30.50'}],count:mode==='partial'?2:1,error:null}
+      :{data:[{gross_amount:'19.50'}],count:1,error:null}
+     return (mode==='offline'&&table==='admin_financial_payments'?new Promise(()=>{}):Promise.resolve(reply)).then(resolve,reject)
+    }}
+   return q
+  }}
+  const load=action('loadFinancialSettlement','recordFinancialPayment',db,{
+   financialAmountCents,totalFinancialCents,reconcileFinanceInvoice,
+   withRequestDeadline:(ms,fn)=>{assert.equal(ms,6000);return withRequestDeadline(mode==='offline'?10:6000,fn)}
+  })
+  const balance=await load(db,invoiceId)
+  assert.deepEqual(reads.map(row=>row.filters[0]),[['document_id',invoiceId],['kind','credit_note']])
+  if(mode==='exact'){
+   assert.equal(balance.outstandingCents,5000)
+   assert.equal(balance.paidCents,3050)
+   assert.equal(balance.creditedCents,1950)
+  }else assert.equal(balance,null)
+  assert.ok(reads.every(row=>row.signal.aborted===(mode==='offline')))
+ }
+})
+
+test('approval stops before querying the balance of a wrong invoice or an impossible due date',async()=>{
+ for(const option of [{selectedInvoice:paymentId},{dueDate:'2026-02-31'},{dueDate:'0000-01-01'}]){
+  const {db,row}=reminderDatabase(option)
+  const finalize=action('updatePaymentReminder','loadFinancialSettlement',db,{
+   reminderOutstanding:()=>assert.fail('Unverified invoice must not start a balance read'),
+  })
+  await redirectsTo(()=>finalize(form({reminder_id:reminderId,status:'approved',expected_revision:'2'})),failure)
+  assert.equal(row.status,'draft')
+  assert.equal(row.revision,2)
+ }
+})
+
+test('ambiguous manual payment controls must not open the ledger',async()=>{
+ const expected={document_id:invoiceId,payment_id:paymentId,amount:'10.25',paid_on:'2026-11-07',bank_reference:'Fixture reference'}
+ for(const [field,alternate] of [
+  ['document_id',reminderId],['payment_id',reminderId],['amount','20.25'],['paid_on','2026-11-08'],
+  ['bank_reference','Another reference'],['bank_reference','Fixture reference'],
+ ]){
+  const submitted=form(expected)
+  submitted.append(field,alternate)
+  const record=action('recordFinancialPayment','updateFinancialStatus',{from:()=>assert.fail('Ambiguous payment controls must not query or change the ledger')})
+  await redirectsTo(()=>record(submitted),failure)
  }
 })

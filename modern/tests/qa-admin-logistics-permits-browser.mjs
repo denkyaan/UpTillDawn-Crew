@@ -27,7 +27,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const receiptEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'inventory-receipt-routed',
- tracked:['components/administration/inventory-bulk-receipts.tsx','components/administration/inventory-receipts.tsx','lib/administration/inventory-receipt-remaining.ts'],
+ tracked:['components/administration/inventory-bulk-receipts.tsx','components/administration/inventory-receipts.tsx','lib/administration/inventory-receipt-remaining.ts','lib/administration/inventory-receipt-matching.ts'],
 }):null
 const caseId='b2750f5e-ca56-4d3e-83cf-63ccaeb2a722'
 const receiptOnly=process.env.UPT_INVENTORY_RECEIPT_ONLY==='1'
@@ -44,6 +44,7 @@ const receiptLines=[
  {id:'ad031431-5c0c-4c8c-8dd1-2bc0f67edeb2',document_id:fixtureInvoice,description:'Fixture Already Received',quantity:2},
  {id:'ad031431-5c0c-4c8c-8dd1-2bc0f67edeb3',document_id:fixtureInvoice,description:'Fixture Fractional Unit',quantity:0.5},
 ]
+const blankInvoiceLine={id:'ad031431-5c0c-4c8c-8dd1-2bc0f67edeb4',document_id:fixtureInvoice,description:'\u00a0\n',quantity:4}
 const openedAt='2034-01-03T14:00:00Z'
 const kinds=['permits','logistics']
 let browser
@@ -54,7 +55,7 @@ try{
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
   const writes=[]
-  let receiptFixture=receiptOnly, badReceiptHistory=false, badCataloguePage=false
+  let receiptFixture=receiptOnly, badReceiptHistory=false, badCataloguePage=false, badBulkDocuments=false, documentReads=0, stalledBulkHistory=false
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -71,11 +72,17 @@ try{
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     if(receiptFixture&&key==='inventory_items'&&loc.searchParams.get('select')==='id,event_id,name'){
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||500)
-     const all=Array.from({length:501},(_,n)=>({id:n===500?fixtureItem:'other-stock-'+n,event_id:event.id,name:n===500?'Fixture Partly Received':'Other stock '+n,is_active:true}))
+     const all=Array.from({length:501},(_,n)=>({id:n===500?fixtureItem:'other-stock-'+n,event_id:event.id,name:n===500?'Fixture Partly Received':n===0?'\t':'Other stock '+n,is_active:true}))
      if(badCataloguePage&&offset>=500)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      const rows=all.slice(offset,offset+limit)
      const range=(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/'+all.length
      return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':range}})
+    }
+    if(receiptFixture&&badBulkDocuments&&key==='admin_financial_documents'&&loc.searchParams.get('select')==='id,document_number,event_id'&&++documentReads<=2)
+     return r.fulfill({status:400,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
+    if(receiptFixture&&stalledBulkHistory&&key==='admin_inventory_receipts'&&loc.searchParams.get('select')==='line_id,quantity'){
+     await new Promise(resolve=>{const timer=setTimeout(resolve,30000);timer.unref();page.once('close',()=>{clearTimeout(timer);resolve()})})
+     return r.abort().catch(()=>{})
     }
     if(receiptFixture&&badReceiptHistory&&key==='admin_inventory_receipts')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
@@ -83,7 +90,7 @@ try{
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='events'?[event]:
      receiptFixture&&key==='admin_financial_documents'?[{id:fixtureInvoice,document_number:'Fixture Purchase',event_id:event.id,kind:'purchase_invoice',status:'approved'}]:
-     receiptFixture&&key==='admin_financial_lines'?receiptLines:
+     receiptFixture&&key==='admin_financial_lines'?[...receiptLines,blankInvoiceLine]:
      receiptFixture&&key==='inventory_items'?[{id:fixtureItem,event_id:event.id,name:'Fixture equipment',is_active:true,total_quantity:10,available_quantity:10}]:
      receiptFixture&&key==='admin_inventory_receipts'?[{request_id:'2f4d0dca-394d-4caf-b7f0-d6c94e0548ba',line_id:receiptLines[0].id,quantity:3},{request_id:'2f4d0dca-394d-4caf-b7f0-d6c94e0548bb',line_id:receiptLines[1].id,quantity:2}]:
      key==='admin_operational_obligations'?[{id:caseId,title:'Fixture dossier',status:'open',due_at:openedAt,updated_at:openedAt,created_by:actorId,details:'Fixture'}]:[]
@@ -112,7 +119,7 @@ try{
     const bulkPanel=bulkForm.locator('xpath=ancestor::section[1]')
     const openBulk=async()=>await tap(bulkPanel.locator('summary').filter({hasText:'Fixture Purchase'}))
     await openBulk()
-    assert.equal(await bulkForm.locator('li').count(),1)
+    assert.equal(await bulkForm.locator('li').count(),1,'blank descriptions must never suggest a bulk receipt')
     assert.equal(await bulkForm.locator('li b').textContent(),'5')
     assert.match(await bulkForm.locator('li').innerText(),/Fixture Partly Received → Fixture Partly Received/)
     await openInvoice()
@@ -152,6 +159,33 @@ try{
     assert.equal(new URL(page.url()).pathname,target)
     assert.equal(new URL(page.url()).searchParams.get('fixture'),'receipt')
     assert.equal(writes.length,before)
+    if(process.env.UPT_BULK_RECEIPT_RECOVERY==='1'){
+     badBulkDocuments=true
+     documentReads=0
+     await page.reload({waitUntil:'domcontentloaded'})
+     await bulkFailure.locator('[role="alert"]').waitFor()
+     assert.equal(await bulkFailure.locator('form').count(),0)
+     assert.equal(await bulkFailure.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+     badBulkDocuments=false
+     await tap(bulkFailure.locator('a').first())
+     await openBulk()
+     assert.equal(await bulkForm.locator('li b').textContent(),'5')
+     if(locale==='en'&&!mobile&&target.startsWith('/admin/')){
+      stalledBulkHistory=true
+      await page.reload({waitUntil:'domcontentloaded'})
+      await bulkFailure.locator('[role="alert"]').waitFor({timeout:11000})
+      assert.equal(await bulkFailure.locator('form').count(),0)
+      await openInvoice()
+      assert.equal(await quantity.getAttribute('max'),'5','individual receipt remains available')
+      stalledBulkHistory=false
+      await tap(bulkFailure.locator('a').first())
+      await openBulk()
+      assert.equal(await bulkForm.locator('li b').textContent(),'5')
+     }
+     assert.equal(new URL(page.url()).pathname,target)
+     assert.equal(new URL(page.url()).searchParams.get('fixture'),'receipt')
+     assert.equal(writes.length,before)
+    }
     receiptFixture=false
     console.log('PASS inventory partial, fully received, fractional and same-route recovery',target,locale,mobile?'mobile':'desktop')
    }
@@ -178,8 +212,19 @@ try{
     const form=queue.locator('form').filter({has:page.locator('select[name="event"]')})
     await form.locator('input[name="title"]').fill('Fixture '+kind)
     await form.locator('input[name="deadline"]').fill('2035-02-01')
+    const before=writes.length
+    const receipt=page.waitForResponse(response=>{
+     const request=response.request()
+     return response.url()===origin+'/api/migration/actions'&&request.method()==='POST'&&
+      request.headers()['x-uptilldawn-action-hint']==='components/administration/operational-work-queue.tsx#saveCase'
+    })
     await tap(form.locator('button'))
-    await page.waitForFunction(()=>document.querySelector('#administration-work-queue'))
+    const response=await receipt
+    assert.equal(response.status(),200)
+    assert.equal((await response.json()).refresh,true)
+    assert.equal(writes.length,before+1)
+    assert.ok(writes.at(-1)?.includes('Fixture '+kind))
+    await queue.waitFor()
     assert.equal(new URL(page.url()).pathname,target)
    }
    assert.equal(writes.length,2)

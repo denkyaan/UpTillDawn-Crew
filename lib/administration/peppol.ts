@@ -4,13 +4,50 @@ export type PeppolParty={name:string;street_address:string;postal_code:string;ci
 export type PeppolLine={id:string;description:string;quantity:string|number;unit_price:string|number;vat_rate:string|number;unit_code?:string|null;vat_category?:string|null;vat_exemption_reason?:string|null}
 export type PeppolDocument={id:string;kind:string;status:string;document_number:string|null;issue_date:string|null;due_date:string|null;currency:string;net_amount:string|number;tax_amount:string|number;gross_amount:string|number;buyer_reference?:string|null;order_reference?:string|null;delivery_date?:string|null;delivery_country?:string|null;notes?:string|null}
 export type PeppolInput={document:PeppolDocument;seller:PeppolParty;buyer:PeppolParty;lines:PeppolLine[];payments?:(string|number)[];original?:{kind:string;status:string;document_number:string|null;issue_date:string|null;currency:string;counterparty_id:string|null}|null;counterparty_id?:string|null;profileApproved:boolean}
+
+export const peppolRowLimit=1000
+
+/** Exact counts are not enough: each line and payment must have a distinct
+ * confirmed identity before it contributes to a document or its balance. */
+export function completePeppolRows<T>(result:{data:T[]|null;count:number|null;error:unknown}):result is {data:T[];count:number;error:null}{
+ if(result.error!==null||!Array.isArray(result.data)||result.count!==result.data.length||result.data.length>peppolRowLimit)return false
+ const seen=new Set<string>()
+ return result.data.every(row=>{
+  if(!row||typeof row!=='object'||Array.isArray(row))return false
+  const id=(row as {id?:unknown}).id
+  if(typeof id!=='string'||!id||id.trim()!==id)return false
+  const key=id.toLowerCase()
+  if(seen.has(key))return false
+  seen.add(key)
+  return true
+ })
+}
+/** PostgREST text columns may be null, but a malformed response must not
+ * turn lists, numbers or objects into printable names or tax identifiers. */
+export function confirmedPeppolPartyFields(row:unknown,keys:readonly string[]):boolean{
+ if(row===null)return true
+ if(!row||typeof row!=='object'||Array.isArray(row))return false
+ return keys.every(key=>{
+  const value=(row as Record<string,unknown>)[key]
+  return value===undefined||value===null||typeof value==='string'
+ })
+}
+/** A confirmed missing customer is a preparation issue, but a different or
+ * unidentifiable customer must never contribute to a downloadable invoice. */
+export function confirmedPeppolCustomer(row:unknown,counterpartyId:unknown):boolean{
+ if(row===null)return true
+ if(!row||typeof row!=='object'||Array.isArray(row)||typeof counterpartyId!=='string')return false
+ const id=(row as Record<string,unknown>).id
+ return typeof id==='string'&&id.toLowerCase()===counterpartyId.toLowerCase()
+}
 export type PeppolIssue={path:string;code:'required'|'invalid'|'mismatch'|'unsupported'|'approval'|'rounding'|'mixed_outside'}
 export const peppolVatCategories=['S','Z','E','AE','K','G','O'] as const
 const safeText=(value:unknown,max=500)=>typeof value==='string'&&value.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u.test(value)
 const present=(value:unknown)=>safeText(value)&&String(value).trim().length>0
 const isoDate=(value:unknown)=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value
 export function peppolDecimal(value:unknown,scale:number):bigint{
- const text=String(value??'').replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'')
+ if(typeof value!=='string'&&typeof value!=='number')throw Error('Invalid decimal')
+ const text=String(value).replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'')
  if(!/^\d+(?:\.\d+)?$/.test(text)||text.length>35)throw Error('Invalid decimal')
  const [whole,fraction='']=text.split('.')
  if(fraction.length>scale)throw Error('Too many decimals')
@@ -88,7 +125,7 @@ export function preparePeppol(input:PeppolInput):{issues:PeppolIssue[];xml:strin
  for(const key of ['buyer_reference','order_reference','notes'] as const)if(doc[key]!=null&&!safeText(doc[key],key==='notes'?2000:200))add('document.'+key,'invalid')
  if(credit&&(!input.original||input.original.kind!=='sales_invoice'||!['approved','issued','paid'].includes(input.original.status)||!present(input.original.document_number)||!isoDate(input.original.issue_date)||input.original.currency!==doc.currency||input.original.counterparty_id!==input.counterparty_id))add('document.original_invoice','invalid')
  const lines:PreparedLine[]=[]
- if(!input.lines.length||input.lines.length>1000)add('lines','required')
+ if(!input.lines.length||input.lines.length>peppolRowLimit)add('lines','required')
  for(const [index,line] of input.lines.entries()){
   const path=`lines.${index+1}`
   if(!present(line.description))add(path+'.description','required')
@@ -98,8 +135,8 @@ export function preparePeppol(input:PeppolInput):{issues:PeppolIssue[];xml:strin
   const category=line.vat_category||(rate>BigInt(0)?'S':'')
   if(!category){add(path+'.vat_category','required');continue}
   if(!(peppolVatCategories as readonly string[]).includes(category)||(category==='S'?rate<=BigInt(0):rate!==BigInt(0)))add(path+'.vat_category','invalid')
-  if(category==='E'&&!present(line.vat_exemption_reason))add(path+'.vat_exemption_reason','required')
-  if(line.vat_exemption_reason&&!safeText(line.vat_exemption_reason,500))add(path+'.vat_exemption_reason','invalid')
+  if(category==='E'&&(line.vat_exemption_reason==null||typeof line.vat_exemption_reason==='string'&&!line.vat_exemption_reason.trim()))add(path+'.vat_exemption_reason','required')
+  else if((category==='E'||line.vat_exemption_reason)&&!safeText(line.vat_exemption_reason,500))add(path+'.vat_exemption_reason','invalid')
   if(['S','Z'].includes(category)&&line.vat_exemption_reason)add(path+'.vat_exemption_reason','invalid')
   const unit=line.unit_code||'C62'
   if(!peppolUnits.has(unit))add(path+'.unit_code','invalid')
@@ -108,18 +145,19 @@ export function preparePeppol(input:PeppolInput):{issues:PeppolIssue[];xml:strin
  const outside=lines.some(line=>line.category==='O')
  if(outside&&lines.some(line=>line.category!=='O'))add('lines','mixed_outside')
  if(!outside&&!present(seller.vat_number)&&!present(seller.tax_registration))add('seller.vat_number','required')
- if(lines.some(line=>line.category==='K')){
+ const requiresDelivery=lines.some(line=>line.category==='K')
+ if(requiresDelivery){
   if(!seller.vat_number)add('seller.vat_number','required')
   if(!buyer.vat_number)add('buyer.vat_number','required')
-  if(!isoDate(doc.delivery_date))add('document.delivery_date','required')
-  if(!doc.delivery_country||!peppolCountries.has(doc.delivery_country))add('document.delivery_country','required')
  }
  if(lines.some(line=>line.category==='G')&&!seller.vat_number)add('seller.vat_number','required')
  if(lines.some(line=>line.category==='AE')&&!buyer.vat_number&&!buyer.enterprise_number)add('buyer.vat_number','required')
- if(doc.delivery_date&&!isoDate(doc.delivery_date))add('document.delivery_date','invalid')
- if(doc.delivery_country&&!peppolCountries.has(doc.delivery_country))add('document.delivery_country','invalid')
- if(Boolean(doc.delivery_date)!==Boolean(doc.delivery_country))add('document.delivery_date','required')
- if(seller.iban&&!peppolIbanValid(seller.iban))add('seller.iban','invalid')
+ if(doc.delivery_date){
+  if(!isoDate(doc.delivery_date))add('document.delivery_date','invalid')
+ }else if(requiresDelivery||doc.delivery_country)add('document.delivery_date','required')
+ if(doc.delivery_country){
+  if(!peppolCountries.has(doc.delivery_country))add('document.delivery_country','invalid')
+ }else if(requiresDelivery||doc.delivery_date)add('document.delivery_country','required')
  const groups=new Map<string,{category:string;rate:bigint;base:bigint;tax:bigint;reasons:Set<string>}>()
  for(const line of lines){const key=line.category+':'+line.rate;const group=groups.get(key)??{category:line.category,rate:line.rate,base:BigInt(0),tax:BigInt(0),reasons:new Set<string>()};group.base+=line.net;if(line.source.vat_exemption_reason)group.reasons.add(line.source.vat_exemption_reason);groups.set(key,group)}
  let net=BigInt(0),tax=BigInt(0)

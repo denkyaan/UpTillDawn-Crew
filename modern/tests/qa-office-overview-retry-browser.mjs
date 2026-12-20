@@ -5,6 +5,7 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const malformedOverviewOnly=process.env.UPT_OFFICE_MALFORMED_ONLY==='1'
 const slowCoreOnly=process.env.UPT_OFFICE_SLOW_CORE_ONLY==='1'
 const port=55415, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -84,6 +85,10 @@ try{
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
+    if(malformedOverviewOnly&&key==='events'&&loc.searchParams.get('select')==='id,name,start_at,status')
+     json=stage==='malformed'?null:stage==='malformed-array'?[null]:[{id:caseId,name:'Fictieve planning',start_at:'2034-01-02T18:35:00Z',status:'published'}]
+    if(malformedOverviewOnly&&key==='admin_automation_runs'&&loc.searchParams.get('select')==='completed_at,error_code,delivered')
+     json=stage==='malformed'?[{completed_at:'',error_code:null}]:stage==='malformed-array'?null:[{completed_at:'2034-01-02T18:35:00Z',error_code:null,delivered:0}]
     if(stage==='legacy-admin'&&key==='events'&&method==='GET')
      json=[{id:caseId,name:'Fictieve geplande gebeurtenis',start_at:'2034-01-02T18:35:00Z',end_at:'2034-01-02T21:00:00Z',status:'published'}]
     if(stage==='unknown'&&key==='inventory_items'&&method==='GET')
@@ -106,6 +111,29 @@ try{
    const page=await ctx.newPage()
    page.setDefaultTimeout(9500)
    const url=origin+'/portals/administration'
+   await evidence?.start(page)
+   if(malformedOverviewOnly){
+    for(const malformed of ['malformed','malformed-array']){
+     stage=malformed;await page.goto(url,{waitUntil:'domcontentloaded'})
+     const home=page.locator('[data-administration-overview-ready]')
+     await home.waitFor()
+     const events=home.locator('section').filter({has:page.locator('a[href="/portals/administration/modules/events"]')}).first()
+     const automations=home.locator('[data-administration-priority="automations"]')
+     await events.getByText(unavailable,{exact:true}).waitFor()
+     await automations.getByText(unavailable,{exact:true}).waitFor()
+     assert.equal(await home.getByText(allClear,{exact:true}).count(),0)
+     await home.locator('[data-administration-priority="rosters"]').getByText('0',{exact:true}).waitFor()
+     stage='ready'
+     await home.getByRole('button',{name:retry,exact:true}).click()
+     await events.getByText('Fictieve planning',{exact:true}).waitFor()
+     await automations.getByText('0',{exact:true}).waitFor()
+     assert.equal(page.url(),url)
+    }
+    assert.equal(writes,0)
+    console.log('PASS invalid event and automation data recover without hiding other statuses',locale,mobile?'mobile':'desktop')
+    await evidence?.finish(page)
+    continue
+   }
    await page.goto(url+'?slowCore=1',{waitUntil:'domcontentloaded'})
    await page.waitForFunction(()=>window.fixturePausedFinanceReads===1)
    const early=page.locator('[data-administration-overview-partial="true"]')
@@ -122,9 +150,8 @@ try{
    assert.equal(await early.count(),0)
    assert.equal(writes,0)
    console.log('PASS slow finance status does not block verified inventory or mark the overview settled early',locale,mobile?'mobile':'desktop')
-   if(slowCoreOnly)continue
+   if(slowCoreOnly){await evidence?.finish(page);continue}
    stage='unknown'
-   await evidence?.start(page)
    await page.goto(url,{waitUntil:'domcontentloaded'})
    const home=page.locator('[data-administration-overview-ready]')
    const finance=home.locator('[data-administration-priority="finance"]')

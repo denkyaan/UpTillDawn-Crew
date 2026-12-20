@@ -1,11 +1,12 @@
 import "server-only"
-import {CONTRACT_ARCHIVE_BUCKET,contractArchivePath,isContractArchivePath,type ContractArchiveDocumentType,type ContractArchiveKind} from "./contract-archive"
+import {withRequestDeadline} from "../request-deadline.ts"
+import {CONTRACT_ARCHIVE_BUCKET,contractArchivePath,isContractArchivePath,readContractArchiveObject,type ContractArchiveDocumentType,type ContractArchiveKind} from "./contract-archive"
 
 /** Privileged storage operations: call only after independent administration authorization. */
 export type ArchiveStorageClient={
  storage:{from(bucket:string):{
   upload(path:string,bytes:Uint8Array,options:{contentType:string;upsert:boolean;cacheControl:string}):Promise<{error:unknown}>
-  download(path:string):Promise<{data:Blob|null;error:unknown}>
+  download(path:string,options?:object,parameters?:{signal:AbortSignal}):Promise<{data:Blob|null;error:unknown}>
  }}
 }
 /** Inject an authorized server-side storage client; never embed privileged keys here. */
@@ -35,14 +36,16 @@ export async function uploadContractArchive(input:{
  }
  const sha256=await digestHex(bytes)
  const path=contractArchivePath({...input,sha256})
- const {error}=await client.storage.from(CONTRACT_ARCHIVE_BUCKET).upload(path,bytes,{
+ // The pinned storage SDK has no upload AbortSignal. Bound the wait and
+ // leave a late upload unconfirmed; never start read-back or another upload.
+ const receipt=await withRequestDeadline(30_000,()=>client.storage.from(CONTRACT_ARCHIVE_BUCKET).upload(path,bytes,{
   contentType:kind==="evidence"?"application/json":"application/pdf",
   upsert:false,
   cacheControl:"0"
- })
- if(error){
-  // Content-addressed archives are immutable. A concurrent retry may have
-  // already uploaded these exact bytes; never overwrite or trust an error alone.
+ })).catch(()=>{throw new Error("Contract archive upload failed")})
+ if(receipt?.error!==null){
+  // An incomplete receipt is not a successful upload. A concurrent retry or
+  // lost reply may still leave these exact bytes stored; verify without rewriting.
   try{
    const existing=await downloadContractArchive(path,client)
    if(existing.byteLength!==bytes.byteLength||await digestHex(existing)!==sha256){
@@ -52,12 +55,10 @@ export async function uploadContractArchive(input:{
  }
  return {path,sha256}
 }
-export async function downloadContractArchive(path:string,client:ArchiveStorageClient):Promise<Uint8Array>{
+export async function downloadContractArchive(path:string,client:ArchiveStorageClient,signal?:AbortSignal):Promise<Uint8Array>{
  if(!isContractArchivePath(path))throw new Error("Invalid contract archive path")
- const {data,error}=await client.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path)
- if(error||!data)throw new Error("Contract archive download failed")
- const bytes=new Uint8Array(await data.arrayBuffer())
- if(bytes.byteLength===0||bytes.byteLength>15*1024*1024)throw new Error("Contract archive file size invalid")
+ const bytes=await readContractArchiveObject(deadline=>
+  client.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path,{}, {signal:deadline}),signal)
  const kind=path.split("/").at(-1)?.startsWith("evidence-")?"evidence":"pdf"
  if(kind==="pdf"&&!validPdf(bytes))throw new Error("Contract archive PDF invalid or incomplete")
  if(kind==="evidence"){

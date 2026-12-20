@@ -20,3 +20,14 @@ test('unavailable and malformed results do not become proof of an inactive shift
   assert.deepEqual(readCurrentOperatorRegister(expected,value),{status:'unavailable'})
  }
 })
+
+test('incomplete workplace cards and partial receipts cannot advertise a cashier',()=>{
+ const scope={...base,station:'merch'}
+ for(const invalid of [{...expected,eventId:''},{...expected,workplaceId:'old-card'}]){
+  assert.deepEqual(readCurrentOperatorRegister(invalid,null),{status:'unavailable'})
+  assert.deepEqual(readCurrentOperatorRegister(invalid,scope),{status:'unavailable'})
+ }
+ const {workSessionId,...withoutSession}=scope
+ assert.deepEqual(readCurrentOperatorRegister(expected,{...withoutSession,workSession:workSessionId}),{status:'unavailable'})
+ assert.deepEqual(readCurrentOperatorRegister(expected,{...scope,workplaceId:'not-yet-confirmed'}),{status:'unavailable'})
+})

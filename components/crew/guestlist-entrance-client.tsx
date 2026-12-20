@@ -1,27 +1,17 @@
 'use client'
 
-import { useEffect,useMemo,useRef,useState } from 'react'
+import { useCallback,useEffect,useMemo,useRef,useState,type FormEvent } from 'react'
 import { createClient } from '@/lib/supabase/crew-client'
 import { humanizeAppError } from '@/lib/client-error-message'
 import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '@/lib/locale-preferences'
-import { requestTimeoutMs, type RequestClass } from '@/lib/request-timeout-policy'
+import { requestTimeoutMs } from '@/lib/request-timeout-policy'
+import { withRequestDeadline } from '@/lib/request-deadline'
 import { removeGuestlistEntry,updateGuestlistEntry } from '@/lib/actions/guestlist'
+import {GUESTLIST_CHANGE_UNCONFIRMED,GUESTLIST_CREATE_FORM_MS} from '@/lib/guestlist-create-receipt-copy'
+import {useConfirmedFieldDraft} from './use-confirmed-field-draft'
 
-export type GuestlistEntry={
-  id:string
-  event_id:string
-  name:string
-  entry_type:'artist'|'guest'
-  spots_total:number
-  spots_checked_in:number
-  notes:string|null
-  source:string
-  source_document_name:string|null
-  last_checked_in_at:string|null
-  arrival_notified_at:string|null
-}
+import {guestlistCounts as validCounts,guestlistDisplayRows,guestlistEntryObservation,guestlistSnapshot,guestlistTypeLabel,type GuestlistEntry,type GuestlistFilter} from '@/lib/guestlist-entry-observation'
 
-type Count = { checked: number; total: number }
 type Unconfirmed = { previous: number; expected: number; state: 'unknown' | 'unavailable' | 'same' | 'concurrent'; verified?:number }
 
 const recoveryCopy = {
@@ -42,24 +32,84 @@ const fields={
  en:['Guest name','Guest type','Number of places','Note (optional)','Search the guest list'],
  de:['Gastname','Gasttyp','Anzahl der Plätze','Notiz (optional)','Gästeliste durchsuchen'],
 } as const
+const editSpotsHelp={
+  nl:'Vul het totale aantal plaatsen in, ook voor wie al binnen is.',
+  en:'Enter the total number of places, including anyone already checked in.',
+  fr:'Indiquez le nombre total de places, y compris les personnes déjà entrées.',
+  de:'Gib die Gesamtzahl der Plätze an, auch für bereits eingecheckte Personen.',
+} as const
 
-function validCounts(checked:unknown,total:unknown):Count|null {
-  return typeof checked==='number'&&typeof total==='number'&&Number.isInteger(checked)&&Number.isInteger(total)&&
-    total>=1&&total<=100&&checked>=0&&checked<=total ? {checked,total} : null
+function GuestlistManageForms({entry,locale,reload}:{entry:GuestlistEntry;locale:SupportedUiLocale;reload:()=>Promise<boolean|undefined>}){
+  const [status,setManagePhase]=useState<'ready'|'busy'|'unconfirmed'|'checking'|'unavailable'>('ready')
+  const active=useRef(false)
+  const recovery=recoveryCopy[locale]
+  async function submit(event:FormEvent<HTMLFormElement>,action:(data:FormData)=>Promise<void>){
+    event.preventDefault()
+    if(active.current||status!=='ready')return
+    const data=new FormData(event.currentTarget)
+    active.current=true
+    setManagePhase('busy')
+    try{
+      await withRequestDeadline(GUESTLIST_CREATE_FORM_MS,()=>action(data))
+      setManagePhase(await reload()?'ready':'unavailable')
+    }catch{setManagePhase('unconfirmed')}
+    finally{active.current=false}
+  }
+  async function check(){
+    if(active.current||status==='ready')return
+    active.current=true
+    setManagePhase('checking')
+    try{setManagePhase(await reload()?'ready':'unavailable')}
+    finally{active.current=false}
+  }
+  const locked=status!=='ready'
+  const name=useConfirmedFieldDraft(entry.name)
+  const type=useConfirmedFieldDraft(entry.entry_type)
+  const spots=useConfirmedFieldDraft(String(entry.spots_total))
+  const notes=useConfirmedFieldDraft(entry.notes??'')
+  const helpId='guestlist-spots-help-'+entry.id
+  return <>
+  <form action={updateGuestlistEntry} onSubmit={event=>void submit(event,updateGuestlistEntry)} className="mt-3 grid gap-2 sm:grid-cols-2">
+    <fieldset disabled={locked} className="contents">
+    <input type="hidden" name="entry_id" value={entry.id}/>
+    <label className="grid gap-1"><span data-no-translate>{fields[locale][0]}</span>
+      <input name="name" required maxLength={240} value={name.value} onChange={event=>name.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2"/>
+    </label>
+    <label className="grid gap-1"><span data-no-translate>{fields[locale][1]}</span>
+      <select name="entry_type" aria-label={fields[locale][1]} value={type.value} onChange={event=>type.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2">
+        <option value="guest" data-no-translate>{guestlistTypeLabel('guest',locale)}</option>
+        <option value="artist" data-no-translate>{guestlistTypeLabel('artist',locale)}</option>
+      </select>
+    </label>
+    <label className="grid gap-1"><span data-no-translate>{fields[locale][2]}</span>
+      <input name="spots" type="number" required min={Math.max(1,entry.spots_checked_in)} max="100" aria-describedby={helpId} value={spots.value} onChange={event=>spots.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2"/>
+      <small id={helpId} data-no-translate>{editSpotsHelp[locale]}</small>
+    </label>
+    <label className="grid gap-1"><span data-no-translate>{fields[locale][3]}</span>
+      <input name="notes" maxLength={2000} value={notes.value} onChange={event=>notes.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2"/>
+    </label>
+    <button className="rounded-lg border px-3 py-2 font-bold sm:col-span-2">WIJZIGINGEN OPSLAAN</button>
+    </fieldset>
+  </form>
+  <form action={removeGuestlistEntry} onSubmit={event=>void submit(event,removeGuestlistEntry)} className="mt-2">
+    <input type="hidden" name="entry_id" value={entry.id}/>
+    <button disabled={locked} className="rounded-lg border border-red-500/50 px-3 py-2 text-sm font-bold text-red-500">VERWIJDEREN VAN LIJST</button>
+  </form>
+  {(status==='unconfirmed'||status==='unavailable'||status==='checking')&&<div data-no-translate className="mt-2 space-y-2">
+    <p role="alert">{status==='unavailable'?listNotConfirmed[locale]:GUESTLIST_CHANGE_UNCONFIRMED[locale]}</p>
+    <button type="button" disabled={status==='checking'} onClick={()=>void check()} className="rounded-lg border px-3 py-2">
+      {status==='checking'?recovery.busy:recovery.retry}
+    </button>
+  </div>}
+  </>
 }
 
-async function bounded<T>(kind:RequestClass,start:(signal:AbortSignal)=>PromiseLike<T>):Promise<T>{
-  const controller=new AbortController()
-  let timer:ReturnType<typeof setTimeout>|undefined
-  try{
-    return await Promise.race([
-      Promise.resolve(start(controller.signal)),
-      new Promise<never>((_,reject)=>{
-        timer=setTimeout(()=>{reject(new Error('Guestlist request timeout'));controller.abort()},requestTimeoutMs(kind))
-      }),
-    ])
-  }finally{clearTimeout(timer)}
-}
+const listNotConfirmed={
+  nl:'De gastenlijst kan verouderd zijn. Haal de lijst opnieuw op.',
+  en:'The guest list may be out of date. Refresh the list.',
+  fr:'La liste des invités peut être obsolète. Actualisez la liste.',
+  de:'Die Gästeliste ist möglicherweise veraltet. Lade sie erneut.',
+} as const
 
 export function GuestlistEntranceClient({
   eventId,
@@ -74,13 +124,17 @@ export function GuestlistEntranceClient({
 }){
   const [entries,setEntries]=useState(initialEntries)
   const [query,setQuery]=useState('')
-  const [filter,setFilter]=useState<'all'|'artist'|'guest'|'open'|'complete'>('all')
+  const [filter,setFilter]=useState<GuestlistFilter>('all')
+  const [editors,setEditors]=useState<ReadonlySet<string>>(()=>new Set())
   const [message,setMessage]=useState('')
   const [pendingEntry,setPendingEntry]=useState<string|null>(null)
   const [locale,setLocale]=useState<SupportedUiLocale>('nl')
   const [unconfirmed,setUnconfirmed]=useState<Record<string,Unconfirmed>>({})
   const pendingRef=useRef(false)
   const observed=useRef(new Map<string,number>())
+  const revision=useRef(0)
+  const snapshotRef=useRef<AbortController|null>(null)
+  const [listStatus,setListStatus]=useState<'ready'|'checking'|'unavailable'>('ready')
   const t=recoveryCopy[locale]
   useEffect(()=>{
     const sync=()=>setLocale(activeUiLocale())
@@ -89,8 +143,47 @@ export function GuestlistEntranceClient({
     return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,sync)
   },[])
 
+  const reloadList=useCallback(async()=>{
+    snapshotRef.current?.abort()
+    const request=new AbortController()
+    snapshotRef.current=request
+    setListStatus('checking')
+    try{
+      const latest=await withRequestDeadline(requestTimeoutMs('interactive'),async signal=>{
+        const s=createClient()
+        for(let attempt=0;attempt<2;attempt++){
+          const before=revision.current
+          const {data,error,count}=await s.from('event_guestlist_entries')
+            .select('id,event_id,name,entry_type,spots_total,spots_checked_in,notes,source,source_document_name,last_checked_in_at,arrival_notified_at',{count:'exact'})
+            .eq('event_id',eventId).eq('is_active',true).retry(false).abortSignal(signal)
+          signal.throwIfAborted()
+          const confirmed=error?null:guestlistSnapshot(data,eventId,count)
+          if(!confirmed)return null
+          // Do not put an earlier snapshot over a newer check-in or live change.
+          if(revision.current===before)return {entries:confirmed,before}
+        }
+        return null
+      },request.signal)
+      if(snapshotRef.current!==request)return
+      if(!latest||revision.current!==latest.before){setListStatus('unavailable');return}
+      setEntries(latest.entries)
+      setUnconfirmed(current=>{
+        const reviewed=Object.entries(current).filter(([,entry])=>entry.verified!==undefined)
+        return reviewed.length?{...current,...Object.fromEntries(reviewed.map(([id,entry])=>
+          [id,{...entry,state:'concurrent',verified:undefined}]))}:current
+      })
+      setListStatus('ready')
+      return true
+    }catch{
+      if(snapshotRef.current===request)setListStatus('unavailable')
+    }finally{
+      if(snapshotRef.current===request)snapshotRef.current=null
+    }
+  },[eventId])
+
   useEffect(()=>{
     const s=createClient()
+    let active=true
     const channel=s.channel('guestlist:'+eventId)
       .on('postgres_changes',{
         event:'*',
@@ -98,7 +191,9 @@ export function GuestlistEntranceClient({
         table:'event_guestlist_entries',
         filter:'event_id=eq.'+eventId,
       },payload=>{
+        if(!active)return
         const track=(id:string)=>{
+          revision.current++
           observed.current.set(id,(observed.current.get(id)??0)+1)
           setUnconfirmed(current=>{
             const old=current[id]
@@ -107,17 +202,19 @@ export function GuestlistEntranceClient({
         }
         if(payload.eventType==='DELETE'){
           const old=payload.old as {id?:string}
-          if(old.id){track(old.id);setEntries(current=>current.filter(entry=>entry.id!==old.id))}
+          if(typeof old?.id==='string'){track(old.id);setEntries(current=>current.filter(entry=>entry.id!==old.id))}
           return
         }
-        const next=payload.new as GuestlistEntry & {is_active?:boolean}
-        if(next.event_id!==eventId||typeof next.id!=='string')return
-        if(next.is_active===false){
-          track(next.id)
-          setEntries(current=>current.filter(entry=>entry.id!==next.id))
+        const incoming=payload.new as Partial<GuestlistEntry>&{is_active?:boolean}
+        if(incoming?.event_id!==eventId||typeof incoming.id!=='string')return
+        const id=incoming.id
+        if(incoming.is_active===false){
+          track(id)
+          setEntries(current=>current.filter(entry=>entry.id!==id))
           return
         }
-        if(!validCounts(next.spots_checked_in,next.spots_total))return
+        const next=guestlistEntryObservation(incoming,eventId)
+        if(!next)return
         track(next.id)
         setEntries(current=>{
           const index=current.findIndex(entry=>entry.id===next.id)
@@ -127,30 +224,35 @@ export function GuestlistEntranceClient({
           return copy
         })
       })
-      .subscribe()
-    return()=>{void s.removeChannel(channel)}
-  },[eventId])
+      .subscribe(status=>{
+        if(!active)return
+        if(status==='SUBSCRIBED')void reloadList()
+        else if(status==='CHANNEL_ERROR'||status==='TIMED_OUT'||status==='CLOSED'){
+          const request=snapshotRef.current
+          snapshotRef.current=null
+          request?.abort()
+          setListStatus('unavailable')
+        }
+      })
+    return()=>{
+      active=false
+      const request=snapshotRef.current
+      snapshotRef.current=null
+      request?.abort()
+      void s.removeChannel(channel)
+    }
+  },[eventId,reloadList])
 
-  const visible=useMemo(()=>{
-    const needle=query.trim().toLocaleLowerCase()
-    return entries
-      .filter(entry=>{
-        if(filter==='artist'&&entry.entry_type!=='artist')return false
-        if(filter==='guest'&&entry.entry_type!=='guest')return false
-        if(filter==='open'&&entry.spots_checked_in>=entry.spots_total)return false
-        if(filter==='complete'&&entry.spots_checked_in<entry.spots_total)return false
-        if(!needle)return true
-        return [entry.name,entry.notes||'',entry.entry_type==='artist'?'artiest':'guest']
-          .some(value=>value.toLocaleLowerCase().includes(needle))
-      })
-      .sort((a,b)=>{
-        const aDone=a.spots_checked_in>=a.spots_total
-        const bDone=b.spots_checked_in>=b.spots_total
-        if(aDone!==bDone)return aDone?1:-1
-        if(a.entry_type!==b.entry_type)return a.entry_type==='artist'?-1:1
-        return a.name.localeCompare(b.name,'nl')
-      })
-  },[entries,filter,query])
+  const displayRows=useMemo(()=>guestlistDisplayRows(entries,editors,filter,query,locale),[entries,editors,filter,locale,query])
+  function toggleEditor(id:string,open:boolean){
+    setEditors(current=>{
+      if(current.has(id)===open)return current
+      const next=new Set(current)
+      if(open)next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
 
   const totals=useMemo(()=>entries.reduce((acc,entry)=>{
     acc.total+=entry.spots_total
@@ -171,15 +273,18 @@ export function GuestlistEntranceClient({
     setPendingEntry(entry.id)
     try{
       const s=createClient()
-      const {data,error}=await bounded('mutation',signal=>s.rpc('upt_guestlist_checkin',{p_entry:entry.id,p_delta:delta}).abortSignal(signal))
+      const {data,error}=await withRequestDeadline(requestTimeoutMs('mutation'),signal=>s.rpc('upt_guestlist_checkin',{p_entry:entry.id,p_delta:delta}).abortSignal(signal))
       if(error)throw error
       const payload=(data&&typeof data==='object'&&!Array.isArray(data)?data:{}) as {checkedIn?:unknown;spotsTotal?:unknown}
       const count=validCounts(payload.checkedIn,payload.spotsTotal)
       if(!count)throw new Error('guestlist_status_unconfirmed')
       // A newer realtime observation must not be overwritten by a delayed acknowledgement.
-      if(observed.current.get(entry.id)===observedBefore)setEntries(current=>current.map(item=>item.id===entry.id?{
-        ...item,spots_checked_in:count.checked,spots_total:count.total,
-      }:item))
+      if(observed.current.get(entry.id)===observedBefore){
+        revision.current++
+        setEntries(current=>current.map(item=>item.id===entry.id?{
+          ...item,spots_checked_in:count.checked,spots_total:count.total,
+        }:item))
+      }
     }catch(error){
       if(error&&typeof error==='object'&&'message' in error&&
          /Geen toegang om inkom te registreren|Aanmelden vereist/i.test(String(error.message))){
@@ -201,7 +306,7 @@ export function GuestlistEntranceClient({
     const update=(state:Unconfirmed['state'],verified?:number)=>setUnconfirmed(current=>({...current,[entry.id]:{...previous,state,verified}}))
     try{
       const s=createClient()
-      const {data,error}=await bounded('interactive',signal=>s.from('event_guestlist_entries')
+      const {data,error}=await withRequestDeadline(requestTimeoutMs('interactive'),signal=>s.from('event_guestlist_entries')
         .select('id,event_id,spots_checked_in,spots_total,last_checked_in_at')
         .eq('id',entry.id).eq('event_id',eventId).eq('is_active',true).abortSignal(signal).maybeSingle())
       const count=data&&data.id===entry.id&&data.event_id===eventId
@@ -209,6 +314,7 @@ export function GuestlistEntranceClient({
       if(error||!data||!count){update('unavailable');return}
       if(observed.current.get(entry.id)!==observedBefore){update('concurrent');return}
       const lastCheckedIn=data.last_checked_in_at
+      revision.current++
       setEntries(current=>current.map(item=>item.id===entry.id?{
         ...item,spots_checked_in:count.checked,spots_total:count.total,last_checked_in_at:lastCheckedIn,
       }:item))
@@ -245,6 +351,11 @@ export function GuestlistEntranceClient({
       <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Guests</p><p className="text-2xl font-black">{totals.guests}</p></div>
     </div>
 
+    {listStatus!=='ready'&&<div data-guestlist-live-status={listStatus} data-no-translate className="space-y-2 rounded-xl border p-3 text-sm">
+      <p role="status">{listStatus==='checking'?t.busy:listNotConfirmed[locale]}</p>
+      {listStatus==='unavailable'&&<button type="button" onClick={()=>void reloadList()}
+        className="rounded-lg border px-3 py-2 font-semibold">{t.retry}</button>}
+    </div>}
     {entries.some(entry=>Boolean(unconfirmed[entry.id]))&&<p role="status" data-no-translate className="text-sm text-amber-600">{t.totals}</p>}
 
     <div className="sticky top-0 z-10 space-y-2 rounded-2xl border bg-background/95 p-3 backdrop-blur">
@@ -266,6 +377,7 @@ export function GuestlistEntranceClient({
         ] as const).map(([key,label])=><button
           key={key}
           type="button"
+          aria-pressed={filter===key}
           onClick={()=>setFilter(key)}
           className={'rounded-full border px-3 py-2 text-sm font-bold '+(filter===key?'bg-violet-600 text-white':'')}
         >{label}</button>)}
@@ -275,18 +387,16 @@ export function GuestlistEntranceClient({
     {message&&<p role="alert" className="rounded-xl border border-red-500/40 p-3 text-sm text-red-500">{message}</p>}
     {!canCheckIn&&<p className="rounded-xl border border-amber-500/40 p-3 text-sm text-muted-foreground">Je kunt de lijst opzoeken. Check-inregistratie is alleen beschikbaar voor toegewezen inkomcrew, verantwoordelijken en admin.</p>}
 
-    {!visible.length
-      ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Geen resultaten gevonden.</p>
-      : <div className="space-y-2">{visible.map(entry=>{
-          const complete=entry.spots_checked_in>=entry.spots_total
+    {!displayRows.some(row=>row.matches)&&<p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Geen resultaten gevonden.</p>}
+    <div className="space-y-2">{displayRows.map(({entry,complete,matches})=>{
           const uncertain=unconfirmed[entry.id]
           const remaining=Math.max(0,entry.spots_total-entry.spots_checked_in)
-          return <article id={'artist-'+entry.id} key={entry.id} className={'rounded-2xl border p-4 '+(complete?'opacity-60':'')}>
+          return <article id={'artist-'+entry.id} key={entry.id} hidden={!matches} className={'rounded-2xl border p-4 '+(complete?'opacity-60':'')}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-lg font-black">{entry.name}</h3>
-                  <span className={'rounded-full border px-2 py-1 text-xs font-black '+(entry.entry_type==='artist'?'border-violet-500/50 text-violet-400':'')}>{entry.entry_type==='artist'?'ARTIEST':'GUEST'}</span>
+                  <span data-no-translate className={'rounded-full border px-2 py-1 text-xs font-black '+(entry.entry_type==='artist'?'border-violet-500/50 text-violet-400':'')}>{guestlistTypeLabel(entry.entry_type,locale).toLocaleUpperCase(locale)}</span>
                   {complete&&<span className="rounded-full border border-emerald-500/50 px-2 py-1 text-xs font-black text-emerald-600">BINNEN</span>}
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">{entry.spots_checked_in} van {entry.spots_total} spots binnen · {remaining} resterend</p>
@@ -331,33 +441,11 @@ export function GuestlistEntranceClient({
               </>}
             </div>}
 
-            {canManage&&<details className="mt-3 rounded-xl border p-3">
+            {canManage&&<details className="mt-3 rounded-xl border p-3" onToggle={event=>toggleEditor(entry.id,event.currentTarget.open)}>
               <summary className="cursor-pointer text-sm font-semibold">Beheren</summary>
-              <form action={updateGuestlistEntry} className="mt-3 grid gap-2 sm:grid-cols-2">
-                <input type="hidden" name="entry_id" value={entry.id}/>
-                <label className="grid gap-1"><span data-no-translate>{fields[locale][0]}</span>
-                  <input name="name" required maxLength={240} defaultValue={entry.name} className="min-w-0 rounded-lg border bg-background p-2"/>
-                </label>
-                <label className="grid gap-1"><span data-no-translate>{fields[locale][1]}</span>
-                  <select name="entry_type" aria-label={fields[locale][1]} defaultValue={entry.entry_type} className="min-w-0 rounded-lg border bg-background p-2">
-                    <option value="guest">Guest</option>
-                    <option value="artist">Artiest</option>
-                  </select>
-                </label>
-                <label className="grid gap-1"><span data-no-translate>{fields[locale][2]}</span>
-                  <input name="spots" type="number" min={Math.max(1,entry.spots_checked_in)} max="100" defaultValue={entry.spots_total} className="min-w-0 rounded-lg border bg-background p-2"/>
-                </label>
-                <label className="grid gap-1"><span data-no-translate>{fields[locale][3]}</span>
-                  <input name="notes" maxLength={2000} defaultValue={entry.notes||''} className="min-w-0 rounded-lg border bg-background p-2"/>
-                </label>
-                <button className="rounded-lg border px-3 py-2 font-bold sm:col-span-2">WIJZIGINGEN OPSLAAN</button>
-              </form>
-              <form action={removeGuestlistEntry} className="mt-2">
-                <input type="hidden" name="entry_id" value={entry.id}/>
-                <button className="rounded-lg border border-red-500/50 px-3 py-2 text-sm font-bold text-red-500">VERWIJDEREN VAN LIJST</button>
-              </form>
+              <GuestlistManageForms entry={entry} locale={locale} reload={reloadList}/>
             </details>}
           </article>
-        })}</div>}
+        })}</div>
   </section>
 }

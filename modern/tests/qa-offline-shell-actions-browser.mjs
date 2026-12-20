@@ -8,6 +8,7 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 const root=resolve(import.meta.dirname,'../..'),origin='http://127.0.0.1:39597'
 const sourcePath='public/offline-content.js',bundleUrl=origin+'/offline-content.js'
 const source=readFileSync(resolve(root,sourcePath),'utf8')
+assert.equal(readFileSync(resolve(root,'modern',sourcePath),'utf8'),source,'Main and the original app must serve the same offline renderer')
 const plan=browserEvidencePlan({root,fixture:'offline-shell-actions',tracked:[sourcePath],bundleUrl})
 const output=plan.buildOptions.outfile
 const evidence=output?(()=>{
@@ -29,8 +30,9 @@ const copy={
 const queuedCopy={nl:'WACHT OP SYNC',fr:'EN ATTENTE DE SYNC',en:'WAITING FOR SYNC',de:'WARTET AUF SYNC'}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
- for(const [locale,labels] of Object.entries(copy))for(const mobile of [false,true]){
-  if(before&&(locale!=='nl'||mobile))continue
+ for(const [locale,labels] of Object.entries(copy)){
+  if(before&&locale!=='nl')break
+  await Promise.all((before?[false]:[false,true]).map(async mobile=>{
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    const external=[]
@@ -62,7 +64,11 @@ try{
     const content=await open('uptilldawn-offline-content',2,db=>{
      db.createObjectStore('content',{keyPath:'userId'});db.createObjectStore('documents',{keyPath:'key'})
     })
-    await insert(content,'documents',[{key:'fictief-document',userId,title:documentName,event_name:'Event fixture',file_name:'fixture.txt',blob:new Blob(['fixture'])}])
+    await insert(content,'documents',[
+     {key:'fictief-document',userId,title:documentName,event_name:'Event fixture',file_name:'fixture.txt',blob:new Blob(['fixture'])},
+     {key:'onvolledig-document',userId,title:'Unreadable fixture',event_name:'Event fixture',file_name:'missing.txt'},
+     {key:'ander-document',userId:'other-fixture',title:'Different account fixture',blob:new Blob(['other'])},
+    ])
     content.close()
    },{userId,documentName})
    await evidence?.start(page)
@@ -71,15 +77,26 @@ try{
     await page.waitForTimeout(100)
     assert.equal(await page.getByText(documentName,{exact:false}).count(),0)
     console.log('REPRO: an offline document without a content snapshot is silently missing')
-   }else await page.getByText(documentName,{exact:false}).waitFor()
+   }else{
+    await page.getByText(documentName,{exact:false}).waitFor()
+    assert.equal(await page.getByText('Unreadable fixture',{exact:false}).count(),0)
+    assert.equal(await page.getByText('Different account fixture',{exact:false}).count(),0)
+    const url=await page.locator('a[download="fixture.txt"]').getAttribute('href')
+    assert.equal(await page.evaluate(async url=>(await fetch(url)).text(),url),'fixture')
+   }
    await evidence?.finish(page)
-   await page.goto(origin+'/setup')
+   await page.goto(origin+'/setup'+(before?'':'?legacy=1'))
    await page.evaluate(async userId=>await new Promise((resolve,reject)=>{
     const req=indexedDB.open('uptilldawn-offline-content',2)
     req.onsuccess=()=>{
      const db=req.result,tx=db.transaction('content','readwrite')
      tx.objectStore('content').put({
-      userId,savedAt:Date.now(),checklists:[{title:'Checklist fixture',items:[{id:'item',label:'Checklist point'}]}],
+      userId,savedAt:Date.now(),
+      ...(new URL(location.href).searchParams.has('legacy')?{
+       events:{length:1,legacy:true},workplaces:[null,{name:'Saved workplace'}],
+       tasks:[null,{title:'Saved shift task',status:'open'}],inventoryIssues:[null],
+      }:{}),
+      checklists:[{title:'Checklist fixture',items:[...(new URL(location.href).searchParams.has('legacy')?[null]:[]),{id:'item',label:'Checklist point'}]}],
       guestlist:[{id:'guest',name:'Guest fixture',spots_checked_in:0,spots_total:1}],
       saleItems:[{id:'sale',name:'Sale fixture',sale_price_cents:200,available_quantity:1}],
      })
@@ -115,6 +132,9 @@ try{
     assert.equal(keys.length,2)
     console.log('REPRO: a local storage failure gives no feedback and double tap can queue twice')
    }else{
+    await page.getByText('Saved workplace',{exact:true}).waitFor()
+    await page.getByText('Saved shift task',{exact:true}).waitFor()
+    await page.getByText(documentName,{exact:false}).waitFor()
     const [check,guest,sale,failed]=labels
     const cases=[[check,'checklist_item',{item_id:'item',complete:true}],[guest,'guestlist_checkin',{entry_id:'guest',delta:1}],[sale,'sale',{item_id:'sale',quantity:1,payment_method:'cash'}]]
     for(const [index,[name,type,payload]] of cases.entries()){
@@ -125,6 +145,29 @@ try{
      await card.getByRole('status').getByText(failed,{exact:true}).waitFor()
      assert.equal(await button.isEnabled(),true)
      assert.equal((await readQueue()).length,index)
+     if(index===0){
+      const lock=await ctx.newPage()
+      try{
+       await lock.goto(origin+'/setup')
+       await lock.evaluate(async()=>{
+        const db=await new Promise((ok,no)=>{
+         const r=indexedDB.open('uptilldawn-operations',2)
+         r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)
+        })
+        const tx=db.transaction('operations','readwrite'),store=tx.objectStore('operations')
+        window.releaseQueue=()=>{tx.abort();db.close()}
+        await new Promise(ok=>{
+         const keep=()=>{const r=store.get('fixture-lock');r.onsuccess=()=>{keep();ok()}}
+         keep()
+        })
+       })
+       await (mobile?button.tap():button.click())
+       await card.getByRole('status').getByText(failed,{exact:true}).waitFor({timeout:5500})
+       assert.equal(await button.isEnabled(),true)
+       await lock.evaluate(()=>window.releaseQueue())
+       assert.equal((await readQueue()).length,0,'The abandoned write must not run when storage becomes available')
+      }finally{await lock.close()}
+     }
      await button.evaluate(el=>{el.click();el.click()})
      const queued=card.getByRole('button',{name:queuedCopy[locale],exact:true})
      await queued.waitFor()
@@ -141,6 +184,40 @@ try{
     console.log('PASS offline shell documents-only and safe retry for three queued actions',locale,mobile?'mobile':'desktop')
    }
    await evidence?.finish(page)
+   if(!before){
+    await page.addInitScript(()=>{
+     const stall=new URL(location.href).searchParams.get('stall')
+     if(stall!=='content'&&stall!=='documents')return
+     const method=stall==='content'?'get':'getAll'
+     const original=IDBObjectStore.prototype[method]
+     IDBObjectStore.prototype[method]=function(...args){
+      const request=original.apply(this,args)
+      if(this.name!==stall)return request
+      const held={onsuccess:null,onerror:null,result:undefined,error:null}
+      request.onsuccess=()=>{held.result=request.result}
+      request.onerror=()=>{held.error=request.error}
+      window.fixtureFinishCache=()=>held.onsuccess?.()
+      return held
+     }
+     const schedule=window.setTimeout.bind(window)
+     window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===3000?50:ms,...args)
+    })
+    for(const [stall,visible,hidden] of [
+     ['documents','Checklist point',documentName],
+     ['content',documentName,'Checklist point'],
+    ]){
+     await evidence?.start(page)
+     await page.goto(origin+'/offline?stall='+stall)
+     await page.getByText(visible,{exact:false}).waitFor()
+     assert.equal(await page.getByText(hidden,{exact:false}).count(),0)
+     await page.evaluate(()=>window.fixtureFinishCache())
+     assert.equal(await page.getByText(hidden,{exact:false}).count(),0,'late cached content must not replace the visible shot')
+     assert.deepEqual(errors,[])
+     assert.deepEqual(external,[])
+     await evidence?.finish(page)
+    }
+    console.log('PASS offline shell continued after a stalled checklist or document read',locale,mobile?'mobile':'desktop')
+   }
    async function readQueue(){
     return page.evaluate(async()=>await new Promise((resolve,reject)=>{
      const opened=indexedDB.open('uptilldawn-operations',2)
@@ -153,6 +230,7 @@ try{
     }))
    }
   }finally{await ctx.close()}
+  }))
  }
  evidence?.write()
 }finally{await browser.close()}

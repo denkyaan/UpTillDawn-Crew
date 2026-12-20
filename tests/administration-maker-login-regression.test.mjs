@@ -7,7 +7,9 @@ test('verified maker and permanent Admin portal access do not depend on assignme
  assert.ok(signIn.indexOf('const hasPermanentAdminAccess')<signIn.indexOf("supabase.rpc('upt_my_portal_assignments')"))
  assert.match(signIn,/if \(\(requestedPortal === 'promotion' \|\| requestedPortal === 'administration'\) && !hasPermanentAdminAccess\)/)
  assert.match(signIn,/isOwner === true \|\| \(profile.approved === true && role === 'admin'\)/)
- assert.match(signIn,/if \(assignmentError\)/)
+ assert.match(signIn,/if \(!lookup \|\| lookup\.error \|\| !Array\.isArray\(assignments\)/)
+ assert.match(signIn,/code: 'portal_access_unavailable'/)
+ assert.match(signIn,/entry\.approved === true && entry\.revoked_at === null/)
  assert.match(signIn,/assignedPortalAccess \|\| hasPermanentAdminAccess/)
 })
 test('administration login selects Admin view for an already privileged account',()=>{

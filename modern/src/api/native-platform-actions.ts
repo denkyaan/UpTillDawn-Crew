@@ -1,12 +1,19 @@
+import {automationRuleFields} from '../../../lib/administration/automation-rule-fields.ts'
+import {parseFeatureRolloutPercentage} from '../../../lib/administration/platform-settings-input.ts'
+import {confirmCrewAction,isCrewConfirmationRpc,CrewConfirmationUnconfirmed,crewConfirmationUnconfirmedResponse} from "../../../lib/crew/crew-confirmation-receipt.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
+import {isPlatformOperation,platformOperationReceipt,platformTemplateSections,PlatformOperationFailure,platformOperationFailure} from '../../../lib/administration/platform-operation-receipts.ts'
 // Independent second wave: exact IDs/field validation/RPC names from
 // lib/actions/platform.ts, workplace-catalog.ts, onboarding.ts and uptilldawn.ts.
 // The original Next.js actions and all visible UI remain unmodified.
 // Do not use a client-declared role, service key or dynamic SQL function name.
 import {z} from "zod"
+import {nativeCatalogSyncResponse} from "./native-workplace-catalog-sync.ts"
 import {eventWorkplaceRecoveryPath,platformEventTemplateDestination} from "../../../lib/events/event-command-navigation.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 
 export const nativePlatformAdminActionIds=[
  "lib/actions/platform.ts#setFeatureRollout",
@@ -32,7 +39,6 @@ export const nativeWaveTwoAllowed=(id:string|null):id is NativeWaveTwoActionId=>
 
 const uuid=z.string().uuid()
 const text=(min:number,max:number)=>z.string().trim().min(min).max(max)
-const int=(min:number,max:number)=>z.coerce.number().int().min(min).max(max)
 const noStore={"Cache-Control":"private, no-store"}
 const failure=(status:number,code:string)=>Response.json(
  {error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code},
@@ -40,11 +46,6 @@ const failure=(status:number,code:string)=>Response.json(
 )
 const trimmed=(fd:FormData,name:string,max:number)=>
  String(fd.get(name)||"").trim().slice(0,max)||undefined
-const optionalMinutes=(fd:FormData,name:string)=>{
- const raw=String(fd.get(name)||"").trim()
- return raw?int(1,43200).parse(raw):0
-}
-
 type Command={rpc:string;args:Record<string,unknown>;redirectOnData?:string}
 export function originalWaveTwoCommand(id:NativeWaveTwoActionId,fd:FormData):Command{
  switch(id){
@@ -53,7 +54,7 @@ export function originalWaveTwoCommand(id:NativeWaveTwoActionId,fd:FormData):Com
     p_feature_key:text(1,120).parse(fd.get("feature_key")),
     p_enabled:fd.get("enabled")==="on",
     p_audience:z.enum(["all","admin","responsible","staff"]).parse(fd.get("audience")),
-    p_rollout_percentage:int(0,100).parse(fd.get("rollout_percentage")),
+    p_rollout_percentage:parseFeatureRolloutPercentage(fd),
     p_notes:trimmed(fd,"notes",1000)
    }}
   case "lib/actions/platform.ts#snapshotPlatformConfiguration":
@@ -62,32 +63,24 @@ export function originalWaveTwoCommand(id:NativeWaveTwoActionId,fd:FormData):Com
    return {rpc:"upt_capture_event_template",args:{
     p_event:uuid.parse(fd.get("event_id")),
     p_name:text(3,200).parse(fd.get("name")),
-    p_sections:fd.getAll("section").map(String)
+    p_sections:platformTemplateSections(fd)
    }}
-  case "lib/actions/platform.ts#applyEventTemplate":
+  case "lib/actions/platform.ts#applyEventTemplate":{
+   const start=z.string().datetime({offset:true}).parse(fd.get("start_at"))
+   const end=z.string().datetime({offset:true}).parse(fd.get("end_at"))
+   if(Date.parse(end)<=Date.parse(start))throw new PlatformOperationFailure('rejected')
    return {rpc:"upt_apply_event_template",args:{
     p_template:uuid.parse(fd.get("template_id")),
     p_name:text(1,200).parse(fd.get("name")),
-    p_start:z.string().datetime({offset:true}).parse(fd.get("start_at")),
-    p_end:z.string().datetime({offset:true}).parse(fd.get("end_at")),
+    p_start:start,p_end:end,
     p_venue:trimmed(fd,"venue",200),
     p_address:trimmed(fd,"address",500)
    },redirectOnData:platformEventTemplateDestination(fd.get("platform_origin"))}
+  }
   case "lib/actions/platform.ts#restorePlatformConfiguration":
    return {rpc:"upt_restore_platform_configuration",args:{p_version:uuid.parse(fd.get("version_id"))}}
-  case "lib/actions/platform.ts#saveAutomationRule":{
-   const channels=fd.getAll("channel").map(String).filter(s=>["in_app","push","email"].includes(s))
-   return {rpc:"upt_save_automation_rule",args:{
-    p_key:text(1,120).regex(/^[a-z0-9_-]+$/).parse(fd.get("automation_key")),
-    p_enabled:fd.get("enabled")==="on",
-    p_delay_minutes:int(0,43200).parse(fd.get("delay_minutes")||0),
-    p_reminder_minutes:optionalMinutes(fd,"reminder_minutes"),
-    p_escalation_minutes:optionalMinutes(fd,"escalation_minutes"),
-    p_cooldown_minutes:int(0,43200).parse(fd.get("cooldown_minutes")||0),
-    p_max_retries:int(0,20).parse(fd.get("max_retries")||0),
-    p_channels:channels.length?channels:["in_app"]
-   }}
-  }
+  case "lib/actions/platform.ts#saveAutomationRule":
+   return {rpc:"upt_save_automation_rule",args:automationRuleFields(fd)}
   case "lib/actions/workplace-catalog.ts#syncCatalogToEvent":
    return {rpc:"upt_sync_workplace_catalog_to_event",args:{p_event:uuid.parse(fd.get("event_id"))}}
   case "lib/actions/onboarding.ts#completeEventOnboardingStep":
@@ -127,21 +120,50 @@ export async function nativeWaveTwoActionResponse(
  if(!Array.isArray(args)||args.length!==1||!(args[0] instanceof FormData))
   return failure(400,"invalid_arguments")
  try{
-  const {data:{user},error:authError}=await db.auth.getUser()
-  if(authError||!user)return failure(401,"authentication_required")
-  const {data:approved,error:approvedError}=await db.rpc("upt_is_approved")
-  if(approvedError||approved!==true)return failure(422,"action_failed")
+  const notificationRead=selected==="lib/actions/uptilldawn.ts#markNotificationRead"
+  const authorize=async (signal?:AbortSignal)=>{
+   const {data:{user},error:authError}=await db.auth.getUser()
+   signal?.throwIfAborted()
+   if(authError||!user)return {status:401} as const
+   const {data:approved,error:approvedError}=await (signal?
+    platformRpcOnce(db,"upt_is_approved",undefined,signal):db.rpc("upt_is_approved"))
+   if(approvedError||approved!==true)return {status:422} as const
+   return {status:200,user} as const
+  }
+  const access=notificationRead?
+   await withRequestDeadline(7000,authorize,request.signal).catch(()=>{throw new CrewConfirmationUnconfirmed()}):
+   await authorize()
+  if(access.status===401)return failure(401,"authentication_required")
+  if(access.status===422)return failure(422,"action_failed")
+  const {user}=access
   if(adminIds.has(selected)){
    const {data:isAdmin,error:adminError}=await db.rpc("upt_is_admin",{uid:user.id})
    if(adminError||isAdmin!==true)return failure(422,"action_failed")
   }
+  if(selected==="lib/actions/workplace-catalog.ts#syncCatalogToEvent"&&args[0].get("catalog_sync_scope")==="future")
+   return nativeCatalogSyncResponse(db,true,request.signal)
   const command=originalWaveTwoCommand(selected,args[0])
-  const {data,error}=await db.rpc(command.rpc,command.args)
-  if(error)return failure(422,"action_failed")
+  if(isPlatformOperation(command.rpc)){
+   await platformOperationReceipt(command.rpc,null,signal=>platformRpcOnce(db,command.rpc,command.args,signal),undefined,request.signal)
+   if(command.redirectOnData)return Response.json({redirect:command.redirectOnData},{headers:noStore})
+   const receipt=command.rpc==="upt_set_feature_rollout"||command.rpc==="upt_snapshot_platform_configuration"||command.rpc==="upt_capture_event_template"?{saved:true}:undefined
+   return Response.json({value:encode(receipt,new FormData()),refresh:true},{headers:noStore})
+  }
+  if(isCrewConfirmationRpc(command.rpc)){
+   const saved=await confirmCrewAction(command.rpc,
+    signal=>platformRpcOnce(db,command.rpc,command.args,signal),request.signal)
+   if(!saved)return failure(422,"action_failed")
+   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
+  }
+  if(command.rpc==="upt_sync_workplace_catalog_to_event"){
+   if(!await tryEventWorkplaceSetup(()=>db.rpc(command.rpc,command.args),request.signal))return failure(422,"action_failed")
+  }else if((await db.rpc(command.rpc,command.args)).error)return failure(422,"action_failed")
   if(selected==="lib/actions/workplace-catalog.ts#syncCatalogToEvent"&&args[0].get("workplace_setup")==="retry")
    return Response.json({redirect:eventWorkplaceRecoveryPath(args[0].get("event_workspace"),String(command.args.p_event),false)},{headers:noStore})
-  if(command.redirectOnData&&data)
-   return Response.json({redirect:command.redirectOnData},{headers:noStore})
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
- }catch{return failure(422,"action_failed")}
+ }catch(error){
+  if(error instanceof CrewConfirmationUnconfirmed)return crewConfirmationUnconfirmedResponse(request)
+  if(error instanceof PlatformOperationFailure)return platformOperationFailure(request,error)
+  return failure(422,"action_failed")
+ }
 }

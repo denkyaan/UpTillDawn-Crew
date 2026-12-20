@@ -5,9 +5,10 @@ import { approvePersonnelAccount } from '@/lib/actions/uptilldawn'
 import { nlRole } from '@/lib/ui-nl'
 import { PendingSubmitButton } from '@/components/ui/pending-submit-button'
 import {PersonnelTwoRoleEditor,type AssignableRole} from '@/components/admin/personnel-two-role-editor'
-import {readCompleteRowPages} from '@/lib/complete-row-pages'
-import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
+import {loadPersonnelDirectoryPhotos,readPersonnelDirectory} from '@/lib/crew/personnel-directory-read'
+import {readPersonnelRolePages,readPersonnelRoleSnapshots} from '@/lib/crew/personnel-approval-role-read'
 import {personnelRoleRevision,personnelRoleRecoveryCopy} from '@/lib/personnel-role-revision'
+import {personnelApprovalRecoveryCopy} from '@/lib/personnel-workspace'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateQaBotName} from '@/lib/ui-translation-catalog-app'
 
@@ -19,23 +20,35 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
   const s=await createClient()
   const locale=await requestUiLocale()
   const [{data,error},roleReads]=await Promise.all([
-   s.rpc('upt_admin_personnel_details_v2'),
-   Promise.all([
-    readCompleteRowPages((from,to)=>s.from('portal_role_assignments').select('user_id,portal,role',{count:'exact'})
+   readPersonnelDirectory(signal=>s.rpc('upt_admin_personnel_details_v2').retry(false).abortSignal(signal)),
+   readPersonnelRoleSnapshots(signal=>Promise.all([
+    readPersonnelRolePages(signal,(from,to)=>s.from('portal_role_assignments').select('user_id,portal,role',{count:'exact'})
      .eq('approved',true).is('revoked_at',null).in('portal',['promotion','administration'])
      .in('role',['promoter','administrative_staff']).order('user_id').order('portal').order('role')
-     .range(from,to).abortSignal(browserTimeoutSignal(8000)),row=>row.user_id+':'+row.portal+':'+row.role),
-    readCompleteRowPages((from,to)=>s.from('upt_organization_leadership').select('slot,user_id',{count:'exact'})
-     .order('slot').range(from,to).abortSignal(browserTimeoutSignal(8000)),row=>row.slot),
-    readCompleteRowPages((from,to)=>s.from('upt_personnel_role_slots').select('user_id,role_one,role_two,updated_at',{count:'exact'})
-     .order('user_id').range(from,to).abortSignal(browserTimeoutSignal(8000)),row=>row.user_id),
-   ]).catch(()=>null)
+     .range(from,to).retry(false).abortSignal(signal),row=>row.user_id+':'+row.portal+':'+row.role),
+    readPersonnelRolePages(signal,(from,to)=>s.from('upt_organization_leadership').select('slot,user_id',{count:'exact'})
+     .order('slot').range(from,to).retry(false).abortSignal(signal),row=>row.slot),
+    readPersonnelRolePages(signal,(from,to)=>s.from('upt_personnel_role_slots').select('user_id,role_one,role_two,updated_at',{count:'exact'})
+     .order('user_id').range(from,to).retry(false).abortSignal(signal),row=>row.user_id),
+   ]))
   ])
   const copy=personnelRoleRecoveryCopy[locale]
+  const approvalIssue=params.feedback==='approval_unconfirmed'||params.feedback==='profile_gate_unconfirmed'
+   ? <p data-no-translate role="alert" className="rounded-xl border p-3">{personnelApprovalRecoveryCopy[locale][params.feedback]}</p>:null
   const roleUnavailable=<div data-no-translate className="space-y-2 rounded-xl border p-3">
     <p role="alert">{copy.unavailable}</p><a href="" className="underline">{copy.reload}</a>
   </div>
-  const approved=(data||[]).filter(person=>person.approved)
+  if(error||!Array.isArray(data)||data.some(person=>!person||typeof person.id!=='string'||
+   typeof person.approved!=='boolean'||(person.full_name!=null&&typeof person.full_name!=='string'))){
+   return <main className="mx-auto max-w-6xl space-y-4 p-4 pb-28 md:p-8">
+    <h1 className="text-3xl font-black">Goedkeuringen</h1>
+    {approvalIssue}
+    <div role="alert" className="space-y-2 rounded-xl border p-4">
+     <p>Accountaanvragen konden niet worden geladen.</p><a href="" className="underline">Opnieuw proberen</a>
+    </div>
+   </main>
+  }
+  const approved=data.filter(person=>person.approved===true&&person.account_blocked!==true)
   const rolePair=(person:(typeof approved)[number]):{one:AssignableRole;two:AssignableRole|null;revision:string}|null=>{
     if(!roleReads)return null
     const [activeAssignments,positions,savedRoles]=roleReads
@@ -52,13 +65,10 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
       :slot?null:matches.some(row=>row.portal==='administration'&&row.role==='administrative_staff')?'administration':null
     return {one,two,revision:'none'}
   }
-  const pending=(data||[]).filter(person=>!person.approved).sort((a,b)=>Number(b.id===params.user)-Number(a.id===params.user))
+  const pending=data.filter(person=>person.approved===false&&person.account_blocked!==true).sort((a,b)=>Number(b.id===params.user)-Number(a.id===params.user))
 
-  const photos=new Map<string,string>()
-  await Promise.all(pending.filter(person=>person.profile_photo_url).map(async person=>{
-    const {data:signed}=await s.storage.from('profile-photos').createSignedUrl(person.profile_photo_url!,300)
-    if(signed?.signedUrl)photos.set(person.id,signed.signedUrl)
-  }))
+  const photos=await loadPersonnelDirectoryPhotos(pending,(paths,expiresIn)=>
+   s.storage.from('profile-photos').createSignedUrls(paths,expiresIn))
 
   return <main className="mx-auto max-w-6xl space-y-5 p-4 pb-28 md:p-8">
     <header className="flex flex-wrap items-end justify-between gap-3">
@@ -70,16 +80,16 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
       <span className="rounded-full border px-3 py-2 text-sm font-black">{pending.length} openstaand</span>
     </header>
 
+    {approvalIssue}
     {params.feedback==='roles_saved'&&<p role="status" className="rounded-xl border border-emerald-500/40 p-3 font-semibold text-emerald-600">Rol gewijzigd en bevoegdheden bijgewerkt.</p>}
     {params.feedback==='approved'&&<p role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 font-semibold text-emerald-600">Account goedgekeurd. De gebruiker heeft nu toegang en ontvangt hiervan een melding.</p>}
-    {error&&<p className="rounded-xl border border-red-500/40 p-4 text-red-500">Accountaanvragen konden niet worden geladen.</p>}
-    {!error&&!pending.length&&<p className="rounded-2xl border p-5 text-muted-foreground">Er zijn geen openstaande accountaanvragen.</p>}
+    {!pending.length&&<p className="rounded-2xl border p-5 text-muted-foreground">Er zijn geen openstaande accountaanvragen.</p>}
 
     <div className="grid gap-3">{pending.map(person=>{const focused=person.id===params.user;return <article id={focused?'approval-focus':undefined} key={person.id} className={'rounded-2xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}>
       <div className="flex flex-col gap-4 md:flex-row md:items-start">
         <div className="relative grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-xl border bg-muted text-xl font-black">
-          {photos.get(person.id)
-            ? <Image src={photos.get(person.id)!} alt="" fill sizes="80px" unoptimized className="object-cover"/>
+          {photos[person.id]
+            ? <Image src={photos[person.id]!} alt="" fill sizes="80px" unoptimized className="object-cover"/>
             : (person.full_name||'?').trim().charAt(0).toUpperCase()}
         </div>
         <div className="min-w-0 flex-1">

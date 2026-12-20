@@ -8,10 +8,10 @@ function subscribeLanguage(callback:()=>void){window.addEventListener(LANGUAGE_A
 type Account={id:string}
 type Result={inserted:number;skipped:number;nextCursor:string|null}
 const copy={
- nl:{heading:"Ponto · Banktransacties ophalen",intro:"Haal geboekte banktransacties veilig op. Alleen nieuwe bankregels worden toegevoegd voor controle; facturen worden niet automatisch betaald gemarkeerd.",loading:"Rekeningen laden…",loadFailed:"Rekeningen ophalen mislukt. Controleer de Ponto-verbinding of banktoestemming.",notConfigured:"Stel Ponto eerst in bij Bankzaken.",noAccount:"Nog geen bankrekening vrijgegeven in Ponto.",account:"Rekening kiezen",import:"Banktransacties ophalen",more:"Volgende 100 transacties",working:"Ophalen…",saved:"Nieuw toegevoegd",skipped:"Reeds aanwezig",error:"Import mislukt. Controleer je toegang en de providergegevens.",invalid:"Ponto heeft gegevens teruggegeven die niet veilig konden worden verwerkt. Er is niets opgeslagen.",done:"Dit was de laatste batch.",refresh:"Rekeningen vernieuwen"},
- fr:{heading:"Ponto · Importer les opérations bancaires",intro:"Importez les opérations comptabilisées. Seules les nouvelles écritures sont proposées à la vérification ; aucune facture n'est payée automatiquement.",loading:"Chargement des comptes…",loadFailed:"Impossible de charger les comptes. Vérifiez Ponto ou l'autorisation bancaire.",notConfigured:"Configurez d'abord Ponto dans Banque.",noAccount:"Aucun compte bancaire autorisé dans Ponto.",account:"Choisir le compte",import:"Importer les opérations",more:"100 opérations suivantes",working:"Importation…",saved:"Nouvelles écritures",skipped:"Déjà enregistrées",error:"Import impossible. Vérifiez les autorisations et les données du fournisseur.",invalid:"Ponto a renvoyé des données incompatibles. Aucun enregistrement n'a été créé.",done:"Dernier lot importé.",refresh:"Actualiser les comptes"},
- en:{heading:"Ponto · Import bank transactions",intro:"Fetch booked bank transactions. Only new statement rows are added for review; invoices are never marked paid automatically.",loading:"Loading accounts…",loadFailed:"Could not load accounts. Check your Ponto connection or account consent.",notConfigured:"Configure Ponto under Banking first.",noAccount:"No bank account has been authorized in Ponto.",account:"Choose account",import:"Fetch bank transactions",more:"Fetch next 100 transactions",working:"Fetching…",saved:"Newly added",skipped:"Already imported",error:"Import failed. Check access and provider data.",invalid:"Ponto returned incompatible records. Nothing was saved.",done:"Final batch imported.",refresh:"Refresh accounts"},
- de:{heading:"Ponto · Bankbuchungen abrufen",intro:"Gebuchte Bankbewegungen einlesen. Neue Kontoauszugszeilen müssen geprüft werden; Rechnungen werden niemals automatisch als bezahlt markiert.",loading:"Konten werden geladen…",loadFailed:"Konten konnten nicht geladen werden. Ponto-Zugang oder Zustimmung prüfen.",notConfigured:"Ponto zuerst unter Bank einrichten.",noAccount:"Keine Bankkonten in Ponto freigegeben.",account:"Konto wählen",import:"Bankbuchungen abrufen",more:"Nächste 100 Buchungen",working:"Wird abgerufen…",saved:"Neu hinzugefügt",skipped:"Bereits vorhanden",error:"Import fehlgeschlagen. Berechtigungen und Providerdaten prüfen.",invalid:"Ponto hat ungültige Daten geliefert. Es wurde nichts gespeichert.",done:"Letzter Stapel importiert.",refresh:"Konten aktualisieren"}
+ nl:{heading:"Ponto · Banktransacties ophalen",intro:"Haal geboekte banktransacties veilig op. Alleen nieuwe bankregels worden toegevoegd voor controle; facturen worden niet automatisch betaald gemarkeerd.",loading:"Rekeningen laden…",loadFailed:"Rekeningen ophalen mislukt. Controleer de Ponto-verbinding of banktoestemming.",notConfigured:"Stel Ponto eerst in bij Bankzaken.",noAccount:"Nog geen bankrekening vrijgegeven in Ponto.",account:"Rekening kiezen",import:"Banktransacties ophalen",more:"Volgende 100 transacties",working:"Ophalen…",saved:"Nieuw toegevoegd",skipped:"Reeds aanwezig",error:"Import mislukt. Controleer je toegang en de providergegevens.",invalid:"Ponto heeft gegevens teruggegeven die niet veilig konden worden verwerkt. Er is niets opgeslagen.",unknown:"De import kon niet worden bevestigd. Controleer het bankoverzicht voordat je opnieuw importeert.",done:"Dit was de laatste batch.",refresh:"Rekeningen vernieuwen"},
+ fr:{heading:"Ponto · Importer les opérations bancaires",intro:"Importez les opérations comptabilisées. Seules les nouvelles écritures sont proposées à la vérification ; aucune facture n'est payée automatiquement.",loading:"Chargement des comptes…",loadFailed:"Impossible de charger les comptes. Vérifiez Ponto ou l'autorisation bancaire.",notConfigured:"Configurez d'abord Ponto dans Banque.",noAccount:"Aucun compte bancaire autorisé dans Ponto.",account:"Choisir le compte",import:"Importer les opérations",more:"100 opérations suivantes",working:"Importation…",saved:"Nouvelles écritures",skipped:"Déjà enregistrées",error:"Import impossible. Vérifiez les autorisations et les données du fournisseur.",invalid:"Ponto a renvoyé des données incompatibles. Aucun enregistrement n'a été créé.",unknown:"Importation non confirmée. Vérifiez le registre bancaire avant de réessayer.",done:"Dernier lot importé.",refresh:"Actualiser les comptes"},
+ en:{heading:"Ponto · Import bank transactions",intro:"Fetch booked bank transactions. Only new statement rows are added for review; invoices are never marked paid automatically.",loading:"Loading accounts…",loadFailed:"Could not load accounts. Check your Ponto connection or account consent.",notConfigured:"Configure Ponto under Banking first.",noAccount:"No bank account has been authorized in Ponto.",account:"Choose account",import:"Fetch bank transactions",more:"Fetch next 100 transactions",working:"Fetching…",saved:"Newly added",skipped:"Already imported",error:"Import failed. Check access and provider data.",invalid:"Ponto returned incompatible records. Nothing was saved.",unknown:"Import could not be confirmed. Check the bank register before trying again.",done:"Final batch imported.",refresh:"Refresh accounts"},
+ de:{heading:"Ponto · Bankbuchungen abrufen",intro:"Gebuchte Bankbewegungen einlesen. Neue Kontoauszugszeilen müssen geprüft werden; Rechnungen werden niemals automatisch als bezahlt markiert.",loading:"Konten werden geladen…",loadFailed:"Konten konnten nicht geladen werden. Ponto-Zugang oder Zustimmung prüfen.",notConfigured:"Ponto zuerst unter Bank einrichten.",noAccount:"Keine Bankkonten in Ponto freigegeben.",account:"Konto wählen",import:"Bankbuchungen abrufen",more:"Nächste 100 Buchungen",working:"Wird abgerufen…",saved:"Neu hinzugefügt",skipped:"Bereits vorhanden",error:"Import fehlgeschlagen. Berechtigungen und Providerdaten prüfen.",invalid:"Ponto hat ungültige Daten geliefert. Es wurde nichts gespeichert.",unknown:"Der Import konnte nicht bestätigt werden. Prüfe das Bankregister vor einem neuen Versuch.",done:"Letzter Stapel importiert.",refresh:"Konten aktualisieren"}
 } as const
 const idPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 export default function PontoBankImport({initialLocale}:{initialLocale:SupportedUiLocale}){
@@ -46,22 +46,27 @@ export default function PontoBankImport({initialLocale}:{initialLocale:Supported
   if(!accountsConfirmed||!idPattern.test(accountId)||busy)return
   setBusy(true);setIssue("");setResult(null)
   try{
+   const {response,data}=await withRequestDeadline(35_000,async signal=>{
    const response=await fetch("/api/administration/integrations/ponto",{
-    method:"POST",headers:{"Content-Type":"application/json"},
+    method:"POST",signal,headers:{"Content-Type":"application/json"},
     credentials:"same-origin",cache:"no-store",
     body:JSON.stringify({accountId,after:cursor})
    })
-   const data:unknown=await response.json()
+   return {response,data:await response.json() as unknown}
+   })
    if(!response.ok){
-    setIssue(response.status===422?"invalid":"error");return
+    setIssue(response.status>=500?"unknown":response.status===422?"invalid":"error");return
    }
    if(!data||typeof data!=="object"||!("inserted" in data)||!("skipped" in data)||
       !("nextCursor" in data)||typeof data.inserted!=="number"||typeof data.skipped!=="number"||
-      (data.nextCursor!==null&&(typeof data.nextCursor!=="string"||!idPattern.test(data.nextCursor))))throw Error("Invalid result")
+      !Number.isSafeInteger(data.inserted)||!Number.isSafeInteger(data.skipped)||
+      data.inserted<0||data.skipped<0||data.inserted+data.skipped>100||
+      (data.nextCursor!==null&&(typeof data.nextCursor!=="string"||!idPattern.test(data.nextCursor)||
+       data.nextCursor.toLowerCase()===cursor?.toLowerCase())))throw Error("Invalid result")
    const next=data as Result
    setResult(next);setCursor(next.nextCursor)
    if(next.inserted>0)window.dispatchEvent(new Event("uptilldawn-ponto-imported"))
-  }catch{setIssue("error")}
+  }catch{setIssue("unknown")}
   finally{setBusy(false)}
  }
  const t=copy[locale]
@@ -73,13 +78,13 @@ export default function PontoBankImport({initialLocale}:{initialLocale:Supported
     {accounts.length>0&&<label className="block space-y-1 text-sm">
      <span>{t.account}</span>
      <select className="min-h-11 w-full rounded-lg border bg-background px-3" value={accountId}
-      disabled={busy||!accountsConfirmed} onChange={e=>{setAccountId(e.target.value);setCursor(null);setResult(null)}}>
+      disabled={busy||!accountsConfirmed||issue==="unknown"} onChange={e=>{setAccountId(e.target.value);setCursor(null);setResult(null)}}>
       {accounts.map((a,index)=><option key={a.id} value={a.id}>{t.account} {index+1} · …{a.id.slice(-6)}</option>)}
      </select>
     </label>}
     {accounts.length===0&&!issue&&<p className="text-sm text-muted-foreground">{t.noAccount}</p>}
     <div className="flex flex-wrap gap-2">
-     <button type="button" disabled={busy||!accountsConfirmed||accounts.length===0||(result!==null&&result.nextCursor===null)}
+     <button type="button" disabled={busy||issue==="unknown"||!accountsConfirmed||accounts.length===0||(result!==null&&result.nextCursor===null)}
       className="min-h-11 rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
       onClick={()=>void importPage()}>{busy?t.working:cursor?t.more:t.import}</button>
      <button type="button" disabled={busy} className="min-h-11 rounded-lg border px-3 py-2 text-xs font-medium"
@@ -87,6 +92,6 @@ export default function PontoBankImport({initialLocale}:{initialLocale:Supported
     </div>
     {result&&<p role="status" className="text-sm">{t.saved}: {result.inserted} · {t.skipped}: {result.skipped}{result.nextCursor===null?" · "+t.done:""}</p>}
    </div>}
-  {issue&&<p role="alert" className="text-sm text-amber-600">{issue==="not_configured"?t.notConfigured:issue==="invalid"?t.invalid:issue==="load_failed"?t.loadFailed:t.error}</p>}
+  {issue&&<p role="alert" className="text-sm text-amber-600">{issue==="not_configured"?t.notConfigured:issue==="invalid"?t.invalid:issue==="load_failed"?t.loadFailed:issue==="unknown"?t.unknown:t.error}</p>}
  </section>
 }

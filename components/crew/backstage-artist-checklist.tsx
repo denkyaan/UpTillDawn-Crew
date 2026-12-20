@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/crew-client'
 import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '@/lib/locale-preferences'
 import { requestTimeoutMs } from '@/lib/request-timeout-policy'
 import { setArtistHospitality } from '@/lib/actions/guestlist'
+import {useConfirmedFieldDraft} from './use-confirmed-field-draft'
 
 export type ArtistChecklistRow={
   guestlist_entry_id:string
@@ -26,6 +27,13 @@ const arrivalCopy={
   en:{retry:'Refresh artist status',busy:'Checking artist status…',arrived:'Checked in at the entrance',expected:'Not yet checked in',unknown:'Arrival not confirmed',present:'Present',waiting:'Expected',unchecked:'Unconfirmed',snapshot:'Last checked snapshot. The live connection is not confirmed.',unavailable:'Arrival status is unavailable. Reload the details for this event.',missing:'This artist’s backstage checklist is not yet available.'},
   fr:{retry:'Actualiser le statut des artistes',busy:'Vérification du statut des artistes…',arrived:'Arrivée enregistrée à l’entrée',expected:'Pas encore arrivé à l’entrée',unknown:'Arrivée non confirmée',present:'Présent',waiting:'Attendu',unchecked:'Non confirmé',snapshot:'Dernier relevé connu. La connexion en direct n’est pas confirmée.',unavailable:'Statut d’arrivée indisponible. Actualisez les données de cet événement.',missing:'La liste de contrôle backstage de cet artiste n’est pas encore disponible.'},
   de:{retry:'Künstlerstatus aktualisieren',busy:'Künstlerstatus wird geprüft…',arrived:'Am Einlass eingecheckt',expected:'Noch nicht eingecheckt',unknown:'Ankunft nicht bestätigt',present:'Anwesend',waiting:'Erwartet',unchecked:'Unbestätigt',snapshot:'Zuletzt bestätigter Stand. Die Live-Verbindung ist nicht bestätigt.',unavailable:'Der Ankunftsstatus ist nicht verfügbar. Lade die Daten dieser Veranstaltung neu.',missing:'Die Backstage-Checkliste für diesen Künstler ist noch nicht verfügbar.'},
+} as const
+
+const hospitalityFields={
+  nl:['Drank voor artiest','Noteer de gewenste drank. Laat leeg om de drankinfo te wissen.','Backstage- en hospitalitynotities','Noteer afspraken voor het backstageteam. Laat leeg om de notitie te wissen.'],
+  fr:['Boissons pour l’artiste','Indiquez les boissons souhaitées. Laissez vide pour effacer ces informations.','Notes d’accueil en coulisses','Notez les consignes pour l’équipe en coulisses. Laissez vide pour effacer la note.'],
+  en:['Drinks for the artist','List the requested drinks. Leave blank to clear the drink information.','Backstage hospitality notes','Add instructions for the backstage team. Leave blank to clear the note.'],
+  de:['Getränke für den Künstler','Trage die gewünschten Getränke ein. Lass das Feld leer, um die Angaben zu löschen.','Notizen zur Backstage-Betreuung','Notiere Absprachen für das Backstage-Team. Lass das Feld leer, um die Notiz zu löschen.'],
 } as const
 
 const checklistWriteUnconfirmed={
@@ -54,6 +62,19 @@ function isChecklist(value:unknown,eventId:string):value is ArtistChecklistRow{
 function replaceRow<T>(items:T[],value:T,identity:(item:T)=>string):T[]{
   return items.some(item=>identity(item)===identity(value))
     ?items.map(item=>identity(item)===identity(value)?value:item):[...items,value]
+}
+
+function HospitalityField({id,name,label,help,confirmed}:{
+  id:string;name:string;label:string;help:string;confirmed:string|null
+}){
+  const field=useConfirmedFieldDraft(confirmed??'')
+  return <div data-no-translate className="grid gap-1">
+    <label htmlFor={id}>{label}</label>
+    <textarea id={id} name={name} aria-describedby={id+'-help'} maxLength={3000} value={field.value}
+      onChange={event=>field.setValue(event.currentTarget.value)}
+      className="min-h-20 rounded-lg border bg-background p-2"/>
+    <small id={id+'-help'}>{help}</small>
+  </div>
 }
 
 export function BackstageArtistChecklist({
@@ -213,13 +234,13 @@ export function BackstageArtistChecklist({
         // Generated RPC definitions do not express nullable function arguments.
         const patch=s.rpc as unknown as (name:'upt_backstage_artist_checklist_update',args:{
           p_entry:string;p_drinks_ready:boolean|null;p_artist_received:boolean|null
-        })=>{abortSignal:(signal:AbortSignal)=>PromiseLike<{error:unknown}>}
+        })=>{abortSignal:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>}
         const result=await withRequestDeadline(requestTimeoutMs('interactive'),signal=>patch.call(s,'upt_backstage_artist_checklist_update',{
           p_entry:row.guestlist_entry_id,
           p_drinks_ready:kind==='drinks'?value:null,
           p_artist_received:kind==='received'?value:null,
         }).abortSignal(signal))
-        if(result.error)throw new Error('Backstage checklist save not confirmed')
+        if(result.error||result.data!==null)throw new Error('Backstage checklist save not confirmed')
         if(revision.current!==before){await refresh();return}
         setRows(current=>current.map(item=>item.guestlist_entry_id===row.guestlist_entry_id?{
           ...item,
@@ -292,8 +313,10 @@ export function BackstageArtistChecklist({
           <summary className="cursor-pointer text-sm font-semibold">Hospitality aanpassen</summary>
           <form action={setArtistHospitality} className="mt-3 grid gap-2">
             <input type="hidden" name="entry_id" value={artist.id}/>
-            <textarea name="drinks" maxLength={3000} defaultValue={row.drinks||''} placeholder="Drank voor artiest" className="min-h-20 rounded-lg border bg-background p-2"/>
-            <textarea name="hospitality_notes" maxLength={3000} defaultValue={row.hospitality_notes||''} placeholder="Backstage / hospitality notitie" className="min-h-20 rounded-lg border bg-background p-2"/>
+            <HospitalityField id={artist.id+'-drinks'} name="drinks" label={hospitalityFields[locale][0]}
+              help={hospitalityFields[locale][1]} confirmed={row.drinks}/>
+            <HospitalityField id={artist.id+'-notes'} name="hospitality_notes" label={hospitalityFields[locale][2]}
+              help={hospitalityFields[locale][3]} confirmed={row.hospitality_notes}/>
             <button className="rounded-lg border px-3 py-2 font-bold">HOSPITALITY OPSLAAN</button>
           </form>
         </details>}

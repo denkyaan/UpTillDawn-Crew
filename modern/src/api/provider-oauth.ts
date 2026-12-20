@@ -1,3 +1,4 @@
+import {readBoundedUpstreamJson} from "./native-bounded-upstream.ts"
 // Server-only implementation; no import from browser code. All credentials
 // belong to the UpTillDawn operator, not to an end user's provider account.
 // Provider-specific authorize/token hosts match the existing Next implementation
@@ -174,26 +175,6 @@ export function tokenConfiguration(provider:OAuthProvider,token:OAuthToken,env:O
  {BILLIT_OAUTH_ACCESS_TOKEN:token.access,BILLIT_OAUTH_REFRESH_TOKEN:token.refresh,
   BILLIT_OAUTH_EXPIRES_AT:token.expires,BILLIT_OAUTH_ENV:env.UPT_BILLIT_OAUTH_ENV==="production"?"production":"sandbox"}
 }
-async function responseJsonLimited(response:Response):Promise<unknown>{
- if(!response.ok||!response.body)return null
- const length=response.headers.get("content-length")
- if(length&&(!/^\d+$/.test(length)||Number(length)>16000))return null
- let bytes=0;const chunks:Uint8Array[]=[]
- const reader=response.body.getReader()
- try{
-  while(true){
-   const {done,value}=await reader.read()
-   if(done)break
-   bytes+=value.byteLength
-   if(bytes>16000){await reader.cancel().catch(()=>{});return null}
-   chunks.push(value)
-  }
- }catch{return null}
- finally{reader.releaseLock()}
- const merged=new Uint8Array(bytes);let offset=0
- for(const chunk of chunks){merged.set(chunk,offset);offset+=chunk.byteLength}
- try{return JSON.parse(decoder.decode(merged)) as unknown}catch{return null}
-}
 export async function exchangeOAuthCode(env:OAuthBindings,provider:OAuthProvider,code:string,origin:string):Promise<OAuthToken|null>{
  if(typeof code!=="string"||code.length<6||code.length>2048||/[\u0000-\u001f\u007f]/.test(code))return null
  const endpoint=provider==="sumup"?"https://api.sumup.com/token":
@@ -207,6 +188,6 @@ export async function exchangeOAuthCode(env:OAuthBindings,provider:OAuthProvider
    headers:{"Accept":"application/json",
     "Content-Type":provider==="sumup"?"application/x-www-form-urlencoded":"application/json"},
    body:provider==="sumup"?new URLSearchParams(payload).toString():JSON.stringify(payload)})
-  return parseToken(await responseJsonLimited(result))
+  return parseToken(await readBoundedUpstreamJson(result,16_000))
  }catch{return null}
 }

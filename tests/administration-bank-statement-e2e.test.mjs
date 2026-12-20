@@ -59,20 +59,22 @@ test('import enforces 500 rows, 1 MB payload, strict quote syntax and useful des
 test('server routes fail closed and distinguish read-only import from final Admin-only booking',()=>{
  const api=read('../app/api/administration/bank-statements/route.ts')
  for(const fragment of [
-  'sameOrigin(request)','administrationAccess()','upt_is_admin',
-  'validateBankStatementCsv','upt_admin_import_bank_statement_transactions',
-  'upt_admin_post_bank_statement_payment','upt_admin_ignore_bank_statement',
-  'nativeBankStatementRegister(client(access.db))','result.data',
+  'sameOrigin(request)','administrationAccess(request.signal)',
+  'importBankStatement(client(access.db),request)',
+  'reviewBankStatement(client(access.db),request)',
+  'nativeBankStatementRegister(client(access.db),request.signal)',
  ]){
   assert.ok(api.includes(fragment),fragment)
  }
+ const importer=read('../modern/src/api/native-bank-settlement-writes.ts')
+ for(const fragment of ['validateBankStatementCsv','upt_admin_import_bank_statement_transactions','requestQueryOnce','bank_file_unreadable','upt_is_admin','upt_admin_post_bank_statement_payment','upt_admin_ignore_bank_statement','readStrictJson(request,4096','result.data'])
+  assert.ok(importer.includes(fragment),fragment)
  const register=read('../modern/src/api/native-bank-settlement-registers.ts')
  for(const fragment of ['readCompleteRowPages','count:\'exact\'','range(from,to)','result.count!==batch.length','financialAmountCents'])
   assert.ok(register.includes(fragment),fragment)
- assert.match(api,/export async function GET\(\)/)
+ assert.match(api,/export async function GET\(request:Request\)/)
  assert.match(api,/export async function POST\(request:Request\)/)
  assert.match(api,/export async function PATCH\(request:Request\)/)
- assert.match(api,/maxBytes=4096/)
  assert.doesNotMatch(api,/\.from\('admin_financial_payments'\)\.insert/)
 })
 test('SQL ledger is append-only for roles and posts only after Admin approval',()=>{
@@ -109,4 +111,16 @@ test('Banking module exposes import, invoice matching, reviewer and localized ac
  assert.match(ui,/maxLength=\{500\}/)
  assert.match(ui,/invoice\.outstandingCents>=entry\.amount_cents/)
  assert.match(ui,/setPage/)
+})
+
+test('embedded control characters and oversized refs reject the full bank statement',()=>{
+ for(const bad of [
+  row('TX-002','debit','30.01','reference\u0000fragment'),
+  row('TX-002','debit','30.01','R'.repeat(201)),
+  row('TX-002','debit','30.01','SUP-2','D'.repeat(401)),
+ ]){
+  assert.deepEqual(validateBankStatementCsv(header+row()+bad),{
+   rows:[],creditCents:0,debitCents:0,errors:[{line:3,message:'Invalid reference or description'}],
+  })
+ }
 })

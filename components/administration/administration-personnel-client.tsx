@@ -43,13 +43,14 @@ export function AdministrationPersonnelClient({initialLocale,currentUserId}:{
   const scope=new AbortController()
   async function load(){
    const {data,error:directoryError}=await withRequestDeadline(requestTimeoutMs('interactive'),
-    signal=>db.rpc("upt_crew_directory").abortSignal(signal),scope.signal)
+    signal=>db.rpc("upt_crew_directory").retry(false).abortSignal(signal),scope.signal)
    if(scope.signal.aborted)return
-   if(directoryError){
+   if(directoryError||!Array.isArray(data)||data.some(member=>!member||typeof member.id!=='string'||
+    [member.full_name,member.phone_number,member.profile_photo_url].some(value=>value!==null&&typeof value!=='string'))){
     setError(true);setMembers([]);setPhotos({});setLoading(false)
     return
    }
-   const directory:Member[]=(data??[]).map(member=>({
+   const directory:Member[]=data.map(member=>({
     id:member.id,full_name:member.full_name,
     phone_number:member.phone_number,profile_photo_url:member.profile_photo_url,
    }))
@@ -57,8 +58,8 @@ export function AdministrationPersonnelClient({initialLocale,currentUserId}:{
    // All signed URLs are created on the user's authenticated Supabase
    // browser session, not via the Cloudflare Worker. Private bucket RLS
    // applies; invalid photo paths are omitted without exposing a fallback.
-   const signed=await signedDirectoryPhotoUrls(directory,
-    (paths,expiresIn)=>db.storage.from("profile-photos").createSignedUrls(paths,expiresIn),scope.signal)
+   const signed=await withRequestDeadline(1200,signal=>signedDirectoryPhotoUrls(directory,
+    (paths,expiresIn)=>db.storage.from("profile-photos").createSignedUrls(paths,expiresIn),signal),scope.signal).catch(()=>({}))
    if(!scope.signal.aborted)setPhotos(signed)
   }
   void load().catch(()=>{if(!scope.signal.aborted){setError(true);setMembers([]);setPhotos({});setLoading(false)}})

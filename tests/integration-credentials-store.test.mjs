@@ -67,8 +67,8 @@ test("no provider tokens are returned from GET, save or disconnect browser respo
 
 test("server-side provider tests prefer encrypted in-app configuration, not only Cloudflare keys",()=>{
  const route=src("app/api/admin/provider-connection-check/route.ts")
- assert.match(route,/getManagedIntegrationConfig\(access\.db,value as ConnectionProvider\)/)
- assert.match(route,/checkProviderConnection\(value as ConnectionProvider,environment\)/)
+ assert.match(route,/getManagedIntegrationConfig\(access\.db,value\)/)
+ assert.match(route,/checkProviderConnection\(value,environment,request\.signal\)/)
  assert.match(route,/integrationManagementAccess/)
  assert.match(route,/integration_storage_unavailable/)
 })
@@ -99,7 +99,7 @@ test("integration audit reads metadata only, with deny-by-default direct access 
 test("provider readiness reflects encrypted in-app credentials without duplicate menus or public API fields",()=>{
  const panel=src("components/admin/external-services-readiness.tsx")+src("lib/administration/external-services-view-data.ts")
  assert.match(panel,/integrationManagementAccess\(\)/)
- assert.match(panel,/listIntegrationSummaries\(access\.db\)/)
+ assert.match(panel,/listIntegrationSummaries\(access\.db,signal\)/)
  assert.match(panel,/configured\.has\(service\.id/)
  assert.match(panel,/t\.states\.credentials_present/)
  assert.equal((panel.match(/<IntegrationCredentialManager /g)||[]).length,0)

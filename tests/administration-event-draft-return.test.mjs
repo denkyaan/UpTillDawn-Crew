@@ -40,7 +40,7 @@ for(const [label,allowed,rpcError,expected] of [
    if(key==='upt_my_portal_assignments')return {data:allowed?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:[],error:null}
    assert.equal(key,'upt_administration_save_event_draft')
    assert.equal(args.p_event_id,null);writes++
-   return {data:rpcError?null:draft,error:rpcError?{message:'isolated test rejection'}:null}
+   return {data:rpcError?null:draft,error:rpcError?{code:'42501',message:'isolated test rejection'}:null}
   }}
   const response=await finalOperationsActionResponse(request(),db,action)
   assert.equal(response.status,expected)

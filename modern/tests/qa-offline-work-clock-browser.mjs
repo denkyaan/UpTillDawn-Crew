@@ -7,6 +7,7 @@ import {offlineInlineScriptEvidence} from '../tooling/html-inline-coverage.mjs'
 
 const read=name=>readFileSync(new URL('../../public/'+name,import.meta.url))
 const before=process.env.UPT_OFFLINE_CLOCK_BEFORE==='1',html=read('offline.html')
+const duplicateBefore=process.env.UPT_OFFLINE_CLOCK_DUPLICATE_BEFORE==='1'
 const server=createServer((req,res)=>{
  if(req.url==='/setup')return res.end('<main></main>')
  if(req.url==='/offline.html'||req.url==='/offline-public.html'){
@@ -21,7 +22,7 @@ const server=createServer((req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
-const evidence=before?null:offlineInlineScriptEvidence({
+const evidence=before||duplicateBefore?null:offlineInlineScriptEvidence({
  root:resolve(import.meta.dirname,'../..'),path:'public/offline.html',fixture:'offline-inline-work-clock',documentUrl:origin+'/operations',
 })
 const labels={
@@ -34,7 +35,7 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[start,stop,active,pause,qrStart,qrStop,needsReview]] of Object.entries(labels))for(const mobile of [false,true]){
-  if(before&&(locale!=='nl'||mobile))continue
+  if((before||duplicateBefore)&&(locale!=='nl'||mobile))continue
   const ctx=await browser.newContext({locale,serviceWorkers:'allow',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    const external=[]
@@ -56,8 +57,10 @@ try{
     await write(shell,['meta','snapshots'],tx=>{
      tx.objectStore('meta').put({key:'activeUserId',value:userId})
      tx.objectStore('snapshots').put({userId,savedAt:'2026-01-02T13:14:00Z',events:[{id:event_id,name:'Fixture event'}],workplaces:[{id:workplace_id,event_id,name:'Fixture workplace'}],
-      shifts:[{id:shift_id,event_id,workplace_id,scheduled_start:'2026-01-02T12:00:00Z',scheduled_end:'2026-01-02T16:00:00Z'}],checkins:[{event_id,workplace_id,status:'approved'}],
-      activeSession:mode==='confirmed'||mode==='legacy-stop'?{id:'confirmed-session',event_id,shift_id}:null})
+      shifts:[{id:shift_id,event_id,workplace_id,scheduled_start:'2026-01-02T12:00:00Z',scheduled_end:'2026-01-02T16:00:00Z'},
+       ...(mode==='transition'?[{id:'other-shift',event_id,workplace_id:'other-workplace',scheduled_start:'2026-01-02T12:00:00Z',scheduled_end:'2026-01-02T16:00:00Z'}]:[])],checkins:[{event_id,workplace_id,status:'approved'}],
+      activeSession:['confirmed','legacy-stop','server-break','transition'].includes(mode)?{id:'confirmed-session',event_id,shift_id}:null,
+      activeBreak:mode==='server-break'?{id:'confirmed-break',work_session_id:'confirmed-session'}:null})
     })
     shell.close()
     const operations=await open('uptilldawn-operations',2,db=>{db.createObjectStore('operations',{keyPath:'id'});db.createObjectStore('uploads',{keyPath:'id'})})
@@ -100,15 +103,93 @@ try{
    await evidence?.finish(page)
    await seed('confirmed');await visit()
    const startPause=page.getByRole('button',{name:pause,exact:true})
-   await activate(startPause)
-   await page.locator('#queueBody').getByText('start_break',{exact:false}).waitFor()
+   const otherPage=await ctx.newPage()
+   await otherPage.goto(origin+'/operations')
+   const staleStart=otherPage.getByRole('button',{name:pause,exact:true})
+   await staleStart.waitFor()
+   await startPause.evaluate(control=>{control.click();control.click()})
+   await page.locator('#queueBody').getByText('start_break',{exact:false}).first().waitFor()
+   await (mobile?staleStart.tap():staleStart.click())
+   await otherPage.locator('#queueBody').getByText('start_break',{exact:false}).first().waitFor()
    const queued=await readQueue()
+   if(duplicateBefore){
+    assert.ok(queued.length>1,'expected repeated offline clicks to duplicate the break start')
+    console.log('Reproduced multiple queued break starts from two offline tabs:',queued.length)
+    continue
+   }
    assert.equal(queued.length,1)
    assert.equal(queued[0].type,'start_break')
    assert.deepEqual(queued[0].payload,{session_id:'confirmed-session'})
+   const stopPause=page.locator('#statusBody button')
+   await stopPause.evaluate(control=>{control.click();control.click()})
+   await page.locator('#queueBody').getByText('stop_break',{exact:false}).waitFor()
+   const stopped=(await readQueue()).sort((a,b)=>a.createdAt-b.createdAt)
+   assert.deepEqual(stopped.map(row=>row.type),['start_break','stop_break'])
+   assert.deepEqual(stopped[1].payload,{break_operation_id:queued[0].id})
+   await activate(page.getByRole('button',{name:pause,exact:true}))
+   await page.locator('#queueBody').getByText('start_break',{exact:false}).nth(1).waitFor()
+   const next=(await readQueue()).sort((a,b)=>a.createdAt-b.createdAt)
+   assert.deepEqual(next.map(row=>row.type),['start_break','stop_break','start_break'])
+   assert.notEqual(next[2].id,next[0].id)
+   const staleStop=otherPage.locator('#statusBody button')
+   await (mobile?staleStop.tap():staleStop.click())
+   await otherPage.locator('#queueBody').getByText('start_break',{exact:false}).nth(1).waitFor()
+   assert.deepEqual((await readQueue()).sort((a,b)=>a.createdAt-b.createdAt),next)
+   await evidence?.finish(page)
+   await seed('server-break')
+   await visit()
+   await page.evaluate(()=>{
+    const original=IDBObjectStore.prototype.getAll
+    IDBObjectStore.prototype.getAll=function(...args){
+     const result=original.apply(this,args)
+     if(this.name==='operations'&&this.transaction.mode==='readwrite'){
+      IDBObjectStore.prototype.getAll=original
+      this.transaction.abort()
+     }
+     return result
+    }
+   })
+   const confirmedStop=page.locator('#statusBody button')
+   await activate(confirmedStop)
+   await page.locator('#statusBody').getByRole('alert').waitFor()
+   assert.deepEqual(await readQueue(),[],'aborted writes must remain visibly retryable and not store a pause')
+   await activate(confirmedStop)
+   await page.locator('#queueBody').getByText('stop_break',{exact:false}).waitFor()
+   const [serverStop]=await readQueue()
+   assert.deepEqual(serverStop.payload,{break_id:'confirmed-break'})
+   assert.equal(await page.locator('#statusBody').getByRole('alert').count(),0)
+   await evidence?.finish(page)
+   await seed('transition');await visit()
+   await otherPage.goto(origin+'/operations')
+   const transition=page.locator('#shiftBody button'),staleTransition=otherPage.locator('#shiftBody button')
+   await staleTransition.waitFor()
+   const errors=[];page.on('pageerror',err=>errors.push(err.message))
+   await page.evaluate(()=>{
+    const put=IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put=function(...args){
+     const result=put.apply(this,args)
+     if(this.name==='operations'&&args[0]?.type==='transition'){
+      IDBObjectStore.prototype.put=put
+      this.transaction.abort()
+     }
+     return result
+    }
+   })
+   await activate(transition)
+   await page.locator('#shiftBody').getByRole('alert').waitFor({timeout:2000})
+   assert.equal(await transition.isEnabled(),true)
+   assert.deepEqual(await readQueue(),[])
+   await transition.evaluate(control=>{control.click();control.click()})
+   await page.locator('#queueBody').getByText('transition',{exact:false}).waitFor()
+   await (mobile?staleTransition.tap():staleTransition.click())
+   await otherPage.locator('#queueBody').getByText('transition',{exact:false}).first().waitFor()
+   const changed=await readQueue()
+   assert.equal(changed.length,1)
+   assert.deepEqual(changed[0].payload,{session_id:'confirmed-session',workplace_id:'other-workplace'})
+   assert.deepEqual(errors,[])
    assert.deepEqual(external,[])
    await evidence?.finish(page)
-   console.log('PASS offline clock does not override confirmed work and still queues a break',locale,mobile?'mobile':'desktop')
+   console.log('PASS offline clock deduplicates pauses and workplace changes, and recovers failed writes',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
  evidence?.write()

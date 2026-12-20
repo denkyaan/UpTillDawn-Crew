@@ -13,12 +13,13 @@ test('roster actions reject invalid identifiers and unauthorized review',()=>{
 })
 test('roster owner permissions and review errors remain explicit',()=>{
  assert.match(source,/!user\.realIsAdmin&&!user\.isOwner/)
- assert.match(source,/if\(result\.error\)throw new Error\("Roster transition failed"\)/)
+ assert.match(source,/confirmRosterAction\(.*"transition","Roster transition failed"\)/)
  assert.match(source,/p\.created_by!==user\.id/)
 })
 
 test('roster review enforces separation of duties server-side',()=>{
- assert.match(source,/\.from\("admin_roster_proposals"\)\.select\("created_by,status"\)\.eq\("id",id\)\.maybeSingle\(\)/)
+ assert.match(source,/\.from\("admin_roster_proposals"\)\.select\("id,created_by,status"\)\.eq\("id",id\)\.retry\(false\)\.abortSignal\(signal\)\.maybeSingle\(\)/)
+ assert.match(source,/proposal\?\.id!==id/)
  assert.match(source,/proposal\.status!=="submitted"/)
  assert.match(source,/proposal\.created_by===user\.id/)
  assert.match(source,/Roster creator cannot review their own proposal/)

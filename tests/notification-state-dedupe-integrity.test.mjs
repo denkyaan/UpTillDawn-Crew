@@ -33,3 +33,14 @@ test('notification deduplication requires valid fingerprints and finite windows'
  for(const window of [-1,NaN,Infinity])assert.equal(notificationsAreDuplicates(a,b,window),false)
  assert.equal(deduplicateNotifications([a,b]).length,1)
 })
+
+test('account-wide reminders deduplicate only with the same reminder kind and never absorb event-specific updates',()=>{
+ const global={userId:'fixture-staff',category:'reminder',messageKey:'read-briefing',createdAt:1000}
+ const same={...global,entityId:null,createdAt:1500}
+ const event={...global,entityId:'fixture-event',createdAt:1500}
+ const otherCategory={...global,category:'announcement'}
+ const otherAccount={...global,userId:'fixture-colleague'}
+ assert.deepEqual(deduplicateNotifications([global,same,event,otherCategory,otherAccount],500),[
+  global,event,otherCategory,otherAccount,
+ ])
+})

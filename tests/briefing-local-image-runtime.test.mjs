@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {registerHooks} from 'node:module'
+import {createRequire,registerHooks} from 'node:module'
+import {readFile} from 'node:fs/promises'
+import ExcelJS from 'exceljs'
 import {verifiedOcrFileType} from '../lib/administration/cloudmersive-ocr.ts'
 
 const marker='__uptBriefingFixtureRecognize'
@@ -63,7 +65,7 @@ test('image briefing imports downsize recognized formats and send the PNG to the
    assert.equal(source.name,encodedName)
    assert.notEqual(source,original)
    assert.equal(selected,language)
-   assert.deepEqual(limits,{maxBytes:20*1024*1024})
+   assert.deepEqual(limits,{maxBytes:20*1024*1024,signal:undefined})
    assert.deepEqual([canvas.width,canvas.height],[0,0])
   })
  }
@@ -89,6 +91,7 @@ test('oversized decodes and missing canvas or output release resources without r
 test('invalid file signatures stop before decode while a PDF goes straight to the local reader',async t=>{
  const {calls}=browserFixture(t)
  await assert.rejects(importBriefingLocally(file('crew.gif','image/png',png),'nl'),/Invalid image signature/)
+ await assert.rejects(importBriefingLocally(file('png','image/png',png),'nl'),/Invalid image signature/)
  assert.deepEqual(calls,[])
  const pdf=new File(['%PDF-fixture'],'crew.pdf',{type:'application/pdf'})
  assert.equal((await importBriefingLocally(pdf,'de')).title,'Fixture briefing')
@@ -96,4 +99,290 @@ test('invalid file signatures stop before decode while a PDF goes straight to th
  assert.equal(calls[0][0],'recognize')
  assert.equal(calls[0][1],pdf)
  assert.equal(calls[0][2],'deu')
+})
+
+test('a mobile file picker may omit MIME metadata but may not bypass format verification',async t=>{
+ const {calls}=browserFixture(t)
+ const source=file('crew.PNG','',png)
+ const result=await importBriefingLocally(source,'nl')
+ assert.equal(result.title,'Fixture briefing')
+ assert.equal(result.normalizedAttachment.type,'image/png')
+ assert.equal(result.normalizedAttachment.name,source.name)
+ assert.equal(result.normalizedAttachment.lastModified,source.lastModified)
+ assert.deepEqual(new Uint8Array(await result.normalizedAttachment.arrayBuffer()),new Uint8Array(png))
+ assert.equal(calls.find(c=>c[0]==='decode')[1].type,'image/png')
+ assert.equal((await importBriefingLocally(file('crew.webp','application/octet-stream',webp),'de')).title,'Fixture briefing')
+ assert.equal((await importBriefingLocally(new File(['A local briefing'],'crew.txt'),'en')).title,'A local briefing')
+ const previous=calls.length
+ await assert.rejects(importBriefingLocally(file('crew.png','',jpeg),'en'),/Invalid image signature/)
+ await assert.rejects(importBriefingLocally(file('crew.exe','',png),'en'),/Unsupported briefing document/)
+ await assert.rejects(importBriefingLocally(file('crew.png','image/jpeg',png),'en'),/Invalid image signature/)
+ assert.equal(calls.length,previous)
+})
+
+test('a late bitmap after timeout is closed without reaching canvas or OCR',async t=>{
+ const {calls,bitmap}=browserFixture(t)
+ const schedule=globalThis.setTimeout
+ t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>schedule(fn,ms===15_000?20:ms,...args))
+ let finish
+ const decoding=new Promise(resolve=>{finish=resolve})
+ t.mock.method(globalThis,'createImageBitmap',()=>decoding)
+ await assert.rejects(importBriefingLocally(file('crew.jpg','image/jpeg',jpeg),'en'),{name:'TimeoutError'})
+ finish(bitmap)
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(calls,[['close']])
+})
+
+test('an encoding timeout clears the canvas and releases the bitmap once',async t=>{
+ const {calls,canvas}=browserFixture(t)
+ const schedule=globalThis.setTimeout
+ t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>schedule(fn,ms===15_000?20:ms,...args))
+ let finish
+ canvas.toBlob=callback=>{finish=callback}
+ await assert.rejects(importBriefingLocally(file('crew.jpg','image/jpeg',jpeg),'en'),{name:'TimeoutError'})
+ assert.equal(typeof finish,'function')
+ assert.deepEqual([canvas.width,canvas.height],[0,0])
+ finish(new Blob([new Uint8Array(png)],{type:'image/png'}))
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(calls.filter(c=>c[0]==='close').length,1)
+ assert.equal(calls.some(c=>c[0]==='recognize'),false)
+})
+
+test('a stalled local briefing file read releases the import without returning late draft data',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const [name,type] of [
+  ['crew.txt','text/plain'],
+  ['crew.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+ ]){
+  const source=new File(['Crew briefing'],name,{type})
+  const started=Promise.withResolvers(),pending=Promise.withResolvers()
+  source.arrayBuffer=()=>{started.resolve();return pending.promise}
+  let failure
+  const result=importBriefingLocally(source,'en').catch(error=>{failure=error})
+  try{
+   await started.promise
+   t.mock.timers.tick(15_000)
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(failure?.name,'TimeoutError',name)
+  }finally{
+   pending.resolve(new TextEncoder().encode('Late briefing draft').buffer)
+   await result
+  }
+ }
+})
+
+test('a late image header cannot start image decoding or OCR after a cancelled briefing import',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const {calls}=browserFixture(t)
+ const held=Promise.withResolvers(),entered=Promise.withResolvers()
+ const source=file('crew.png','image/png',png)
+ source.slice=(start,end)=>{
+  assert.deepEqual([start,end],[0,12])
+  return {arrayBuffer(){entered.resolve();return held.promise}}
+ }
+ const read=importBriefingLocally(source,'nl')
+ const expired=assert.rejects(read,{name:'TimeoutError'})
+ try{
+  await entered.promise
+  t.mock.timers.tick(15_000)
+  await expired
+  assert.deepEqual(calls,[])
+ }finally{
+  held.resolve(new Uint8Array(png).buffer)
+  await read.catch(()=>{})
+ }
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(calls,[])
+ const retry=file('crew.png','image/png',png)
+ assert.equal((await importBriefingLocally(retry,'nl')).title,'Fixture briefing')
+ assert.deepEqual(calls.filter(([kind])=>kind==='decode'),[['decode',retry]])
+})
+
+test('cancelling an image import releases a late decoder result without starting OCR',async t=>{
+ const {calls,bitmap}=browserFixture(t)
+ const started=Promise.withResolvers(),pending=Promise.withResolvers()
+ t.mock.method(globalThis,'createImageBitmap',()=>{started.resolve();return pending.promise})
+ const controller=new AbortController()
+ const run=importBriefingLocally(file('crew.jpg','image/jpeg',jpeg),'en',controller.signal)
+ await started.promise
+ controller.abort()
+ await assert.rejects(run,{name:'AbortError'})
+ pending.resolve(bitmap)
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(calls,[['close']])
+})
+
+test('Office files locally preserve exact extracted briefing text and up to five embedded images',async()=>{
+ const prefix='application/vnd.openxmlformats-officedocument.'
+ const fixtures=new URL('../modern/tests/fixtures/',import.meta.url)
+ for(const [name,type,title,count] of [
+  ['briefing-with-pixel.xlsx',prefix+'spreadsheetml.sheet','Sound check at 16h.',1],
+  ['briefing-six-images.docx',prefix+'wordprocessingml.document','Synthetic test briefing: image order and item limit.',5],
+  ['briefing-one-slide.pptx',prefix+'presentationml.presentation','',1],
+ ]){
+  const bytes=await readFile(new URL(name,fixtures))
+  const original=new File([bytes],name,{type:'application/octet-stream',lastModified:46000})
+  const result=await importBriefingLocally(original,'en')
+  assert.equal(result.title,title)
+  assert.equal(result.instructions,title)
+  assert.equal(result.images.length,count)
+  assert.ok(result.images.every(image=>image.size>0))
+  assert.equal(result.normalizedAttachment.type,type)
+  assert.equal(result.normalizedAttachment.lastModified,46000)
+  assert.deepEqual(Buffer.from(await result.normalizedAttachment.arrayBuffer()),bytes)
+ }
+ const onlySpaces=new File(['  \n  '],'blank.txt',{type:'text/plain'})
+ await assert.rejects(importBriefingLocally(onlySpaces,'nl'),/No readable briefing text found/)
+})
+
+test('styled empty spreadsheet cells never consume the next instruction in a local briefing import',async()=>{
+ const book=new ExcelJS.Workbook()
+ const sheet=book.addWorksheet('Crew planning')
+ sheet.getCell('A1').font={bold:true}
+ sheet.getCell('B1').value='Opening checklist'
+ sheet.getCell('C1').numFmt='0.00'
+ sheet.getCell('D1').value='Collect crew passes'
+ sheet.getCell('E1').font={bold:true}
+ sheet.getCell('A2').value='Bring the radio'
+ sheet.getCell('B2').value=12
+ const bytes=await book.xlsx.writeBuffer()
+ const input=new File([bytes],'crew-planning.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+ const result=await importBriefingLocally(input,'en')
+ assert.equal(result.title,'Opening checklist | Collect crew passes')
+ assert.equal(result.instructions,'Opening checklist | Collect crew passes\nBring the radio | 12')
+ assert.deepEqual(result.images,[])
+})
+
+test('Original local briefing draft handles mobile text attachments, blank pages, fallback titles and long instructions',async t=>{
+ const {calls}=browserFixture(t)
+ for(const [name,type,content,want] of [
+  ['night-shift.txt','text/plain','  A  \r\n  Call before doors open ',{title:'night shift',instructions:'A  \n  Call before doors open'}],
+  ['.txt','','Go\rText', {title:'Crewbriefing',instructions:'Go\nText'}],
+  ['day-plan.CSV','application/octet-stream','\ufeffAgenda\r\nFood;Drinks',{title:'Agenda',instructions:'Agenda\nFood;Drinks'}],
+  ['setup_day.txt','text/plain','A'.repeat(121)+'\nSecond line',{title:'setup day',instructions:'A'.repeat(121)+'\nSecond line'}],
+  ['boundary.txt','text/plain','Z'.repeat(120)+'\n'+'F'.repeat(25000),{title:'Z'.repeat(120),instructions:'Z'.repeat(120)+'\n'+'F'.repeat(24879)}],
+ ]){
+  const original=new File([content],name,{type,lastModified:1234})
+  const result=await importBriefingLocally(original,'en')
+  assert.deepEqual({title:result.title,instructions:result.instructions,images:result.images},{...want,images:[]})
+  if(type==='application/octet-stream'||!type){
+   assert.equal(result.normalizedAttachment.type,name.endsWith('.CSV')?'text/csv':'text/plain')
+   assert.equal(result.normalizedAttachment.lastModified,1234)
+   assert.deepEqual(await result.normalizedAttachment.arrayBuffer(),await original.arrayBuffer())
+  }else assert.equal(result.normalizedAttachment,undefined)
+ }
+ for(const [original,error] of [
+  [new File([' \r\n \u007f '],'blank.txt',{type:'text/plain'}),/No readable briefing text/],
+  [new File([],'empty.txt',{type:'text/plain'}),/20 MB or smaller/],
+  [new File(['ordinary text'],'notes.doc',{type:'text/plain'}),/Invalid text extension/],
+  [new File(['A\u0000B'],'truncated-note.txt',{type:'text/plain'}),/Invalid text file/],
+ ]){
+  await assert.rejects(importBriefingLocally(original,'en'),error)
+ }
+ assert.deepEqual(calls,[],'no text import needs camera, canvas or OCR')
+})
+
+test('Original local image preview rejects a zero-dimension decoder and accepts native image sizes without unnecessary enlargement',async t=>{
+ for(const [name,opts] of [
+  ['zero width',{width:0,height:480}],['zero height',{width:512,height:0}],
+  ['portrait',{width:660,height:880}],['landscape',{width:1024,height:650}],
+ ]){
+  await t.test(name,async sub=>{
+   const {calls,canvas,bitmap}=browserFixture(sub,opts)
+   const image=file('opening-plan.webp','image/webp',webp)
+   if(opts.width===0||opts.height===0){
+    await assert.rejects(importBriefingLocally(image,'fr'),/Image dimensions too large/)
+    assert.equal(calls.some(([type])=>type==='element'||type==='recognize'),false)
+   }else{
+    const preview=await importBriefingLocally(image,'fr')
+    assert.equal(preview.title,'Fixture briefing')
+    assert.deepEqual(calls.find(([kind])=>kind==='draw'),['draw',bitmap,0,0,opts.width,opts.height])
+   }
+   assert.equal(calls.filter(([kind])=>kind==='close').length,1)
+   assert.deepEqual([canvas.width,canvas.height],[0,0])
+  })
+ }
+})
+
+test('Original local OCR receives the language for a PDF and never returns a late draft after the import window is closed',async t=>{
+ browserFixture(t)
+ for(const [locale,expected] of [['nl','nld'],['de','deu']]){
+  const pdf=new File(['%PDF-fixture'],'crew-note.pdf',{type:'application/pdf'})
+  const view=new AbortController(),started=Promise.withResolvers(),pending=Promise.withResolvers()
+  t.mock.method(globalThis,marker,async (...args)=>{started.resolve(args);return pending.promise})
+  const active=importBriefingLocally(pdf,locale,view.signal)
+  const rejected=assert.rejects(active,{name:'AbortError'})
+  const args=await started.promise
+  assert.equal(args[0],pdf)
+  assert.equal(args[1],expected)
+  assert.equal(args[4].signal,view.signal)
+  view.abort()
+  pending.resolve({text:'Late material that must not become a draft'})
+  await rejected
+ }
+})
+
+test('Original local spreadsheet briefing keeps rich text, cached calculations and tab order in both ordinary storage formats',async t=>{
+ const {calls}=browserFixture(t)
+ for(const [useSharedStrings,compression] of [[true,'DEFLATE'],[false,'STORE']]){
+  const book=new ExcelJS.Workbook()
+  const plan=book.addWorksheet('Avondplanning')
+  plan.addRow([])
+  plan.addRow([{richText:[{text:'Draai & '},{text:'controleer 🎧',font:{bold:true}}]},'Voor 18 uur'])
+  plan.addRow(['Crew tellen',{formula:'6+4',result:10},0])
+  const staff=book.addWorksheet('Ploeg')
+  staff.addRow(['Ô entrée', 'Répéter'])
+  const bytes=await book.xlsx.writeBuffer({useSharedStrings,zip:{compression}})
+  const name='crew_avondplanning.xlsx'
+  const result=await importBriefingLocally(new File([bytes],name,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'nl')
+  assert.deepEqual(result,{
+   title:'Draai & controleer 🎧 | Voor 18 uur',
+   instructions:'Draai & controleer 🎧 | Voor 18 uur\nCrew tellen | 10 | 0\nÔ entrée | Répéter',
+   images:[],
+  })
+ }
+ assert.deepEqual(calls,[],'normal workbook import stays offline and needs no camera or OCR')
+})
+
+
+test('Word briefing drafts preserve intentional line breaks and tabs inside a paragraph',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const archive=new Zip()
+ archive.file('word/document.xml',`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+ <w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="1800"/></w:tabs></w:pPr><w:r><w:t>Opening checklist</w:t><w:br/><w:t>Collect the radio</w:t><w:cr/><w:t>Gate</w:t><w:tab/><w:t>East</w:t></w:r></w:p>
+ <w:p><w:r><w:t>Check &amp; confirm exits</w:t></w:r></w:p>
+ </w:body></w:document>`)
+ const bytes=await archive.generateAsync({type:'uint8array',compression:'DEFLATE'})
+ const input=new File([bytes],'opening-briefing.docx',{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})
+ assert.deepEqual(await importBriefingLocally(input,'en'),{
+  title:'Opening checklist',instructions:'Opening checklist\nCollect the radio\nGate\tEast\nCheck & confirm exits',images:[],
+ })
+})
+
+test('Office briefing previews decode XML once, preserving literal entity examples in crew instructions',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const office='application/vnd.openxmlformats-officedocument.'
+ const expected=['Départ & retour','Literal &amp; and &lt; in the instructions','Literal &#233; and a genuine é','Speaker’s note: "OK" 🎧']
+ const encoded=['Départ &amp; retour','Literal &#38;amp; and &#x26;lt; in the instructions',
+  'Literal &amp;#233; and a genuine &#233;','Speaker&#8217;s note: &quot;OK&quot; &#x1F3A7;']
+ for(const [name,type,path,body,instructions] of [
+  ['walkthrough.docx',office+'wordprocessingml.document','word/document.xml',
+   '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+
+   encoded.map(line=>'<w:p><w:r><w:t>'+line+'</w:t></w:r></w:p>').join('')+'</w:body></w:document>',expected],
+  ['walkthrough.pptx',office+'presentationml.presentation','ppt/slides/slide1.xml',
+   '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'+
+   encoded.map(line=>'<a:p><a:r><a:t>'+line+'</a:t></a:r></a:p>').join('')+'</p:sld>',expected],
+  ['walkthrough.xlsx',office+'spreadsheetml.sheet','xl/worksheets/sheet1.xml',
+   '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'+
+   encoded.map((line,i)=>'<row r="'+(i+1)+'"><c r="A'+(i+1)+'" t="inlineStr"><is><t>'+line+'</t></is></c></row>').join('')+
+   '</sheetData></worksheet>',expected],
+ ]){
+  const archive=new Zip()
+  archive.file(path,body)
+  for(const compression of ['STORE','DEFLATE']){
+   const bytes=await archive.generateAsync({type:'uint8array',compression})
+   const result=await importBriefingLocally(new File([bytes],name,{type}),'fr')
+   assert.deepEqual(result,{title:expected[0],instructions:instructions.join('\n'),images:[]},name+' '+compression)
+  }
+ }
 })

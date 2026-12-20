@@ -23,6 +23,7 @@ const wording={
 }
 const channel={id:'f1800831-50e7-4af4-8e38-fe7e905b8ddb',kind:'organization',name:'Algemene chat evenementen',created_at:'2026-01-01T00:00:00Z'}
 const id='7e08b53f-5af8-4c65-99e9-ac89eff6780d', reader='Synthetic reader Alpha'
+const readerId='7e08b53f-5af8-4c65-99e9-ac89eff6780f'
 const second='7e08b53f-5af8-4c65-99e9-ac89eff6780e', newerReader='Synthetic reader Bravo'
 const promo={...channel,id:'f1800831-50e7-4af4-8e38-fe7e905b8ddd',name:'Algemene chat promotie'}
 const chatMessage={id,channel_id:channel.id,body:'My synthetic chat message',sender_id:actorId,created_at:'2026-01-03T00:00:00Z',mentioned_user_ids:[]}
@@ -53,7 +54,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let failed=true, attempts=0, slow=false
+    let failed=true, malformed=false, attempts=0, slow=false
      let releaseFirst,firstStarted
     const writes=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -72,7 +73,7 @@ try{
        await new Promise(resolve=>{releaseFirst=resolve})
       }
       if(failed)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
-      return respond(200,[{user_id:'fixture-reader',full_name:message===id?reader:newerReader,read_at:'2026-01-04T00:00:00Z'}]).catch(()=>{})
+      return respond(200,[{user_id:readerId,full_name:message===id?reader:newerReader,read_at:malformed?'2026-02-29T00:00:00Z':'2026-01-04T00:00:00.123456+00:00'}]).catch(()=>{})
      }
      if((method==='POST'&&!loc.pathname.includes('/rpc/'))||['PATCH','DELETE','PUT'].includes(method))writes.push(key)
      let json=key==='upt_current_session_context'?[profile]:
@@ -106,7 +107,22 @@ try{
      }
      await dialog.getByText(error,{exact:true}).waitFor()
      assert.doesNotMatch(await dialog.textContent(),/PRIVATE/)
+     const trigger=own.getByRole('button',{name:label,exact:true})
+     const close=dialog.getByRole('button').first()
+     assert.equal(await close.evaluate(el=>document.activeElement===el),true,'read dialog must receive keyboard focus')
+     await page.keyboard.press('Tab')
+     assert.equal(await dialog.getByRole('button',{name:retry,exact:true}).evaluate(el=>document.activeElement===el),true)
+     await page.keyboard.press('Escape')
+     await dialog.waitFor({state:'detached'})
+     assert.equal(await trigger.evaluate(el=>document.activeElement===el),true,'Escape must restore the exact message button')
+     await activate(trigger)
+     await dialog.getByText(error,{exact:true}).waitFor()
      failed=false
+     malformed=true
+     await activate(dialog.getByRole('button',{name:retry,exact:true}))
+     await dialog.getByText(error,{exact:true}).waitFor()
+     assert.equal(await dialog.getByText(reader,{exact:true}).count(),0)
+     malformed=false
      await activate(dialog.getByRole('button',{name:retry,exact:true}))
      await dialog.getByText(reader,{exact:true}).waitFor()
      await activate(dialog.getByRole('button').first())

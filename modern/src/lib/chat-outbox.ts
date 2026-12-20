@@ -67,15 +67,24 @@ export async function flushOwnText(uid:string):Promise<number>{
    try{
     // verifyOwnSession in sendOwnChatMessage checks the currently logged-in
     // actor; server idempotency prevents duplicates on ambiguous timeouts.
+    if(!(await store<PendingText | undefined>("readonly",s=>s.get(item.id))))continue
     const {supabase}=await import("./supabase")
     const {data:{user}}=await supabase().auth.getUser()
     if(user?.id!==uid)throw new Error("offline_user_mismatch")
-    await sendOwnChatMessage({operationId:item.id,channelId:item.channelId,body:item.body})
+    await sendOwnChatMessage({operationId:item.id,channelId:item.channelId,body:item.body},uid)
     await store("readwrite",s=>s.delete(item.id))
     delivered++
    }catch(error){
     if(error instanceof Error&&error.message==="offline_user_mismatch")throw error
-    await store("readwrite",s=>s.put({...item,attempts:item.attempts+1,lastError:"retry_needed"}))
+    // If the user removed this entry while the request was in flight, never recreate it.
+    await store("readwrite",s=>{
+     const request=s.get(item.id)
+     request.addEventListener("success",()=>{
+      const saved=request.result as PendingText | undefined
+      if(saved)s.put({...saved,attempts:saved.attempts+1,lastError:"retry_needed"})
+     })
+     return request
+    })
     break // bound backend load and preserve FIFO
    }
   }

@@ -1,5 +1,7 @@
 import type {ReactNode} from 'react'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
+import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
+import {inventoryAccessUnavailableCopy,inventoryWriteUnconfirmedCopy} from '@/lib/crew/inventory-write-receipt'
 import {materialFieldCopy} from '@/lib/workplace-material-field-copy'
 import {
   createInventoryItem,
@@ -8,6 +10,13 @@ import {
   restockInventoryItem,
   restoreInventoryQuantity,
 } from '@/lib/actions/uptilldawn'
+
+const assetWriteCopy={
+ nl:['ASSETGEGEVENS OPSLAAN','Assetgegevens opgeslagen.','Inventaris opnieuw laden'],
+ fr:['ENREGISTRER L’ACTIF','Informations de l’actif enregistrées.','Recharger l’inventaire'],
+ en:['SAVE ASSET DETAILS','Asset details saved.','Reload inventory'],
+ de:['ASSETDATEN SPEICHERN','Assetdaten gespeichert.','Bestand neu laden'],
+} as const
 
 export type WorkplaceInventoryMaterial={
   id:string
@@ -133,7 +142,9 @@ export function WorkplaceInventoryMaterials({
 
           {isAdmin&&<details className="rounded-lg border p-3">
             <summary className="cursor-pointer font-semibold">Type & assetgegevens</summary>
-            <form action={updateInventoryAssetDetails} className="mt-3 grid gap-2 md:grid-cols-2">
+            <ConfirmedWriteForm createAction={updateInventoryAssetDetails} keepValues timeoutMs={17000} className="mt-3 grid gap-2 md:grid-cols-2"
+              submitLabel={assetWriteCopy[locale][0]} submitClassName="rounded-lg border p-2 font-bold md:col-span-2"
+              messages={{saved:assetWriteCopy[locale][1],unknown:inventoryWriteUnconfirmedCopy[locale],refresh:assetWriteCopy[locale][2],errors:{access_unavailable:inventoryAccessUnavailableCopy[locale]}}}>
               <input type="hidden" name="item_id" value={item.id}/>
               <MaterialField id={'material-'+item.id+'-asset-'+'kind'} copy={copy.kind}>
                 <select aria-describedby={'material-'+item.id+'-asset-'+'kind'} name="item_kind" defaultValue={item.item_kind} className="rounded-lg border bg-background p-2">
@@ -150,8 +161,7 @@ export function WorkplaceInventoryMaterials({
               <MaterialField id={'material-'+item.id+'-asset-'+'serial'} copy={copy.serial}>
                 <input aria-describedby={'material-'+item.id+'-asset-'+'serial'} name="serial_number" defaultValue={item.serial_number||''} maxLength={200} className="rounded-lg border bg-background p-2"/>
               </MaterialField>
-              <button className="rounded-lg border p-2 font-bold md:col-span-2">ASSETGEGEVENS OPSLAAN</button>
-            </form>
+            </ConfirmedWriteForm>
           </details>}
 
           {isAdmin&&<div className="grid gap-2 lg:grid-cols-3">

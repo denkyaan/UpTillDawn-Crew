@@ -1,4 +1,4 @@
-import {parseCsv} from './ticket-import.ts'
+import {CsvSyntaxError,parseCsv} from './ticket-import.ts'
 
 export type BankStatementImportRow={
  transactionId:string;bookedOn:string;direction:'credit'|'debit';
@@ -13,8 +13,8 @@ const externalId=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/
 const amount=/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/
 const controls=/[\u0000-\u001f\u007f]/
 const empty=():BankStatementImport=>({rows:[],errors:[],creditCents:0,debitCents:0})
-function validDate(value:string):boolean{
- if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false
+export function isBankLedgerDate(value:unknown):value is string{
+ if(typeof value!=='string'||value.startsWith('0000-')||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false
  const date=Date.parse(value+'T00:00:00Z')
  return Number.isFinite(date)&&new Date(date).toISOString().slice(0,10)===value
 }
@@ -28,20 +28,23 @@ export function validateBankStatementCsv(csv:string,maxRows=500):BankStatementIm
  if(!Number.isSafeInteger(maxRows)||maxRows<1||maxRows>500)
   return {...result,errors:[{line:1,message:'Invalid row limit'}]}
  let records:string[][]
- try{records=parseCsv(csv)}catch{return {...result,errors:[{line:1,message:'Invalid CSV quoting'}]}}
- if(!records.length||records[0].map(s=>s.trim().toLowerCase()).join(',')!==header)
+ const lines:number[]=[]
+ try{records=parseCsv(csv,{onRecordLine:line=>lines.push(line)})}
+ catch(error){return {...result,errors:[{line:error instanceof CsvSyntaxError?error.line:1,message:'Invalid CSV quoting'}]}}
+ const expected=header.split(',')
+ if(records[0]?.length!==expected.length||!expected.every((column,i)=>records[0][i].trim().toLowerCase()===column))
   return {...result,errors:[{line:1,message:'Incorrect bank CSV columns'}]}
  if(records.length===1)return {...result,errors:[{line:1,message:'No bank transactions'}]}
  if(records.length-1>maxRows)return {...result,errors:[{line:1,message:'Too many bank transactions'}]}
  const seen=new Set<string>()
  for(let i=1;i<records.length;i++){
-  const line=i+1,values=records[i]
+  const line=lines[i],values=records[i]
   if(values.length!==7){result.errors.push({line,message:'Incorrect field count'});continue}
   const [transactionId,bookedOn,direction,rawAmount,currency,paymentReference,description]=values.map(v=>v.trim())
   if(!externalId.test(transactionId)||seen.has(transactionId)){
    result.errors.push({line,message:'Invalid or repeated transaction ID'});continue
   }
-  if(!validDate(bookedOn)){result.errors.push({line,message:'Invalid booking date'});continue}
+  if(!isBankLedgerDate(bookedOn)){result.errors.push({line,message:'Invalid booking date'});continue}
   if(direction!=='credit'&&direction!=='debit'){
    result.errors.push({line,message:'Invalid direction'});continue
   }

@@ -1,7 +1,14 @@
-import {eventArtistFormEvent,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
+import {artistAgreementWriteReceipt} from "../../../lib/administration/artist-agreement-write-receipt.ts"
+import {completeArtistAgreementTerms,confirmedArtistSnapshotSources,parseArtistAgreementTerms,artistAgreementField} from "../../../lib/administration/artist-agreement-snapshot.ts"
+import {postgresJsonTimestamp} from "../../../lib/postgres-json-timestamp.ts"
+import {isPortalAssignment} from "../../../lib/portal-access.ts"
+import {isBookingNotesStatus} from "../../../lib/administration/booking-notes-status.ts"
+import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {reconcileSigningState} from "../../../lib/administration/contract-signing-observation.ts"
+import {eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
 // Native artist-agreement actions. Server-side identity and RLS remain
 // authoritative, and remote signing status is read-only, never auto-approved.
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,approvedAdmin,uuid,done,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
 const source="app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#"
@@ -13,16 +20,20 @@ export type FinalAgreementsActionId=typeof finalAgreementsActionIds[number]
 const accepted=new Set<string>(finalAgreementsActionIds)
 export const finalAgreementsAllowed=(id:string|null):id is FinalAgreementsActionId=>
  typeof id==="string"&&accepted.has(id)
-const str=(f:FormData,k:string)=>String(f.get(k)??"").trim()
+const str=(f:FormData,k:string)=>(artistAgreementField(f,k)??"").trim()
 const path="/portals/administration/modules/artists/"
 const email=/^[^\s@]+@[^\s@]+\.[^\s@]+$/
-async function administration(db:MegaDb,actor:AuthContext,adminOnly=false){
+async function administration(db:MegaDb,actor:AuthContext,adminOnly=false,signal?:AbortSignal,strictGrants=false){
  if((!actor.approved||actor.account_blocked)&&!actor.is_owner)throw Error("Account disabled")
  if(actor.is_owner)return
  const isAdmin=await approvedAdmin(db,actor)
+ signal?.throwIfAborted()
  if(adminOnly){if(!isAdmin)throw Error("Admin required");return}
  if(isAdmin)return
- const {data,error}=await db.rpc("upt_my_portal_assignments")
+ const {data,error}=await (strictGrants&&signal
+  ?platformRpcOnce(db,"upt_my_portal_assignments",undefined,signal):db.rpc("upt_my_portal_assignments"))
+ signal?.throwIfAborted()
+ if(strictGrants&&(error||!Array.isArray(data)||!data.every(isPortalAssignment)))return false
  if(error||!Array.isArray(data)||!data.some((r:any)=>r.portal==="administration"&&
    ["administrative_staff","admin"].includes(r.role)&&r.approved===true&&r.revoked_at===null))
   throw Error("Missing Administration assignment")
@@ -31,143 +42,213 @@ export async function finalAgreementsResponse(
  req:Request,db:NativeAdminActionDb,selected:FinalAgreementsActionId,
  config:{DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string}={}
 ):Promise<Response>{
- const parsed=await parseMegaRequest(req,db,selected)
+ const terms=selected===source+"saveTerms"
+ const snapshot=selected===source+"snapshotAgreement"
+ const status=selected===source+"refreshSigning"
+ const approval=selected===source+"approveAgreement"
+ const preparation=selected===source+"prepareSignature"||selected===source+"cancelSignaturePreparation"
+ const unavailable=terms?"agreement_terms_unavailable":preparation?"signature_preparation_unavailable":snapshot?"agreement_snapshot_unavailable":approval?"agreement_approval_unavailable":"signing_status_unavailable"
+ const action=terms||snapshot||status||approval||preparation
+  ? await withRequestDeadline(7000,signal=>finalAgreementsAction(req,db,selected,config,signal),req.signal)
+   .catch(()=>failure(503,unavailable))
+  : await finalAgreementsAction(req,db,selected,config)
+ if(typeof action!=="function")return action
+ if(req.signal.aborted)return failure(503,unavailable)
+ // Writes control their own deadlines and must never be replayed automatically.
+ return action()
+}
+async function finalAgreementsAction(
+ req:Request,db:NativeAdminActionDb,selected:FinalAgreementsActionId,
+ config:{DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string},signal?:AbortSignal,
+):Promise<Response|(()=>Promise<Response>)>{
+ const parsed=await parseMegaRequest(req,db,selected,0,64*1024,signal)
  if(!parsed.ok)return parsed.response
  const {fd,actor,db:client}=parsed
  const name=selected.slice(source.length)
  try{
-  await administration(client,actor)
+  if(await administration(client,actor,false,signal,name==="saveTerms")===false)
+   return failure(503,"agreement_terms_unavailable")
+  signal?.throwIfAborted()
+  const terms=name==="saveTerms"?parseArtistAgreementTerms(fd):null
+  if(terms&&!terms.ok)throw Error("Agreement conditions could not be saved")
   const adminEvent=eventArtistFormEvent(fd)
   if(adminEvent){
-   await administration(client,actor,true)
-   const scopedBooking=uuid(fd.get(name==="refreshSigning"?"booking_id":"id"))
-   const {data,error}=await client.from("admin_artist_bookings").select("id,event_id")
-    .eq("id",scopedBooking).eq("event_id",adminEvent).maybeSingle()
+   await administration(client,actor,true,signal)
+   signal?.throwIfAborted()
+   const scopedBooking=uuid(artistAgreementField(fd,name==="refreshSigning"?"booking_id":"id"))
+   const scope=client.from("admin_artist_bookings").select("id,event_id").eq("id",scopedBooking).eq("event_id",adminEvent)
+   const {data,error}=await (signal?scope.retry(false).abortSignal(signal):scope).maybeSingle()
+   signal?.throwIfAborted()
    if(error||data?.id!==scopedBooking||data.event_id!==adminEvent)throw Error("Booking not found in this event")
   }
   const updated=(id:string)=>redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):path+id+"/agreement")
-  if(name==="saveTerms"){
-   const booking=uuid(fd.get("id"))
-   const fields=["agreement_payment_terms","agreement_cancellation_terms",
-    "agreement_liability_terms","agreement_governing_law"] as const
-   const values=Object.fromEntries(fields.map(k=>[k,str(fd,k)||null])) as Record<string,string|null>
-   if(Object.values(values).some(v=>v!==null&&v.length>3000))throw Error("Terms too long")
-   const update=client.from("admin_artist_bookings").update({...values,updated_at:new Date().toISOString()}).eq("id",booking).in("status",["enquiry","negotiating"])
-   const {data,error}=await (adminEvent?update.eq("event_id",adminEvent):update).select("id").maybeSingle()
-   if(error||!data)throw Error("Agreement not editable")
-   return updated(booking)
+  if(terms?.ok){
+   const {id:booking,revision,values}=terms
+   return async()=>{
+    try{
+     const reply=await withRequestDeadline(6000,writeSignal=>{
+      const update=client.from("admin_artist_bookings").update({...values,updated_at:new Date(Math.max(Date.now(),revision.instant+1)).toISOString()})
+       .eq("id",booking).eq("updated_at",revision.value).in("status",["enquiry","negotiating"])
+      return (adminEvent?update.eq("event_id",adminEvent):update).select("id").retry(false).abortSignal(writeSignal).maybeSingle()
+     },req.signal)
+     const receipt=artistAgreementWriteReceipt(reply,()=>reply.data?.id===booking,data=>data===null)
+     if(receipt==="unconfirmed")return failure(503,"agreement_terms_unavailable")
+     if(receipt==="rejected")return failure(422,"action_failed")
+     return updated(booking)
+    }catch{return failure(503,"agreement_terms_unavailable")}
+   }
   }
   if(name==="snapshotAgreement"){
-   const booking=uuid(fd.get("id"))
+   if(!signal)throw Error("Read deadline required")
+   const booking=uuid(artistAgreementField(fd,"id"))
    const bookingQuery=client.from("admin_artist_bookings")
     .select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law")
     .eq("id",booking)
-   const {data,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
-   if(error||!data||data.status==="cancelled"||!data.artist_name?.trim()||
-      !data.agency_contact_id||!data.performance_at||data.fee_amount===null||
-      !Number.isFinite(Number(data.fee_amount))||Number(data.fee_amount)<0||
-      !data.currency||!data.rider_notes?.trim()||!data.agreement_payment_terms||
-      !data.agreement_cancellation_terms||!data.agreement_liability_terms||
-      !data.agreement_governing_law)throw Error("Incomplete agreement")
-   const [a,e]=await Promise.all([
-    client.from("admin_counterparties").select("name,email")
-     .eq("id",data.agency_contact_id).maybeSingle(),
-    client.from("events").select("name,start_at").eq("id",data.event_id).maybeSingle()
+   const {data,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).single()
+   signal.throwIfAborted()
+   if(error!==null||data?.id!==booking||(adminEvent&&data.event_id!==adminEvent)||
+      !isBookingNotesStatus(data.status)||data.status==="cancelled"||!completeArtistAgreementTerms(data))
+    throw Error("Incomplete agreement")
+   const [agency,event,previous]=await Promise.all([
+    client.from("admin_counterparties").select("id,name,email")
+     .eq("id",data.agency_contact_id).retry(false).abortSignal(signal).maybeSingle(),
+    client.from("events").select("id,name,start_at").eq("id",data.event_id).retry(false).abortSignal(signal).maybeSingle(),
+    client.from("admin_artist_agreement_versions").select("booking_id,version_number").eq("booking_id",booking)
+     .order("version_number",{ascending:false}).limit(1).retry(false).abortSignal(signal).maybeSingle()
    ])
-   if(a.error||e.error||!a.data?.name?.trim()||!a.data?.email?.trim()||
-      !e.data?.name?.trim()||!e.data?.start_at||
-      !email.test(a.data.email.trim())||!Number.isFinite(Date.parse(e.data.start_at))||
-      !Number.isFinite(Date.parse(data.performance_at)))
-    throw Error("Invalid agreement parties")
-   const snapshot={...data,agency_name:a.data.name,agency_email:a.data.email,
-    event_name:e.data.name,event_start_at:e.data.start_at}
-   const {data:previous,error:readError}=await client.from("admin_artist_agreement_versions")
-    .select("version_number").eq("booking_id",booking)
-    .order("version_number",{ascending:false}).limit(1).maybeSingle()
-   if(readError)throw Error("Cannot determine agreement version")
-   const version=Number(previous?.version_number??0)+1
-   if(!Number.isSafeInteger(version)||version<1)throw Error("Agreement version overflow")
-   const {error:insertError}=await client.from("admin_artist_agreement_versions")
-    .insert({booking_id:booking,version_number:version,snapshot})
-   if(insertError)throw Error("Agreement version conflicted")
-   return updated(booking)
+   signal.throwIfAborted()
+   const confirmed=confirmedArtistSnapshotSources(data,agency,event,previous)
+   if(!confirmed)throw Error("Unverifiable agreement snapshot")
+   const snapshot={...data,...confirmed.fields},version=confirmed.version
+   return async()=>{
+    const r=await withRequestDeadline(7000,writeSignal=>client.from("admin_artist_agreement_versions")
+     .insert({booking_id:booking,version_number:version,snapshot})
+     .select("id,booking_id,version_number").retry(false).abortSignal(writeSignal).maybeSingle(),req.signal)
+     .catch(()=>null)
+    const created=r?.data
+    const receipt=artistAgreementWriteReceipt(r,()=>!!created&&!!eventArtistId(created.id)&&
+      created.booking_id===booking&&created.version_number===version)
+    if(receipt==="unconfirmed")return failure(503,"agreement_snapshot_unavailable")
+    if(receipt==="rejected")return failure(422,"action_failed")
+    return updated(booking)
+   }
   }
   if(name==="approveAgreement"){
-   await administration(client,actor,true)
-   const booking=uuid(fd.get("id")),version=uuid(fd.get("version_id"))
-   const {data,error}=await client.from("admin_artist_agreement_versions")
+   if(!signal)throw Error("Read deadline required")
+   await administration(client,actor,true,signal)
+   signal?.throwIfAborted()
+   const booking=uuid(artistAgreementField(fd,"id")),version=uuid(artistAgreementField(fd,"version_id"))
+   const observed=await Promise.resolve().then(()=>client.from("admin_artist_agreement_versions")
     .select("id,created_by,approved_at").eq("id",version)
-    .eq("booking_id",booking).maybeSingle()
-   if(error||!data||data.approved_at||data.created_by===actor.id)
+    .eq("booking_id",booking).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null)
+   signal.throwIfAborted()
+   if(observed?.error!==null)return failure(503,"agreement_approval_unavailable")
+   const {data}=observed
+   if(data?.id!==version||!data.created_by||data.approved_at||data.created_by===actor.id)
     throw Error("Separate reviewer required")
-   const r=await client.from("admin_artist_agreement_versions")
-    .update({approved_by:actor.id,approved_at:new Date().toISOString()})
-    .eq("id",version).eq("booking_id",booking).is("approved_at",null)
-    .select("id").maybeSingle()
-   if(r.error||!r.data)throw Error("Approval conflict")
-   return updated(booking)
+   return async()=>{
+    const r=await withRequestDeadline(7000,writeSignal=>client.from("admin_artist_agreement_versions")
+     .update({approved_by:actor.id,approved_at:new Date().toISOString()})
+     .eq("id",version).eq("booking_id",booking).is("approved_at",null)
+     .select("id").retry(false).abortSignal(writeSignal).maybeSingle(),req.signal)
+     .catch(()=>null)
+    const receipt=artistAgreementWriteReceipt(r,data=>!!data&&typeof data==="object"&&"id" in data&&data.id===version,data=>data===null)
+    if(receipt==="unconfirmed")return failure(503,"agreement_approval_unavailable")
+    if(receipt==="rejected")return failure(422,"action_failed")
+    return updated(booking)
+   }
   }
   if(name==="prepareSignature"){
-   const booking=uuid(fd.get("id")),version=uuid(fd.get("version_id"))
+   if(!signal)throw Error("Read deadline required")
+   const booking=uuid(artistAgreementField(fd,"id")),version=uuid(artistAgreementField(fd,"version_id"))
    const recipient=str(fd,"recipient_email").toLowerCase()
    if(recipient.length>320||!email.test(recipient))throw Error("Invalid signer")
    const {data:approved,error:aError}=await client.from("admin_artist_agreement_versions")
     .select("id,version_number,approved_at").eq("id",version)
-    .eq("booking_id",booking).maybeSingle()
-   if(aError||!approved?.approved_at||
+    .eq("booking_id",booking).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
+   if(aError!==null)return failure(503,"signature_preparation_unavailable")
+   if(approved?.id!==version||!approved.approved_at||
       !Number.isSafeInteger(approved.version_number)||approved.version_number<1)
     throw Error("Approved agreement version required")
-   const approvedWhen=Date.parse(approved.approved_at)
-   if(!Number.isFinite(approvedWhen)||approvedWhen>Date.now()+60000)
+   const approvedWhen=postgresJsonTimestamp(approved.approved_at)
+   if(!approvedWhen||approvedWhen.instant>Date.now()+60000)
     throw Error("Unverifiable agreement approval")
    const {data:trusted,error:tError}=await client.from("admin_artist_agreement_versions")
     .select("id,version_number,approved_at").eq("id",version)
-    .eq("version_number",approved.version_number).maybeSingle()
-   if(tError||trusted?.id!==version||
+    .eq("version_number",approved.version_number).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
+   if(tError!==null)return failure(503,"signature_preparation_unavailable")
+   if(trusted?.id!==version||trusted.version_number!==approved.version_number||
       trusted.approved_at!==approved.approved_at)
     throw Error("Agreement approval changed")
-   const {data:target,error:bookingError}=await client.from("admin_artist_bookings")
-    .select("agency_contact_id,status").eq("id",booking).maybeSingle()
-   if(bookingError||!target?.agency_contact_id||target.status==="cancelled")
-    throw Error("Booking unavailable")
+   const bookingQuery=client.from("admin_artist_bookings").select("id,event_id,agency_contact_id,status").eq("id",booking)
+   const {data:target,error:bookingError}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
+   if(bookingError!==null)return failure(503,"signature_preparation_unavailable")
+   if(target?.id!==booking||(adminEvent&&target.event_id!==adminEvent)||!eventArtistId(target.agency_contact_id)||
+     !["enquiry","negotiating","confirmed"].includes(target.status))throw Error("Booking unavailable")
    const {data:agency,error:agencyError}=await client.from("admin_counterparties")
-    .select("email").eq("id",target.agency_contact_id).maybeSingle()
-   if(agencyError||!agency?.email||agency.email.trim().toLowerCase()!==recipient)
+    .select("id,email").eq("id",target.agency_contact_id).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
+   if(agencyError!==null)return failure(503,"signature_preparation_unavailable")
+   if(agency?.id!==target.agency_contact_id||typeof agency.email!=="string"||agency.email.trim().toLowerCase()!==recipient)
     throw Error("Signer mismatch")
-   const {error:insertError}=await client.from("admin_artist_agreement_signature_requests")
-    .insert({agreement_version_id:version,recipient_email:recipient})
-   if(insertError)throw Error("Signature preparation failed")
-   return updated(booking)
+   return async()=>{
+    const r=await withRequestDeadline(7000,writeSignal=>client.from("admin_artist_agreement_signature_requests")
+     .insert({agreement_version_id:version,recipient_email:recipient})
+     .select("id,agreement_version_id,recipient_email,status").retry(false).abortSignal(writeSignal).maybeSingle(),req.signal)
+     .catch(()=>null)
+    const created=r?.data
+    const receipt=artistAgreementWriteReceipt(r,()=>!!eventArtistId(created?.id)&&created.agreement_version_id===version&&
+      created.recipient_email===recipient&&created.status==="prepared")
+    if(receipt==="unconfirmed")return failure(503,"signature_preparation_unavailable")
+    if(receipt==="rejected")return failure(422,"action_failed")
+    return updated(booking)
+   }
   }
   if(name==="cancelSignaturePreparation"){
-   const booking=uuid(fd.get("id")),request=uuid(fd.get("request_id"))
+   if(!signal)throw Error("Read deadline required")
+   const booking=uuid(artistAgreementField(fd,"id")),request=uuid(artistAgreementField(fd,"request_id"))
    const {data:signature,error:sError}=await client.from("admin_artist_agreement_signature_requests")
-    .select("id,agreement_version_id,status").eq("id",request).maybeSingle()
-   if(sError||!signature||signature.status!=="prepared")
+    .select("id,agreement_version_id,status").eq("id",request).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
+   if(sError!==null)return failure(503,"signature_preparation_unavailable")
+   if(signature?.id!==request||signature.status!=="prepared")
     throw Error("Signature not in prepared state")
    const {data:version,error:vError}=await client.from("admin_artist_agreement_versions")
     .select("id").eq("id",signature.agreement_version_id)
-    .eq("booking_id",booking).maybeSingle()
-   if(vError||!version)throw Error("Signature belongs to a different booking")
-   const {data,error}=await client.rpc("upt_cancel_artist_signature_preparation",{p_request_id:request})
-   if(error||!data)throw Error("Cancellation failed")
-   return updated(booking)
+    .eq("booking_id",booking).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
+   if(vError!==null)return failure(503,"signature_preparation_unavailable")
+   if(version?.id!==signature.agreement_version_id)throw Error("Signature belongs to a different booking")
+   return async()=>{
+    const r=await withRequestDeadline(7000,writeSignal=>
+     requestQueryOnce(client.rpc("upt_cancel_artist_signature_preparation",{p_request_id:request}),writeSignal),req.signal)
+     .catch(()=>null)
+    const receipt=artistAgreementWriteReceipt(r,data=>data===true,data=>data===false)
+    if(receipt==="unconfirmed")return failure(503,"signature_preparation_unavailable")
+    if(receipt==="rejected")return failure(422,"action_failed")
+    return updated(booking)
+   }
   }
-  if(name==="refreshSigning"){
-   const booking=uuid(fd.get("booking_id")),version=uuid(fd.get("version_id"))
+  if(name==="refreshSigning"&&signal){
+   const booking=uuid(artistAgreementField(fd,"booking_id")),version=uuid(artistAgreementField(fd,"version_id"))
    const sequence=Number(str(fd,"version"))
    if(!Number.isSafeInteger(sequence)||sequence<1)throw Error("Invalid version")
    const {data:approved,error}=await client.from("admin_artist_agreement_versions")
     .select("id").eq("id",version).eq("booking_id",booking)
-    .eq("version_number",sequence).not("approved_at","is",null).maybeSingle()
-   if(error||!approved)throw Error("Unapproved version")
+    .eq("version_number",sequence).not("approved_at","is",null).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
+   if(error||approved?.id!==version)throw Error("Unapproved version")
    // The source refresh is intentionally read-only. Default-deny ledger RLS
    // must not be bypassed with a service-role secret.
    const {data:row,error:ledgerError}=await client.from("administration_contract_signing_requests")
     .select("document_id,document_version,envelope_id,status")
     .eq("document_type","artist").eq("document_id",version)
-    .eq("document_version",sequence).maybeSingle()
-   if(ledgerError||!row?.envelope_id)throw Error("Signing envelope unavailable")
+    .eq("document_version",sequence).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
+   if(ledgerError||!row?.envelope_id||row.document_id!==version||row.document_version!==sequence)throw Error("Signing envelope unavailable")
    const base=(config.DOCUMENSO_BASE_URL||"https://app.documenso.com").replace(/\/$/,"")
    const url=new URL(base)
    if(url.protocol!=="https:"||url.username||url.password||url.pathname!=="/"||url.search||url.hash||url.port||
@@ -177,26 +258,40 @@ export async function finalAgreementsResponse(
     throw Error("Signing provider not connected")
    const response=await fetch(base+"/api/v2/envelope/"+encodeURIComponent(row.envelope_id),{
     headers:{Authorization:config.DOCUMENSO_API_KEY,Accept:"application/json"},
-    cache:"no-store",signal:AbortSignal.timeout(20000),redirect:"error"
+    cache:"no-store",signal,redirect:"error"
    })
-   if(!response.ok||!response.headers.get("content-type")?.toLowerCase().includes("application/json"))
+   const discard=()=>{void response.body?.cancel().catch(()=>{})}
+   if(signal.aborted){discard();signal.throwIfAborted()}
+   const mediaType=response.headers.get("content-type")?.split(";",1)[0]?.trim().toLowerCase()
+   if(!response.ok||mediaType!=="application/json"){
+    discard()
     throw Error("Signing provider unavailable")
+   }
    const declared=response.headers.get("content-length")
-   if(declared!==null&&(!Number.isSafeInteger(Number(declared))||Number(declared)<0||Number(declared)>65536))
+   if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>65536)){
+    discard()
     throw Error("Signing response oversized")
+   }
+   const encoding=response.headers.get("content-encoding")?.trim().toLowerCase()
+   const expectedBytes=declared!==null&&(!encoding||encoding==="identity")?Number(declared):null
    const reader=response.body?.getReader()
    if(!reader)throw Error("Signing response unavailable")
+   const cancel=()=>{void reader.cancel(signal.reason).catch(()=>{})}
+   signal.addEventListener("abort",cancel,{once:true})
    const chunks:Uint8Array[]=[]
    let length=0
    try{
     while(true){
      const part=await reader.read()
+     signal.throwIfAborted()
      if(part.done)break
      length+=part.value.byteLength
-     if(length>65536){await reader.cancel().catch(()=>{});throw Error("Signing response oversized")}
+     if(length>65536){cancel();throw Error("Signing response oversized")}
+     if(expectedBytes!==null&&length>expectedBytes){cancel();throw Error("Signing response length mismatch")}
      chunks.push(part.value)
     }
-   }finally{reader.releaseLock()}
+   }finally{signal.removeEventListener("abort",cancel);reader.releaseLock()}
+   if(expectedBytes!==null&&length!==expectedBytes)throw Error("Signing response length mismatch")
    const bytes=new Uint8Array(length)
    let offset=0
    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
@@ -204,16 +299,11 @@ export async function finalAgreementsResponse(
    if(remote?.id!==row.envelope_id||
       !["DRAFT","PENDING","COMPLETED","REJECTED","CANCELLED"].includes(remote?.status))
     throw Error("Signing envelope mismatch")
-   const next:Record<string,readonly string[]>={
-    draft:["DRAFT","PENDING","COMPLETED","REJECTED","CANCELLED"],
-    sent:["PENDING","COMPLETED","REJECTED","CANCELLED"],
-    completed:["COMPLETED"],rejected:["REJECTED"],cancelled:["CANCELLED"]
-   }
-   if(!next[row.status]?.includes(remote.status))throw Error("Unexpected signing transition")
-   // Do not persist a provider-reported transition until the separate
-   // verified ledger reconciliation transaction has been deployed.
-   return updated(booking)
+   const observed=reconcileSigningState(row.status,remote.status)
+   // Expose the confirmed read, but do not persist a provider transition.
+   return done({bookingId:booking,versionId:version,version:sequence,state:row.status,
+    remoteState:observed,requiresReconciliation:observed!==row.status},false)
   }
   return failure(404,"unknown_action")
- }catch{return failure(422,"action_failed")}
+ }catch{signal?.throwIfAborted();return failure(422,"action_failed")}
 }

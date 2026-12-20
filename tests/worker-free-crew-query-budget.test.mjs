@@ -21,17 +21,17 @@ test('Tasks requests are RLS-scoped and bounded without altering manager permiss
  assert.match(tasks,/if \(!manager && !hasOpenAssignedEvent\) redirect\('\/events'\)/)
  assert.match(tasks,/ManagerOnly/)
  assert.match(tasks,/StaffAvailability/)
- assert.match(tasks,/action=\{createTask\}/)
+ assert.match(tasks,/<ManagerOnly><TaskCreateForm createAction=\{createTask\}/)
  assert.match(tasks,/action=\{removeTaskAssignment\}/)
 })
 
-test('Private work-media attachments use bounded signing batches under existing storage RLS',()=>{
- assert.match(tasks,/const attachmentPaths=\[\.\.\.new Set\(/)
- assert.match(tasks,/attachmentPaths\.length;offset\+=100/)
- assert.match(tasks,/\.createSignedUrls\(attachmentPaths\.slice\(offset,offset\+100\),300\)/)
- assert.match(tasks,/item\.path&&item\.signedUrl&&allowedPaths\.has\(item\.path\)/)
- assert.doesNotMatch(tasks,/\.createSignedUrl\(attachment\.storage_path, 300\)/)
- assert.match(tasks,/s\.from\('work_attachments'\)\.select\('\*'\)\.in\('task_id', taskIds\)/)
+test('Private work-media reads are bounded and signing uses the shared, scoped batch helper',()=>{
+ assert.match(tasks,/withRequestDeadline\(3400,signal=>requestQueryOnce\(/)
+ assert.match(tasks,/s\.from\('work_attachments'\)\.select\('id,task_id,storage_path,mime_type'\)\.in\('task_id',taskIds\)/)
+ assert.match(tasks,/scope\.has\(row\.task_id\)/)
+ assert.match(tasks,/signedWorkMedia\(attachmentRows\.map\(row=>row\.storage_path\)/)
+ assert.match(tasks,/\.from\('work-media'\)\.createSignedUrls\(paths,ttl\)/)
+ assert.doesNotMatch(tasks,/\.createSignedUrl\(/)
 })
 
 test('Events retains admin-wide availability, scoped staff response and all original workflow actions',()=>{
@@ -39,9 +39,9 @@ test('Events retains admin-wide availability, scoped staff response and all orig
  assert.match(events,/scopedAvailability,/)
  assert.match(events,/new Set\(events\.filter\(event=>Date\.parse\(event\.start_at\)<=nowMs\)/)
  assert.doesNotMatch(events,/\.select\('id'\)\.lte\('start_at','now'\)/)
- for(const action of ['createEvent','updateEvent','duplicateEvent','setEventAvailability','assignAvailableCrewShift']){
-  assert.ok(events.includes('action={'+action+'}'),action)
- }
+ for(const action of ['createEvent','duplicateEvent','assignAvailableCrewShift'])assert.ok(events.includes('createAction={'+action+'}'),action)
+ assert.equal((events.match(/<ConfirmedWriteForm createAction=\{setEventAvailability\} messages=\{availabilityFormCopy\(locale\)\} timeoutMs=\{11_000\} keepValues/g)||[]).length,2)
+ assert.match(events,/<ConfirmedWriteForm createAction=\{updateEvent\} messages=\{eventUpdateCopy\(locale\)\} keepValues/)
  assert.match(events,/EmergencyInformationPanel/)
  assert.match(events,/EventDocumentsPanel/)
  assert.match(events,/AdminOnly/)

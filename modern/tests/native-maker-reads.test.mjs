@@ -10,8 +10,9 @@ const qa="https://npbjrtiolqperdgljnhi.supabase.co"
 const validId="aaaabbbb-cccc-4ddd-8eee-000000000001"
 const cookie="uptilldawn-god-session=maker-token"
 const rule={automation_key:"fixture",enabled:true}
-const errors=[{id:validId,status:"open"}]
-function fixture({valid=true,owner=true,approved=true,role="staff",report=errors}={}){
+const roleRule=role=>({role,feature_key:"chat",label:"Fixture chat",group_key:"work",visible:true,enabled:true,condition_key:"always",sort_order:10,settings:{}})
+const errors=[{id:validId,status:"reported",route:"/fixture",error_message:"Synthetic report",created_at:"2026-03-16T18:00:00Z",updated_at:"2026-03-16T18:00:00Z",reported_count:1}]
+function fixture({valid=true,owner=true,approved=true,role="staff",report=errors,roleRules=args=>({data:[roleRule(args.p_role)],error:null})}={}){
  const calls=[]
  const db={
   rpc:async(name,args)=>{
@@ -20,7 +21,7 @@ function fixture({valid=true,owner=true,approved=true,role="staff",report=errors
     case "upt_god_session_valid":return {data:valid,error:null}
     case "upt_current_is_owner":return {data:owner,error:null}
     case "upt_current_effective_role":return {data:role,error:null}
-    case "upt_god_role_rules":return {data:[{feature_key:"chat",visible:true}],error:null}
+    case "upt_god_role_rules":return roleRules(args)
     case "upt_god_error_reports":return {data:errors,error:null}
     case "upt_god_data_catalog":return {data:[{table:"events"}],error:null}
     case "upt_god_data_rows":return {data:[{id:validId}],error:null}
@@ -68,7 +69,7 @@ test("God Mode role rules preserve validation, RLS token and original JSON",asyn
  const f=fixture()
  const res=await makerReadResponse(f.db,get("/api/god/rules?role=admin"),cookie,"/api/god/rules")
  assert.equal(res.status,200)
- assert.deepEqual(await res.json(),{rules:[{feature_key:"chat",visible:true}]})
+ assert.deepEqual(await res.json(),{rules:[roleRule("admin")]})
  assert.deepEqual(f.calls,[
   ["upt_god_session_valid",{p_token:"maker-token"}],
   ["upt_god_role_rules",{p_token:"maker-token",p_role:"admin"}]
@@ -76,6 +77,18 @@ test("God Mode role rules preserve validation, RLS token and original JSON",asyn
  const broken=await makerReadResponse(fixture().db,get("/api/god/rules?role=god"),cookie,"/api/god/rules")
  assert.equal(broken.status,400)
  assert.deepEqual(await broken.json(),{error:"Ongeldige rol."})
+})
+test("God Mode keeps unavailable role rules distinct from genuinely empty settings",async()=>{
+ for(const [data,error,status] of [[[],null,200],[null,null,503],[[],{code:"timeout"},503],
+ [null,{message:"internal fixture"},503],[[roleRule("staff")],null,503],
+ [[roleRule("admin"),roleRule("admin")],null,503]]){
+  const f=fixture({roleRules:()=>({data,error})})
+  const res=await makerReadResponse(f.db,get("/api/god/rules?role=admin"),cookie,"/api/god/rules")
+  assert.equal(res.status,status)
+  assert.equal(res.headers.get("cache-control"),"no-store")
+  assert.deepEqual(await res.json(),status===200?{rules:[]}:{error:"Rolregels konden niet worden geladen."})
+  assert.equal(f.calls.length,2)
+ }
 })
 test("Maker automation rules and preview role never trust browser-supplied role or owner",async()=>{
  const f=fixture()
@@ -103,7 +116,7 @@ test("Maker data catalog, bounded row offset and error summary are token-scoped"
  assert.ok(f.calls.some(([name,args])=>name==="upt_god_data_rows"&&args.p_offset===14&&args.p_table==="events"))
  const tooLarge=fixture()
  const invalid=await makerReadResponse(tooLarge.db,get("/api/god/data?table=events&offset=100001"),cookie,"/api/god/data")
- assert.equal(invalid.status,500)
+ assert.equal(invalid.status,400)
  assert.equal(tooLarge.calls.filter(x=>x[0]==="upt_god_data_rows").length,0)
  const report=fixture()
  const status=await makerReadResponse(report.db,get("/api/god/error-reports?limit=500"),cookie,"/api/god/error-reports")
@@ -146,6 +159,47 @@ test("stalled signed upload audit is cancelled and stays unknown, not an empty s
  assert.equal(result.headers.get("cache-control"),"private, no-store")
  assert.deepEqual(await result.json(),{error:"view_data_unavailable"})
 })
+for(const name of ["upt_god_session_valid","upt_god_upload_security_audit"]){
+ test("cancelled legacy Maker read settles without a replay: "+name,async()=>{
+  const f=fixture(),rpc=f.db.rpc,controller=new AbortController()
+  let observed,finish,signal,retries=0
+  const started=new Promise(resolve=>{observed=resolve})
+  const held=new Promise(resolve=>{finish=resolve})
+  f.db.rpc=(fn,args)=>{
+   if(fn!==name)return rpc(fn,args)
+   f.calls.push([fn,args])
+   const call=Object.assign(held,{
+    retry(enabled){assert.equal(enabled,false);retries++;return call},
+    abortSignal(value){signal=value;return call},
+   })
+   observed()
+   return call
+  }
+  const pending=godSourceReadResponse(f.db,cookie,[name],controller.signal)
+  let guard
+  try{
+   await started
+   controller.abort()
+   const response=await Promise.race([pending,new Promise(resolve=>{guard=setTimeout(()=>resolve(null),300)})])
+   assert.ok(response,"an interrupted Maker request should not wait for storage")
+   assert.equal(response.status,503)
+   assert.equal(response.headers.get("cache-control"),"private, no-store")
+   assert.deepEqual(await response.json(),{error:"view_data_unavailable"})
+   assert.equal(signal?.aborted,true)
+   assert.equal(retries,1)
+   assert.deepEqual(f.calls.map(([fn])=>fn),["upt_current_is_owner",name])
+  }finally{clearTimeout(guard);finish({data:true,error:null});await pending}
+ })
+}
+test("a legacy Maker session outage does not look like a confirmed sign-out",async()=>{
+ for(const [data,expectedStatus] of [[true,200],[false,200],[null,503],[[],503]]){
+  const f=fixture({valid:data})
+  const response=await godSourceReadResponse(f.db,cookie,["upt_god_session_valid"])
+  assert.equal(response.status,expectedStatus)
+  assert.deepEqual(await response.json(),expectedStatus===200?{value:{data,error:null}}:{error:"view_data_unavailable"})
+  assert.deepEqual(f.calls.map(([fn])=>fn),["upt_current_is_owner","upt_god_session_valid"])
+ }
+})
 test("error report GET preserves original approval, UUID and private RLS result",async()=>{
  const no=fixture({approved:false})
  const rejected=await userErrorReportReadResponse(no.db,get("/api/error-reports?id="+validId))
@@ -165,6 +219,14 @@ test("error report GET preserves original approval, UUID and private RLS result"
  assert.equal(cross.status,403)
  const empty=await userErrorReportReadResponse(fixture({report:[]}).db,get("/api/error-reports?id="+validId))
  assert.equal(empty.status,404)
+ for(const row of [{...errors[0],id:"aaaabbbb-cccc-4ddd-8eee-000000000002"},
+  {...errors[0],status:"resolved"}, {...errors[0],updated_at:"unknown"},[]]){
+  const rejected=await userErrorReportReadResponse(
+   fixture({report:[row]}).db,get("/api/error-reports?id="+validId))
+  assert.equal(rejected.status,503)
+  assert.equal(rejected.headers.get("cache-control"),"no-store")
+  assert.match((await rejected.json()).error,/tijdelijk/)
+ }
 })
 test("the seven newly native GET and read DTO endpoints deny anonymous calls without touching legacy backend",async()=>{
  let legacy=0
@@ -188,4 +250,130 @@ test("the standalone worker rejects a stale original bridge request before routi
  const direct=await app.request(origin+"/api/v1/health",{headers:{"X-UpTillDawn-Main-Bridge":"original-read-v1"}},env)
  assert.equal(direct.status,508)
  assert.deepEqual(await direct.json(),{error:"main_backend_recursion_blocked"})
+})
+
+test("ownership or approval outage is not an authoritative refusal and never starts the protected read",async()=>{
+ const checks=[
+  ["upt_current_is_owner",403,true,f=>makerReadResponse(f.db,get("/api/god/automation-rules"),cookie,"/api/god/automation-rules")],
+  ["upt_current_is_owner",403,true,f=>makerReadResponse(f.db,get("/api/god/preview-role"),cookie,"/api/god/preview-role")],
+  ["upt_current_is_owner",403,false,f=>godSourceReadResponse(f.db,cookie,["upt_god_upload_security_audit"])],
+  ["upt_is_approved",401,false,f=>userErrorReportReadResponse(f.db,get("/api/error-reports?id="+validId))],
+ ]
+ for(const [gate,denial,requiresGod,run] of checks){
+  for(const [result,status] of [
+   [{data:false,error:null},denial], [{data:null,error:null},503],
+   [{data:"true",error:null},503], [{data:false,error:{message:"synthetic outage"}},503],
+   [new Error("synthetic transport error"),503],
+  ]){
+   const f=fixture(),rpc=f.db.rpc
+   const calls=[]
+   f.db.rpc=(name,args)=>{
+    calls.push(name)
+    if(name!==gate)return rpc(name,args)
+    if(result instanceof Error)throw result
+    return Promise.resolve(result)
+   }
+   const response=await run(f)
+   assert.equal(response.status,status,gate+" expected "+status)
+   assert.match(response.headers.get("cache-control"),/no-store/)
+   assert.deepEqual(calls,requiresGod?["upt_god_session_valid",gate]:[gate])
+   assert.ok(!f.calls.some(([name])=>name==="from"))
+  }
+ }
+})
+
+test("stalled Maker ownership read times out, requests no retry and never loads preview",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const f=fixture(),rpc=f.db.rpc
+ let gateCalls=0,retries=[],signal
+ f.db.rpc=(name,args)=>{
+  if(name!=="upt_current_is_owner")return rpc(name,args)
+  gateCalls++
+  return {retry:enabled=>{retries.push(enabled);return {
+   abortSignal:value=>{signal=value;return new Promise(()=>{})}
+  }}}
+ }
+ const response=makerReadResponse(f.db,get("/api/god/preview-role"),cookie,"/api/god/preview-role")
+ await new Promise(resolve=>setImmediate(resolve))
+ t.mock.timers.tick(4500)
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(signal?.aborted,true)
+ assert.equal((await response).status,503)
+ assert.equal(gateCalls,1)
+ assert.deepEqual(retries,[false])
+ assert.deepEqual(f.calls,[["upt_god_session_valid",{p_token:"maker-token"}]])
+})
+test("God Data does not report empty or populated results after an incomplete read receipt",async()=>{
+ for(const error of [undefined,false,0,""]){
+  const f=fixture()
+  const lookup=f.db.rpc
+  let reads=0
+  f.db.rpc=(name,args)=>{
+   if(name!=="upt_god_data_catalog"&&name!=="upt_god_data_rows")return lookup(name,args)
+   reads++
+   const data=name==="upt_god_data_rows"?[{id:validId}]:[]
+   return Promise.resolve(error===undefined?{data}:{data,error})
+  }
+  for(const path of ["/api/god/data","/api/god/data?table=events&offset=0"]){
+   const response=await makerReadResponse(f.db,get(path),cookie,"/api/god/data")
+   assert.equal(response.status,503)
+   assert.deepEqual(await response.json(),{error:"Gegevens konden niet worden geladen."})
+  }
+  assert.equal(reads,2)
+ }
+})
+
+test('Maker rules view publishes only confirmed settings for the currently selected role',async()=>{
+ for(const role of ['staff','responsible_lead','admin']){
+  const chat={...roleRule(role),settings:{menu:'crew'}},stock={...roleRule(role),feature_key:'stock',
+   label:'Voorraad',condition_key:'assigned_workplace_role',sort_order:20,visible:true,enabled:false}
+  const known=[chat,stock]
+  for(const [reply,status] of [
+   [{data:known},503],
+   [{data:known,error:null},200],
+   [{data:[chat,{...stock,enabled:null}],error:null},503],
+   [{data:[chat,{...stock,condition_key:'pending'}],error:null},503],
+   [{data:[chat,{...stock,sort_order:20.5}],error:null},503],
+   [{data:[chat,{...stock,feature_key:''}],error:null},503],
+   [{data:[chat,{...stock,label:null}],error:null},503],
+   [{data:known,error:{code:'temporary_service'}},503],
+  ]){
+   const f=fixture({roleRules:()=>reply})
+   const response=await makerReadResponse(f.db,get('/api/god/rules?role='+role),cookie,'/api/god/rules')
+   assert.equal(response.status,status,role)
+   assert.equal(response.headers.get('cache-control'),'no-store')
+   assert.deepEqual(await response.json(),status===200?{rules:known}:{error:'Rolregels konden niet worden geladen.'})
+   assert.deepEqual(f.calls.at(-1),['upt_god_role_rules',{p_token:'maker-token',p_role:role}])
+   assert.equal(f.calls.length,2)
+  }
+ }
+})
+
+test('personal report tracking requires one current selection and preserves status without a new report',async()=>{
+ const tracked='/api/error-reports?id='+validId
+ const second='aaaabbbb-cccc-4ddd-8eee-000000000002'
+ const ambiguous=fixture()
+ const mixed=await userErrorReportReadResponse(ambiguous.db,get(tracked+'&id='+second))
+ assert.equal(mixed.status,400)
+ assert.deepEqual(await mixed.json(),{error:'Ongeldig foutrapport.'})
+ assert.ok(!ambiguous.calls.some(([kind])=>kind==='from'))
+ const current={...errors[0],updated_at:'2026-03-16T18:00:00.010002Z'}
+ for(const [row,status] of [
+  [{...current,status:'processing'},200],
+  [{...current,status:'needs_maker',maker_action_required:true},200],
+  [{...current,status:'failed',auto_action:'reload'},200],
+  [{...current,status:'dismissed'},200],
+  [{...current,status:'resolved',resolved_at:'2026-03-16T18:00:00.010003Z',maker_action_required:false},503],
+  [{...current,status:'resolved',resolved_at:'2026-03-16T18:00:00.010001Z',maker_action_required:true},503],
+  [{...current,status:'auto_resolved',resolved_at:'2026-03-16T18:00:00.010001Z',maker_action_required:false},200],
+ ]){
+  const f=fixture({report:[row]})
+  const response=await userErrorReportReadResponse(f.db,get(tracked))
+  assert.equal(response.status,status,JSON.stringify(row))
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  if(status===200)assert.deepEqual(await response.json(),{report:row})
+  else assert.match((await response.json()).error,/tijdelijk/)
+  assert.deepEqual(f.calls.filter(([kind])=>kind==='eq'),[['eq','id',validId]])
+  assert.equal(f.calls[0][0],'upt_is_approved')
+ }
 })

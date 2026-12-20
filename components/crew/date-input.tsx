@@ -14,7 +14,15 @@ function subscribeLanguage(update:()=>void){
  return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,update)
 }
 
-export function DateInput({ name, initial, required = true,label,timeZoneLabel='Lokale tijd' }: { name: string; initial?: string; required?: boolean;label?:string;timeZoneLabel?:string }) {
+type DateInputProps={name:string;initial?:string;required?:boolean;label?:string;timeZoneLabel?:string;describedBy?:string}
+
+export function DateInput(props:DateInputProps){
+ // A refreshed stored date must replace the old draft and its DST choice,
+ // while locale and other unrelated updates keep the user's current edit.
+ return <EditableDateInput key={JSON.stringify([props.name,props.initial||''])} {...props}/>
+}
+
+function EditableDateInput({ name, initial, required = true,label,timeZoneLabel='Lokale tijd',describedBy }:DateInputProps) {
   const hintId=useId()
   const inputRef=useRef<HTMLInputElement>(null)
   const [invalid,setInvalid]=useState(false)
@@ -41,7 +49,7 @@ export function DateInput({ name, initial, required = true,label,timeZoneLabel='
       required={required}
       value={local}
       aria-invalid={validation?true:undefined}
-      aria-describedby={validation?hintId:undefined}
+      aria-describedby={[describedBy,validation?hintId:undefined].filter(Boolean).join(' ')||undefined}
       className="w-full min-w-0 max-w-full rounded-lg border bg-background p-3"
       onChange={e => {
         const value=e.target.value

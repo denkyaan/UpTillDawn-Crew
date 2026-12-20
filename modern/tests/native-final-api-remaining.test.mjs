@@ -87,11 +87,10 @@ test("artist booking AI protects immutable communications and excludes financial
   bookingId:uuid,expectedNotes:"Previous notes",instruction,locale:"nl"
  }))
  let aiCalls=0
- const db={from:()=>({
-  select:()=>({eq:()=>({maybeSingle:async()=>({data:{
-   id:uuid,status:"confirmed",internal_notes:"Previous notes"
-  },error:null})})})
- })}
+ const q={select:()=>q,eq:()=>q,retry:()=>q,abortSignal:()=>q,maybeSingle:async()=>({data:{
+  id:uuid,status:"confirmed",internal_notes:"Previous notes"
+ },error:null})}
+ const db={from:()=>q}
  const blocked=await nativeBookingNotesProposal(db,request("Change the IBAN bank account for payment"),{
   run:async()=>{aiCalls++;throw Error("sensitive request must not touch AI")}
  })
@@ -239,13 +238,15 @@ test("Maker role preview and rule edits require both independent God session and
  const request=(path,body)=>makeRequest(path,"POST",JSON.stringify(body),{
   Cookie:"uptilldawn-god-session=fixture-strong-token"
  })
- let writes=0
+ let writes=0,savedRules=[]
+ const fixtureRule={role:"staff",feature_key:"chat",label:"Fixture",group_key:"work",visible:true,enabled:true,condition_key:"always",sort_order:90,settings:{}}
  const db={rpc:async(name,args)=>{
   if(name==="upt_god_session_valid")return {data:true,error:null}
   if(name==="upt_current_is_owner")return {data:true,error:null}
+  if(name==="upt_god_role_rules")return {data:savedRules,error:null}
   writes++
   if(name==="upt_set_admin_role_mode")return {data:args.p_role,error:null}
-  if(name==="upt_god_save_role_rules")return {data:null,error:null}
+  if(name==="upt_god_save_role_rules"){savedRules=args.p_rules;return {data:null,error:null}}
   throw Error("unexpected RPC "+name)
  }}
  const valid=await nativeGodPreviewRolePost(db,request(
@@ -258,10 +259,10 @@ test("Maker role preview and rule edits require both independent God session and
  ),"uptilldawn-god-session=fixture-strong-token")
  assert.equal(denied.status,400)
  const edited=await nativeGodRulesPost(db,request(
-  "/api/god/rules",{role:"staff",rules:[]}
+  "/api/god/rules",{role:"staff",rules:[fixtureRule]}
  ),"uptilldawn-god-session=fixture-strong-token")
  assert.equal(edited.status,200)
- assert.deepEqual(await edited.json(),{ok:true,rules:[]})
+ assert.deepEqual(await edited.json(),{ok:true,rules:[{...fixtureRule,sort_order:10}]})
  assert.equal(writes,2)
  const noCookie=await nativeGodPreviewRolePost(db,request(
   "/api/god/preview-role",{role:"admin"}
@@ -282,7 +283,7 @@ test("error ingestion strips URL details and never sends database error text to 
   if(name==="upt_is_approved")return {data:true,error:null}
   assert.equal(name,"upt_report_client_error")
   input=args
-  return {data:null,error:{message:secret}}
+  return {data:null,error:{code:"P0001",message:secret}}
  }}
  const response=await nativeUserErrorReportPost(db,makeRequest(
   "/api/error-reports","POST",JSON.stringify({
@@ -292,4 +293,93 @@ test("error ingestion strips URL details and never sends database error text to 
  assert.equal(response.status,400)
  assert.equal(input.p_route,"/events")
  assert.equal((await response.json()).error,"Foutrapport kon niet worden opgeslagen.")
+})
+
+test("Maker role-rule saves require a matching read-back and do not retry uncertain writes",async()=>{
+ const row={role:"staff",feature_key:"chat",label:"Changed",group_key:"work",visible:true,enabled:true,condition_key:"always",sort_order:10,settings:{second:1,first:{order:[1,2]}}}
+ for(const scenario of ["good","skipped","transport","wrong-role","wrong-values","bad-void","duplicate"]){
+  const calls=[]
+  const db={rpc:async(name)=>{
+   calls.push(name)
+   if(name==="upt_god_session_valid"||name==="upt_current_is_owner")return {data:true,error:null}
+   if(name==="upt_god_save_role_rules"){
+    if(scenario==="transport")throw Error("Fixture transport closed")
+    return {data:scenario==="bad-void"?undefined:null,error:null}
+   }
+   assert.equal(name,"upt_god_role_rules")
+   const settings={first:{order:[1,2]},second:1}
+   return {data:scenario==="skipped"?[]:[{...row,settings,
+    role:scenario==="wrong-role"?"admin":"staff",enabled:scenario!=="wrong-values"}],error:null}
+  }}
+  const request=new Request("http://127.0.0.1/api/god/rules",{method:"POST",body:JSON.stringify({role:"staff",rules:scenario==="duplicate"?[row,row]:[row]})})
+  const response=await nativeGodRulesPost(db,request,"uptilldawn-god-session=local-test")
+  assert.equal(response.status,scenario==="good"?200:scenario==="duplicate"?400:503,scenario)
+  assert.equal(calls.filter(call=>call==="upt_god_save_role_rules").length,scenario==="duplicate"?0:1)
+  assert.equal(calls.filter(call=>call==="upt_god_role_rules").length,["transport","bad-void","duplicate"].includes(scenario)?0:1)
+  const payload=await response.json()
+  if(scenario==="good")assert.deepEqual(payload,{ok:true,rules:[row]})
+  else assert.equal("ok" in payload,false)
+ }
+})
+
+test('native error intake stops an interrupted body and never queues a partial report',async()=>{
+ const end=new AbortController(),calls=[]
+ let ready,stream,cancellations=0
+ const started=new Promise(resolve=>{ready=resolve})
+ const body=new ReadableStream({
+  start(controller){stream=controller},
+  pull(){ready()},
+  cancel(){cancellations++},
+ },{highWaterMark:0})
+ const db={rpc:async name=>{calls.push(name);return {data:true,error:null}}}
+ const req=new Request(origin+'/api/error-reports',{
+  method:'POST',headers:{origin,'content-type':'application/json'},body,duplex:'half',signal:end.signal,
+ })
+ const pending=nativeUserErrorReportPost(db,req,undefined,()=>assert.fail('never queue an incomplete report'))
+ await started
+ end.abort()
+ const late=setTimeout(()=>{
+  if(!cancellations){
+   stream.enqueue(new TextEncoder().encode('{"route":"/events","errorMessage":"Fixture"}'))
+   stream.close()
+  }
+ },30)
+ try{
+  const result=await pending
+  assert.equal(result.status,408)
+  assert.equal(result.headers.get('cache-control'),'no-store')
+  assert.equal(cancellations,1)
+  assert.deepEqual(calls,['upt_is_approved'])
+ }finally{clearTimeout(late)}
+})
+
+test('Main artist archive distinguishes held Storage reads from confirmed absence',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const pdf=new TextEncoder().encode('%PDF-1.7\nSynthetic delayed archive\n%%EOF\n')
+ const path='artist/'+uuid+'/v1/signed-'+createHash('sha256').update(pdf).digest('hex')+'.pdf'
+ const pending=Promise.withResolvers(),started=Promise.withResolvers()
+ let downloads=0
+ const db={from:()=>({select:()=>({eq:()=>({eq:()=>({
+  maybeSingle:async()=>({data:{id:uuid,version_number:1,approved_at:'2026-11-20T12:00:00Z'},error:null})
+ })})})}),storage:{from:()=>({download(selected,_options,parameters){
+  assert.equal(selected,path)
+  const signal=parameters?.signal
+  downloads++
+  if(downloads===1){started.resolve(signal);return pending.promise}
+  return Promise.resolve({data:null,error:{status:404}})
+ }})}}
+ const request=()=>makeRequest('/portals/administration/modules/artists/'+uuid+'/agreement/archive/'+uuid+'?path='+encodeURIComponent(path),'GET')
+ const result=nativeArtistContractArchive(db,request(),uuid,uuid)
+ const signal=await started.promise
+ t.mock.timers.tick(20_000)
+ const blocked=await result
+ assert.equal(blocked.status,503)
+ assert.equal(blocked.headers.get('Cache-Control'),'private, no-store')
+ assert.equal(signal.aborted,true)
+ pending.resolve({data:new Blob([pdf]),error:null})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(downloads,1)
+ const missing=await nativeArtistContractArchive(db,request(),uuid,uuid)
+ assert.equal(missing.status,404)
+ assert.equal(downloads,2)
 })

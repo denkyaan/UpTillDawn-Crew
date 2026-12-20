@@ -58,9 +58,10 @@ export function ProfileForm({
 
   useEffect(() => {
     const lifecycle=new AbortController()
-    void withRequestDeadline(8000,signal=>createClient().rpc('upt_current_profile_completion').abortSignal(signal),lifecycle.signal)
-      .then(({data})=>{
-        if(!lifecycle.signal.aborted&&data?.length===1)setRequiredCompletion(Boolean(data[0]?.required&&!data[0].completed))
+    void withRequestDeadline(8000,signal=>createClient().rpc('upt_current_profile_completion').retry(false).abortSignal(signal),lifecycle.signal)
+      .then(({data,error})=>{
+        if(!lifecycle.signal.aborted&&!error&&Array.isArray(data)&&data.length===1&&data[0]?.required===true&&typeof data[0].completed==='boolean')
+          setRequiredCompletion(!data[0].completed)
       },()=>{})
     return()=>{lifecycle.abort()}
   }, [])
@@ -134,9 +135,9 @@ export function ProfileForm({
         try { sessionStorage.removeItem('uptilldawn-training-preferred-workplace') } catch { /* Optional local preference. */ }
       }
 
-      const {data:completion,error:completionError}=await withRequestDeadline(8000,signal=>s.rpc('upt_current_profile_completion').abortSignal(signal))
-      const state=completion?.[0]
-      if(completionError||completion?.length!==1||typeof state?.required!=='boolean'||typeof state.completed!=='boolean')
+      const {data:completion,error:completionError}=await withRequestDeadline(8000,signal=>s.rpc('upt_current_profile_completion').retry(false).abortSignal(signal))
+      const state=Array.isArray(completion)&&completion.length===1?completion[0]:null
+      if(completionError||typeof state?.required!=='boolean'||typeof state.completed!=='boolean'||(!state.required&&!state.completed))
         throw new Error('Profielvoltooiing niet bevestigd.')
       if(state.required&&!state.completed){
         const {data:complete,error:completeError}=await withRequestDeadline(12000,signal=>s.rpc('upt_mark_own_profile_complete').abortSignal(signal))

@@ -1,9 +1,11 @@
 "use client"
 import {useCallback,useEffect,useRef,useState,type ChangeEvent} from "react"
 import {validateProviderTransactionCsv} from "@/lib/administration/provider-transaction-import"
+import {readProviderMappingRows,type ProviderMappingRow as Mapping} from "@/lib/administration/provider-event-mapping"
 import type {readProviderTransactionOverview} from "@/lib/administration/provider-transaction-overview"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 import {translateAppExtraUi} from "@/lib/ui-translation-catalog-app-extra"
+import {readLocalCsvFile,unreadableLocalCsv} from "@/lib/administration/local-csv-file"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {createClient} from "@/lib/supabase/crew-client"
 import {providerEventNameKey,readProviderEventNames} from "@/lib/administration/provider-event-names"
@@ -17,7 +19,6 @@ const unconfirmedImportCopy={
  de:"Die Speicherung konnte nicht bestätigt werden. Prüfe den Bericht, bevor du dieselbe Datei erneut versuchst.",
 } as const
 
-type Mapping={id:string;provider:"eventix"|"sumup"|"eventpay";external_event_id:string;event_id:string;enabled:boolean}
 type Overview=ReturnType<typeof readProviderTransactionOverview>
 const copy={
  nl:{title:"Providerbetalingen en terugbetalingen",walletLiability:"EventPay-kaartopladingen · prepaid verplichting, geen omzet",bar:"Bar",eventpayName:"EventPay",intro:"Importeer genormaliseerde Eventix/SumUp/EventPay-transacties via een actieve evenementkoppeling. Dit is een gecontroleerd providerregister, geen bankafschrift of boekhoudkundige betaling. Facturen, kassa en voorraad worden niet automatisch gewijzigd.",refresh:"Koppelingen vernieuwen",mapping:"Actieve koppeling",file:"Transactie-CSV (max. 1 MB, 500 regels)",template:"CSV-sjabloon downloaden",emptyMapping:"Er zijn geen actieve evenementkoppelingen. Activeer eerst een koppeling onder Ticketing.",loading:"Transacties laden…",failed:"Koppelingen konden niet worden geladen. Probeer opnieuw.",invalid:"Ongeldig bestand. Controleer de regels en het externe evenement-ID.",valid:"Import gecontroleerd",rows:"Regels",paid:"Betaald volgens provider",refund:"Terugbetaald volgens provider",pending:"In behandeling",import:"Transacties registreren",busy:"Transacties opslaan…",saved:"Nieuwe transacties",skipped:"Bestaande regels overgeslagen",conflict:"Import geweigerd: koppeling gewijzigd of bestaande transactie heeft afwijkende gegevens. Geen gedeeltelijke import.",error:"Import mislukt; geen bevestigde opslag.",report:"Afstemming providertransacties",total:"Netto omzet volgens provider (zonder opladingen)",tx:"Transactiestatussen",events:"Per evenement",tickets:"Tickets",merch:"Merch",tokens:"Tokens",exceptions:"Uitzonderingen ter controle",unmatched:"Niet gematcht",conflicts:"Conflicten",duplicates:"Duplicaten",download:"Afstemming CSV",downloadExceptions:"Uitzonderingen CSV",noRecords:"Er zijn nog geen providertransacties opgeslagen.",limited:"Dit rapport verifieert geïmporteerde transacties onderling. Het bevestigt geen ontvangen bankuitbetalingen of automatisch geboekte omzet.",normalizedFormat:"EventPay: gebruik het genormaliseerde CSV-sjabloon na controle tegen het officiële transactieoverzicht. Geen ruwe kaartcodes of wallet-ID’s importeren. Bar en Merch zijn omzet; topups zijn tegoedverplichtingen. Dit start geen betalingen."},
@@ -31,8 +32,6 @@ const eventPayCopy={
  en:{mode:"EventPay via CSV · no live terminal connection",latest:"Most recent transaction in the import",recorded:"Last newly recorded row",unknown:"Time unknown",none:"No EventPay transactions have been imported for this event."},
  de:{mode:"EventPay per CSV · keine Live-Terminalverbindung",latest:"Neueste Transaktion im Import",recorded:"Letzter neu erfasster Eintrag",unknown:"Zeit unbekannt",none:"Für dieses Event wurden noch keine EventPay-Transaktionen importiert."},
 } as const
-const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
-const external=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/
 const reportCopy={
  nl:['Overzicht opnieuw laden','Het transactieoverzicht is niet bevestigd. CSV-import blijft beschikbaar als de koppeling is bevestigd.','De laatste geregistreerde transacties zijn niet bevestigd.'],
  en:['Reload report','The transaction report could not be confirmed. CSV import remains available if the mapping is confirmed.','The latest recorded transactions could not be confirmed.'],
@@ -48,18 +47,11 @@ const labelCopy={
 async function readMappings(signal:AbortSignal):Promise<Mapping[]>{
  const response=await fetch("/api/administration/provider-mappings",{cache:"no-store",signal})
  if(!response.ok)throw Error("Provider mappings unavailable")
- const mappingsValue:unknown=await response.json()
- if(!mappingsValue||typeof mappingsValue!=="object"||!Array.isArray((mappingsValue as {mappings?:unknown}).mappings))
-  throw Error("Invalid mappings")
- return (mappingsValue as {mappings:unknown[]}).mappings.filter((item):item is Mapping=>{
-  if(!item||typeof item!=="object")return false
-  const row=item as Record<string,unknown>
-  return typeof row.id==="string"&&uuid.test(row.id)
-   &&(row.provider==="eventix"||row.provider==="sumup"||row.provider==="eventpay")
-   &&typeof row.event_id==="string"&&uuid.test(row.event_id)
-   &&typeof row.external_event_id==="string"&&external.test(row.external_event_id)
-   &&row.enabled===true
- })
+ const value:unknown=await response.json()
+ const rows=value&&typeof value==="object"&&!Array.isArray(value)&&"mappings" in value?
+  readProviderMappingRows(value.mappings):null
+ if(!rows)throw Error("Invalid mappings")
+ return rows.filter(row=>row.enabled)
 }
 async function readOverview(signal:AbortSignal):Promise<Overview>{
  const response=await fetch("/api/administration/provider-transactions",{cache:"no-store",signal})
@@ -78,8 +70,12 @@ export default function ProviderTransactionWorkspace({locale}:{locale:SupportedU
  const [reportVersion,setReportVersion]=useState(0),[mappingVersion,setMappingVersion]=useState(0)
  const [loading,setLoading]=useState(true),[failure,setFailure]=useState(false),[busy,setBusy]=useState(false)
  const [file,setFile]=useState<File|null>(null),[csv,setCsv]=useState<string|null>(null),[feedback,setFeedback]=useState("")
+ const fileRead=useRef<AbortController|null>(null)
+ const [readingFile,setReadingFile]=useState(false)
+ useEffect(()=>()=>fileRead.current?.abort(),[])
+ const fileReadingCopy={nl:"Bestand lezen…",fr:"Lecture du fichier…",en:"Reading file…",de:"Datei wird gelesen…"}[locale]
  const mappingBeforeRefresh=useRef<Mapping|null>(null)
- const resetFile=useCallback(()=>{revision.current++;setFile(null);setCsv(null);setFeedback("")},[])
+ const resetFile=useCallback(()=>{revision.current++;fileRead.current?.abort();fileRead.current=null;setReadingFile(false);setFile(null);setCsv(null);setFeedback("")},[])
  function reloadReport(){
   setReport({status:"loading"})
   setReportVersion(version=>version+1)
@@ -129,14 +125,19 @@ export default function ProviderTransactionWorkspace({locale}:{locale:SupportedU
  const dateTime=(value:string)=>new Intl.DateTimeFormat(locale,{dateStyle:"short",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(value))
  const eventName=(id:string)=>labels?.get(id)??id
  async function chooseFile(event:ChangeEvent<HTMLInputElement>){
-  const next=event.target.files?.[0],version=++revision.current
-  setFile(null);setCsv(null);setFeedback("")
+  const input=event.currentTarget,next=input.files?.[0]
+  resetFile()
+  const version=revision.current
   if(!next)return
   if(next.size===0||next.size>1_000_000||!next.name.toLowerCase().endsWith(".csv")){setFeedback(t.invalid);return}
+  const controller=new AbortController()
+  fileRead.current=controller;setReadingFile(true)
   try{
-   const content=await next.text()
-   if(version===revision.current){setFile(next);setCsv(content)}
-  }catch{if(version===revision.current)setFeedback(t.invalid)}
+   const content=await readLocalCsvFile(next,controller.signal)
+   if(version===revision.current&&!controller.signal.aborted){setFile(next);setCsv(content)}
+  }catch{
+   if(version===revision.current&&!controller.signal.aborted){input.value="";setFeedback(unreadableLocalCsv[locale])}
+  }finally{if(fileRead.current===controller&&!controller.signal.aborted){fileRead.current=null;setReadingFile(false)}}
  }
  async function save(){
   if(loading||failure||busy||importLock.current||!selected||!file||!preview||preview.errors.length||!preview.rows.length)return
@@ -205,6 +206,7 @@ export default function ProviderTransactionWorkspace({locale}:{locale:SupportedU
     <input key={JSON.stringify([selected.id,selected.provider,selected.event_id,selected.external_event_id])} type="file" accept=".csv,text/csv" disabled={busy||loading||failure} onChange={chooseFile} className="max-w-full rounded-lg border p-2"/>
    </label>
    <a href={"data:text/csv;charset=utf-8,"+encodeURIComponent(example)} download="provider-transactions-example.csv" className="inline-block text-sm text-violet-400 underline">{t.template}</a>
+   {readingFile&&<p role="status" className="text-sm">{fileReadingCopy}</p>}
    {preview&&<div role="status" className="text-sm">{preview.errors.length
     ?<p>{t.invalid} ({preview.errors.slice(0,20).map(e=>e.line).join(", ")})</p>
     :<p>{t.valid}: {t.rows} {preview.rows.length} · {t.paid}: {money(preview.paidCents)} · {t.refund}: {money(preview.refundedCents)} · {t.pending}: {preview.pendingCount}</p>}</div>}

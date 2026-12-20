@@ -4,6 +4,8 @@
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {parseIntegrationConfiguration} from "../../../lib/administration/integration-credentials.ts"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {singleIntegrationRead} from "./native-integration-read.ts"
 import {requestHasSameOrigin} from "../../../lib/request-origin.ts"
 import {openOAuthToken,sealOAuthToken,validMasterKey} from "./provider-oauth.ts"
 import {checkProviderConnection,type ConnectionProvider} from "./native-provider-probes.ts"
@@ -15,6 +17,7 @@ type Env={UPT_INTEGRATION_ENCRYPTION_KEY?:string;
  UPT_BILLIT_OAUTH_ENV?:string}
 const noStore={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"} as const
 const fail=(error:string,status:number)=>Response.json({status:"unavailable",error},{status,headers:noStore})
+const providerReadDeadlineMs=5000
 const vendors=["sumup","documenso","banking","peppol"] as const
 function isConnectionProvider(x:unknown):x is ConnectionProvider{
  return typeof x==="string"&&vendors.some(y=>y===x)
@@ -91,10 +94,11 @@ async function refreshProvider(provider:"sumup"|"peppol",stored:Record<string,st
  if(!valid)throw Error("oauth_reauthorization_required")
  return valid
 }
-async function configuration(db:Db,provider:ConnectionProvider,env:Env){
- const {data,error}=await db.rpc("upt_integration_credentials",{
-  p_action:"read",p_provider:provider,p_ciphertext:null
- })
+async function configuration(db:Db,provider:ConnectionProvider,env:Env,requestSignal:AbortSignal){
+ const {data,error}=await withRequestDeadline(providerReadDeadlineMs,signal=>singleIntegrationRead(
+  db.rpc("upt_integration_credentials",{p_action:"read",p_provider:provider,p_ciphertext:null}),signal
+ ),requestSignal)
+ requestSignal.throwIfAborted()
  if(error||!data||typeof data!=="object"||Array.isArray(data))
   throw Error("integration_storage_unavailable")
  const row=data as Record<string,unknown>
@@ -111,6 +115,7 @@ async function configuration(db:Db,provider:ConnectionProvider,env:Env){
    const expiry=Number(checked[p+"_OAUTH_EXPIRES_AT"])
    if(!Number.isSafeInteger(expiry))throw Error("oauth_reauthorization_required")
    if(expiry<=Date.now()/1000+120){
+    requestSignal.throwIfAborted()
     const changed=await refreshProvider(provider,checked,env)
     // The existing SQL vault audits the delegated refresh as a server-only
     // connection update; browser never receives the tokens or ciphertext.
@@ -133,14 +138,16 @@ export async function nativeProviderConnectionCheck(
 ):Promise<Response>{
  if(!requestHasSameOrigin(request))return fail("forbidden",403)
  try{
-  const {data:allowed,error}=await db.rpc("upt_can_manage_integrations")
+  const {data:allowed,error}=await withRequestDeadline(providerReadDeadlineMs,signal=>
+   singleIntegrationRead(db.rpc("upt_can_manage_integrations"),signal),request.signal)
   if(error)return fail("authorization_unavailable",503)
   if(allowed!==true)return fail("forbidden",403)
  }catch{return fail("authorization_unavailable",503)}
- if(!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
+ if(request.headers.get("content-type")?.split(";",1)[0].trim().toLowerCase()!=="application/json")
   return fail("unsupported",415)
  let value:unknown
- try{value=await readStrictJson(request,256)}catch(error){
+ try{value=await readStrictJson(request,256,{signal:request.signal,timeoutMs:4000})}catch(error){
+  if(error instanceof Error&&error.name==="TimeoutError")return fail("invalid_request",408)
   return fail("invalid_request",error instanceof Error&&error.message==="too_large"?413:400)
  }
  if(!value||typeof value!=="object"||Array.isArray(value))
@@ -150,14 +157,17 @@ export async function nativeProviderConnectionCheck(
   return fail("invalid_provider",422)
  const provider=object.provider
  let managed:Record<string,string|undefined>|null=null
- try{managed=await configuration(db,provider,env)}
+ try{
+  managed=await configuration(db,provider,env,request.signal)
+  request.signal.throwIfAborted()
+ }
  catch(error){
   if(error instanceof Error&&(
    error.message==="oauth_reauthorization_required"||error.message==="oauth_environment_changed"))
    return fail("provider_reauthorization_required",409)
   return fail("integration_storage_unavailable",503)
  }
- const result=await checkProviderConnection(provider,managed||{})
+ const result=await checkProviderConnection(provider,managed||{},request.signal)
  return Response.json({status:result,
   scope:provider==="banking"?"bank_accounts_read_only":"credentials_only"
  },{headers:noStore})

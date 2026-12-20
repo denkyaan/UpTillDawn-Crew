@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {validateProviderEventMappings,resolveProviderEvent} from '../lib/administration/provider-event-mapping.ts'
-import {validateProviderTransactionCsv} from '../lib/administration/provider-transaction-import.ts'
+import {confirmedProviderTransactionImport,validateProviderTransactionCsv} from '../lib/administration/provider-transaction-import.ts'
 import {reconcileExternalSales} from '../lib/administration/sales-channel-reconciliation.ts'
 import {buildSalesReconciliationReport,salesReconciliationCsv} from '../lib/administration/sales-reconciliation-report.ts'
 import {decodeProviderTransactions,eventPayRecordedCoverage} from '../lib/administration/provider-transaction-report.ts'
@@ -98,10 +98,18 @@ test('database refuses mixed-provider category records and never enables in-app 
  assert.match(migration,/v_mapping\.provider='eventpay'/)
  assert.doesNotMatch(migration,/CREATE TABLE.*wallet|UPDATE public\.sales_transactions|SET balance=/i)
  const api=read('app/api/administration/provider-transactions/route.ts')
- assert.match(api,/mapping\.provider as 'eventix'\|'sumup'\|'eventpay'/)
- assert.match(api,/upt_import_admin_provider_transactions/)
- assert.doesNotMatch(api,/wallet|topupCharge|paymentIntent/i)
- const settlement=read('app/api/administration/provider-settlements/route.ts')
+ const worker=read('modern/src/api/native-provider-mutations.ts')
+ const importer=read('lib/administration/provider-transaction-import.ts')
+ for(const route of [api,worker]){
+  assert.match(route,/await confirmedProviderTransactionImport\(/)
+  assert.doesNotMatch(route,/\.rpc\('upt_import_admin_provider_transactions'/)
+ }
+ assert.match(importer,/readProviderMappingRows\(/)
+ assert.match(importer,/mapping\.id\.toLowerCase\(\)!==mappingId\|\|!mapping\.enabled/)
+ assert.match(importer,/validateProviderTransactionCsv\([^\n]*mapping\.provider\)/)
+ assert.match(importer,/upt_import_admin_provider_transactions/)
+ for(const source of [api,worker,importer])assert.doesNotMatch(source,/wallet|topupCharge|paymentIntent/i)
+ const settlement=read('modern/src/api/native-bank-settlement-writes.ts')
  assert.match(settlement,/\.in\('provider',\['eventix','sumup'\]\)/)
 })
 
@@ -132,4 +140,103 @@ test('missing import metadata does not invent a recent terminal or import timest
  assert.match(workspace,/loading\|\|failure\|\|busy/)
  assert.match(workspace,/lastTransactionAt/)
  assert.match(workspace,/lastRecordedAt/)
+})
+test('a provider import must have eight distinct column names, not one quoted field with two names',()=>{
+ const valid=row('PAY-1','bar','sale-1','3.50')
+ const fused=header.replace('transaction_id,external_event_id','"transaction_id,external_event_id"')
+ const observed=validateProviderTransactionCsv(fused+valid,eventId,external,500,'eventpay')
+ assert.deepEqual(observed,{rows:[],paidCents:0,refundedCents:0,pendingCount:0,errors:[{line:1,message:'Invalid transaction header'}]})
+ const quoted=header.trimEnd().split(',').map(col=>'"'+col+'"').join(',')+'\r\n'
+ assert.equal(validateProviderTransactionCsv(quoted+valid,eventId,external,500,'eventpay').paidCents,350)
+})
+test('the maximum supported EventPay batch totals exactly and an extra transaction rejects the whole batch',()=>{
+ const maximum=Array.from({length:500},(_,index)=>row('MAX-'+index,'bar','same-sale','999999999.99')).join('')
+ const result=validateProviderTransactionCsv(header+maximum,eventId,external,500,'eventpay')
+ assert.deepEqual(result.errors,[])
+ assert.equal(result.rows.length,500)
+ assert.equal(result.paidCents,49_999_999_999_500)
+ const rejected=validateProviderTransactionCsv(header+maximum+row('EXTRA','bar','sale','1.00'),eventId,external,500,'eventpay')
+ assert.deepEqual(rejected,{rows:[],paidCents:0,refundedCents:0,pendingCount:0,errors:[{line:1,message:'Too many transactions'}]})
+ const wide=validateProviderTransactionCsv(header+'too-many'+','.repeat(32)+String.fromCharCode(10),eventId,external,500,'eventpay')
+ assert.deepEqual(wide,{rows:[],paidCents:0,refundedCents:0,pendingCount:0,errors:[{line:1,message:'Too many columns'}]})
+})
+test('the signed import never records a transaction from a malformed header',async()=>{
+ const mapping='223e4567-e89b-42d3-a456-426614174000'
+ let reads=0,writes=0
+ const query={
+  eq(){return query},
+  async maybeSingle(){reads++;return {data:{id:mapping,event_id:eventId,external_event_id:external,provider:'eventpay',enabled:true},error:null}}
+ }
+ const db={
+  from(){return {select(){return query}}},
+  rpc(){writes++;throw new Error('Malformed CSV must not be written')},
+ }
+ const form=new FormData()
+ form.set('mappingId',mapping)
+ form.set('file',new File([header.replace('transaction_id,external_event_id','"transaction_id,external_event_id"')
+  +row('PAY-1','bar','sale-1','3.50')],'eventpay.csv',{type:'text/csv'}))
+ const result=await confirmedProviderTransactionImport(db,new Request('http://127.0.0.1/api/import',{method:'POST',body:form}))
+ assert.equal(result.status,422)
+ assert.equal(result.body.error,'invalid_rows')
+ assert.equal(reads,1)
+ assert.equal(writes,0)
+})
+
+test('the EventPay import requires explicit lookup and write confirmations without replay',async()=>{
+ const mapping='223e4567-e89b-42d3-a456-426614174000'
+ const linked={id:mapping,event_id:eventId,external_event_id:external,provider:'eventpay',enabled:true}
+ const receipt={inserted:1,skipped:0}
+ for(const error of [undefined,false,0,'']){
+  for(const stage of ['mapping','import']){
+   let reads=0,writes=0
+   const response=data=>error===undefined?{data}:{data,error}
+   const lookup={
+    eq(){return lookup},
+    async maybeSingle(){reads++;return stage==='mapping'?response(linked):{data:linked,error:null}},
+   }
+   const db={from(){return {select:()=>lookup}},async rpc(){writes++;return response(receipt)}}
+   const form=new FormData()
+   form.set('mappingId',mapping)
+   form.set('file',new File([header+row('CONFIRM-1','bar','sale-1','3.50')],'eventpay.csv',{type:'text/csv'}))
+   const result=await confirmedProviderTransactionImport(db,new Request('http://127.0.0.1/api/import',{method:'POST',body:form}))
+   assert.deepEqual(result,{status:503,body:{error:stage==='mapping'?'mapping_unavailable':'unexpected_import_result'}})
+   assert.equal(reads,1)
+   assert.equal(writes,stage==='mapping'?0:1)
+  }
+ }
+})
+
+test('EventPay import propagates cancellation to the active operation and ignores late confirmations',async()=>{
+ const mapping='223e4567-e89b-42d3-a456-426614174000'
+ const linked={id:mapping,event_id:eventId,external_event_id:external,provider:'eventpay',enabled:true}
+ for(const stage of ['mapping','write']){
+  const cancel=new AbortController(),calls=[]
+  let resume,start
+  const started=new Promise(resolve=>{start=resolve}), held=new Promise(resolve=>{resume=resolve})
+  let lookupSignal,writeSignal
+  const lookup={
+   eq(){return lookup},
+   retry(value){calls.push(['mappingRetry',value]);return lookup},
+   abortSignal(signal){lookupSignal=signal;return lookup},
+   maybeSingle(){calls.push('mapping');if(stage==='mapping'){start();return held}return Promise.resolve({data:linked,error:null})},
+  }
+  const operation={
+   retry(value){calls.push(['writeRetry',value]);return operation},
+   abortSignal(signal){writeSignal=signal;start();return held},
+  }
+  const db={from(){return {select:()=>lookup}},rpc(){calls.push('write');return operation}}
+  const form=new FormData()
+  form.set('mappingId',mapping)
+  form.set('file',new File([header+row('ABORT-1','bar','sale-1','3.50')],'eventpay.csv',{type:'text/csv'}))
+  const result=confirmedProviderTransactionImport(db,new Request('http://127.0.0.1/api/import',{method:'POST',body:form,signal:cancel.signal}))
+  await started
+  assert.equal(lookupSignal.aborted,false)
+  if(stage==='write')assert.equal(writeSignal,lookupSignal)
+  cancel.abort()
+  assert.deepEqual(await result,{status:503,body:{error:stage==='mapping'?'mapping_unavailable':'unexpected_import_result'}})
+  assert.equal(lookupSignal.aborted,true)
+  resume({data:stage==='mapping'?linked:{inserted:1,skipped:0},error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(calls,stage==='mapping'?[['mappingRetry',false],'mapping']:[['mappingRetry',false],'mapping','write',['writeRetry',false]])
+ }
 })

@@ -246,6 +246,10 @@ export const CREW_EXTRA_TRANSLATIONS:Record<string,Row>={
   "Zoeken mislukt.":{fr:"La recherche a échoué.",en:"Search failed.",de:"Suche fehlgeschlagen."},
   "Bericht vastgepind.":{fr:"Message épinglé.",en:"Message pinned.",de:"Nachricht angepinnt."},
   "Pin verwijderd.":{fr:"Épingle retirée.",en:"Pin removed.",de:"Pin entfernt."},
+  "Meldingsinstelling niet bevestigd.":{fr:"Réglage des notifications non confirmé.",en:"Notification setting not confirmed.",de:"Benachrichtigungseinstellung nicht bestätigt."},
+  "Meldingsinstelling niet gewijzigd.":{fr:"Réglage des notifications inchangé.",en:"Notification setting unchanged.",de:"Benachrichtigungseinstellung unverändert."},
+  "Meldingsinstelling controleren…":{fr:"Vérification du réglage des notifications…",en:"Checking notification setting…",de:"Benachrichtigungseinstellung wird geprüft…"},
+  "Opnieuw controleren":{fr:"Vérifier à nouveau",en:"Check again",de:"Erneut prüfen"},
   "Meldingen bijgewerkt.":{fr:"Notifications mises à jour.",en:"Notifications updated.",de:"Benachrichtigungen aktualisiert."},
   "Je sessie is gewijzigd. Meld je opnieuw aan; acties en bestanden blijven lokaal bewaard.":{fr:"Votre session a changé. Reconnectez-vous ; les actions et fichiers restent enregistrés localement.",en:"Your session has changed. Sign in again; actions and files remain stored locally.",de:"Deine Sitzung hat sich geändert. Melde dich erneut an; Aktionen und Dateien bleiben lokal gespeichert."},
 }

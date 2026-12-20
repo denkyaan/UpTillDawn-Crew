@@ -4,17 +4,20 @@ import {createDriverTransportTask} from "@/lib/actions/uptilldawn"
 import {AddressAutocomplete} from "@/components/crew/address-autocomplete"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 import {parseBrusselsRosterTime} from "@/lib/administration/roster-local-time"
+import {withRequestDeadline} from "@/lib/request-deadline"
+const DRIVER_SAVE_DEADLINE_MS=25_000
 const t=(l:SupportedUiLocale,nl:string,en:string,fr:string,de:string)=>({nl,en,fr,de}[l])
 export type DriverArtist={id:string;name:string}
-export function DriverTransportForm({shiftId,artists=[]}:{shiftId:string;artists?:DriverArtist[]}){
+export function DriverTransportForm({shiftId,artists=[],artistsUnavailable=false}:{shiftId:string;artists?:DriverArtist[];artistsUnavailable?:boolean}){
  const [l,setL]=useState<SupportedUiLocale>("nl")
- const [artistId,setArtistId]=useState(""),[artistName,setArtistName]=useState(""),[manualName,setManualName]=useState("")
+ const [artistId,setArtistId]=useState(""),[manualName,setManualName]=useState("")
+ const linkedArtist=artists.find(artist=>artist.id===artistId)
  const [onlineRoute,setOnlineRoute]=useState(false)
  const [formRevision,setFormRevision]=useState(0)
- const [saving,setSaving]=useState(false),[notice,setNotice]=useState<'time'|'unconfirmed'|'saved'|null>(null)
+ const [saving,setSaving]=useState(false),[notice,setNotice]=useState<'time'|'route'|'unconfirmed'|'saved'|null>(null)
  const pending=useRef(false)
  const id=useId()
- const resetDraft=()=>{setArtistId("");setArtistName("");setManualName("");setOnlineRoute(false);setFormRevision(v=>v+1)}
+ const resetDraft=()=>{setArtistId("");setManualName("");setOnlineRoute(false);setFormRevision(v=>v+1)}
  async function save(e:FormEvent<HTMLFormElement>){
   e.preventDefault()
   if(pending.current)return
@@ -22,27 +25,39 @@ export function DriverTransportForm({shiftId,artists=[]}:{shiftId:string;artists
   try{parseBrusselsRosterTime(String(fields.get('scheduled_at')||''))}
   catch{setNotice('time');return}
   pending.current=true;setSaving(true);setNotice(null)
-  try{await createDriverTransportTask(fields);resetDraft();setNotice('saved')}
+  try{
+   // The server may finish after the browser loses the receipt. Keep the
+   // draft and report uncertainty; never retry the write automatically.
+   const result=await withRequestDeadline(DRIVER_SAVE_DEADLINE_MS,()=>createDriverTransportTask(fields))
+   if(result?.code==='driver_route_unavailable'){setOnlineRoute(false);setNotice('route');return}
+   resetDraft();setNotice('saved')
+  }
   catch{setNotice('unconfirmed')}
   finally{pending.current=false;setSaving(false)}
  }
  useEffect(()=>{const f=()=>setL(activeUiLocale());f();addEventListener(LANGUAGE_APPLIED_EVENT,f);return()=>removeEventListener(LANGUAGE_APPLIED_EVENT,f)},[])
  return <details className="mt-3 rounded-lg border border-violet-500/30 p-3">
   <summary className="cursor-pointer font-semibold">{t(l,"Driver-rit toevoegen","Add driver trip","Ajouter un trajet chauffeur","Fahrerfahrt hinzufügen")}</summary>
-  <form key={formRevision} onSubmit={save} aria-busy={saving} className="mt-3 grid gap-2 md:grid-cols-2">
+  <form key={formRevision} onSubmit={save} aria-busy={saving} className="mt-3">
+   <fieldset disabled={saving} className="grid min-w-0 gap-2 md:grid-cols-2">
    <input type="hidden" name="shift_id" value={shiftId}/>
    <div className="grid gap-1 text-sm"><label htmlFor={id+"-direction"}>{t(l,"Ritrichting","Trip direction","Sens du trajet","Fahrtrichtung")}</label>
     <select id={id+"-direction"} name="direction" required defaultValue="pickup" className="rounded-lg border bg-background p-3"><option value="pickup">{t(l,"Ophalen","Pick up","Prendre en charge","Abholen")}</option><option value="dropoff">{t(l,"Afzetten","Drop off","Déposer","Absetzen")}</option></select>
    </div>
    <div className="grid gap-1 text-sm"><label htmlFor={id+"-artist"}>{t(l,"Artiest koppelen (optioneel)","Link artist (optional)","Associer un artiste (facultatif)","Künstler verknüpfen (optional)")}</label>
-    <select id={id+"-artist"} name="guestlist_entry_id" value={artistId} onChange={e=>{const a=artists.find(x=>x.id===e.target.value);setArtistId(a?.id??"");setArtistName(a?.name??"")}} className="rounded-lg border bg-background p-3">
+    <select id={id+"-artist"} name="guestlist_entry_id" value={linkedArtist?.id??""} disabled={artistsUnavailable} onChange={e=>setArtistId(e.target.value)} className="rounded-lg border bg-background p-3">
      <option value="">{t(l,"Andere persoon / geen artiest","Other person / not an artist","Autre personne / pas un artiste","Andere Person / kein Künstler")}</option>
      {artists.map(a=><option key={a.id} value={a.id}>{t(l,"Artiest","Artist","Artiste","Künstler")} · {a.name}</option>)}
     </select>
    </div>
+   {artistsUnavailable&&<div data-driver-artist-list-unavailable data-no-translate className="md:col-span-2 text-sm">
+    <p role="status">{t(l,"De artiestenlijst is niet beschikbaar. Je kunt de naam wel handmatig invullen.","The artist list could not be loaded. You can still enter the name manually.","La liste des artistes est indisponible. Vous pouvez saisir le nom manuellement.","Die Künstlerliste konnte nicht geladen werden. Du kannst den Namen manuell eingeben.")}</p>
+    <a href="" className="underline">{t(l,"Opnieuw proberen","Try again","Réessayer","Erneut versuchen")}</a>
+   </div>}
    <label className="grid gap-1 text-sm">{t(l,"Naam persoon","Person name","Nom de la personne","Name der Person")}
-    <input name="passenger_name" required maxLength={200} value={artistId?artistName:manualName} onChange={e=>{if(artistId)setArtistName(e.target.value);else setManualName(e.target.value)}} className="rounded-lg border bg-background p-3"/>
+    <input name="passenger_name" required maxLength={200} value={linkedArtist?.name??manualName} readOnly={!!linkedArtist} aria-describedby={linkedArtist?id+"-artist-name-help":undefined} onChange={e=>setManualName(e.target.value)} className="rounded-lg border bg-background p-3"/>
    </label>
+   {linkedArtist&&<p id={id+"-artist-name-help"} className="text-sm text-muted-foreground md:col-span-2">{t(l,"De naam komt uit de gastenlijst.","The name comes from the guest list.","Le nom vient de la liste des invités.","Der Name stammt aus der Gästeliste.")}</p>}
    <label className="grid gap-1 text-sm">{t(l,"Telefoonnummer","Phone number","Numéro de téléphone","Telefonnummer")}
     <input name="passenger_phone" required maxLength={60} type="tel" className="rounded-lg border bg-background p-3"/>
    </label>
@@ -55,8 +70,11 @@ export function DriverTransportForm({shiftId,artists=[]}:{shiftId:string;artists
     ?t(l,"Rit opgeslagen.","Trip saved.","Trajet enregistré.","Fahrt gespeichert.")
     :notice==='time'
      ?t(l,"Kies een geldig, eenduidig tijdstip in Brussel.","Choose a valid, unambiguous Brussels time.","Choisissez une heure valide et sans ambiguïté à Bruxelles.","Wähle eine gültige, eindeutige Brüsseler Uhrzeit.")
-     :t(l,"Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.","Save unconfirmed. Check Tasks before retrying.","Enregistrement non confirmé. Vérifiez les tâches avant de réessayer.","Speichern nicht bestätigt. Prüfe die Aufgaben vor einem neuen Versuch.")}</p>}
-   <button disabled={saving} className="rounded-lg bg-violet-600 p-3 font-bold text-white md:col-span-2">{t(l,"RIT TOEVOEGEN","ADD TRIP","AJOUTER LE TRAJET","FAHRT HINZUFÜGEN")}</button>
+     :notice==='route'
+      ?t(l,"Online route niet beschikbaar. Er is geen rit opgeslagen. Vul reistijd en afstand handmatig in.","Online route unavailable. No trip was saved. Enter the travel time and distance manually.","Itinéraire en ligne indisponible. Aucun trajet n’a été enregistré. Saisissez la durée et la distance manuellement.","Online-Route nicht verfügbar. Es wurde keine Fahrt gespeichert. Gib Fahrzeit und Entfernung manuell ein.")
+      :t(l,"Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.","Save unconfirmed. Check Tasks before retrying.","Enregistrement non confirmé. Vérifiez les tâches avant de réessayer.","Speichern nicht bestätigt. Prüfe die Aufgaben vor einem neuen Versuch.")}</p>}
+   <button className="rounded-lg bg-violet-600 p-3 font-bold text-white disabled:opacity-70 md:col-span-2">{saving?t(l,"Opslaan…","Saving…","Enregistrement…","Wird gespeichert…"):t(l,"RIT TOEVOEGEN","ADD TRIP","AJOUTER LE TRAJET","FAHRT HINZUFÜGEN")}</button>
+   </fieldset>
   </form>
  </details>
 }

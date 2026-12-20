@@ -66,7 +66,9 @@ test('actual administration notification route forwards pagination to inbox',()=
  assert.ok(wrapper.includes("scope:'administration'"))
  assert.ok(wrapper.includes('searchParams={Promise.resolve({page'))
  assert.ok(inbox.includes('.range(offset,offset+pageSize)'))
- assert.ok(inbox.includes('visibleRows=data?.slice(0,pageSize)'))
+ assert.ok(inbox.includes("confirmedNotificationInboxPage(data,pageSize)"))
+ assert.ok(inbox.includes("const visibleRows=inboxPage?.rows??null"))
+ assert.ok(inbox.includes("{(page>1||hasNext)&&"))
  assert.ok(inbox.includes('href={pageHref(page+1)}'))
 })
 
@@ -79,7 +81,7 @@ test('administration bottom navigation highlights exactly one category',()=>{
 test('shared administration notification inbox resolves links inside administration portal',()=>{
  const inbox=readFileSync('app/(app)/notifications/page.tsx','utf8')
  assert.ok(inbox.includes("import { administrationNotificationHref } from '@/lib/administration/navigation'"))
- assert.ok(inbox.includes("params.scope==='administration'?administrationNotificationHref(n.link):safeNotificationLink(n.link)"))
+ assert.match(inbox,/scope==='administration'\?administrationNotificationHref\(n\.link\):\s*scope==='promotion'\?promotionNotificationHref\(n\.link\):safeNotificationLink\(n\.link\)/)
  assert.ok(inbox.includes('<NotificationOpenLink href={safeLink}'))
  assert.ok(navigation.includes('if(url.pathname.startsWith("/portals/"))return null'))
 })

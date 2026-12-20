@@ -126,3 +126,49 @@ test("original GET runs natively but POST/DELETE remain blocked on QA before any
  }
  assert.equal(fallback,0)
 })
+
+test("signed Main integration settings use the Worker's own read configuration",async t=>{
+ const runtime="https://uptilldawn-main.uptilldawn.workers.dev"
+ const id="11111111-1111-4111-8111-111111111111"
+ const expires_at=Math.floor(Date.now()/1000)+3600
+ const encode=value=>Buffer.from(JSON.stringify(value)).toString("base64url")
+ const token=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub:id,exp:expires_at})+".fixture"
+ const session={access_token:token,refresh_token:"fixture-refresh",expires_at,user:{id,app_metadata:{},user_metadata:{}}}
+ const cookie="sb-npbjrtiolqperdgljnhi-auth-token=base64-"+encode(session)
+ const encrypted=await sealIntegrationSecrets("weeztix",weeztix,master)
+ const currentFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=currentFetch})
+ const calls=[]
+ globalThis.fetch=async (input,init)=>{
+  const request=new Request(input,init)
+  const url=new URL(request.url)
+  assert.equal(url.origin,qa,"No real provider, fallback or database calls")
+  assert.equal(request.headers.get("authorization"),"Bearer "+token)
+  assert.equal(request.method,"POST")
+  const operation=url.pathname.split("/").at(-1)
+  calls.push(operation)
+  if(operation==="upt_current_session_context")return Response.json([{id,role:"admin",approved:true,account_blocked:false,is_owner:false}])
+  if(operation==="upt_can_manage_integrations")return Response.json(true)
+  if(operation==="upt_integration_audit_recent")return Response.json(audit)
+  if(operation==="upt_integration_credentials"){
+   const input=await request.json()
+   if(input.p_action==="list")return Response.json(summary)
+   assert.equal(input.p_action,"read")
+   assert.equal(input.p_provider,"weeztix")
+   return Response.json({configured:true,ciphertext:encrypted})
+  }
+  throw Error("Unexpected request "+operation)
+ }
+ const env={SUPABASE_URL:qa,SUPABASE_ANON_KEY:"sb_publishable_route_fixture",
+  UPT_MIGRATION_NATIVE_AUTH_ENABLED:"true",UPT_MIGRATION_RUNTIME_TARGET:"main-standalone",
+  UPT_MIGRATION_ALLOW_WRITES:"false",UPT_MIGRATION_OAUTH_ENABLED:"false",
+  UPT_WEEZTIX_OAUTH_ORIGIN:runtime,UPT_INTEGRATION_ENCRYPTION_KEY:master}
+ const response=await app.request(runtime+"/api/administration/integrations",{headers:{Cookie:cookie}},env)
+ assert.equal(response.status,200)
+ assert.equal(response.headers.get("cache-control"),"private, no-store")
+ assert.deepEqual(await response.json(),{integrations:summary,audit,weeztixOauthReady:true,
+  weeztixOauthCallbackUrl:null,secureStoreAvailable:true})
+ assert.deepEqual(calls.slice(0,2),["upt_current_session_context","upt_can_manage_integrations"])
+ assert.deepEqual(calls.slice(2).sort(),["upt_integration_audit_recent",
+  "upt_integration_credentials","upt_integration_credentials"])
+})

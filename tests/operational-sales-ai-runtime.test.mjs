@@ -1,32 +1,29 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createRequire} from 'node:module'
-import {resolve} from 'node:path'
-import {build} from 'esbuild'
+import {registerHooks} from 'node:module'
 import {nativeOperationalAdminAssistant as native} from '../modern/src/api/native-final-ai-assistants.ts'
+import {withoutAmbiguousOperationalIdentities} from '../lib/administration/assistant-evidence.ts'
 
-const current='11111111-1111-4111-8111-111111111111'
+const current='a1111111-1111-4111-8111-111111111111'
 const newer='22222222-2222-4222-8222-222222222222'
 const sale=(id,event_id,values={})=>({id,event_id,workplace_id:'till',created_at:'2026-12-05T12:00:00Z',
  sale_category:'token',quantity:1,unit_price_cents:200,total_cents:200,payment_method:'cash',transaction_type:'sale',...values})
 
-const plugin={name:'signed-local-fixture',setup(b){
- b.onResolve({filter:/^(@opennextjs\/cloudflare|@\/lib\/actions\/auth|@\/lib\/supabase\/crew-server)$/},({path})=>({namespace:'signed-local-fixture',path}))
- b.onLoad({filter:/.*/,namespace:'signed-local-fixture'},()=>({contents:`
-  export const getCurrentUser=async()=>({id:'local-admin'})
-  export const createClient=async()=>globalThis.__operationsFixture.db
-  export const getCloudflareContext=()=>({env:{AI:globalThis.__operationsFixture.ai}})`}))
- b.onResolve({filter:/^@\//},args=>b.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
-}}
-async function exported(entry,key){
- const {outputFiles}=await build({entryPoints:[entry],platform:'node',bundle:true,format:'cjs',write:false,external:['zod'],plugins:[plugin]})
- const mod={exports:{}}
- new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
- return mod.exports[key]
-}
+const nextUrl=new URL('../app/api/admin-assistant/route.ts',import.meta.url)
+const lib=new URL('../lib/',import.meta.url)
+const bridge=source=>({url:'data:text/javascript,'+encodeURIComponent(source),shortCircuit:true})
+const hooks=registerHooks({resolve(id,context,next){
+ if(context.parentURL!==nextUrl.href)return next(id,context)
+ if(id==='@/lib/actions/auth')return bridge('export const getCurrentUser=async()=>globalThis.__operationsFixture.identity?globalThis.__operationsFixture.identity():({id:"local-admin"})')
+ if(id==='@/lib/supabase/crew-server')return bridge('export const createClient=async()=>globalThis.__operationsFixture.setup?globalThis.__operationsFixture.setup():globalThis.__operationsFixture.db')
+ if(id==='@opennextjs/cloudflare')return bridge('export const getCloudflareContext=()=>({env:{AI:globalThis.__operationsFixture.ai}})')
+ if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',lib).href,context)
+ return next(id,context)
+}})
+const {POST:next}=await import(nextUrl.href).finally(()=>hooks.deregister())
+
 test('Admin AI scopes operations and validates legacy financial samples before model submission',async t=>{
- const next=await exported('app/api/admin-assistant/route.ts','POST')
- for(const runtime of ['Next','Main'])await t.test(runtime,async()=>{
+ for(const runtime of ['Next','Main'])await t.test(runtime,async localTest=>{
   const selected=[sale('sale',current,{total_cents:'200'}),sale('refund',current,{transaction_type:'refund'}),
    sale('merch',current,{sale_category:'merch',unit_price_cents:350,total_cents:350,payment_method:'card'}),
    sale('zero',current,{unit_price_cents:0,total_cents:0})]
@@ -43,24 +40,29 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    events:[20,selectedEvent],incidents:[50,selectedIncident],inventory_items:[100,selectedInventory],
    event_guestlist_entries:[500,selectedArtist],artist_backstage_checklists:[500,selectedBackstage],
   }
-  let modelAnswer='local fixture only',rejectModel=false,failedSource=null,crowdedGuestlist=false,manyArtists=false
+  let modelAnswer='local fixture only',rejectModel=false,failedSource=null,failedWithRows=false,crowdedGuestlist=false,manyArtists=false,ignoreSourceScope=false,unconfirmedSource=null,extraArtist=null,extraBackstage=null,ignoreArtistScope=false
   const calls=[]
+  let adminReceipt={data:true,error:null}
+  let modelBinding=undefined
   const ai={run:async(_model,input)=>{posted=JSON.parse(input.messages[1].content);if(rejectModel)throw Error('local provider failure');return {response:modelAnswer}}}
   const db={
-   rpc:async(name)=>failedSource===name?{error:{code:'unavailable'},data:null}:{error:null,data:name==='upt_is_admin'?true:[]},
+   rpc:name=>({retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal);return Promise.resolve(name==='upt_is_admin'?adminReceipt:failedSource===name?{error:{code:'unavailable'},data:failedWithRows?[{name:'unconfirmed'}]:null}:{error:null,data:name==='upt_recovery_readiness'?{physicalRestoreProof:'pending'}:[]})}}),
    from(table){
     let event,limit=Infinity,fields,scopeKey,entryType
     const orders=[]
     const qb={select(value){fields=value;return qb},eq(key,value){if(key==='event_id'||key==='id'){event=value;scopeKey=key}if(key==='entry_type')entryType=value;return qb},neq(){return qb},is(){return qb},order(key){orders.push(key);return qb},
-     limit(n){limit=n;return qb},
+     limit(n){limit=n;return qb},retry(value){assert.equal(value,false);return qb},abortSignal(signal){assert.ok(signal);return qb},
      then(done){
       const selling=table==='sales_transactions',register=table==='sales_registers'
       const error=failedSource===table||(failedSource==='artist-only'&&entryType==='artist')||(selling&&saleError)||(register&&registerError)
       const scopedSource=contextRows[table]
       const fixture=manyArtists&&table==='event_guestlist_entries'?Array.from({length:101},(_,i)=>({...selectedArtist,id:'artist-'+i})):crowdedGuestlist&&table==='event_guestlist_entries'?[...Array.from({length:500},(_,i)=>({id:'guest-'+i,event_id:current,name:'Regular guest',entry_type:'guest',spots_total:1,spots_checked_in:0})),selectedArtist]:selling?[...other,...sales]:register?[...otherRegisters,...rows]:scopedSource?
-       [...Array.from({length:scopedSource[0]},(_,i)=>({id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer})),scopedSource[1]]:[]
+       [...Array.from({length:scopedSource[0]},(_,i)=>({id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer,...(table==='artist_backstage_checklists'?{guestlist_entry_id:'unrelated-'+i,artist_received:false}:{})})),scopedSource[1]]:[]
       calls.push({table,event,limit,orders,fields,entryType})
-      return done({data:error?null:fixture.filter(r=>(!event||r[scopeKey]===event||(selling&&ignoreSalesScope))&&(!entryType||r.entry_type===entryType)).slice(0,limit),error:error?{code:'unavailable'}:null})
+      if(extraArtist&&table==='event_guestlist_entries')fixture.push(extraArtist)
+      if(extraBackstage&&table==='artist_backstage_checklists')fixture.push(extraBackstage)
+      const data=error&&!failedWithRows?null:fixture.filter(r=>(!event||r[scopeKey]===event||(selling&&ignoreSalesScope)||(ignoreSourceScope&&['incidents','artist_backstage_checklists'].includes(table))||(ignoreArtistScope&&r===extraArtist))&&(!entryType||r.entry_type===entryType)).slice(0,limit)
+      return done(table===unconfirmedSource?{data}:{data,error:error?{code:'unavailable'}:null})
      }}
     return qb
    },
@@ -71,8 +73,8 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    calls.length=0
    const req=new Request('https://crew.example.test/api/admin-assistant',{method:'POST',
     headers:{origin:'https://crew.example.test','content-type':'application/json'},
-    body:JSON.stringify({eventId:scoped?current:undefined,message:'Cash and tokens?',locale})})
-   const result=runtime==='Next'?await next(req):await native(db,req,ai)
+    body:JSON.stringify({eventId:scoped===true?current:scoped||undefined,message:'Cash and tokens?',locale})})
+   const result=runtime==='Next'?await next(req):await native(db,req,modelBinding===undefined?ai:modelBinding)
    assert.equal(result.status,expected)
    if(expected!==200){
     const body=await result.json()
@@ -85,6 +87,26 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    return posted.context
   }
   try{
+   if(runtime==='Next'){
+    adminReceipt={data:'true',error:null}
+    await read('nl',true,403)
+    assert.equal(posted,undefined)
+    assert.deepEqual(calls,[])
+    adminReceipt={data:true,error:{code:'unavailable'}}
+    await read('nl',true,503)
+    assert.equal(posted,undefined)
+    assert.deepEqual(calls,[])
+    adminReceipt={data:true,error:null}
+   }
+   for(const unavailable of [null,{}]){
+    modelBinding=unavailable
+    globalThis.__operationsFixture.ai=unavailable
+    await read('nl',true,503)
+    assert.equal(posted,undefined)
+    assert.deepEqual(calls,[],'no operational records should be loaded without a usable model')
+   }
+   modelBinding=undefined
+   globalThis.__operationsFixture.ai=ai
    for(const locale of ['nl','fr','en','de']){
     const context=await read(locale)
     assert.deepEqual(context.sales,[{eventId:current,net:350,cash:0,card:350,merch:350,tokens:0}])
@@ -107,6 +129,23 @@ test('Admin AI scopes operations and validates legacy financial samples before m
     assert.deepEqual(registerCall.orders,['event_id','workplace_id'])
     assert.equal(registerCall.limit,100)
    }
+   assert.deepEqual((await read('nl',current.toUpperCase())).events,[selectedEvent])
+   assert.equal(calls.find(x=>x.table==='events').event,current)
+   ignoreSourceScope=true
+   contextRows.incidents=[0,{...selectedIncident,id:current,event_id:newer}]
+   contextRows.artist_backstage_checklists=[0,{...selectedBackstage,event_id:newer}]
+   unconfirmedSource='inventory_items'
+   const scopedEvidence=await read()
+   assert.deepEqual(scopedEvidence.openIncidents,[])
+   assert.deepEqual(scopedEvidence.backstageHospitality,[])
+   assert.equal(scopedEvidence.artistPresence[0].backstage,null)
+   assert.deepEqual(scopedEvidence.inventoryExceptions,[])
+   assert.ok(scopedEvidence.unavailableSources.includes('inventory'))
+   assert.equal((await read('nl',false)).artistPresence[0].backstage,null)
+   ignoreSourceScope=false
+   unconfirmedSource=null
+   contextRows.incidents=[50,selectedIncident]
+   contextRows.artist_backstage_checklists=[500,selectedBackstage]
    crowdedGuestlist=true
    const crowded=await read()
    assert.equal(crowded.guestlist.length,300)
@@ -127,6 +166,50 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    assert.equal(largeArtistList.artistPresence.length,100)
    assert.deepEqual(largeArtistList.artistPresenceSample,{limit:100,truncated:true})
    manyArtists=false
+   // An incomplete receipt does not establish that the artist is absent.
+   for(const spots_checked_in of [null,undefined,'1',-1,2,0.5]){
+    contextRows.event_guestlist_entries=[0,{...selectedArtist,spots_checked_in}]
+    const malformed=await read()
+    assert.deepEqual(malformed.artistPresence,[])
+    assert.equal(malformed.artistPresenceSample,null)
+    assert.ok(malformed.unavailableSources.includes('artistPresence'))
+   }
+   contextRows.event_guestlist_entries=[0,selectedArtist]
+   extraArtist={...selectedArtist,id:'unreadable-artist',name:'Unconfirmed fixture artist',spots_checked_in:null}
+   const partial=await read()
+   assert.deepEqual(partial.artistPresence,[{eventId:current,name:selectedArtist.name,present:true,checkedIn:1,totalSpots:1,backstage:true}])
+   assert.ok(partial.unavailableSources.includes('artistPresence'))
+   extraArtist={...selectedArtist,spots_checked_in:0}
+   const duplicateArtist=await read()
+   assert.deepEqual(duplicateArtist.guestlist,[])
+   assert.deepEqual(duplicateArtist.artistPresence,[])
+   assert.ok(duplicateArtist.unavailableSources.includes('artistPresence'))
+   assert.ok(duplicateArtist.unavailableSources.includes('guestlist'))
+   extraArtist=null
+   contextRows.artist_backstage_checklists=[0,selectedBackstage]
+   extraBackstage={...selectedBackstage,artist_received:false}
+   const duplicateBackstage=await read()
+   assert.deepEqual(duplicateBackstage.backstageHospitality,[])
+   assert.equal(duplicateBackstage.artistPresence[0].backstage,null)
+   assert.ok(duplicateBackstage.unavailableSources.includes('backstage'))
+   extraBackstage=null
+   contextRows.artist_backstage_checklists=[500,selectedBackstage]
+   extraArtist={...selectedArtist,id:'other-event-artist',event_id:newer,name:'Other event fixture artist'}
+   ignoreArtistScope=true
+   const verifiedScope=await read()
+   assert.deepEqual(verifiedScope.artistPresence.map(row=>row.eventId),[current])
+   assert.equal(verifiedScope.unavailableSources.includes('artistPresence'),false)
+   assert.deepEqual((await read('en',false)).artistPresence.map(row=>row.eventId),[current,newer])
+   ignoreArtistScope=false
+   extraArtist=null
+   contextRows.event_guestlist_entries=[0,{...selectedArtist,spots_checked_in:0}]
+   contextRows.artist_backstage_checklists=[0,{...selectedBackstage,artist_received:'true'}]
+   const unreadableBackstage=await read()
+   assert.deepEqual(unreadableBackstage.artistPresence,[{eventId:current,name:selectedArtist.name,present:false,checkedIn:0,totalSpots:1,backstage:null}])
+   assert.ok(unreadableBackstage.unavailableSources.includes('backstage'))
+   assert.deepEqual(unreadableBackstage.backstageHospitality,[])
+   contextRows.event_guestlist_entries=[500,selectedArtist]
+   contextRows.artist_backstage_checklists=[500,selectedBackstage]
    for(const locale of ['nl','fr','en','de']){
     for(const unusable of [undefined,'',' \n ']){
      modelAnswer=unusable
@@ -145,6 +228,24 @@ test('Admin AI scopes operations and validates legacy financial samples before m
     assert.deepEqual(outage.unavailableSources,source==='guestlist'?['guestlist','artistPresence']:[source])
     assert.equal(outage.sales[0].net,350)
    }
+   failedWithRows=true
+   for(const [table,source,writtenField] of [
+    ['events','events','events'],['incidents','incidents','openIncidents'],
+    ['inventory_items','inventory','inventoryExceptions'],['event_guestlist_entries','guestlist','guestlist'],
+    ['artist_backstage_checklists','backstage','backstageHospitality'],
+   ]){
+    failedSource=table
+    const outage=await read()
+    assert.ok(outage.unavailableSources.includes(source))
+    assert.deepEqual(outage[writtenField],[])
+    if(source==='backstage')assert.equal(outage.artistPresence[0].backstage,null)
+    assert.equal(outage.sales[0].net,350)
+   }
+   failedSource='upt_recovery_readiness'
+   assert.equal((await read()).recovery,null)
+   failedSource='upt_operational_alerts'
+   assert.deepEqual((await read('nl',false)).operationalAlerts,[])
+   failedWithRows=false
    failedSource=null
    const all=await read('nl',false)
    for(const table of Object.keys(contextRows))assert.equal(calls.find(x=>x.table===table).event,undefined)
@@ -184,6 +285,156 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    assert.deepEqual(empty.sales,[])
    assert.deepEqual(empty.cashRegisters,[])
    assert.deepEqual(empty.unavailableSources,[])
+
+   localTest.mock.timers.enable({apis:['setTimeout']})
+   for(const stop of ['timeout','caller']){
+    const controller=new AbortController()
+    let release,invocations=0
+    ai.run=()=>{invocations++;return new Promise(resolve=>{release=resolve})}
+    const request=new Request('https://crew.example.test/api/admin-assistant',{method:'POST',
+     headers:{origin:'https://crew.example.test','content-type':'application/json'},
+     body:JSON.stringify({eventId:current,message:'Synthetic retry',locale:'en'}),signal:controller.signal})
+    const pending=runtime==='Next'?next(request):native(db,request,ai)
+    await new Promise(setImmediate)
+    assert.equal(invocations,1)
+    if(stop==='timeout')localTest.mock.timers.tick(18_000)
+    else controller.abort()
+    await new Promise(setImmediate)
+    release({response:'Late synthetic answer'})
+    const response=await pending
+    assert.equal(response.status,503)
+    assert.equal(response.headers.get('cache-control'),'no-store')
+    assert.equal('answer' in await response.json(),false)
+    assert.equal(invocations,1)
+   }
   }finally{delete globalThis.__operationsFixture}
+ })
+})
+
+test('Admin AI settles an unavailable source and keeps confirmed operational data',async t=>{
+ for(const runtime of ['Next','Main'])await t.test(runtime,async localTest=>{
+  localTest.mock.timers.enable({apis:['setTimeout']})
+  let modelContext, ready, reads=0, callbacks=0, shape='normal', modelCalls=0
+  const started=new Promise(resolve=>{ready=resolve})
+  const makeQuery=(data,held=false)=>{
+   let signal
+   return {
+    select(){return this},eq(){return this},neq(){return this},is(){return this},
+    order(){return this},limit(){return this},retry(value){assert.equal(value,false);return this},
+    abortSignal(value){signal=value;return this},
+    then(resolve,reject){
+     if(!held)return Promise.resolve({data,error:null}).then(resolve,reject)
+     reads++
+     ready(signal)
+     if(!signal)return new Promise(()=>{})
+     return new Promise((_,fail)=>signal.addEventListener('abort',()=>{callbacks++;fail(signal.reason)},{once:true})).then(resolve,reject)
+    }
+   }
+  }
+  const db={
+   rpc(name){return makeQuery(name==='upt_is_admin'?true:shape==='none'?null:name==='upt_recovery_readiness'?{physicalRestoreProof:'pending'}:[])},
+   from(name){return makeQuery(shape==='none'||(shape==='partial'&&name==='inventory_items')?[null]:name==='events'?[{id:current,name:'Fixture event'}]:[],shape==='normal'&&name==='inventory_items')},
+  }
+  const ai={run:async(_model,input)=>{modelCalls++;modelContext=JSON.parse(input.messages[1].content).context;return {response:'Unconfirmed inventory'}}}
+  globalThis.__operationsFixture={db,ai}
+  try{
+   const begin=()=> {
+    const req=new Request('https://crew.example.test/api/admin-assistant',{method:'POST',
+     headers:{origin:'https://crew.example.test','content-type':'application/json'},
+     body:JSON.stringify({eventId:current,message:'Inventory?',locale:'en'})})
+    return runtime==='Next'?next(req):native(db,req,ai)
+   }
+   const pending=begin()
+   const readSignal=await started
+   assert.ok(readSignal,'each source must have a deadline and cancellation signal')
+   await new Promise(setImmediate)
+   localTest.mock.timers.tick(4000)
+   const res=await pending
+   assert.equal(res.status,200)
+   assert.equal(readSignal.aborted,true)
+   assert.equal(reads,1)
+   assert.equal(callbacks,1)
+   assert.deepEqual(modelContext.events,[{id:current,name:'Fixture event'}])
+   assert.deepEqual(modelContext.unavailableSources,['inventory'])
+   assert.deepEqual(modelContext.inventoryExceptions,[])
+   shape='partial'
+   const partial=await begin()
+   assert.equal(partial.status,200)
+   assert.deepEqual(modelContext.unavailableSources,['inventory'])
+   assert.deepEqual(modelContext.inventoryExceptions,[])
+   assert.equal(modelCalls,2)
+   shape='none'
+   const none=await begin()
+   assert.equal(none.status,503)
+   assert.equal(none.headers.get('cache-control'),'no-store')
+   assert.equal(modelCalls,2,'no model call should use completely unavailable operational data')
+  }finally{delete globalThis.__operationsFixture}
+ })
+})
+
+
+test('Next Admin assistant returns a retryable result for interrupted session setup and stops before model submission',async t=>{
+ const request=()=>new Request('https://crew.example.test/api/admin-assistant',{method:'POST',
+  headers:{origin:'https://crew.example.test','content-type':'application/json'},
+  body:JSON.stringify({eventId:current,message:'Inventory?',locale:'en'})})
+ let reads=0,modelCalls=0
+ globalThis.__operationsFixture={
+  identity:async()=>{throw new Error('offline session service')},
+  db:{rpc(){reads++;throw new Error('should not start database work')}},
+  ai:{run(){modelCalls++;throw new Error('should not start the model')}},
+ }
+ t.after(()=>delete globalThis.__operationsFixture)
+ const stopped=await next(request())
+ assert.equal(stopped.status,503)
+ assert.equal(stopped.headers.get('cache-control'),'no-store')
+ globalThis.__operationsFixture.identity=async()=>null
+ assert.equal((await next(request())).status,401)
+ globalThis.__operationsFixture.identity=async()=>({id:'local-admin'})
+ globalThis.__operationsFixture.setup=async()=>{throw Error('offline client service')}
+ const clientUnavailable=await next(request())
+ assert.equal(clientUnavailable.status,503)
+ assert.equal(clientUnavailable.headers.get('cache-control'),'no-store')
+ assert.equal(reads,0)
+ assert.equal(modelCalls,0)
+})
+
+test('Admin AI rejects unreadable and oversized drafts before event reads or model access',async t=>{
+ let permissionChecks=0
+ const db={
+  rpc(name){
+   permissionChecks++
+   assert.equal(name,'upt_is_admin')
+   const q={retry(){return q},abortSignal(){return Promise.resolve({data:true,error:null})}}
+   return q
+  },
+  from(){throw Error('An unusable draft must not load operational data')},
+ }
+ const ai={run(){assert.fail('An unusable draft must not invoke a model')}}
+ globalThis.__operationsFixture={db,ai}
+ t.after(()=>delete globalThis.__operationsFixture)
+ for(const [text,expected] of [['{"message":',400],[' '.repeat(32_769),413]]){
+  const make=()=>new Request('https://crew.example.test/api/admin-assistant',{
+   method:'POST',headers:{origin:'https://crew.example.test','content-type':'application/json'},body:text,
+  })
+  for(const respond of [next,request=>native(db,request,ai)]){
+   const response=await respond(make())
+   assert.equal(response.status,expected)
+   const result=await response.json()
+   assert.equal(typeof result.error,'string')
+   assert.equal(Object.hasOwn(result,'answer'),false)
+  }
+ }
+ assert.equal(permissionChecks,2,"only the original route performs the membership check before parsing")
+})
+
+test('ambiguous operational observations do not remove a confirmed row from another event',()=>{
+ const expected={id:'performer',event_id:current,status:'present'}
+ const unrelated={...expected,event_id:newer}
+ const malformed={id:'unscoped',status:'present'}
+ const sample=withoutAmbiguousOperationalIdentities([expected,malformed,unrelated,
+  {...expected,status:'absent'},{...expected,status:'pending'}],row=>row.id)
+ assert.deepEqual(sample,{rows:[unrelated],incomplete:true})
+ assert.deepEqual(withoutAmbiguousOperationalIdentities([expected,unrelated],row=>row.id),{
+  rows:[expected,unrelated],incomplete:false,
  })
 })

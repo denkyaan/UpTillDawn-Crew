@@ -1,8 +1,10 @@
-import {canImportBriefing} from '@/lib/briefing-session'
+import {briefingAccessUnavailable,readBriefingAccess} from '@/lib/briefing-session'
 import { inflateRawSync } from 'node:zlib'
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/crew-server'
 import { validateUploadSecurity } from '@/lib/upload-security'
+import {withRequestDeadline} from '@/lib/request-deadline'
+import {briefingMediaError,briefingUploadInterrupted,readBriefingUpload} from '@/lib/briefing-upload-form'
 
 export const runtime = 'nodejs'
 const MAX_FILE_SIZE = 20 * 1024 * 1024
@@ -52,16 +54,42 @@ function extract(buffer:Buffer,entry:ZipEntry){
 function safeName(name:string,index:number){const raw=name.split('/').pop()||`afbeelding-${index+1}`;return raw.replace(/[^a-zA-Z0-9._-]/g,'_').slice(-120)}
 
 export async function POST(request:Request){
- const supabase=await createClient();const {data:{user}}=await supabase.auth.getUser();if(!user)return NextResponse.json({error:'Niet ingelogd.'},{status:401})
- const session=await supabase.rpc('upt_current_session_context')
- if(session.error||!canImportBriefing(user.id,session.data))return NextResponse.json({error:'Geen toegang.'},{status:403})
- const form=await request.formData(),file=form.get('file');if(!(file instanceof File))return NextResponse.json({error:'Geen bestand ontvangen.'},{status:400})
- const prefix=OFFICE_TYPES.get(file.type);if(!prefix)return NextResponse.json({images:[]})
- if(file.size<=0||file.size>MAX_FILE_SIZE)return NextResponse.json({error:'Bestand is leeg of groter dan 20 MB.'},{status:400})
- try{await validateUploadSecurity(file)}catch{return NextResponse.json({error:'Ongeldig of onveilig briefingbestand.'},{status:400})}
  try{
-  const buffer=Buffer.from(await file.arrayBuffer()),entries=zipEntries(buffer).filter(entry=>entry.name.startsWith(prefix)&&!entry.name.endsWith('/')),images:Array<{name:string;mimeType:string;base64:string}>=[];let total=0
+  const {supabase,account}=await withRequestDeadline(4500,async signal=>{
+   const supabase=await createClient()
+   signal.throwIfAborted()
+   return {supabase,account:await supabase.auth.getUser()}
+  },request.signal)
+  const {data:{user},error}=account
+  if(error&&(error.status??0)>=500)throw error
+  if(!user)return NextResponse.json({error:'Niet ingelogd.'},{status:401})
+  const access=await readBriefingAccess(user.id,()=>supabase.rpc('upt_current_session_context'),request.signal)
+  if(access==='unavailable')return NextResponse.json({error:briefingAccessUnavailable},{status:503,headers:{'Cache-Control':'private, no-store'}})
+  if(access!=='allowed')return NextResponse.json({error:'Geen toegang.'},{status:403})
+ }catch{return NextResponse.json({error:briefingAccessUnavailable},{status:503,headers:{'Cache-Control':'private, no-store'}})}
+ let form:FormData
+ try{form=await readBriefingUpload(request,MAX_FILE_SIZE+131072)}
+ catch(error){
+  const interrupted=briefingUploadInterrupted(request,error)
+  if(interrupted)return NextResponse.json(interrupted,{status:408,headers:{'Cache-Control':'private, no-store'}})
+  return NextResponse.json(briefingMediaError(request,'form'),{
+  status:error instanceof Error&&error.message==='too_large'?413:400
+ })}
+ const files=form.getAll('file')
+ if(files.length>1)return NextResponse.json(briefingMediaError(request,'multiple'),{status:400})
+ const [file]=files;if(!(file instanceof File))return NextResponse.json(briefingMediaError(request,'missing'),{status:400})
+ const prefix=OFFICE_TYPES.get(file.type);if(!prefix)return NextResponse.json({images:[]})
+ if(file.size<=0||file.size>MAX_FILE_SIZE)return NextResponse.json(briefingMediaError(request,'size'),{status:400})
+ try{await validateUploadSecurity(file)}catch{return NextResponse.json(briefingMediaError(request,'format'),{status:400})}
+ try{
+  const bytes=await withRequestDeadline(6000,()=>file.arrayBuffer(),request.signal)
+  request.signal.throwIfAborted()
+  const buffer=Buffer.from(bytes),entries=zipEntries(buffer).filter(entry=>entry.name.startsWith(prefix)&&!entry.name.endsWith('/')),images:Array<{name:string;mimeType:string;base64:string}>=[];let total=0
   for(const entry of entries){if(images.length>=MAX_IMAGES)break;const ext=entry.name.split('.').pop()?.toLowerCase()||'',mimeType=IMAGE_TYPES[ext];if(!mimeType||entry.uncompressedSize>MAX_IMAGE_BYTES||total+entry.uncompressedSize>MAX_TOTAL_IMAGE_BYTES)continue;const bytes=extract(buffer,entry);total+=bytes.length;images.push({name:safeName(entry.name,images.length),mimeType,base64:bytes.toString('base64')})}
   return NextResponse.json({images})
- }catch{return NextResponse.json({error:'Ingesloten afbeeldingen konden niet betrouwbaar worden uitgelezen.'},{status:422})}
+ }catch(error){
+  const interrupted=briefingUploadInterrupted(request,error)
+  if(interrupted)return NextResponse.json(interrupted,{status:408,headers:{'Cache-Control':'private, no-store'}})
+  return NextResponse.json(briefingMediaError(request,'read'),{status:422})
+ }
 }

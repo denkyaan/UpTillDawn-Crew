@@ -85,6 +85,16 @@ test("source invalid responses fail closed and cannot be passed as successful ex
   assert.deepEqual(await r.json(),{error:"report_unavailable"})
  }
 })
+test("duplicate stored event-source subtotals never produce a downloadable CSV",async()=>{
+ for(const kind of ["tickets","ticket-sales"]){
+  const duplicate=stub(true,{},[...rows,{...rows[0],gross_cents:"350"}])
+  const report=await administrationCsvResponse(duplicate.db,kind)
+  assert.equal(report.status,503)
+  assert.equal(report.headers.get("content-disposition"),null)
+  assert.deepEqual(await report.json(),{error:"invalid_report_data"})
+  assert.deepEqual(duplicate.calls,["upt_can_manage_administration","upt_ticket_sales_summary"])
+ }
+})
 test("ticket-sales CSV retains all source rows, case-insensitive event filtering and exact filename",async()=>{
  const x=stub()
  const r=await administrationCsvResponse(x.db,"ticket-sales",two.toUpperCase())
@@ -179,4 +189,304 @@ test("source and new CSV routes share exact validators and require signed RLS pe
  assert.ok(worker.includes('attachSourceCookies(await administrationCsvResponse('))
  const qaConfig=JSON.parse(file("../wrangler.main-qa.jsonc"))
  assert.equal(qaConfig.vars.UPT_MIGRATION_ALLOW_WRITES,"false")
+})
+
+const exportOrigin="https://uptilldawn-main.uptilldawn.workers.dev"
+const exportEnv={SUPABASE_URL:qa,SUPABASE_ANON_KEY:"sb_publishable_route_fixture",
+ UPT_MIGRATION_NATIVE_AUTH_ENABLED:"true",UPT_MIGRATION_RUNTIME_TARGET:"main-standalone",
+ UPT_MIGRATION_ALLOW_WRITES:"false"}
+const encode=value=>Buffer.from(JSON.stringify(value)).toString("base64url")
+const epoch=Math.floor(Date.now()/1000)
+const accessToken=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub:one,exp:epoch+3600})+".synthetic"
+const cookie="sb-"+new URL(qa).hostname.split(".")[0]+"-auth-token=base64-"+encode({
+ access_token:accessToken,refresh_token:"fixture-refresh",expires_at:epoch+3600,
+ user:{id:one,app_metadata:{},user_metadata:{}},
+})
+const payroll={session_id:two,event_id:one,event_name:"Fixture rave",user_id:one,
+ full_name:"Crew person",timesheet_status:"approved",started_at:"2026-11-22T10:00:00Z",
+ ended_at:"2026-11-22T11:00:00Z",gross_seconds:"3600",break_seconds:"600",net_seconds:"3000"}
+const routed=[
+ [financePath,"upt_administration_finance_summary",{unpaid:"1",partial:"0",settled:"5",overpaid:"2"},"invoice-reconciliation-summary.csv"],
+ [ticketsPath,"upt_ticket_sales_summary",rows,"ticket-event-summary.csv"],
+ [salesPath+"?event="+one,"upt_ticket_sales_summary",rows,"ticket-sales.csv"],
+ [payrollPath+"?event="+one,"upt_administration_payroll_rows",[payroll],"approved-payroll-"+one+".csv"],
+]
+const sessionRpc="upt_current_session_context",permissionRpc="upt_can_manage_administration"
+const identity={id:one,role:"staff",approved:true,account_blocked:false,is_owner:false}
+function routedFixture(t,resolve){
+ const calls=[]
+ t.mock.method(globalThis,"fetch",async(input,init)=>{
+  const req=new Request(input,init)
+  const url=new URL(req.url)
+  assert.equal(url.origin,qa,"All requests must be handled by the simulated database")
+  assert.equal(req.method,"POST")
+  assert.equal(req.headers.get("authorization"),"Bearer "+accessToken)
+  assert.match(url.pathname,/^\/rest\/v1\/rpc\//)
+  const name=url.pathname.split("/").at(-1)
+  calls.push({name,signal:req.signal})
+  if(name===sessionRpc)return Response.json([identity])
+  return resolve(name,req)
+ })
+ return calls
+}
+const requestCsv=(path,signal)=>app.request(new Request(exportOrigin+path,{headers:{Cookie:cookie},signal}),{},exportEnv)
+test("all four signed Main CSV downloads keep the original reports and event scope",async t=>{
+ let route
+ const calls=routedFixture(t,async(name,req)=>{
+  if(name===permissionRpc)return Response.json(true)
+  assert.equal(name,route[1])
+  assert.deepEqual(await req.json(),name==="upt_administration_payroll_rows"?{p_event:one}:{})
+  return Response.json(route[2])
+ })
+ for(route of routed){
+  const before=calls.length
+  const response=await requestCsv(route[0])
+  assert.equal(response.status,200,route[0])
+  assert.equal(response.headers.get("content-disposition"),'attachment; filename="'+route[3]+'"')
+  assert.equal(response.headers.get("cache-control"),"private, no-store")
+  assert.equal(response.headers.get("x-content-type-options"),"nosniff")
+  assert.equal(response.headers.get("location"),null)
+  const csv=await response.text()
+  assert.ok(csv.includes(";"))
+  if(route[0].startsWith(salesPath+"?")){assert.ok(csv.includes(one));assert.ok(!csv.includes(two))}
+  assert.deepEqual(calls.slice(before).map(c=>c.name),[sessionRpc,permissionRpc,route[1]])
+ }
+})
+test("signed Main CSV returns no attachment or false empty result when the grant or data read fails",async t=>{
+ let mode="denied"
+ let route
+ const calls=routedFixture(t,name=>{
+  if(name===permissionRpc)return mode==="denied"?Response.json(false):mode==="grant-outage"?
+   Response.json({message:"private fixture"},{status:503}):Response.json(true)
+  assert.equal(name,route[1])
+  return Response.json({message:"private report fixture"},{status:503})
+ })
+ for(route of routed)for(mode of ["denied","grant-outage","report-outage"]){
+  const before=calls.length
+  const payroll=route[0].startsWith(payrollPath)
+  const res=await requestCsv(route[0])
+  const outage=mode==="report-outage"
+  assert.equal(res.status,mode==="denied"?403:outage&&payroll?409:503)
+  assert.deepEqual(await res.json(),{error:outage?(payroll?"payroll_unavailable":"report_unavailable"):(payroll?"access_denied":"forbidden")})
+  assert.equal(res.headers.get("content-disposition"),null)
+  assert.equal(res.headers.get("cache-control"),"private, no-store")
+  assert.deepEqual(calls.slice(before).map(c=>c.name),outage?[sessionRpc,permissionRpc,route[1]]:[sessionRpc,permissionRpc])
+ }
+})
+test("leaving a signed CSV download aborts the real Worker request without replay or late success",{timeout:5_000},async t=>{
+ let pending
+ let stall=permissionRpc
+ let report=financePath
+ const calls=routedFixture(t,name=>{
+  if(name!==stall&&name===permissionRpc)return Response.json(true)
+  assert.equal(name,stall)
+  pending.started.resolve()
+  return pending.reply.promise
+ })
+ for(const [which,path,reply,status,error] of [
+  [permissionRpc,financePath,true,503,"report_unavailable"],
+  ["upt_administration_payroll_rows",payrollPath+"?event="+one,[payroll],409,"payroll_unavailable"],
+ ]){
+  stall=which
+  report=path
+  pending={started:Promise.withResolvers(),reply:Promise.withResolvers()}
+  const before=calls.length
+  const controller=new AbortController()
+  const response=requestCsv(report,controller.signal)
+  await pending.started.promise
+  controller.abort()
+  const result=await response
+  assert.equal(result.status,status)
+  assert.deepEqual(await result.json(),{error})
+  assert.equal(result.headers.get("content-disposition"),null)
+  assert.equal(calls.at(-1).signal.aborted,true)
+  pending.reply.resolve(Response.json(reply))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(calls.slice(before).map(c=>c.name),which===permissionRpc?
+   [sessionRpc,permissionRpc]:[sessionRpc,permissionRpc,which])
+ }
+})
+
+test("signed Main serves original notifications, read-only download and empty-address paths with no provider traffic",async t=>{
+ let route,mode
+ const hits=[]
+ const doc={id:two,kind:"sales_invoice",document_number:"FIXTURE-01",status:"issued",currency:"EUR",gross_amount:12.50,
+  due_date:null,issue_date:"2026-11-22",original_invoice_id:null}
+ const payment={id:one,document_id:two,amount:2.50}
+ const scopes={...exportEnv,UPT_MIGRATION_NATIVE_AUTH_ENABLED:"true"}
+ const request=path=>app.request(new Request(exportOrigin+path,{headers:{Cookie:cookie}}),{},scopes)
+ t.mock.method(globalThis,"fetch",async(input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(url.origin,qa,"All requests are synthetic; no geocoder, provider or real connection")
+  assert.equal(req.headers.get("authorization"),"Bearer "+accessToken)
+  const name=url.pathname.split("/").at(-1)
+  hits.push([req.method,name])
+  const rpc=url.pathname.startsWith("/rest/v1/rpc/")
+  if(name===sessionRpc)return Response.json([{...identity,role:"admin"}])
+  if(rpc){
+   if(name==="upt_push_public_key")return Response.json("BFixturePublicKey")
+   if(name==="upt_notification_badge_count")return mode==="unavailable"?Response.json({message:"offline"},{status:503}):Response.json(4)
+   if(name==="upt_is_approved")return Response.json(true)
+   if(name==="upt_is_admin"){
+    assert.deepEqual(await req.json(),{uid:one})
+    return Response.json(route!=="/api/facebook-event")
+   }
+   if(name==="upt_visible_operational_profiles"&&req.method==="GET")return Response.json([],{headers:{"Content-Range":"*/0"}})
+   if(name==="upt_audit_export")return mode==="audit-unavailable"?Response.json({message:"offline"},{status:503}):Response.json(null)
+   assert.fail("unexpected synthetic RPC "+name)
+  }
+  assert.equal(req.method,"GET")
+  if(name==="admin_financial_documents")return Response.json([doc],{headers:{"Content-Range":"0-0/1"}})
+  if(name==="admin_financial_payments")return Response.json([payment],{headers:{"Content-Range":mode==="incomplete"?"0-0/2":"0-0/1"}})
+  assert.ok(route==="/api/uptilldawn/export"&&[
+   "work_sessions","break_sessions","workplace_transitions","events","shifts","workplaces",
+   "responsible_assignments","check_ins","briefings","briefing_acknowledgements","tasks","task_assignments",
+  ].includes(name),"unexpected table "+name)
+  return Response.json([],{headers:{"Content-Range":"*/0"}})
+ })
+ const checked=async(path,status)=>{
+  const res=await request(path)
+  assert.equal(res.status,status,path)
+  assert.equal(res.headers.get("cache-control"),"private, no-store")
+  assert.equal(res.headers.get("x-content-type-options"),"nosniff")
+  assert.equal(res.headers.get("location"),null)
+  return res
+ }
+ route="/api/push/config"
+ assert.deepEqual(await (await checked(route,200)).json(),{publicKey:"BFixturePublicKey",unreadCount:4})
+ mode="unavailable"
+ assert.deepEqual(await (await checked(route,200)).json(),{publicKey:"BFixturePublicKey",unreadCount:null})
+ route="/api/administration/finance/export";mode="complete"
+ const csv=await checked(route,200)
+ assert.match(csv.headers.get("content-disposition"),/administration-finance\.csv/)
+ assert.equal((await csv.text()).split("\r\n")[1],
+  financeCsv([[two,"FIXTURE-01","sales_invoice","issued","2026-11-22","","EUR","12.50","2.50","0.00","10.00","0.00","no_due_date",""]]).slice(1).trimEnd())
+ mode="incomplete"
+ const incomplete=await checked(route,503)
+ assert.equal(incomplete.headers.get("content-disposition"),null)
+ assert.deepEqual(await incomplete.json(),{error:"Incomplete payment export"})
+ route="/api/uptilldawn/export";mode="audit-unavailable"
+ const before=hits.length
+ const failed=await checked(route,503)
+ assert.equal(failed.headers.get("content-disposition"),null)
+ assert.match(await failed.text(),/kon niet worden geaudit/)
+ assert.equal(hits.slice(before).filter(([,name])=>name==="upt_audit_export").length,1)
+ mode="ok"
+ const xlsx=await checked(route,200)
+ assert.match(xlsx.headers.get("content-disposition"),/uptilldawn-uren\.xlsx/)
+ const bytes=Buffer.from(await xlsx.arrayBuffer())
+ assert.equal(bytes.subarray(0,4).toString("hex"),"504b0304")
+ assert.ok(bytes.includes(Buffer.from("Werkpleksegmenten")))
+ route="/api/uptilldawn/sales-export"
+ const sales=await checked(route,400)
+ assert.match(await sales.text(),/Ongeldig evenement of werkplek/)
+ route="/api/geocode/autocomplete"
+ const beforeLookup=hits.length
+ assert.deepEqual(await (await checked(route+"?q=L",200)).json(),{results:[]})
+ assert.deepEqual(hits.slice(beforeLookup).map(([,name])=>name),[sessionRpc,"upt_is_approved"])
+ route="/api/facebook-event"
+ const denied=await checked(route,403)
+ assert.equal(denied.headers.get("content-disposition"),null)
+})
+
+test("signed administration integration status returns only confirmed, redacted metadata",async t=>{
+ const when="2026-12-10T12:00:00Z"
+ let action="available"
+ const calls=routedFixture(t,async(name,req)=>{
+  if(name==="upt_can_manage_integrations")return Response.json(action!=="denied")
+  const input=await req.json()
+  if(name==="upt_integration_audit_recent"){
+   assert.deepEqual(input,{p_limit:15})
+   return Response.json([{provider:"banking",action:"updated",actor_name:"Fixture",occurred_at:when,secret:"not-output"}])
+  }
+  assert.equal(name,"upt_integration_credentials")
+  if(input.p_action==="list"){
+   assert.deepEqual(input,{p_action:"list",p_provider:null,p_ciphertext:null})
+   return Response.json([{provider:action==="invalid"?"unknown-provider":"banking",updated_at:when,updated_by:null,ciphertext:"not-output"}])
+  }
+  assert.deepEqual(input,{p_action:"read",p_provider:"weeztix",p_ciphertext:null})
+  return Response.json({configured:false})
+ })
+ const path="/api/administration/integrations"
+ const available=await requestCsv(path)
+ assert.equal(available.status,200)
+ assert.match(available.headers.get("cache-control"),/no-store/)
+ assert.equal(available.headers.get("location"),null)
+ assert.deepEqual(await available.json(),{
+  integrations:[{provider:"banking",updated_at:when,updated_by:null}],
+  audit:[{provider:"banking",action:"updated",actor_name:"Fixture",occurred_at:when}],
+  weeztixOauthReady:false,weeztixOauthCallbackUrl:null,secureStoreAvailable:false,
+ })
+ assert.equal(calls.length,5)
+ action="invalid"
+ const unavailable=await requestCsv(path)
+ assert.equal(unavailable.status,503)
+ assert.deepEqual(await unavailable.json(),{error:"integration_storage_unavailable"})
+ action="denied"
+ const denied=await requestCsv(path)
+ assert.equal(denied.status,403)
+ assert.deepEqual(calls.slice(10).map(c=>c.name),[sessionRpc,"upt_can_manage_integrations"])
+})
+
+test("signed Ponto route never starts a provider request without verified stored configuration",async t=>{
+ const calls=routedFixture(t,async(name,req)=>{
+  if(name==="upt_can_manage_integrations")return Response.json(true)
+  assert.equal(name,"upt_integration_credentials")
+  assert.equal((await req.json()).p_provider,"banking")
+  return Response.json({configured:false})
+ })
+ const res=await requestCsv("/api/administration/integrations/ponto")
+ assert.equal(res.status,409)
+ assert.match(res.headers.get("cache-control"),/no-store/)
+ assert.deepEqual(await res.json(),{error:"ponto_not_configured"})
+ assert.deepEqual(calls.map(c=>c.name),[sessionRpc,"upt_can_manage_integrations","upt_integration_credentials"])
+})
+
+test('Worker payroll includes approved and locked crew shifts while preserving exact seconds and optional name',async()=>{
+ const base={event_id:one,event_name:'Fixture event',user_id:two,full_name:'Fictieve crew',
+  timesheet_status:'approved',started_at:'2026-10-25T00:15:00.125Z',ended_at:'2026-10-25T01:15:00.125Z',
+  gross_seconds:3600,break_seconds:'900',net_seconds:2700}
+ const rows=[
+  {...base,session_id:one},
+  {...base,session_id:two,full_name:null,timesheet_status:'locked',started_at:'2026-10-25T01:15:00.125Z',
+   ended_at:'2026-10-25T01:15:01.125Z',gross_seconds:'1',break_seconds:0,net_seconds:'1'},
+ ]
+ const asked=[]
+ const db={rpc:async(name,args)=>{
+  asked.push([name,args])
+  return {data:name==='upt_can_manage_administration'?true:rows,error:null}
+ }}
+ const response=await administrationCsvResponse(db,'payroll',one)
+ assert.equal(response.status,200)
+ assert.equal(response.headers.get('cache-control'),'private, no-store')
+ assert.equal(response.headers.get('content-disposition'),'attachment; filename="approved-payroll-'+one+'.csv"')
+ const [,approved,locked]=Buffer.from(await response.arrayBuffer()).toString('utf8').trim().split('\r\n')
+ assert.match(approved,/"Fictieve crew";"approved";"2026-10-25T00:15:00\.125Z";"2026-10-25T01:15:00\.125Z";"3600";"900";"2700";"0\.750000"$/)
+ assert.match(locked,/"";"locked";"2026-10-25T01:15:00\.125Z";"2026-10-25T01:15:01\.125Z";"1";"0";"1";"0\.000278"$/)
+ assert.deepEqual(asked,[['upt_can_manage_administration',undefined],['upt_administration_payroll_rows',{p_event:one}]])
+})
+
+test('Worker payroll never issues a partial download when a single approved shift cannot be calculated',async()=>{
+ const valid={session_id:one,event_id:one,event_name:'Fixture event',user_id:one,full_name:null,
+  timesheet_status:'approved',started_at:'2026-02-20T10:00:00Z',ended_at:'2026-02-20T11:00:00Z',
+  gross_seconds:3600,break_seconds:'600',net_seconds:3000}
+ const variants=[
+  {event_id:null},{event_name:''},{user_id:''},{session_id:''},{session_id:one},{timesheet_status:'submitted'},
+  {gross_seconds:-3600},{gross_seconds:Number.MAX_SAFE_INTEGER+1},{gross_seconds:'9007199254740993'},
+  {gross_seconds:'3.6e3'},{gross_seconds:' 3600 '},{gross_seconds:'03600'},{break_seconds:'0.25'},
+  {net_seconds:''},{net_seconds:3010},
+  {started_at:'2026-02-30T10:00:00Z'},{started_at:'2026-02-20T10:00:00+00:00'},
+  {ended_at:'2026-02-20T09:00:00Z'},{ended_at:'2026-02-20T11:00:00.011Z'},
+  {gross_seconds:3500,break_seconds:600,net_seconds:2900},
+ ]
+ for(const change of variants){
+  const rows=[valid,{...valid,session_id:two,...change}]
+  const calls=[]
+  const db={rpc:async(name,args)=>{calls.push([name,args]);return {data:name==='upt_can_manage_administration'?true:rows,error:null}}}
+  const response=await administrationCsvResponse(db,'payroll',one)
+  assert.equal(response.status,409,JSON.stringify(change))
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.deepEqual(await response.json(),{error:'invalid_payroll_data'})
+  assert.deepEqual(calls,[['upt_can_manage_administration',undefined],['upt_administration_payroll_rows',{p_event:one}]])
+ }
 })

@@ -26,7 +26,13 @@ export async function ownSessionTimeSummary(sessionId:string,signal:AbortSignal)
   if(typeof summary[key]!=="number"||!Number.isSafeInteger(summary[key])||(summary[key] as number)<0)
    throw new Error("invalid_time_summary")
  if(typeof summary.active_break!=="boolean")throw new Error("invalid_time_summary")
- return summary as TimeSummary
+ const typed=summary as TimeSummary
+ const {gross_seconds:gross,break_seconds:pause,break_allowance_seconds:allowance,
+  regular_break_seconds:regular,excess_break_seconds:excess,break_balance_seconds:balance,net_payable_seconds:net}=typed
+ // Check the signed summary as a whole; never replace the server's payroll numbers locally.
+ if(pause-regular!==excess||regular>allowance||balance>allowance-regular||net!==Math.max(gross-excess,0))
+  throw new Error("invalid_time_summary")
+ return typed
 }
 export async function startOwnBreak(sessionId:string):Promise<string>{
  requireUuid(sessionId)

@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {adminAdministrationHref,adminAdministrationLabel} from '../../lib/admin-administration-navigation.ts'
 
 const database='http://127.0.0.1:54321'
@@ -24,6 +25,10 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,resetOnNavigation:true,
+ fixture:'sponsor-counterparty-routed-recovery',allSources:true,
+}):null
 const pathOf=adminAdministrationHref('admin-counterparties')
 const contact='b2750f5e-ca56-4d3e-83cf-63ccaeb2a722'
 const beforeRegister=process.env.UPT_SPONSOR_BEFORE==='1'
@@ -60,8 +65,8 @@ try{
      const body=r.request().postData()
      assert.ok(body.includes('admin_counterparty_workspace'))
      writes.push(action)
-     const target=action.endsWith('#updateCounterparty')?pathOf+'?q=Fixture&kind=supplier':pathOf
-     return r.fulfill({status:200,json:{redirect:target}})
+     assert.ok(body.includes('counterparty_save_mode'))
+     return r.fulfill({status:200,json:{value:['object',[['saved',['value',true]]]],refresh:false}})
     }
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
@@ -105,6 +110,7 @@ try{
      console.log('Reproduced prior 100-row cutoff ignoring page=2',base)
      continue
     }
+    await evidence?.start(page)
     await page.goto(origin+base)
     await section.getByText('Fixture relationship 001',{exact:true}).waitFor({timeout:4000})
     assert.equal(await section.getByText('Fixture relationship 101',{exact:true}).count(),0)
@@ -130,12 +136,14 @@ try{
     await page.waitForURL(u=>u.pathname===base&&!u.searchParams.has('page'))
     assert.ok(registerReads.some(row=>row.offset===100&&row.limit===101&&row.order==='name.asc,id.asc'))
     assert.deepEqual(writes,[])
+    await evidence?.finish(page)
     console.log('PASS older relationships and same-portal retry',base,locale,mobile?'mobile':'desktop')
    }
    testRegister=false
    registerReads.length=0
    otherPortals.length=0
    if(registerOnly||beforeRegister)continue
+   await evidence?.start(page)
    await page.goto(origin+'/admin')
    await page.locator('main h1.font-black').waitFor({state:'visible'})
    await open('support','admin-sponsors')
@@ -151,18 +159,24 @@ try{
    const edit=page.locator('form').filter({has:page.locator('input[name="id"]')})
    await edit.locator('input[name="name"]').fill('Fixture Supplier updated')
    await tap(edit.locator('button'))
-   await page.waitForURL(u=>u.pathname===pathOf&&!u.searchParams.has('edit')&&u.searchParams.get('q')==='Fixture')
+   await edit.getByRole('status').waitFor()
+   assert.equal(new URL(page.url()).searchParams.get('edit'),contact)
+   assert.equal(new URL(page.url()).searchParams.get('q'),'Fixture')
    const create=page.locator('form').filter({has:page.locator('input[name="name"]'),hasNot:page.locator('input[name="id"]')})
    await create.locator('input[name="name"]').fill('Fixture New Contact')
    await tap(create.locator('button'))
-   await page.waitForURL(u=>u.pathname===pathOf&&!u.searchParams.has('q'))
+   await create.getByRole('status').waitFor()
+   assert.equal(new URL(page.url()).searchParams.get('q'),'Fixture')
+   assert.equal(new URL(page.url()).pathname,pathOf)
    assert.equal(writes.length,2)
    assert.ok(writes[0].endsWith('#updateCounterparty')&&writes[1].endsWith('#addCounterparty'))
    await tap(page.locator('main a[href="/admin"]').first())
    await path('/admin')
    assert.deepEqual(otherPortals,[])
+   await evidence?.finish(page)
    console.log('PASS Admin sponsor to counterparties, search, edit/save, create and return',locale,mobile?'mobile':'desktop')
   }catch(error){console.error('Admin-only counterparty fixture failure',locale,mobile?'mobile':'desktop',new URL(page.url()).pathname);throw error}
   finally{await context.close()}
  }
+ if(!beforeRegister)evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

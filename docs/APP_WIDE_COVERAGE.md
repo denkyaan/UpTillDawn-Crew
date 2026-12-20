@@ -64,6 +64,21 @@ scripts in `public`. Canonical TypeScript and JavaScript sources are included;
 generated auth output, copied Worker assets, declarations and vendored code are
 not counted twice. The TypeScript-only baseline has a different denominator.
 Use `-- --out=another-directory` to keep multiple revisions side by side.
+On a busy machine, `-- --suite-timeout-ms=900000` extends the local budget per
+measured suite. The default remains 300000 ms; suite contents, per-test timeouts,
+and the coverage denominator do not change.
+
+Use one full measurement per substantive, clean source/test bundle, not per
+small edit. Run focused regressions while making changes; on a capable runner,
+use `npm run test:coverage -- --parallel-suites` for the final measurement.
+Do not start a copy while the same revision is running. Reuse an exact result
+when the application and test inputs are unchanged. The summary records the
+concurrency profile, worker preparation, individual suite times, and overall
+local wall time. Compare that separately from GitHub Actions queue and job
+times before optimizing. With parallel suites, individual times overlap; do
+not add them. Report covered and uncovered counts and files without line
+records, not just a rounded percentage. A browser build can be shared across
+independent fixtures for the same source revision without dropping assertions.
 
 Zero executions and missing instrumentation are different gaps. The percentage
 uses reported lines only. It is not interactive coverage or proof that Main is
@@ -561,3 +576,33 @@ passing combined result. The Administration inventory fixture returns
 the same exact catalogue count headers as PostgREST; omission or partial
 catalogue responses remain errors in the application and are tested
 separately. These checks use only disposable loopback browser fixtures.
+
+### Earlier cashier receipt changing across tabs
+
+`modern/tests/qa-register-earlier-receipt-race-browser.mjs` opens the actual
+Workplaces register host with a finished shift and a locally stored receipt
+reference. Bar, Tokens and Merch in all four languages on mobile and desktop
+reject an outdated response if another tab changed the stored receipt during
+the read, recover the current receipt after explicit retry, and clear old
+results on a subsequent storage update. The fixture uses no sale, provider, or
+database writes. Optional Chromium evidence measures only the selected
+receipt components.
+
+### Maker role preview after a lost change response
+
+The role-preview browser fixture also covers a change that reaches the server
+but loses its response. The unconfirmed preview is hidden, an explicit retry
+only reads the active role, and the original role can then be restored
+explicitly. The same fixture covers four languages on mobile and desktop.
+Direct tests check exact signed-preview receipts and abort handling for the
+original and Main Worker routes with synthetic RPC results.
+
+### Administration keyboard navigation
+
+`tests/administration-overview-link-browser.mjs` opens the Administration
+navigation with Enter or Space, focuses its first subtab, and restores focus
+to the category on Escape. Activating a subtab still navigates within
+Administration and closes the panel. It also checks the Overview link and
+history across four languages on desktop and mobile. Optional source evidence
+covers the actual menu component and route helpers, not every destination's
+contents.

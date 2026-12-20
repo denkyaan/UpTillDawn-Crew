@@ -44,6 +44,7 @@ try{
  }
  const title='Fictief dossier, tijdelijke toegangstest'
  const catalogueOnly=process.env.UPT_WORK_QUEUE_EVENT_CATALOGUE_ONLY==='1'
+ const stalledOnly=process.env.UPT_WORK_QUEUE_STALLED_READS_ONLY==='1'
  const oldest='77aa86bc-306a-4f69-be21-2fcff741642e'
  const eventChoices=Array.from({length:501},(_,n)=>n===500?{id:oldest,name:'Fixture older event'}:{id:'fixture-event-'+n,name:'Fixture newer event '+n})
  const eventError={nl:'Evenementen konden niet worden geladen.',en:'Unable to load events.',fr:'Impossible de charger les événements.',de:'Veranstaltungen konnten nicht geladen werden.'}
@@ -53,7 +54,7 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let stage='temporary', protectedReads=0,writes=0,catalogue=false,brokenTail=false,kind='tasks'
+   let stage='temporary', protectedReads=0,writes=0,catalogue=false,brokenTail=false,kind='tasks',stalled=''
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -62,6 +63,7 @@ try{
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     if(key==='events'&&loc.searchParams.get('select')==='id,name'&&loc.searchParams.get('order')?.startsWith('start_at')){
+     if(stalled==='events')return
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||100)
      const list=catalogue?eventChoices:[]
      const rows=list.slice(offset,offset+limit)
@@ -70,6 +72,11 @@ try{
      return r.fulfill({status:200,json:rows,headers:{...headers,'access-control-expose-headers':'Content-Range',
       'content-range':(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/'+list.length}})
     }
+    const summaryKey=key==='tasks'&&loc.searchParams.get('select')==='id,title,status'?'tasks':
+     key==='inventory_movements'?'logistics':
+     key==='events'&&loc.searchParams.get('select')==='id,name,status,start_at'?'permits':null
+    if(summaryKey&&stalled==='summary-'+summaryKey)return
+    if(summaryKey&&stalled==='confirmed-'+summaryKey)return r.fulfill({status:200,headers,json:[{id:caseId,title:'Confirmed task summary',name:'Confirmed permits summary',status:'open'}]})
     if(key==='upt_can_manage_administration'&&stage==='temporary')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture role unavailable'},headers})
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?true:key==='upt_can_manage_administration'?stage!=='denied':
@@ -77,6 +84,7 @@ try{
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     if(key==='admin_operational_obligations'){
      protectedReads++
+     if(stalled==='cases')return
      assert.ok(['ready','readFault','missing','overview'].includes(stage))
      assert.equal(loc.searchParams.get('kind'),'eq.'+kind)
      assert.equal(loc.searchParams.get('id'),stage==='overview'?null:'eq.'+caseId)
@@ -120,6 +128,63 @@ try{
      console.log('PASS work queue complete and partial event catalogue',target,locale,mobile?'mobile':'desktop')
     }
     catalogue=false;stage='temporary';kind='tasks';protectedReads=0
+   }
+   if(stalledOnly){
+    stage='overview';catalogue=true
+    const [caseError]=recoveryCopy[locale]
+    await page.addInitScript(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...a)=>timer(fn,[3500,3700].includes(ms)?650:ms,...a)})
+    const selected=['/portals/administration/modules/tasks','/admin/management/permits','/portals/administration/modules/logistics']
+    for(const target of selected){
+     kind=target.split('/').at(-1)
+     const location=origin+target+'?status=open'
+     const queue=page.locator('#administration-work-queue')
+     const select=queue.locator('select[name="event"]')
+     for(const source of ['events','cases']){
+      stalled=source
+      await page.goto(location,{waitUntil:'domcontentloaded'})
+      const alert=queue.getByRole('alert').filter({hasText:source==='events'?eventError[locale]:caseError})
+      await alert.waitFor({timeout:5000})
+      assert.equal(await select.count(),source==='events'?0:1)
+      assert.equal(await queue.getByText(title,{exact:true}).count(),source==='events'?1:0)
+      assert.equal(page.url(),location)
+      const link=queue.getByRole('link',{name:retry,exact:true})
+      stalled=''
+      await (mobile?link.tap():link.click())
+      await queue.getByText(title,{exact:true}).waitFor()
+      await select.waitFor()
+      assert.equal(await select.locator('option[value="'+oldest+'"]').count(),1)
+      assert.equal(page.url(),location)
+      assert.equal(writes,0)
+      console.log('PASS work queue stalled read and retry',source,target,locale,mobile?'mobile':'desktop')
+     }
+    }
+    for(const entry of ['tasks','permits','logistics']){
+     kind=entry
+     const location=origin+'/portals/administration/modules/'+entry+'?status=open'
+     const queue=page.locator('#administration-work-queue')
+     const shell=page.locator('[data-qa-control="work-queue-summary-retry"]')
+     stalled='summary-'+entry
+     await page.goto(location,{waitUntil:'domcontentloaded'})
+     await shell.getByRole('alert').waitFor({timeout:5000})
+     await queue.getByText(title,{exact:true}).waitFor()
+     await queue.locator('select[name="event"]').waitFor()
+     assert.equal(page.url(),location)
+     stalled='confirmed-'+entry
+     const link=shell.getByRole('link',{name:retry,exact:true})
+     await (mobile?link.tap():link.click())
+     if(entry==='logistics'){
+      const fragments={nl:'1 recente bewegingen beschikbaar',fr:'1 mouvements récents disponibles',en:'1 recent movements available',de:'1 aktuelle Bewegungen verfügbar'}
+      await page.getByText(fragments[locale],{exact:true}).waitFor()
+     }else{
+      await page.getByText('Confirmed '+(entry==='tasks'?'task':'permits')+' summary',{exact:true}).waitFor()
+     }
+     await queue.getByText(title,{exact:true}).waitFor()
+     assert.equal(page.url(),location)
+     assert.equal(await shell.count(),0)
+     assert.equal(writes,0)
+     console.log('PASS work queue independent summary and retry',entry,locale,mobile?'mobile':'desktop')
+    }
+    continue
    }
    await evidence?.start(page)
    await checkCatalogue()

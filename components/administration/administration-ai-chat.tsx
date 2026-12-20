@@ -1,7 +1,8 @@
 "use client"
-import {useId,useState} from "react"
+import {useEffect,useId,useRef,useState} from "react"
 import {AdministrationAiBookingNotes} from "@/components/administration/administration-ai-booking-notes"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
+import {withRequestDeadline} from "@/lib/request-deadline"
 const copy={
  nl:{title:"Administratieve AI-assistent",description:"Stel vragen over administratie en opvolging. De assistent voert geen wijzigingen of betalingen uit.",placeholder:"Wat vraagt vandaag mijn aandacht?",send:"Vraag stellen",busy:"Bezig…",error:"De AI-assistent is momenteel niet beschikbaar.",empty:"Geen antwoord ontvangen.",clear:"Gesprek wissen",invalid:"Controleer je vraag en probeer opnieuw."},
  fr:{title:"Assistant IA administratif",description:"Posez vos questions administratives. L'assistant ne modifie rien et n'effectue aucun paiement.",placeholder:"Que dois-je traiter aujourd'hui ?",send:"Envoyer",busy:"En cours…",error:"L'assistant IA est indisponible.",empty:"Aucune réponse reçue.",clear:"Effacer la conversation",invalid:"Vérifiez votre question et réessayez."},
@@ -21,16 +22,29 @@ export function AdministrationAiChat({locale,initialBookingId,compact=false}:{lo
  const inputId=useId()
  const [error,setError]=useState("")
  const [busy,setBusy]=useState(false)
+ const activeRequest=useRef<AbortController|null>(null)
+ useEffect(()=>()=>{activeRequest.current?.abort();activeRequest.current=null},[])
  async function submit(){
-  const value=message.trim()
-  if(!value||busy)return
+  const submittedDraft=message
+  const value=submittedDraft.trim()
+  if(!value||activeRequest.current)return
+  const pending=new AbortController()
+  activeRequest.current=pending
   setBusy(true);setError("")
   try{
-   const response=await fetch("/api/administration/assistant",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:value,locale,history:history.slice(-8)})})
-   const payload=await response.json().catch(()=>({})) as {answer?:string;error?:string}
-   if(response.ok&&typeof payload.answer==="string"&&payload.answer.trim()){setHistory(previous=>[...previous,{role:"user" as const,content:value},{role:"assistant" as const,content:payload.answer!}].slice(-20));setMessage("")}
-   else setError(response.status===400?t.invalid:t.error)
-  }catch{setError(t.error)}finally{setBusy(false)}
+   const {response,payload}=await withRequestDeadline(25_000,async signal=>{
+    const response=await fetch("/api/administration/assistant",{method:"POST",cache:"no-store",signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({message:value,locale,history:history.slice(-8)})})
+    const payload=await response.json().catch(()=>({})) as {answer?:string;error?:string}
+    return {response,payload}
+   },pending.signal)
+   if(activeRequest.current!==pending)return
+   if(response.ok&&typeof payload.answer==="string"&&payload.answer.trim()){
+    const answer=payload.answer
+    setHistory(previous=>[...previous,{role:"user" as const,content:value},{role:"assistant" as const,content:answer}].slice(-20))
+    setMessage(current=>current===submittedDraft?"":current)
+   }else setError(response.status===400?t.invalid:t.error)
+  }catch{if(activeRequest.current===pending&&!pending.signal.aborted)setError(t.error)}
+  finally{if(activeRequest.current===pending){activeRequest.current=null;setBusy(false)}}
  }
  return <section className={compact?"space-y-3":"space-y-4 rounded-2xl border bg-card p-5"}>
   <header><h1 className={compact?"text-lg font-bold":"text-2xl font-bold"}>{t.title}</h1><p className="mt-2 text-sm text-muted-foreground">{t.description}</p></header>

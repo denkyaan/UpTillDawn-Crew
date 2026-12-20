@@ -1,4 +1,9 @@
-import {validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
+import {confirmedGodDataMutation} from "../../../lib/god-data-mutation-receipt.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {confirmGodGithubConnectionWrite,GOD_GITHUB_CONNECTION_UNCONFIRMED} from "../../../lib/god-github-connection-receipt.ts"
+import {GOD_SESSION_UNAVAILABLE,SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
+import {automationReadUnavailable,automationSaveUnconfirmed,godAutomationRequest,godAutomationRuleArgs,godAutomationRuleFields,parseGodAutomationRuleUpdate,observedGodAutomationSave} from "../../../lib/god-automation-rule-update.ts"
+import {confirmMakerWorking,confirmMakerClosure,readMakerReport,validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
 import {ManagedGodGitHubError} from "../../../lib/god-github-installation.ts"
 import {godEvidenceReadCredential,type ManagedGodGitHubBindings} from "../../../lib/god-managed-github-read.ts"
@@ -9,7 +14,7 @@ import {godEvidenceReadCredential,type ManagedGodGitHubBindings} from "../../../
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
-import {readStrictJson} from "../../../lib/strict-json-body.ts"
+import {godRequestJsonFailure,readGodRequestJson} from "../../../lib/god-request-json.ts"
 import {evaluateReleaseEvidence,IncidentReleaseReadError,readIncidentDeploymentEvidence,verifiedIncidentNote,type ErrorReportEvidence}
  from "../../../lib/god-mode-resolution-evidence.ts"
 import {makerGithubRead,makerPublicRepositoryReader} from "./native-maker-studio-reads.ts"
@@ -32,46 +37,35 @@ async function authorized(db:SupabaseClient,request:Request,cookies:string,envir
  if(godRequestCrossSite(request))throw new SourceError("Ongeldige oorsprong.",403)
  const token=parseCookieHeader(cookies).find(c=>c.name==="uptilldawn-god-session")?.value
  if(!token)throw new SourceError("Meld opnieuw aan bij God Mode.",401)
- const result=await db.rpc("upt_god_session_valid",{p_token:token})
- if(result.error||result.data!==true)throw new SourceError("God Mode sessie verlopen.",401)
+ const state=await signedReadAccess(()=>db.rpc("upt_god_session_valid",{p_token:token}),request.signal)
+ if(state==="unavailable")throw new SourceError(GOD_SESSION_UNAVAILABLE,503)
+ if(state==="expired")throw new SourceError("God Mode sessie verlopen.",401)
  return token
 }
 async function makerBody(request:Request,max=32_768){
- try{return await readStrictJson(request,max)}
- catch{throw new SourceError("Ongeldige aanvraag.",400)}
+ try{return await readGodRequestJson(request,max)}
+ catch(error){const failure=godRequestJsonFailure(error);throw new SourceError(failure.copy,failure.status)}
 }
-const integer=z.number().int().min(0).max(10080)
-const rule=z.object({
- automation_key:z.string().trim().min(1).max(120).regex(/^[a-z0-9_-]+$/),
- enabled:z.boolean(),
- delay_minutes:integer.optional(),
- reminder_minutes:integer.optional(),
- escalation_minutes:integer.optional(),
- cooldown_minutes:integer.optional(),
- max_retries:z.number().int().min(0).max(100).optional(),
- channels:z.array(z.enum(["in_app","push","email"])).min(1).max(3).optional()
-})
 async function automation(db:SupabaseClient,request:Request){
- const {data:owner,error:ownerError}=await db.rpc("upt_current_is_owner")
- if(ownerError||owner!==true)
+ const owner=await signedReadAccess(()=>db.rpc("upt_current_is_owner"),request.signal)
+ if(owner==="unavailable")throw new SourceError(SIGNED_ACCESS_UNAVAILABLE,503)
+ if(owner!=="active")
   throw new SourceError("Alleen de maker kan automatiseringen beheren.",403)
- let body:z.infer<typeof rule>
- try{body=rule.parse(await makerBody(request))}
- catch(error){if(error instanceof SourceError)throw error;throw new SourceError("Ongeldige automatiseringsinstelling.",400)}
- const {data:current,error:readError}=await db.from("automation_rules")
-  .select("delay_minutes,reminder_minutes,escalation_minutes,cooldown_minutes,max_retries,channels")
-  .eq("automation_key",body.automation_key).single()
- if(readError||!current)throw new SourceError(generic,500)
- const {error}=await db.rpc("upt_save_automation_rule",{
-  p_key:body.automation_key,p_enabled:body.enabled,
-  p_delay_minutes:body.delay_minutes??current.delay_minutes,
-  p_reminder_minutes:body.reminder_minutes??current.reminder_minutes??0,
-  p_escalation_minutes:body.escalation_minutes??current.escalation_minutes??0,
-  p_cooldown_minutes:body.cooldown_minutes??current.cooldown_minutes,
-  p_max_retries:body.max_retries??current.max_retries,
-  p_channels:body.channels??(current.channels?.length?current.channels:["in_app"])
- })
- if(error)throw new SourceError(generic,500)
+ const body=parseGodAutomationRuleUpdate(await makerBody(request))
+ if(!body)throw new SourceError("Ongeldige automatiseringsinstelling.",400)
+ const signal=AbortSignal.any([request.signal,AbortSignal.timeout(7_500)])
+ const readRule=()=>godAutomationRequest(()=>db.from("automation_rules")
+  .select(godAutomationRuleFields)
+  .eq("automation_key",body.automation_key).single(),signal)
+ const current=await readRule()
+ const args=!current||current.error?null:godAutomationRuleArgs(body,current.data)
+ if(!args)throw new SourceError(automationReadUnavailable,503)
+ const saved=await godAutomationRequest(()=>db.rpc("upt_save_automation_rule",args),signal)
+ if(!saved)throw new SourceError(automationSaveUnconfirmed,503)
+ if(saved.error)throw new SourceError(generic,500)
+ const observed=await readRule()
+ if(!observed||observed.error||!observedGodAutomationSave(args,observed.data))
+  throw new SourceError(automationSaveUnconfirmed,503)
  return reply({ok:true})
 }
 const dataSchema=z.object({
@@ -85,17 +79,11 @@ async function dataMutation(db:SupabaseClient,token:string,request:Request){
  let body:z.infer<typeof dataSchema>
  try{body=dataSchema.parse(await makerBody(request,2_000_000))}
  catch(error){if(error instanceof SourceError)throw error;throw new SourceError("Ongeldige gegevens.",400)}
- const {data,error}=await db.rpc("upt_god_data_mutate",{
+ const confirmation=await confirmedGodDataMutation(body.operation,signal=>db.rpc("upt_god_data_mutate",{
   p_token:token,p_table:body.table,p_operation:body.operation,
   p_key:body.key,p_before:body.before,p_values:body.values
- })
- if(error){
-  const conflict=typeof error.message==="string"&&error.message.includes("Row changed")
-  throw new SourceError(conflict?"Deze rij is intussen gewijzigd. Laad de gegevens opnieuw.":
-   "Wijziging geweigerd: controleer verplichte velden, gegevenstypes en gekoppelde records.",
-   conflict?409:400)
- }
- return reply(data)
+ }).retry(false).abortSignal(signal),request.signal)
+ return reply(confirmation.body,confirmation.status)
 }
 const uuid=z.string().uuid()
 const sha=z.string().regex(/^[a-f0-9]{40}$/i)
@@ -109,56 +97,62 @@ async function errorReport(db:SupabaseClient,token:string,request:Request,env:Bu
  try{input=reportSchema.parse(await makerBody(request,10_240))}
  catch(error){if(error instanceof SourceError)throw error;throw new SourceError("Ongeldige aanvraag.",400)}
  if(input.action==="mark_working"){
-  const {error}=await db.rpc("upt_god_error_report_mark_working",{
-   p_token:token,p_report:input.reportId
-  })
-  if(error)throw new SourceError(generic,500)
+  const scope={p_token:token,p_report:input.reportId}
+  const receipt=await confirmMakerWorking(input.reportId,request.signal,
+   ()=>db.rpc("upt_god_error_report_mark_working",scope),()=>db.rpc("upt_god_open_error_report",scope))
+  if(receipt===503)throw new SourceError("De status van het foutrapport is niet bevestigd. Vernieuw de lijst.",503)
+  if(receipt===409)throw new SourceError("Het foutrapport staat niet in behandeling. Vernieuw de lijst.",409)
   return reply({ok:true})
  }
  // Main candidate is permanently pinned to Main QA Auth. It can inspect but
  // cannot write to a different environment's God Mode or close production bugs.
- const {data,error:reportsError}=await db.rpc("upt_god_open_error_report",{
-  p_token:token,p_report:input.reportId
- })
- if(reportsError||!validExactMakerReport(data,input.reportId))throw new SourceError("Foutrapporten zijn tijdelijk niet controleerbaar.",503)
+ const data=await readMakerReport(()=>db.rpc("upt_god_open_error_report",{p_token:token,p_report:input.reportId}),request.signal)
+ if(!validExactMakerReport(data,input.reportId))throw new SourceError("Foutrapporten zijn tijdelijk niet controleerbaar.",503)
  if(data===null)throw new SourceError("Foutrapport niet meer gevonden. Vernieuw de lijst.",409)
  const report=data as ErrorReportEvidence
  const resolved=await godEvidenceReadCredential(async()=>{
-  const {data:secret,error:secretError}=await db.rpc("upt_god_repository_secret",{p_token:token})
-  if(secretError)throw new IncidentReleaseReadError()
+  const secret=await readMakerReport(()=>db.rpc("upt_god_repository_secret",{p_token:token}),request.signal)
+  if(secret!==null&&typeof secret!=="string")throw new IncidentReleaseReadError()
   return typeof secret==="string"&&secret?secret:undefined
  },env,env.SUPABASE_URL)
- const reader=makerPublicRepositoryReader(resolved.credential,!resolved.managed)
- const release=await readIncidentDeploymentEvidence("main",path=>reader.read(path))
+ let reader:ReturnType<typeof makerPublicRepositoryReader>|undefined
+ const release=await readIncidentDeploymentEvidence("main",(path,signal)=>{
+  reader??=makerPublicRepositoryReader(resolved.credential,!resolved.managed,null,signal)
+  return reader.read(path)
+ },request.signal)
  const evidence=evaluateReleaseEvidence({
   environment:"main",sha:input.sha,report,...release
  })
  if(!evidence.ok)throw new SourceError(evidence.reason,409)
- const {data:closed,error}=await db.rpc("upt_god_error_report_resolve_verified",{
+ const closure=await confirmMakerClosure(request.signal,()=>db.rpc("upt_god_error_report_resolve_verified",{
   p_token:token,p_report:input.reportId,p_note:verifiedIncidentNote(input.note,evidence),
   p_expected_last_reported_at:report.last_reported_at,p_expected_reported_count:report.reported_count,
- })
- if(error||closed!==true)return reply({error:"Het foutrapport is intussen gewijzigd of de afsluiting is niet bevestigd. Vernieuw de status.",code:"maker_report_changed"},409)
+ }))
+ if(closure!==200)return reply({error:"Het foutrapport is intussen gewijzigd of de afsluiting is niet bevestigd. Vernieuw de status.",code:closure===409?"maker_report_changed":"maker_report_unconfirmed"},closure)
  return reply({ok:true,reportId:input.reportId,evidence:{sha:evidence.sha,runId:evidence.runId,environment:"main"}})
 }
 async function connection(db:SupabaseClient,token:string,request:Request,disconnect:boolean){
+ const unconfirmed=()=>reply({
+  error:"De GitHub-wijziging is niet bevestigd. Vernieuw eerst de status.",
+  code:GOD_GITHUB_CONNECTION_UNCONFIRMED,
+ },503)
  if(disconnect){
-  const {error}=await db.rpc("upt_god_repository_disconnect",{p_token:token})
-  if(error)throw new SourceError("Ontkoppelen mislukt.",503)
+  const removed=await confirmGodGithubConnectionWrite(request.signal,signal=>db
+   .rpc("upt_god_repository_disconnect",{p_token:token}).retry(false).abortSignal(signal))
+  if(!removed)return unconfirmed()
   return reply({ok:true})
  }
  let credential:string
  try{credential=z.object({credential:z.string().trim().min(20).max(500)}).strict()
   .parse(await makerBody(request,2048)).credential}
  catch(error){if(error instanceof SourceError)throw error;throw new SourceError("Vul een geldige GitHub-sleutel in.",400)}
- const repo=await makerGithubRead("",credential) as
+ const repo=await withRequestDeadline(18_000,signal=>makerGithubRead("",credential,signal),request.signal) as
   {full_name?:unknown;permissions?:{push?:unknown}}
- if(repo.full_name!==REPOSITORY||repo.permissions?.push!==true)
+ if(repo?.full_name!==REPOSITORY||repo.permissions?.push!==true)
   throw new SourceError("Deze sleutel heeft geen schrijftoegang tot UpTillDawn-Crew.",403)
- const {error}=await db.rpc("upt_god_repository_connect",{
-  p_token:token,p_secret:credential
- })
- if(error)throw new SourceError("De GitHub-koppeling kon niet worden opgeslagen.",503)
+ const saved=await confirmGodGithubConnectionWrite(request.signal,signal=>db
+  .rpc("upt_god_repository_connect",{p_token:token,p_secret:credential}).retry(false).abortSignal(signal))
+ if(!saved)return unconfirmed()
  return reply({ok:true})
 }
 export async function nativeMakerBusinessResponse(

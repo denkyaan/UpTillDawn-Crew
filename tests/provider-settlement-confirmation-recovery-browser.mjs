@@ -56,7 +56,10 @@ try{
     assert.equal(method,'POST')
     assert.deepEqual(r.request().postDataJSON(),{statementId:bank,transactionIds:[entry],feeCents:0,note})
     attempts++
-    if(attempts===1){await new Promise(resolve=>pending.push(resolve));return r.abort().catch(()=>{})}
+    if(attempts===1){
+     if(mobile)return r.fulfill({status:503,json:{error:'unexpected_settlement_result'}})
+     await new Promise(resolve=>pending.push(resolve));return r.abort().catch(()=>{})
+    }
     assert.equal(attempts,2)
     if(!mobile)return r.fulfill({json:{result:{id:receipt,eventId:event}}})
     mode='matched'
@@ -73,9 +76,11 @@ try{
    await memo.fill(note)
    const sent=page.waitForRequest(req=>req.url()===origin+resource&&req.method()==='POST')
    await activate(approveButton);await sent
-   for(let i=0;i<100&&!pending.length;i++)await new Promise(resolve=>setTimeout(resolve,20))
-   assert.equal(pending.length,1)
-   await page.clock.fastForward(21_000)
+   if(!mobile){
+    for(let i=0;i<100&&!pending.length;i++)await new Promise(resolve=>setTimeout(resolve,20))
+    assert.equal(pending.length,1)
+    await page.clock.fastForward(21_000)
+   }
    await notice(unknown).waitFor()
    assert.equal(await approveButton.isDisabled(),true)
    assert.equal(await memo.isDisabled(),true)

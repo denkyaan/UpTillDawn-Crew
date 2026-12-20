@@ -109,5 +109,6 @@ test('Responsible reminder highlights only an incoming Ready handover already vi
  assert.match(panel,/incomingReady.some\(row=>row.id===focusHandoverId\)/)
  assert.match(panel,/id=\{\x60handover-\$\{row.id\}\x60\}/)
  assert.match(panel,/article\?\.scrollIntoView/)
- assert.match(panel,/canAccept\(row\)&&<form action=\{acceptShiftHandover\}/)
+ assert.match(panel,/canAccept\(row\)&&<HandoverActionForm action=\{acceptShiftHandover\}/)
+ assert.match(panel,/<form action=\{action\} onSubmit=\{submit\}/)
 })

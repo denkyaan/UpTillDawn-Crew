@@ -22,6 +22,40 @@ export function errorAiDiagnosticContext(report:{source:string;error_message:str
  }
 }
 
+function parseDiagnosticJson(value:string){
+  if(value.length>24_576)return null // A 1400-token diagnostic never needs this much textual framing.
+  const trimmed=value.trim()
+  try{return JSON.parse(trimmed)}catch{}
+  const fenced=trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]
+  if(fenced){
+    try{return JSON.parse(fenced.trim())}catch{}
+  }
+  const start=trimmed.indexOf('{')
+  const end=trimmed.lastIndexOf('}')
+  if(start>=0&&end>start){
+    try{return JSON.parse(trimmed.slice(start,end+1))}catch{}
+  }
+  return null
+}
+
+const diagnosticObject=(value:unknown):value is Record<string,unknown>=>
+ value!==null&&typeof value==='object'&&!Array.isArray(value)
+
+export function normalizeErrorAiPayload(raw:unknown):unknown{
+ const response=diagnosticObject(raw)?raw.response:undefined
+ const value=response??raw
+ const decoded=typeof value==='string'?parseDiagnosticJson(value):value
+ if(!diagnosticObject(decoded))return decoded
+ for(const candidate of [decoded.result,decoded.output]){
+  if(diagnosticObject(candidate))return candidate
+  if(typeof candidate==='string'){
+   const parsed=parseDiagnosticJson(candidate)
+   if(diagnosticObject(parsed))return parsed
+  }
+ }
+ return decoded
+}
+
 export async function boundedErrorAiCall<T>(run:()=>Promise<T>,limitMs=8000):Promise<T>{
  let timer:ReturnType<typeof setTimeout>|undefined
  try{
@@ -39,7 +73,8 @@ export type ErrorAiReport={
 }
 
 export function validErrorAiId(value:unknown):value is string{
- return typeof value==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)
+ return typeof value==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)&&
+  value!=='00000000-0000-0000-0000-000000000000'
 }
 
 export function errorAiClaimedReport(value:unknown,reportId:string):ErrorAiReport|null{

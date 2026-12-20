@@ -1,3 +1,6 @@
+import {readInvoiceImportForm,readTicketImportForm} from "../../../lib/administration/ticket-import-request.ts"
+import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {observeTicketMapping,ticketMappingFields} from "../../../lib/administration/ticket-mapping-observation.ts"
 // Exact original financial-line and ticket-sales CSV import semantics, without
 // Next SSR. Caller MUST first enforce signed SSR identity, administration
 // permission and UPT_MIGRATION_ALLOW_WRITES. SQL remains final authority.
@@ -6,37 +9,18 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateTicketSalesCsv} from "../../../lib/administration/ticket-import.ts"
 import {validateInvoiceLinesCsv} from "../../../lib/administration/invoice-line-csv.ts"
 import {safeUploadName} from "../../../lib/upload-security.ts"
+import {verifiedImportReceipt} from "../../../lib/administration/import-receipt.ts"
 import {sameOriginMutation} from "./native-admin-document-routes.ts"
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const fail=(error:string,status:number)=>Response.json({error},{status,headers:{"Cache-Control":"no-store"}})
 const reply=(body:unknown,status=200)=>Response.json(body,{status,headers:{
  "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"
 }})
-async function boundedForm(request:Request,maxBytes=115_000):Promise<FormData|null>{
- const reader=request.body?.getReader()
- if(!reader)return null
- const chunks:Uint8Array[]=[]
- let size=0
- try{
-  while(true){
-   const {done,value}=await reader.read()
-   if(done)break
-   size+=value.byteLength
-   if(size>maxBytes){await reader.cancel();return null}
-   chunks.push(value)
-  }
-  const bytes=new Uint8Array(size)
-  let offset=0
-  for(const part of chunks){bytes.set(part,offset);offset+=part.byteLength}
-  return await new Response(bytes,{headers:{'Content-Type':request.headers.get('content-type')??''}}).formData()
- }catch{return null}
-}
-
-
 export async function nativeInvoiceLinesImport(db:SupabaseClient,request:Request){
  if(!sameOriginMutation(request))return reply({error:'forbidden'},403)
- const form=await boundedForm(request)
- if(!form)return reply({error:'invalid_or_too_large_upload'},413)
+ const upload=await readInvoiceImportForm(request)
+ if(!upload.ok)return reply({error:upload.error},upload.status)
+ const {form}=upload
  const documentId=form.get('documentId'),requestId=form.get('requestId')
  const file=form.get('file')
  if(typeof documentId!=='string'||typeof requestId!=='string'||
@@ -53,33 +37,29 @@ export async function nativeInvoiceLinesImport(db:SupabaseClient,request:Request
  if(parsed.errors.length)return reply({error:'invalid_invoice_lines',errors:parsed.errors.slice(0,15)},422)
  const hash=createHash('sha256').update(bytes).digest('hex')
  const name=safeUploadName(file.name).slice(0,200)
- const {data,error}=await db.rpc('upt_admin_import_invoice_lines_csv',{
+ const write=await withRequestDeadline(8_000,signal=>requestQueryOnce(db.rpc('upt_admin_import_invoice_lines_csv',{
   p_request:requestId,p_document:documentId,p_sha256:hash,
   p_source_name:name,p_rows:parsed.rows
- })
- if(error)return reply({error:error.code==='23505'?'conflicting_import':
-   error.code==='42501'?'access_denied':'import_rejected'},
-   error.code==='23505'?409:error.code==='42501'?403:422)
- if(!data||!Number.isSafeInteger(data.inserted)||!Number.isSafeInteger(data.skipped)||
-   data.inserted+data.skipped!==parsed.rows.length||data.documentId!==documentId)
+ }),signal),request.signal).catch(()=>null)
+ if(!write||write.error===undefined)return reply({error:'invalid_import_result'},503)
+ const {data,error}=write
+ if(error){
+  if(error.code==='23505')return reply({error:'conflicting_import'},409)
+  if(error.code==='42501')return reply({error:'access_denied'},403)
+  if(error.code==='22023')return reply({error:'import_rejected'},422)
   return reply({error:'invalid_import_result'},503)
- return reply({inserted:data.inserted,skipped:data.skipped,documentId,
+ }
+ const receipt=verifiedImportReceipt(data,parsed.rows.length,{kind:'invoice-lines',documentId})
+ if(!receipt)return reply({error:'invalid_import_result'},503)
+ return reply({...receipt,documentId,
   preview:{netCents:parsed.netCents,taxCents:parsed.taxCents}})
 }
 
 export async function nativeTicketSalesImport(db:SupabaseClient,request:Request){
  if(!sameOriginMutation(request))return fail("forbidden",403)
- // Read a bounded stream before parsing multipart data; Content-Length is untrusted.
- const reader=request.body?.getReader()
- if(!reader)return fail("invalid_file",400)
- const chunks:Uint8Array[]=[];let length=0
- try{
-  while(true){const part=await reader.read();if(part.done)break;length+=part.value.byteLength;if(length>2_100_000){await reader.cancel();return fail("file_too_large",413)}chunks.push(part.value)}
- }catch{return fail("invalid_file",400)}
- const bytes=new Uint8Array(length);let offset=0
- for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
- let form:FormData
- try{form=await new Response(bytes,{headers:{"Content-Type":request.headers.get("content-type")??""}}).formData()}catch{return fail("invalid_file",400)}
+ const upload=await readTicketImportForm(request)
+ if(!upload.ok)return fail(upload.error,upload.status)
+ const form=upload.form
  const file=form.get("file"),eventId=String(form.get("eventId")??""),source=String(form.get("source")??"").trim()
  const mappedAttempt=form.has("mappingId")||form.has("externalEventId")
  const mappingId=String(form.get("mappingId")??""),externalEventId=String(form.get("externalEventId")??"")
@@ -91,24 +71,31 @@ export async function nativeTicketSalesImport(db:SupabaseClient,request:Request)
  if(mappedAttempt){
   if(!["eventix","sumup"].includes(source)||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(mappingId)||!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(externalEventId))
    return fail("invalid_mapping",422)
-  const {data:mapping,error:mappingError}=await db.from("admin_provider_event_mappings")
-   .select("id").eq("id",mappingId).eq("provider",source)
-   .eq("external_event_id",externalEventId).eq("event_id",eventId)
-   .eq("enabled",true).maybeSingle()
-  if(mappingError)return fail("mapping_unavailable",503)
-  if(!mapping)return fail("mapping_inactive_or_mismatch",409)
+  const mapping=await observeTicketMapping({mappingId,provider:source,externalEventId,eventId},
+   signal=>db.from("admin_provider_event_mappings")
+    .select(ticketMappingFields).eq("id",mappingId).eq("provider",source)
+    .eq("external_event_id",externalEventId).eq("event_id",eventId).eq("enabled",true)
+    .retry(false).abortSignal(signal).maybeSingle(),request.signal)
+  if(mapping!=="confirmed")return fail(mapping,mapping==="mapping_unavailable"?503:409)
  }
- const csv=await file.text()
+ // Never replace undecodable bytes in external sale identifiers. Keep the
+ // same decoded text (and replay hash) as before for valid UTF-8 / UTF-8 BOM.
+ let csv:string
+ try{csv=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer())}
+ catch{return fail("invalid_file_encoding",422)}
  const validation=validateTicketSalesCsv(csv,eventId,10000,mappedAttempt?externalEventId:undefined)
  if(validation.errors.length)return Response.json({error:"invalid_rows",errors:validation.errors.slice(0,20)},{status:422})
  const sha=createHash("sha256").update(csv).digest("hex")
- const {data,error}=await db.rpc("upt_import_ticket_sales",{
+ const result=await withRequestDeadline(8000,signal=>requestQueryOnce(db.rpc("upt_import_ticket_sales",{
   p_event:eventId,p_source:source,p_sha256:sha,p_rows:validation.rows,
- })
+ }),signal),request.signal).catch(()=>null)
+ if(!result||result.error===undefined)return fail("invalid_import_result",503)
+ const {data,error}=result
  if(error){
   const code=error.code==="42501"?403:error.code==="23505"?409:422
   return fail(code===409?"conflicting_sale":"import_rejected",code)
  }
+ if(!verifiedImportReceipt(data,validation.rows.length,{kind:"ticket-sales"}))return fail("invalid_import_result",503)
  return Response.json({result:data},{headers:{"Cache-Control":"private, no-store"}})
 }
 

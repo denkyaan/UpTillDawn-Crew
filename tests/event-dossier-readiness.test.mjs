@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {completeEventReportRows,exactOperationalAlerts,mayRetryEventDossier,parseEventCommandSnapshot,parseEventReadinessDetails,recordedGrossMinutes} from '../lib/events/event-dossier-readiness.ts'
+import {completeEventReportRows,exactOperationalAlerts,exactPlannedCrewCount,exactWorkedCrewSummary,mayRetryEventDossier,parseEventCommandSnapshot,parseEventReadinessDetails,recordedGrossMinutes} from '../lib/events/event-dossier-readiness.ts'
 
 test('event summary preserves applied authorization on a confirmed denial and distinguishes an outage',()=>{
  for(const code of ['42501','28000','28P01','22P02','PGRST116','PGRST301','PGRST302','PGRST303'])
@@ -60,6 +60,9 @@ test('event dossier requires exact scope and complete typed proof, including sig
   readiness:{responsiblesReady:true,staffingReady:true,briefingReady:true,openingReady:true,inventoryReady:true,noOpenIncidents:true},
  }
  assert.deepEqual(parseEventCommandSnapshot(snapshot,eventId),snapshot)
+ const registration={...snapshot,event:{...snapshot.event,registrationDeadline:'2026-01-01T09:30:00Z',maxJoiners:25}}
+ assert.deepEqual(parseEventCommandSnapshot(registration,eventId),registration)
+ assert.equal(parseEventCommandSnapshot({...registration,event:{...registration.event,registrationDeadline:'on Friday'}},eventId),null)
  assert.equal(parseEventCommandSnapshot(snapshot,'other-event'),null)
  for(const invalid of [null,[],{...snapshot,staffing:{...snapshot.staffing,workplaces:'0'}},
   {...snapshot,event:{...snapshot.event,ended:'true'}},{...snapshot,operations:{}},
@@ -69,4 +72,89 @@ test('event dossier requires exact scope and complete typed proof, including sig
  assert.deepEqual(parseEventReadinessDetails(details),details)
  assert.equal(parseEventReadinessDetails({...details,missingBriefings:[null]}),null)
  assert.equal(parseEventReadinessDetails({missingResponsibles:[]}),null)
+ assert.equal(parseEventReadinessDetails(null),null)
+ assert.equal(parseEventReadinessDetails({...details,missingBriefings:[{workplaceId:'post',name:' '}]}),null)
+})
+
+
+test('post-event staffing shows only complete, event-scoped staffing and session evidence',()=>{
+ const event='fixture-event', first={id:'row-one',event_id:event,user_id:'crew-one'}
+ const second={...first,id:'row-two'}
+ const read=(...data)=>({data,count:data.length,error:null})
+ assert.equal(exactPlannedCrewCount(read(),event),0)
+ assert.equal(exactPlannedCrewCount(read(first,second),event),1)
+ assert.equal(exactPlannedCrewCount(read(first,{...second,user_id:'crew-two'}),event),2)
+ for(const invalid of [read(null),read(first,first),read({...first,event_id:'other'}),read({...first,user_id:''}),read({...first,id:' '}),{...read(first),count:2}]){
+  assert.equal(exactPlannedCrewCount(invalid,event),null)
+  assert.equal(exactWorkedCrewSummary(invalid,event),null)
+ }
+ const closed={...first,started_at:'2026-01-01T10:00:00Z',ended_at:'2026-01-01T10:10:00Z'}
+ const open={...closed,id:'row-two',ended_at:null}
+ assert.deepEqual(exactWorkedCrewSummary(read(),event),{attendedCrew:0,grossMinutes:0,hasOpenSession:false})
+ assert.deepEqual(exactWorkedCrewSummary(read(closed),event),{attendedCrew:1,grossMinutes:10,hasOpenSession:false})
+ assert.deepEqual(exactWorkedCrewSummary(read(closed,open),event),{attendedCrew:1,grossMinutes:null,hasOpenSession:true})
+ for(const invalid of [{...open,started_at:'invalid'},{...closed,ended_at:undefined},{...closed,ended_at:'invalid'},{...closed,ended_at:'2026-01-01T09:00:00Z'}])
+  assert.equal(exactWorkedCrewSummary(read(invalid),event),null)
+})
+
+
+test('event dossier keeps retry available when a temporary read has no error code or message',()=>{
+ assert.equal(mayRetryEventDossier({}),true)
+ assert.equal(mayRetryEventDossier({code:'P0001'}),true)
+})
+
+import {
+ eventArtistWorkspacePath,eventArtistWorkspaceSelection,eventArtistFormEvent,eventArtistContactFormScope,
+ eventArtistContextField,adminArtistRegisterField,wantsAdminArtistRegister,
+} from '../lib/events/event-artist-workspace.ts'
+
+test('artist event workspace preserves a normal direct-entry/edit/back workflow without redirecting between portals',()=>{
+ const event='77aa86bc-306a-4f69-be21-2fcff741642d'
+ const booking='77aa86bc-306a-4f69-be21-2fcff741643e'
+ const version='77aa86bc-306a-4f69-be21-2fcff741644f'
+ assert.equal(eventArtistWorkspaceSelection(undefined),null)
+ const empty=new FormData()
+ assert.equal(eventArtistFormEvent(empty),null)
+ assert.equal(eventArtistContactFormScope(empty),null)
+ assert.equal(wantsAdminArtistRegister(empty),false)
+ empty.set(adminArtistRegisterField,'admin')
+ assert.equal(wantsAdminArtistRegister(empty),true)
+ assert.equal(eventArtistWorkspaceSelection({artists:'booking'}),false)
+ assert.equal(eventArtistWorkspaceSelection({artists:'signing',booking}),false)
+ assert.throws(()=>eventArtistWorkspacePath('',{view:'list'}),{message:'Invalid artist workspace event'})
+ for(const selection of [{view:'list'},{view:'new'},{view:'contacts',bookingId:booking},{view:'signing',bookingId:booking,versionId:version}]){
+  const href=eventArtistWorkspacePath(event.toUpperCase(),selection)
+  const url=new URL(href,'https://crew.fixture.invalid')
+  assert.equal(url.pathname,'/events/'+event+'/command')
+  assert.deepEqual(eventArtistWorkspaceSelection(Object.fromEntries(url.searchParams)),selection)
+ }
+ assert.throws(()=>eventArtistWorkspacePath(event,{view:'booking',bookingId:''}),{message:'Invalid artist workspace booking'})
+ assert.throws(()=>eventArtistWorkspacePath(event,{view:'signing',bookingId:booking,versionId:''}),{message:'Invalid artist workspace version'})
+ const form=new FormData()
+ form.set(eventArtistContextField,event)
+ assert.throws(()=>eventArtistContactFormScope(form),{message:'Invalid artist contacts workspace'})
+ form.set('admin_artist_booking',booking)
+ assert.deepEqual(eventArtistContactFormScope(form),{eventId:event,bookingId:booking})
+ form.append(eventArtistContextField,event)
+ assert.throws(()=>eventArtistFormEvent(form),{message:'Invalid artist workspace'})
+})
+
+test('event dossier keeps partial attendance and alert reads unknown, then displays a confirmed empty or nonempty result',()=>{
+ const event='fixture-event'
+ const id='crew-shift',crew={id,event_id:event,user_id:'crew-member',started_at:'2026-03-29T08:00:00Z',ended_at:'2026-03-29T08:45:00Z'}
+ for(const row of [
+  {data:[],count:0},
+  {data:[crew],count:1},
+  {data:[crew],count:1,error:false},
+  {data:[crew],count:1,error:''},
+  {data:[crew],count:1,error:{code:'PGRST000'}},
+  {data:[crew],count:2,error:null},
+ ]){
+  assert.equal(exactPlannedCrewCount(row,event),null)
+  assert.equal(exactWorkedCrewSummary(row,event),null)
+  assert.equal(exactOperationalAlerts(row,event),null)
+ }
+ assert.equal(exactPlannedCrewCount({data:[],count:0,error:null},event),0)
+ assert.deepEqual(exactWorkedCrewSummary({data:[crew],count:1,error:null},event),{attendedCrew:1,grossMinutes:45,hasOpenSession:false})
+ assert.deepEqual(exactOperationalAlerts({data:[],count:0,error:null},event),[])
 })

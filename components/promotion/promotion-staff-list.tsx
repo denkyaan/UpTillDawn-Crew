@@ -5,7 +5,7 @@ import {useRouter} from "next/navigation"
 import {createClient} from "@/lib/supabase/crew-client"
 import {usePrivateChatOpening} from "@/components/crew/use-private-chat-opening"
 import {MessageCircle,UserRound} from "lucide-react"
-import {browserPromotionPresenceEnvironment,promotionPresenceMinutes,watchPromotionPresence} from "@/lib/promotion-presence"
+import {browserPromotionPresenceEnvironment,promotionPresenceMinutes,promotionPresenceSnapshot,watchPromotionPresence} from "@/lib/promotion-presence"
 
 type Member={id:string;full_name:string;portal_label:string}
 type Locale="nl"|"fr"|"en"|"de"
@@ -18,10 +18,10 @@ export function PromotionStaffDirectory({groups,...options}:DirectoryOptions&{gr
  useEffect(()=>{
   const db=createClient()
   return watchPromotionPresence(browserPromotionPresenceEnvironment(),async signal=>{
-   const {data,error}=await db.rpc("upt_promotion_presence",undefined,{get:true}).abortSignal(signal)
-   if(!signal.aborted&&!error&&Array.isArray(data)){
-    setLastSeen(Object.fromEntries(data.map(person=>[person.user_id,person.last_seen_at])))
-   }
+   const {data,error}=await db.rpc("upt_promotion_presence",undefined,{get:true}).retry(false).abortSignal(signal)
+   if(signal.aborted||error)return
+   const snapshot=promotionPresenceSnapshot(data)
+   if(snapshot)setLastSeen(snapshot)
   },setClock)
  },[options.userId])
  return <>{groups.map(group=><section key={group.label} className="space-y-3">

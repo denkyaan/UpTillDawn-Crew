@@ -1,3 +1,5 @@
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
+
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const digest=/^[0-9a-f]{64}$/
 export type DrawerScope={eventId:string;workplaceId:string|null}
@@ -14,7 +16,15 @@ function object(value:unknown):Record<string,unknown>|null{
 }
 const id=(value:unknown):value is string=>typeof value==='string'&&uuid.test(value)
 const station=(value:unknown):value is DrawerWindow['station']=>value==='tokens'||value==='merch'
-const instant=(value:unknown):value is string=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d\d:\d\d)$/.test(value)&&Number.isFinite(Date.parse(value))
+const instant=(value:unknown):value is string=>postgresJsonTimestamp(value)!==null
+function compareDrawerTime(left:unknown,right:unknown){
+ const a=postgresJsonTimestamp(left),b=postgresJsonTimestamp(right)
+ return a&&b?(a.instant-b.instant||a.subMillisecond-b.subMillisecond):null
+}
+function orderedDrawerPeriod(start:string,end:string){
+ const order=compareDrawerTime(start,end)
+ return order!==null&&order<0
+}
 const cent=(value:unknown,max:number):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<=max
 
 export function parseDrawerListing(value:unknown,scope:DrawerScope):DrawerListing|null{
@@ -27,7 +37,7 @@ export function parseDrawerListing(value:unknown,scope:DrawerScope):DrawerListin
  for(const raw of data.windows){
   const row=object(raw)
   if(!row||!id(row.id)||seen.has(row.id)||!id(row.workplaceId)||(scope.workplaceId&&scope.workplaceId!==row.workplaceId)||
-    (row.canChange!==undefined&&typeof row.canChange!=='boolean')||!station(row.station)||!instant(row.startsAt)||!instant(row.endsAt)||Date.parse(row.startsAt)>=Date.parse(row.endsAt))return null
+    (row.canChange!==undefined&&typeof row.canChange!=='boolean')||!station(row.station)||typeof row.startsAt!=='string'||typeof row.endsAt!=='string'||!orderedDrawerPeriod(row.startsAt,row.endsAt))return null
   seen.add(row.id)
   windows.push({id:row.id,workplaceId:row.workplaceId,station:row.station,startsAt:row.startsAt,endsAt:row.endsAt,...(row.canChange===true?{canChange:true}:{})})
  }
@@ -62,8 +72,8 @@ export function parseDrawerResult(value:unknown,eventId:string,window:DrawerWind
 export function exactPlannedDrawer(value:unknown,eventId:string,expected:DrawerWindow):boolean{
  const row=object(value)
  return Boolean(row&&row.status==='planned'&&row.eventId===eventId&&row.id===expected.id&&
-   row.workplaceId===expected.workplaceId&&row.station===expected.station&&instant(row.startsAt)&&instant(row.endsAt)&&
-   Date.parse(row.startsAt)===Date.parse(expected.startsAt)&&Date.parse(row.endsAt)===Date.parse(expected.endsAt))
+   row.workplaceId===expected.workplaceId&&row.station===expected.station&&
+   compareDrawerTime(row.startsAt,expected.startsAt)===0&&compareDrawerTime(row.endsAt,expected.endsAt)===0)
 }
 
 export type DrawerChange={original:DrawerWindow;requestId:string;replacement:DrawerWindow|null}
@@ -72,6 +82,6 @@ export function exactDrawerChange(value:unknown,eventId:string,expected:DrawerCh
  if(!row||row.eventId!==eventId||row.workplaceId!==original.workplaceId||row.station!==original.station||
   row.originalId!==original.id||row.changeId!==requestId)return false
  if(!replacement)return row.status==='cancelled'&&row.startsAt===null&&row.endsAt===null
- return row.status==='corrected'&&instant(row.startsAt)&&instant(row.endsAt)&&
-  Date.parse(row.startsAt)===Date.parse(replacement.startsAt)&&Date.parse(row.endsAt)===Date.parse(replacement.endsAt)
+ return row.status==='corrected'&&compareDrawerTime(row.startsAt,replacement.startsAt)===0&&
+  compareDrawerTime(row.endsAt,replacement.endsAt)===0
 }

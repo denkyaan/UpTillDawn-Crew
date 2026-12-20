@@ -13,6 +13,13 @@ const root=(process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',i
 const uid='41c1d478-d738-4648-8824-f9ccf21ca701',event='d4e22682-f91f-4d6e-85ea-677123ef9161'
 const workplace='c3da1df0-9ba7-4eaf-92d0-f050092c479c',foreign='e8b3b0ae-1d3b-4ccd-a23b-63823a16b239'
 const receipt='e8b3b0ae-1d3b-4ccd-a23b-63823a16b239',caseId='25705707-da2e-4498-83be-2a54e5e6f3a4'
+const rowId=n=>'f3500000-0000-4000-8000-'+String(n).padStart(12,'0')
+const pageRows=(page=0)=>Array.from({length:10},(_,i)=>({caseId:rowId(page*10+i+1),receiptId:rowId(page*10+i+40),eventId:event,workplaceId:workplace,
+ station:'merch',requestedAt:'2026-12-06T16:30:'+String(12-page).padStart(2,'0')+'.12345'+(9-i)+'+00:00',reason:'wrong_items'}))
+const pagingWords={
+ nl:['Oudere kassameldingen','Vorige pagina'],en:['Older register cases','Previous page'],
+ fr:['Signalements de caisse antérieurs','Page précédente'],de:['Ältere Kassenmeldungen','Vorherige Seite'],
+}
 const detailWords={
  nl:['Recente meldingen','De meldingen zelf zijn niet bevestigd. Laad het rapport opnieuw.','Bonreferentie'],
  en:['Recent cases','The case details could not be confirmed. Reload the report.','Receipt reference'],
@@ -56,7 +63,7 @@ try{
     {name:'uptilldawn-language',value:locale,url:site},{name:'uptilldawn-language-source',value:'account',url:site}])
    await context.routeWebSocket('**/*',ws=>ws.close())
    let mode='unknown'
-   const reports=[],writes=[]
+   const reports=[],writes=[],pageRequests=[]
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),key=loc.pathname.split('/').at(-1),method=r.request().method()
     if(loc.origin===site&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -75,9 +82,23 @@ try{
       workplaceId:filtered?workplace:null,workSessionId:null,...merch,outstandingHalfUnits:filtered?null:0,stations:{tokens:zero,bar:zero,merch}}}
      if(mode!=='unknown')json.correctionSummary={total:mode==='empty'?0:1,wrong_items:mode==='empty'?0:1,
       wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}
-     if(mode==='positive'||mode==='foreign_detail')json.recentCorrections=[{caseId,receiptId:receipt,eventId:event,
-       workplaceId:mode==='positive'?workplace:foreign,station:'merch',requestedAt:'2026-12-06T16:30:12.123456+00:00',reason:'wrong_items'}]
+     if(mode==='positive'||mode==='foreign_detail'||mode==='invalid_calendar')json.recentCorrections=[{caseId,receiptId:receipt,eventId:event,
+       workplaceId:mode==='foreign_detail'?foreign:workplace,station:'merch',requestedAt:mode==='invalid_calendar'?'2026-02-29T16:30:12.123456+00:00':'2026-12-06T16:30:12.123456+00:00',reason:'wrong_items'}]
+     if(mode==='misordered'||mode==='ordered'){
+      const rows=pageRows()
+      const bulk={...merch,receiptCount:22,originalCashSalesCents:1240}
+      json.report={...json.report,...bulk,stations:{tokens:zero,bar:zero,merch:bulk}}
+      json.correctionSummary={...json.correctionSummary,total:22,wrong_items:22}
+      json.recentCorrections=mode==='ordered'?rows:[rows[1],rows[0],...rows.slice(2)]
+     }
      if(mode==='empty')json.recentCorrections=[]
+    }
+    if(key==='upt_own_register_admin_review_page'){
+     const scope=r.request().postDataJSON();pageRequests.push(scope)
+     const [first,second]=[rowId(10),rowId(20)]
+     assert.deepEqual(scope,{p_event:event,p_after_case:pageRequests.length===1?first:second,p_workplace:workplace})
+     if(scope.p_after_case===first)json={eventId:event,workplaceId:workplace,afterCase:first,cases:pageRows(1),hasOlder:true}
+     else return r.fulfill({status:503,headers,json:{code:'FIXTURE_UNAVAILABLE'}})
     }
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers})
@@ -116,18 +137,53 @@ try{
    assert.equal(await corrections.locator('[data-own-corrections-total]').textContent(),'1')
    assert.match(await report.textContent(),/12[.,]40/)
    assert.equal(new URL(page.url()).searchParams.get('workplace'),workplace)
+   mode='invalid_calendar'
+   await Promise.all([page.waitForEvent('framenavigated',{predicate:frame=>frame===page.mainFrame()}),
+    tap(report.getByRole('button',{name:retry,exact:true}))])
+   await corrections.getByText(caseError,{exact:true}).waitFor()
+   assert.equal(await caseRow.count(),0,'impossible dates never show a correction')
+   assert.equal(await corrections.locator('[data-own-corrections-total]').textContent(),'1')
+   assert.match(await report.textContent(),/12[.,]40/)
+   mode='misordered'
+   await tap(report.getByRole('button',{name:retry,exact:true}))
+   await corrections.getByText(caseError,{exact:true}).waitFor()
+   assert.equal(await caseRow.count(),0,'unverified order never creates a pagination cursor')
+   assert.equal(await corrections.getByRole('button').count(),0)
+   assert.equal(await corrections.locator('[data-own-corrections-total]').textContent(),'22')
+   assert.match(await report.textContent(),/12[.,]40/)
+   mode='ordered'
+   await tap(report.getByRole('button',{name:retry,exact:true}))
+   await caseRow.nth(9).waitFor()
+   assert.equal(await caseRow.count(),10)
+   assert.equal(await corrections.getByRole('button').count(),1)
+   const [olderLabel,previousLabel]=pagingWords[locale]
+   const paging=corrections.locator('[data-own-correction-older]')
+   const older=paging.getByRole('button',{name:olderLabel,exact:true})
+   const previous=paging.getByRole('button',{name:previousLabel,exact:true})
+   await tap(older)
+   await paging.locator('[data-own-correction-case]').nth(9).waitFor()
+   assert.equal(await caseRow.count(),20)
+   await tap(older)
+   await paging.locator('[data-own-correction-older-error]').waitFor()
+   assert.equal(await caseRow.count(),20,'a failed request preserves confirmed rows')
+   assert.equal(await previous.isEnabled(),true,'a failed older page must not strand the user')
+   await tap(previous)
+   assert.equal(await caseRow.count(),10)
+   assert.equal(await paging.locator('[data-own-correction-older-error]').count(),0)
+   assert.equal(pageRequests.length,2,'return to the first page does not repeat the failed request')
+   assert.equal(new URL(page.url()).pathname,path)
    await tap(report.getByRole('link',{name:close,exact:true}))
    await openLink.waitFor()
    mode='empty'
    await tap(openLink)
    await corrections.getByText(empty,{exact:true}).waitFor()
-   assert.deepEqual(reports,Array(4).fill({p_event:event,p_workplace:workplace}))
+   assert.deepEqual(reports,Array(7).fill({p_event:event,p_workplace:workplace}))
    await page.goto(scoped.replace(workplace,foreign)+'&registerReport=1',{waitUntil:'domcontentloaded'})
    await page.locator('[data-sales-report]').waitFor()
    assert.equal(await report.count(),0)
-   assert.equal(reports.length,4,'foreign worksite cannot read any report')
+   assert.equal(reports.length,7,'foreign worksite cannot read any report')
    assert.deepEqual(writes,[])
-   console.log(JSON.stringify({locale,mobile,portal:admin?'admin':'administration',unknown:true,positive:true,confirmedEmpty:true,writes:0}))
+   console.log(JSON.stringify({locale,mobile,portal:admin?'admin':'administration',unknown:true,positive:true,invalidCalendarRejected:true,confirmedEmpty:true,orderedCursorRecovered:true,writes:0}))
   }finally{await context.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

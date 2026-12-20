@@ -14,7 +14,8 @@ test("native in-app scanner decodes local JS QR and never approves without autho
  const ui=read("components/crew/weeztix-scanner-panel.tsx")
  const page=read("components/crew/workplace-workspace.tsx")
  for(const token of ['getUserMedia','jsqr-1.4.0.js','/api/weeztix/scan','playsInline','video.current.srcObject','cameraActive','result.ok','cache:"no-store"'])assert.ok(ui.includes(token),token)
- assert.match(ui,/res\.ok&&data\?\.code==="admitted"&&data\?\.ok===true/)
+ assert.match(ui,/await readWeeztixScanReceipt\(res,signal\)/)
+ assert.match(read("lib/weeztix-scan-receipt.ts"),/response.status===200&&row.ok&&row.code==='admitted'/)
  assert.match(ui,/fetch\("\/api\/weeztix\/scan"/)
  assert.match(ui,/provider_unavailable/)
  assert.match(page,/isEntranceWorkplace\(workplace\.name\)&&<WeeztixScannerPanel/)
@@ -26,7 +27,7 @@ test("native in-app scanner decodes local JS QR and never approves without autho
 
 test("Weeztix online admission route checks event/workplace/shift authority before provider calls",()=>{
  const api=read("app/api/weeztix/scan/route.ts")
- for(const check of ['requestHasSameOrigin','getCurrentUser','account_blocked','isEntranceWorkplace(workplace.name)','responsible_assignments','from("shifts")','eq("event_id",eventId)','eq("workplace_id",workplaceId)','WEEZTIX_SCANNING_ENABLED','WEEZTIX_ACTIVE_EVENT_ID','WEEZTIX_ACCESS_TOKEN','validWeeztixBarcode','Cache-Control','AbortSignal.timeout'])assert.ok(api.includes(check),check)
+ for(const check of ['requestHasSameOrigin','getCurrentUser','account_blocked','isEntranceWorkplace(workplace.name)','responsible_assignments','from("shifts")','eq("event_id",eventId)','eq("workplace_id",workplaceId)','WEEZTIX_SCANNING_ENABLED','WEEZTIX_ACTIVE_EVENT_ID','WEEZTIX_ACCESS_TOKEN','validWeeztixBarcode','Cache-Control','withRequestDeadline(8500'])assert.ok(api.includes(check),check)
  assert.match(api,/https:\/\/api\.weeztix\.com\/order\/scanbarcode\//)
  assert.match(api,/response\.status===204/)
  assert.match(api,/return fail\("not_configured",503\)/)

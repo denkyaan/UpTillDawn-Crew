@@ -14,7 +14,7 @@ test("artist note edits are audited by a trigger without duplicating content",()
 })
 test("AI note editor previews changes and shows bounded metadata history",()=>{
  assert.match(route,/admin_artist_booking_note_audit/)
- assert.match(route,/\.limit\(10\)/)
+ assert.match(route,/\.limit\(bookingNoteHistoryLimit\)/)
  assert.match(editor,/t\.preview/)
  assert.match(editor,/audit\.map\(entry/)
  assert.match(editor,/confirmed:true/)

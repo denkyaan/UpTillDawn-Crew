@@ -11,7 +11,7 @@ import {automaticEventSteps,closingChecklistEvidence,parseEventConfirmations,typ
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {requestUiLocale} from '@/lib/server-locale'
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
-import {completeEventReportRows,dossierRetryCopy,endReportCopy,eventAlertCopy,exactOperationalAlerts,mayRetryEventDossier,parseEventCommandSnapshot,parseEventReadinessDetails,recordedGrossMinutes} from '@/lib/events/event-dossier-readiness'
+import {dossierRetryCopy,endReportCopy,eventAlertCopy,exactOperationalAlerts,exactPlannedCrewCount,exactWorkedCrewSummary,mayRetryEventDossier,parseEventCommandSnapshot,parseEventReadinessDetails} from '@/lib/events/event-dossier-readiness'
 import {parseOwnRegisterAdminReport,type OwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
 import {EventRegisterTotal} from '@/components/events/event-register-total'
 import {legacyEventRevenueLabel} from '@/lib/events/event-register-copy'
@@ -87,19 +87,16 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
  let postEvent:{plannedCrew:number|null;attendedCrew:number|null;grossMinutes:number|null;hasOpenSession:boolean;incidentCount:number|null}|null=null
  if(isAdmin&&closed){
   const [plannedRead,sessionsRead,incidentsRead,registerResult]=await Promise.all([
-   boundedDossierRead(signal=>s.from('shifts').select('user_id',{count:'exact'}).eq('event_id',id).neq('status','cancelled').neq('response_status','declined').abortSignal(signal)),
-   boundedDossierRead(signal=>s.from('work_sessions').select('user_id,started_at,ended_at',{count:'exact'}).eq('event_id',id).abortSignal(signal)),
+   boundedDossierRead(signal=>s.from('shifts').select('id,event_id,user_id',{count:'exact'}).eq('event_id',id).neq('status','cancelled').neq('response_status','declined').abortSignal(signal)),
+   boundedDossierRead(signal=>s.from('work_sessions').select('id,event_id,user_id,started_at,ended_at',{count:'exact'}).eq('event_id',id).abortSignal(signal)),
    boundedDossierRead(signal=>s.from('incidents').select('id',{count:'exact',head:true}).eq('event_id',id).abortSignal(signal)),
    archived||snapshot.event.id!==id?null:boundedDossierRead(signal=>s.rpc('upt_own_register_admin_report',{p_event:id}).abortSignal(signal)),
   ])
   register=archived?'archived':registerResult&&!registerResult.error?parseOwnRegisterAdminReport(registerResult.data,id,null):null
-  const planned=completeEventReportRows(plannedRead)
-  const sessions=completeEventReportRows(sessionsRead)
+  const worked=exactWorkedCrewSummary(sessionsRead,id)
   const incidentCount=incidentsRead.error||!Number.isSafeInteger(incidentsRead.count)||incidentsRead.count===null||incidentsRead.count<0?null:incidentsRead.count
-  postEvent={plannedCrew:planned?new Set(planned.map(row=>row.user_id)).size:null,
-   attendedCrew:sessions?new Set(sessions.map(row=>row.user_id)).size:null,
-   grossMinutes:sessions?recordedGrossMinutes(sessions):null,
-   hasOpenSession:sessions?.some(row=>row.ended_at===null)??false,incidentCount}
+  postEvent={plannedCrew:exactPlannedCrewCount(plannedRead,id),attendedCrew:worked?.attendedCrew??null,
+   grossMinutes:worked?.grossMinutes??null,hasOpenSession:worked?.hasOpenSession??false,incidentCount}
  }
 
  return <main className="mx-auto max-w-7xl space-y-6 p-4 pb-28 md:p-8">
@@ -116,7 +113,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
     <Link href={destination('timesheets')} className="rounded-xl border px-4 py-3 font-bold">Werkstaten</Link>
     <Link href={destination('inventory')} className="rounded-xl border px-4 py-3 font-bold">INVENTORY</Link>
     <Link href={destination('guestlist')} className="rounded-xl border px-4 py-3 font-bold">GUESTLIST</Link>
-    <Link href={destination('sales')} className="rounded-xl border px-4 py-3 font-bold">SALES</Link>
+    {(isAdmin||workspace==='administration')&&<Link href={destination('sales')} className="rounded-xl border px-4 py-3 font-bold">SALES</Link>}
    </div>
   </header>
 
@@ -201,7 +198,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
 
   {isAdmin&&postEvent&&<section className="rounded-2xl border p-5" data-event-end-report data-no-translate>
    <div><h2 className="text-xl font-black">{reportCopy.title}</h2><p className="text-sm text-muted-foreground">{reportCopy.summary}</p></div>
-   {([postEvent.plannedCrew,postEvent.attendedCrew,postEvent.incidentCount].includes(null)||(postEvent.grossMinutes===null&&!postEvent.hasOpenSession))&&<p role="status" className="mt-3 text-sm text-muted-foreground">{reportCopy.incomplete}</p>}
+   {([postEvent.plannedCrew,postEvent.attendedCrew,postEvent.incidentCount].includes(null)||(postEvent.grossMinutes===null&&!postEvent.hasOpenSession))&&<div className="mt-3 space-y-2"><p role="status" className="text-sm text-muted-foreground">{reportCopy.incomplete}</p><a className="inline-flex rounded-lg border px-3 py-2 font-semibold" href={dossierPath}>{retry}</a></div>}
    <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
     <div className="rounded-xl border p-3"><b>{postEvent.plannedCrew??reportCopy.unknown}</b><p className="text-xs text-muted-foreground">{reportCopy.planned}</p></div>
     <div className="rounded-xl border p-3"><b>{postEvent.attendedCrew??reportCopy.unknown}</b><p className="text-xs text-muted-foreground">{reportCopy.attended}</p></div>
@@ -213,6 +210,6 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
   </section>}
 
   {isAdmin&&!closed&&<CloseEventForm key={id} eventId={id} locale={locale}/>}
-  {isAdmin&&snapshot.event.status==='closed'&&<ArchiveEventButton eventId={id} eventName={snapshot.event.name} eventStatus={snapshot.event.status}/>}
+  {isAdmin&&snapshot.event.status==='closed'&&<ArchiveEventButton eventId={id} eventName={snapshot.event.name} eventStatus={snapshot.event.status} locale={locale}/>}
  </main>
 }

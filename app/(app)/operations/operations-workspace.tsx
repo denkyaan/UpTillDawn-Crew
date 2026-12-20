@@ -5,7 +5,9 @@ import { visibleOperationsAlerts } from '@/lib/operations-alert-followup'
 import { redirect } from 'next/navigation'
 import OperationsClient from './operations-client'
 import {operationsDestination,type OperationsWorkspaceKind} from '@/lib/operations/workspace-navigation'
-import {pendingShiftReviews} from '@/lib/operations/pending-shift-review'
+import {pendingShiftReviewPair} from '@/lib/operations/pending-shift-review'
+import {confirmedEarlyStartReviews} from '@/lib/operations/early-start-review-list'
+import {findScheduledActiveShift,isExactActiveShift,isOpenWorkSessionReceipt} from '@/lib/operations/active-shift-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
@@ -39,41 +41,36 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const windowStart=new Date(nowDate.getTime()-3*24*60*60*1000).toISOString()
   const windowEnd=new Date(nowDate.getTime()+3*24*60*60*1000).toISOString()
 
-  const {data:candidateEvents,error:eventError}=await s.from('events')
-    .select('*')
-    .lte('start_at',windowEnd)
-    .gte('end_at',windowStart)
-    .neq('status','archived')
-    .order('start_at')
-
-  if(eventError)return readRetry('operations',workReadFailure)
-
-  const candidateEventIds=(candidateEvents||[]).map(event=>event.id)
-  const shifts=candidateEventIds.length
-    ? await s.from('shifts')
-        .select('*')
-        .eq('user_id',current.id)
-        .in('event_id',candidateEventIds)
-        .neq('status','cancelled')
-        .lte('scheduled_start',startWindowEnd)
-        .gte('scheduled_end',now)
-        .order('scheduled_start')
-    : {data:[],error:null}
-
-  const session=await s.from('work_sessions')
-    .select('*')
-    .eq('user_id',current.id)
-    .is('ended_at',null)
-    .maybeSingle()
-
-  if(shifts.error||session.error){
+  const readWork=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>
+    withRequestDeadline(3400,load).catch(()=>null)
+  // Start the independent reads together. An unconfirmed event or session
+  // must not present an empty work screen or cause a portal redirect.
+  const [eventRead,session]=await Promise.all([
+    readWork(signal=>s.from('events').select('*')
+      .lte('start_at',windowEnd).gte('end_at',windowStart)
+      .neq('status','archived').order('start_at').retry(false).abortSignal(signal)),
+    readWork(signal=>s.from('work_sessions').select('*')
+      .eq('user_id',current.id).is('ended_at',null).retry(false).abortSignal(signal).maybeSingle()),
+  ])
+  if(!eventRead||eventRead.error||!Array.isArray(eventRead.data)||!session||session.error!==null||!isOpenWorkSessionReceipt(session.data,current.id))
     return readRetry('operations',workReadFailure)
-  }
 
-  const responsibility=isResponsible&&candidateEventIds.length
-    ? await s.from('responsible_assignments').select('event_id').eq('user_id',current.id).in('event_id',candidateEventIds)
-    : {data:[],error:null}
-  if(responsibility.error)return readRetry('scope',workReadFailure)
+  const candidateEvents=eventRead.data
+  const candidateEventIds=candidateEvents.map(event=>event.id)
+  const [shifts,responsibility]=await Promise.all([
+    candidateEventIds.length
+      ?readWork(signal=>s.from('shifts').select('*').eq('user_id',current.id)
+        .in('event_id',candidateEventIds).neq('status','cancelled')
+        .lte('scheduled_start',startWindowEnd).gte('scheduled_end',now)
+        .order('scheduled_start').retry(false).abortSignal(signal))
+      :{data:[],error:null},
+    isResponsible&&candidateEventIds.length
+      ?readWork(signal=>s.from('responsible_assignments').select('event_id')
+        .eq('user_id',current.id).in('event_id',candidateEventIds).retry(false).abortSignal(signal))
+      :{data:[],error:null},
+  ])
+  if(!shifts||shifts.error||!Array.isArray(shifts.data))return readRetry('operations',workReadFailure)
+  if(!responsibility||responsibility.error||!Array.isArray(responsibility.data))return readRetry('scope',workReadFailure)
   const responsibleEventRows=responsibility.data||[]
   let operationalEventIds=isAdmin
     ? candidateEventIds
@@ -86,42 +83,61 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
 
   if(!operationalEventIds.length){
     if(!isAdmin)redirect(operationsDestination(workspace,'events'))
-    return <main className="p-8">Er is momenteel geen actieve evenement-, opbouw- of afbouwshift.</main>
+    const empty={
+      nl:'Er is momenteel geen actieve evenement-, opbouw- of afbouwshift.',
+      fr:'Aucun service d’événement, de montage ou de démontage n’est en cours.',
+      en:'There is no active event, setup or teardown shift.',
+      de:'Aktuell läuft keine Veranstaltungs-, Aufbau- oder Abbauschicht.',
+    }[locale]
+    return <main className="p-8"><p role="status" data-no-translate>{empty}</p></main>
   }
 
   const operationalEvents=(candidateEvents||[]).filter(event=>operationalEventIds.includes(event.id))
   const personalWork=!isAdmin&&Boolean(shifts.data?.length||session.data)
   const [workplaces,pause,ownCheckins,ownCheckouts]=await Promise.all([
-    s.from('workplaces').select('*').in('event_id',operationalEventIds),
-    s.from('break_sessions').select('*').eq('user_id',current.id).is('ended_at',null).maybeSingle(),
-    s.from('check_ins').select('*').in('event_id',operationalEventIds).eq('user_id',current.id)
-      .order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100),
-    session.data&&!isAdmin?s.from('check_outs').select('*').eq('event_id',session.data.event_id).eq('user_id',current.id)
-      .eq('status','pending').order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100):{data:[],error:null},
+    readWork(signal=>s.from('workplaces').select('*').in('event_id',operationalEventIds).retry(false).abortSignal(signal)),
+    readWork(signal=>s.from('break_sessions').select('*').eq('user_id',current.id).is('ended_at',null)
+      .retry(false).abortSignal(signal).maybeSingle()),
+    readWork(signal=>s.from('check_ins').select('*').in('event_id',operationalEventIds).eq('user_id',current.id)
+      .order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100).retry(false).abortSignal(signal)),
+    session.data&&!isAdmin?readWork(signal=>s.from('check_outs').select('*').eq('event_id',session.data!.event_id).eq('user_id',current.id)
+      .eq('status','pending').order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100)
+      .retry(false).abortSignal(signal)):{data:[],error:null},
   ])
 
-  if([workplaces,pause,ownCheckins,ownCheckouts].some(query=>query.error)){
+  if(!workplaces||workplaces.error||!Array.isArray(workplaces.data)||!pause||pause.error||
+    !ownCheckins||ownCheckins.error||!Array.isArray(ownCheckins.data)||
+    !ownCheckouts||ownCheckouts.error||!Array.isArray(ownCheckouts.data))
     return readRetry('operations',workReadFailure)
-  }
 
   // An assigned responsible lead may monitor their workplace without being
   // booked on a personal shift. Keep staff without a shift on /events.
   const hasResponsibleAssignment=isResponsible&&responsibleEventRows.length>0
   if(!isAdmin&&!personalWork&&!hasResponsibleAssignment&&!current.isEditMode)redirect(operationsDestination(workspace,'events'))
 
-  const sessionShift=session.data?.shift_id?(shifts.data||[]).find(row=>row.id===session.data?.shift_id):null
   // The scheduled chooser omits elapsed shifts. An open work session may outlive that schedule.
-  const verifiedSessionShift=!sessionShift&&session.data?.shift_id
-    ?await s.from('shifts').select('id,user_id,event_id,workplace_id')
-      .eq('id',session.data.shift_id).eq('user_id',current.id).eq('event_id',session.data.event_id)
-      .neq('status','cancelled').maybeSingle()
-    :null
-  const activeShift=sessionShift??verifiedSessionShift?.data
+  const openSession=session.data
+  const expectedShift=openSession?.shift_id?{id:openSession.shift_id,eventId:openSession.event_id,userId:current.id}:null
+  const sessionShift=expectedShift?findScheduledActiveShift(shifts.data,expectedShift):null
+  const [verifiedSessionShift,scopedAssignments]=await Promise.all([
+    !sessionShift&&expectedShift
+      ?readWork(signal=>s.from('shifts').select('id,user_id,event_id,workplace_id')
+        .eq('id',expectedShift.id).eq('user_id',expectedShift.userId).eq('event_id',expectedShift.eventId)
+        .neq('status','cancelled').retry(false).abortSignal(signal).maybeSingle())
+      :{data:null,error:null},
+    !isAdmin&&manager
+      ?readWork(signal=>s.from('responsible_assignments').select('event_id,workplace_id')
+        .eq('user_id',current.id).in('event_id',operationalEventIds).retry(false).abortSignal(signal))
+      :{data:[],error:null},
+  ])
+  if(!scopedAssignments||scopedAssignments.error||!Array.isArray(scopedAssignments.data))
+    return readRetry('scope',workReadFailure)
+  const verifiedShift=verifiedSessionShift?.data
+  if(!sessionShift&&expectedShift&&(!verifiedSessionShift||verifiedSessionShift.error!==null||
+    (verifiedShift!==null&&!isExactActiveShift(verifiedShift,expectedShift))))
+    return readRetry('driver-shift',workReadFailure)
+  const activeShift=sessionShift??verifiedShift
 
-  const scopedAssignments=!isAdmin&&manager
-    ? await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',current.id).in('event_id',operationalEventIds)
-    : {data:[],error:null}
-  if(scopedAssignments.error)return readRetry('scope',workReadFailure)
   const responsibleScope=scopedAssignments.data||[]
   const scopedWorkplaceIds=new Set([
     ...(shifts.data||[]).map(shift=>shift.workplace_id),
@@ -134,24 +150,30 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const pendingWorkplaceIds=[...scopedWorkplaceIds]
   const showReviews=manager&&(isAdmin||pendingWorkplaceIds.length>0)
   const noReviews={data:[],unavailable:false,hasMore:false}
-  const [pendingIns,pendingOuts]=showReviews?await Promise.all([
-    pendingShiftReviews((from,to)=>{
+  const [pendingIns,pendingOuts]=showReviews?await pendingShiftReviewPair(
+    (from,to,signal)=>{
       const query=s.from('check_ins').select('*').in('event_id',operationalEventIds).eq('status','pending').neq('user_id',current.id)
       if(!isAdmin)query.in('workplace_id',pendingWorkplaceIds).or('reviewer_kind.neq.admin,reviewer_kind.is.null')
-      return query.order('requested_at').order('id').range(from,to)
-    }),
-    pendingShiftReviews((from,to)=>{
+      return query.order('requested_at').order('id').retry(false).abortSignal(signal).range(from,to)
+    },
+    (from,to,signal)=>{
       const query=s.from('check_outs').select('*').in('event_id',operationalEventIds).eq('status','pending').neq('user_id',current.id)
       if(!isAdmin)query.in('workplace_id',pendingWorkplaceIds).or('reviewer_kind.neq.admin,reviewer_kind.is.null')
-      return query.order('requested_at').order('id').range(from,to)
-    }),
-  ]):[noReviews,noReviews]
-  if(pendingIns.unavailable||pendingOuts.unavailable)return readRetry('operations',workReadFailure)
+      return query.order('requested_at').order('id').retry(false).abortSignal(signal).range(from,to)
+    },
+  ):[noReviews,noReviews]
+  const pendingApprovalsUnavailable=pendingIns.unavailable||pendingOuts.unavailable
+  const pendingApprovalsNotice={
+    nl:'Goedkeuringsaanvragen konden niet worden geladen. Probeer opnieuw.',
+    en:'Approval requests could not be loaded. Try again.',
+    fr:'Impossible de charger les demandes d’approbation. Réessayez.',
+    de:'Anfragen zur Genehmigung konnten nicht geladen werden. Versuche es erneut.',
+  }[locale]
   const visibleReview=(row:{event_id:string;user_id:string;workplace_id:string|null;status:string;reviewer_kind:string|null})=>
     row.status==='pending'&&row.user_id!==current.id&&operationalEventIds.includes(row.event_id)&&
     (isAdmin||(row.workplace_id!==null&&scopedWorkplaceIds.has(row.workplace_id)&&row.reviewer_kind!=='admin'))
-  const scopedCheckins=[...(ownCheckins.data||[]),...pendingIns.data.filter(visibleReview)]
-  const scopedCheckouts=[...(ownCheckouts.data||[]),...pendingOuts.data.filter(visibleReview)]
+  const scopedCheckins=[...(ownCheckins.data||[]),...(pendingApprovalsUnavailable?[]:pendingIns.data.filter(visibleReview))]
+  const scopedCheckouts=[...(ownCheckouts.data||[]),...(pendingApprovalsUnavailable?[]:pendingOuts.data.filter(visibleReview))]
   const boundedReviews={nl:'Niet alle aanvragen staan op dit scherm. Handel de zichtbare aanvragen af en laad opnieuw.',
     fr:'Toutes les demandes ne sont pas affichées. Traitez les demandes visibles, puis actualisez.',
     en:'Not all requests are shown. Review the visible requests, then reload.',
@@ -162,47 +184,89 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const summaryRead=personalWork&&workSessionId
     ? withRequestDeadline(3400,signal=>s.rpc('upt_work_session_time_summary',{p_work_session:workSessionId}).abortSignal(signal)).catch(()=>null)
     : null
-  const activeWorkplace=activeShift?(workplaces.data||[]).find(row=>row.id===activeShift.workplace_id):null
+  const activeWorkplace=activeShift?workplaces.data.find(row=>row.id===activeShift.workplace_id&&row.event_id===activeShift.event_id):null
   const isDriverSession=Boolean(session.data&&activeWorkplace&&/driver/i.test(activeWorkplace.name))
   const driverEvent=isDriverSession&&session.data?(candidateEvents||[]).find(event=>event.id===session.data?.event_id):null
   const rideColumns='id,task_id,user_id,work_session_id,event_id,ended_at,started_at' as const
-  const [driverSession,driverSummary,driverAssignments]=isDriverSession&&session.data
+  // Backstage transport status must not hold up the work and handover page.
+  const driverDashboardRead=manager?Promise.all(operationalEventIds.map(eventId=>
+    withRequestDeadline(3400,signal=>s.rpc('upt_driver_dashboard',{p_event:eventId}).abortSignal(signal)).catch(()=>null)
+  )):null
+  const driverWork=isDriverSession?session.data:null
+  const readDriver=<T,>(query:(signal:AbortSignal)=>PromiseLike<T>)=>
+    withRequestDeadline(3400,query).catch(()=>null)
+  const [driverSession,driverSummary,driverAssignments]=driverWork
     ?await Promise.all([
-      s.from('driver_sessions').select(rideColumns).eq('work_session_id',session.data.id)
-       .eq('user_id',current.id).eq('event_id',session.data.event_id).is('ended_at',null).maybeSingle(),
-      withRequestDeadline(3400,signal=>s.rpc('upt_driver_time_summary',{p_work_session:workSessionId!}).abortSignal(signal)).catch(()=>null),
-      s.from('task_assignments').select('task_id,tasks!inner(event_id)').eq('user_id',current.id).eq('tasks.event_id',session.data.event_id),
+      readDriver(signal=>s.from('driver_sessions').select(rideColumns).eq('work_session_id',driverWork.id)
+       .eq('user_id',current.id).eq('event_id',driverWork.event_id).is('ended_at',null).abortSignal(signal).maybeSingle()),
+      readDriver(signal=>s.rpc('upt_driver_time_summary',{p_work_session:driverWork.id}).abortSignal(signal)),
+      readDriver(signal=>s.from('task_assignments').select('task_id,tasks!inner(event_id)')
+       .eq('user_id',current.id).eq('tasks.event_id',driverWork.event_id).abortSignal(signal)),
     ]):[{data:null,error:null},null,{data:[],error:null}] as const
-  const assignedDriverTaskIds=[...new Set((driverAssignments.data||[]).map(row=>row.task_id))]
+  const ride=driverSession?.data
+  const rideVerified=Boolean(driverSession&&!driverSession.error&&(ride===null||
+    (ride?.id&&ride.task_id&&ride.user_id===current.id&&ride.work_session_id===driverWork?.id&&
+      ride.event_id===driverWork?.event_id&&ride.ended_at===null)))
+  const activeRide=rideVerified?ride??null:null
+  const assignmentsUnavailable=Boolean(driverWork&&(driverAssignments?.error||!Array.isArray(driverAssignments?.data)))
+  // An incomplete event-wide list doesn't disprove the one linked active trip.
+  // Check its exact assignment through the same signed actor and event scope.
+  const activeRideTaskId=activeRide?.task_id
+  const exactAssignment=assignmentsUnavailable&&driverWork&&activeRideTaskId
+    ?await withRequestDeadline(2000,signal=>s.from('task_assignments').select('task_id,tasks!inner(event_id)')
+      .eq('task_id',activeRideTaskId).eq('user_id',current.id).eq('tasks.event_id',driverWork.event_id)
+      .abortSignal(signal).maybeSingle()).catch(()=>null)
+    :null
+  const exactActiveTask=exactAssignment&&!exactAssignment.error&&exactAssignment.data?.task_id===activeRideTaskId
+    ?exactAssignment.data?.task_id:null
+  const assignedDriverTaskIds=[...new Set(assignmentsUnavailable
+    ?exactActiveTask?[exactActiveTask]:[]
+    :(driverAssignments?.data||[]).map(row=>row?.task_id).filter(id=>typeof id==='string'))]
   const driverTasks=assignedDriverTaskIds.length
-    ?await s.from('driver_task_details').select('task_id,direction,passenger_name,passenger_phone,address,scheduled_at,estimated_drive_minutes,expected_km,status,eta_at,guestlist_entry_id')
-      .in('task_id',assignedDriverTaskIds).order('scheduled_at')
+    ?await readDriver(signal=>s.from('driver_task_details').select('task_id,direction,passenger_name,passenger_phone,address,scheduled_at,estimated_drive_minutes,expected_km,status,eta_at,guestlist_entry_id')
+      .in('task_id',assignedDriverTaskIds).order('scheduled_at').abortSignal(signal))
     :{data:[],error:null}
-  const possibleRecoveryIds=(driverTasks.data||[]).filter(row=>row.status==='returning'||row.status==='arrived_event').map(row=>row.task_id)
-  const endedDriverRides=session.data&&possibleRecoveryIds.length
-    ?await s.from('driver_sessions').select(rideColumns).eq('work_session_id',session.data.id)
-      .eq('user_id',current.id).eq('event_id',session.data.event_id).in('task_id',possibleRecoveryIds)
-      .not('ended_at','is',null).order('ended_at',{ascending:false})
+  const scopedTasks=Array.isArray(driverTasks?.data)
+    ?driverTasks.data.filter(task=>task&&assignedDriverTaskIds.includes(task.task_id)):[]
+  const possibleRecoveryIds=scopedTasks.filter(row=>row.status==='returning'||row.status==='arrived_event').map(row=>row.task_id)
+  const endedDriverRides=driverWork&&rideVerified&&!activeRide&&possibleRecoveryIds.length
+    ?await readDriver(signal=>s.from('driver_sessions').select(rideColumns).eq('work_session_id',driverWork.id)
+      .eq('user_id',current.id).eq('event_id',driverWork.event_id).in('task_id',possibleRecoveryIds)
+      .not('ended_at','is',null).order('ended_at',{ascending:false}).abortSignal(signal))
     :{data:[],error:null}
-  const driverLoadFailed=Boolean(driverSession.error||driverAssignments.error||driverTasks.error||endedDriverRides.error)
+  const driverLoadFailed=Boolean(driverWork&&(!rideVerified||(assignmentsUnavailable&&!exactActiveTask)||
+    driverTasks?.error||!Array.isArray(driverTasks?.data)||endedDriverRides?.error||!Array.isArray(endedDriverRides?.data)||
+    (activeRide&&!scopedTasks.some(task=>task.task_id===activeRide.task_id))))
+  const driverTripRetryNotice={
+    nl:'Niet alle ritgegevens konden worden gecontroleerd. Probeer opnieuw voor de ontbrekende informatie.',
+    en:'Some trip details could not be verified. Retry to load the missing information.',
+    fr:'Certaines données du trajet n’ont pas pu être vérifiées. Réessayez pour charger les informations manquantes.',
+    de:'Einige Fahrtdaten konnten nicht geprüft werden. Versuche es erneut, um die fehlenden Informationen zu laden.',
+  }[locale]
 
-  const driverDashboards=manager?await Promise.all(operationalEventIds.map(eventId=>s.rpc('upt_driver_dashboard',{p_event:eventId}))):[]
-  const driverDashboard=driverDashboards.flatMap(result=>result.data||[])
+  const driverDashboards=await driverDashboardRead??[]
+  const driverDashboard=driverDashboards.flatMap(result=>!result?.error&&Array.isArray(result?.data)?result.data:[])
+  const driverDashboardUnavailable=driverDashboards.some(result=>Boolean(result?.error)||!Array.isArray(result?.data))
+  const driverDashboardRetryNotice={
+    nl:'Niet alle ritgegevens konden worden geladen. De getoonde ritgegevens zijn wel beschikbaar.',
+    en:'Some trip details could not be loaded. The displayed trip details are still available.',
+    fr:'Certaines données des trajets sont indisponibles. Les trajets affichés restent consultables.',
+    de:'Einige Fahrtdaten konnten nicht geladen werden. Die angezeigten Fahrtdaten sind weiterhin verfügbar.',
+  }[locale]
 
   const [timeReviews,operationalAlerts]=await Promise.all([
     isAdmin
       ? withRequestDeadline(7500,signal=>s.from('time_review_requests').select('*').eq('status','pending')
-        .order('created_at').abortSignal(signal)).catch(()=>null)
+        .order('created_at').retry(false).abortSignal(signal)).catch(()=>null)
       : Promise.resolve({data:[],error:null}),
     manager
-      ? s.rpc('upt_operational_alerts')
+      ? withRequestDeadline(3400,signal=>s.rpc('upt_operational_alerts').abortSignal(signal)).catch(()=>null)
       : Promise.resolve({data:[],error:null}),
   ])
 
-  if(operationalAlerts.error){
-    return readRetry('alerts','Operationele controles konden niet worden geladen. Probeer opnieuw.')
-  }
-  const timeReviewsUnavailable=!timeReviews||Boolean(timeReviews.error)
+  const alertsUnavailable=manager&&(Boolean(operationalAlerts?.error)||!Array.isArray(operationalAlerts?.data))
+  const confirmedTimeReviews=timeReviews&&!timeReviews.error?confirmedEarlyStartReviews(timeReviews.data):null
+  const timeReviewsUnavailable=confirmedTimeReviews===null
   const timeReviewRetryNotice={
     nl:'Vroegstarts konden niet worden geladen. De andere werkgegevens zijn wel beschikbaar.',
     en:'Early starts could not be loaded. Other work data is still available.',
@@ -211,10 +275,26 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   }[locale]
 
   type ManagerLiveSession=Database['public']['Functions']['upt_manager_live_sessions']['Returns'][number]
+  const liveRead=manager
+    ? withRequestDeadline(3400,signal=>s.rpc('upt_manager_live_sessions').abortSignal(signal)).catch(()=>null)
+    : null
+  // Crew labels are independent of verified shift and handover controls.
+  const readCrewDirectory=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>
+    withRequestDeadline(3400,load).catch(()=>null)
+  const directoryReads=isAdmin
+    ?[readCrewDirectory(signal=>s.rpc('upt_visible_operational_profiles',undefined,{get:true})
+      .select('id,full_name,phone_number,profile_photo_url').eq('approved',true).abortSignal(signal))]
+    :isResponsible?responsibleScope.map(assignment=>readCrewDirectory(signal=>
+      s.rpc('upt_responsible_crew_directory',{event_uuid:assignment.event_id,workplace_uuid:assignment.workplace_id}).abortSignal(signal)
+    )):[]
   let handoverScopes:HandoverScope[]=[]
   let handoverCandidates:HandoverCandidate[]=[]
   let handovers:HandoverView[]=[]
   let handoversUnavailable=false
+  let handoverMaterialsUnavailable=false
+  function readHandover<T>(load:(signal:AbortSignal)=>PromiseLike<T>){
+    return withRequestDeadline(3400,load).catch(()=>null)
+  }
 
   if(isResponsible){
     handoverScopes=responsibleScope.map(scope=>({
@@ -225,17 +305,18 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     }))
 
     const [handoverResult,snapshotResult,candidateResults]=await Promise.all([
-      s.rpc('upt_shift_handovers'),
-      s.rpc('upt_shift_handover_inventory_snapshots'),
-      Promise.all(responsibleScope.map(scope=>
-        s.rpc('upt_handover_candidates',{p_event:scope.event_id,p_workplace:scope.workplace_id})
-      )),
+      readHandover(signal=>s.rpc('upt_shift_handovers').abortSignal(signal)),
+      readHandover(signal=>s.rpc('upt_shift_handover_inventory_snapshots').abortSignal(signal)),
+      Promise.all(responsibleScope.map(scope=>readHandover(signal=>
+        s.rpc('upt_handover_candidates',{p_event:scope.event_id,p_workplace:scope.workplace_id}).abortSignal(signal)
+      ))),
     ])
 
-    handoversUnavailable=Boolean(handoverResult.error||snapshotResult.error||candidateResults.some(result=>result.error))
+    handoversUnavailable=Boolean(handoverResult?.error)||!Array.isArray(handoverResult?.data)
+    handoverMaterialsUnavailable=Boolean(snapshotResult?.error)||!Array.isArray(snapshotResult?.data)
     if(!handoversUnavailable){
-      const inventorySnapshots=new Map((snapshotResult.data||[]).map(row=>[row.handover_id,row.inventory_snapshot]))
-      handovers=(handoverResult.data||[])
+      const inventorySnapshots=new Map((handoverMaterialsUnavailable?[]:snapshotResult?.data??[]).map(row=>[row.handover_id,row.inventory_snapshot]))
+      handovers=(handoverResult?.data||[])
         .filter(row=>operationalEventIds.includes(row.event_id))
         .map(row=>({
           id:row.id,
@@ -259,7 +340,11 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
 
       handoverCandidates=candidateResults.flatMap((result,index)=>{
         const scope=responsibleScope[index]
-        return (result.data||[]).map(candidate=>({
+        if(result?.error||!Array.isArray(result?.data)){
+          handoverScopes[index].candidatesUnavailable=true
+          return []
+        }
+        return result.data.map(candidate=>({
           eventId:scope.event_id,
           workplaceId:scope.workplace_id,
           userId:candidate.user_id,
@@ -269,40 +354,41 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     }
   }
 
-  let liveSessions:ManagerLiveSession[]=[]
-  let liveBreaks:Tables<'break_sessions'>[]=[]
-  let crewDirectory:Array<{id:string;full_name:string|null;phone_number:string|null;profile_photo_url:string|null}>=[]
+  let liveSessions:ManagerLiveSession[]|null=null
+  let liveBreaks:Tables<'break_sessions'>[]|null=null
+  type CrewDirectoryMember={id:string;full_name:string|null;phone_number:string|null;profile_photo_url:string|null}
 
   if(manager){
-    const liveResult=await s.rpc('upt_manager_live_sessions')
-    if(liveResult.error){
-      return readRetry('manager','Live personeelstatus kon niet worden geladen. Probeer opnieuw.')
-    }
-    liveSessions=(liveResult.data||[]).filter(row=>operationalEventIds.includes(row.event_id))
-    const liveSessionIds=liveSessions.map(row=>row.session_id)
-    if(liveSessionIds.length){
-      const breaksResult=await s.from('break_sessions')
-        .select('*')
-        .in('work_session_id',liveSessionIds)
-        .order('started_at')
-      if(breaksResult.error){
-        return readRetry('breaks','Live pauzestatus kon niet worden geladen. Probeer opnieuw.')
+    const liveResult=await liveRead
+    if(!liveResult?.error&&Array.isArray(liveResult?.data)){
+      liveSessions=liveResult.data.filter(row=>operationalEventIds.includes(row.event_id))
+      const liveSessionIds=liveSessions.map(row=>row.session_id)
+      if(!liveSessionIds.length)liveBreaks=[]
+      else{
+        const breaksResult=await withRequestDeadline(3400,signal=>s.from('break_sessions')
+          .select('*').in('work_session_id',liveSessionIds).order('started_at').abortSignal(signal)).catch(()=>null)
+        if(!breaksResult?.error&&Array.isArray(breaksResult?.data))liveBreaks=breaksResult.data
       }
-      liveBreaks=breaksResult.data||[]
     }
 
-    if(isAdmin){
-      const {data}=await s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,phone_number,profile_photo_url').eq('approved',true)
-      crewDirectory=data||[]
-    }else{
-      const rows=await Promise.all(responsibleScope.map(assignment=>
-        s.rpc('upt_responsible_crew_directory',{event_uuid:assignment.event_id,workplace_uuid:assignment.workplace_id})
-      ))
-      const unique=new Map<string,(typeof crewDirectory)[number]>()
-      for(const row of rows)for(const member of row.data||[])unique.set(member.id,member)
-      crewDirectory=[...unique.values()]
-    }
   }
+  let crewDirectoryUnavailable=false
+  const directoryRows=await Promise.all(directoryReads)
+  const uniqueCrew=new Map<string,CrewDirectoryMember>()
+  for(const row of directoryRows){
+    if(row?.error||!Array.isArray(row?.data)){
+      crewDirectoryUnavailable=true
+      continue
+    }
+    for(const member of row.data)uniqueCrew.set(member.id,member)
+  }
+  const crewDirectory=[...uniqueCrew.values()]
+  const directoryRetryNotice={
+    nl:'Niet alle personeelsgegevens konden worden geladen. Probeer opnieuw vóór je een onbekend personeelslid beoordeelt.',
+    en:'Some staff details could not be loaded. Retry before reviewing an unidentified staff member.',
+    fr:'Certaines données du personnel sont indisponibles. Réessayez avant de traiter la demande d’une personne non identifiée.',
+    de:'Einige Personaldaten konnten nicht geladen werden. Versuche es erneut, bevor du eine unbekannte Person beurteilst.',
+  }[locale]
 
   const summary=await summaryRead
   const summariesUnavailable=Boolean((summaryRead&&(!summary||summary.error))||
@@ -320,6 +406,8 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       <span className="self-center text-xs text-muted-foreground">Werkuren, correcties en export horen bij dezelfde tijdregistratieworkflow.</span>
     </div>}
     {handoversUnavailable&&readRetry('handover','Shift overdrachten konden niet worden geladen. Probeer opnieuw.',true)}
+    {!handoversUnavailable&&handoverScopes.some(scope=>scope.candidatesUnavailable)&&readRetry('handover-candidates',workReadFailure,true)}
+    {!handoversUnavailable&&handoverMaterialsUnavailable&&readRetry('handover-materials','Materiaalgegevens konden niet worden geladen.',true)}
     {isResponsible&&!handoversUnavailable&&handoverScopes.length>0&&<div className="mx-auto max-w-4xl px-4 pt-4 md:px-8 md:pt-8">
       <ShiftHandoverPanel
         userId={current.id}
@@ -327,12 +415,21 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
         candidates={handoverCandidates}
         handovers={handovers}
         focusHandoverId={params.handover}
+        locale={locale}
       />
     </div>}
+    {alertsUnavailable&&readRetry('alerts','Operationele controles konden niet worden geladen. Probeer opnieuw.',true)}
     {summariesUnavailable&&readRetry('time-summary',summaryReadFailure,true)}
-    {verifiedSessionShift?.error&&readRetry('driver-shift',workReadFailure,true)}
-    {(pendingIns.hasMore||pendingOuts.hasMore)&&readRetry('review-limit',boundedReviews,true)}
+    {(driverLoadFailed||assignmentsUnavailable)&&readRetry('driver-trip',driverTripRetryNotice,true)}
+    {pendingApprovalsUnavailable
+      ?readRetry('pending-approvals',pendingApprovalsNotice,true)
+      :(pendingIns.hasMore||pendingOuts.hasMore)&&readRetry('review-limit',boundedReviews,true)}
     {isAdmin&&timeReviewsUnavailable&&readRetry('early-reviews',timeReviewRetryNotice,true)}
+    {manager&&(liveSessions===null
+      ?readRetry('manager','Live personeelstatus kon niet worden geladen. Probeer opnieuw.',true)
+      :liveBreaks===null&&readRetry('breaks','Live pauzestatus kon niet worden geladen. Probeer opnieuw.',true))}
+    {driverDashboardUnavailable&&readRetry('driver-dashboard',driverDashboardRetryNotice,true)}
+    {crewDirectoryUnavailable&&readRetry('directory',directoryRetryNotice,true)}
     <OperationsClient
     workspace={workspace}
     userId={current.id}
@@ -344,6 +441,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     checkins={scopedCheckins}
     checkouts={scopedCheckouts}
     manager={manager}
+    pendingApprovalsUnavailable={pendingApprovalsUnavailable}
     isAdmin={isAdmin}
     personalWork={personalWork}
     summary={summary?.error?null:summary?.data?.[0]||null}
@@ -351,17 +449,18 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     liveSessions={liveSessions}
     liveBreaks={liveBreaks}
     crewDirectory={crewDirectory}
-    timeReviews={timeReviewsUnavailable?null:(timeReviews?.data||[])}
-    operationalAlerts={visibleOperationsAlerts(operationalAlerts.data||[],isAdmin&&params.event&&candidateEventIds.includes(params.event)?params.event:null)}
+    crewDirectoryUnavailable={crewDirectoryUnavailable}
+    timeReviews={confirmedTimeReviews}
+    operationalAlerts={visibleOperationsAlerts(alertsUnavailable?[]:operationalAlerts?.data||[],isAdmin&&params.event&&candidateEventIds.includes(params.event)?params.event:null)}
     focusUserId={params.user||null}
     focusWorkplaceId={params.workplace||null}
     focusKind={params.focus||null}
     isDriverSession={isDriverSession}
-    activeDriverSession={driverSession.data}
-    endedDriverRides={endedDriverRides.data||[]}
+    activeDriverSession={activeRide}
+    endedDriverRides={Array.isArray(endedDriverRides?.data)?endedDriverRides.data:[]}
     driverLoadFailed={driverLoadFailed}
     driverSummary={driverSummary?.error?null:driverSummary?.data?.[0]||null}
-    driverTasks={driverTasks.data||[]}
+    driverTasks={scopedTasks}
     driverDashboard={driverDashboard}
     driverEventPoint={driverEvent?.latitude!=null&&driverEvent?.longitude!=null?{latitude:Number(driverEvent.latitude),longitude:Number(driverEvent.longitude)}:null}
   />

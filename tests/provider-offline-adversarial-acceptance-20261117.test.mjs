@@ -27,30 +27,44 @@ const header='transaction_id,external_event_id,category,sale_reference,status,am
 /** Execute ACTUAL server-only probe code inside an isolated VM with a closed,
  * fake HTTP transport. The test never calls an external provider or changes
  * process.env. TypeScript is transpiled, not rewritten or duplicated.
- * Only the already-tested pure Ponto JSON:API account validator is imported.
+ * Only the actual shared bounded transport and pure account validator are
+ * available; nobody can require an unlisted module or use real HTTP.
  */
 function isolatedProviderProbe(respond){
- const source=read('lib/administration/provider-connection-check.ts')
- const code=transpileModule(source,{compilerOptions:{
-  target:ScriptTarget.ES2022,module:ModuleKind.CommonJS
- }}).outputText
- const mod={exports:{}},calls=[]
- const sandbox={
-  module:mod,exports:mod.exports,Buffer,URL,AbortSignal,TextDecoder,Uint8Array,
-  fetch:async (url,init)=>{
-   calls.push({url:String(url),method:init.method,headers:init.headers,
-    redirect:init.redirect,cache:init.cache,body:init.body})
-   return await respond(String(url),init,calls.length)
-  },
-  process:{env:{}},
-  require:name=>{
-   if(name==='server-only')return {}
-   if(name==='./provider-account-access')return {validAccountAccess}
-   throw Error('Unexpected dependency in isolated provider probe: '+name)
-  }
+ const calls=[]
+ const fetch=async (url,init)=>{
+  calls.push({url:String(url),method:init.method,headers:init.headers,
+   redirect:init.redirect,cache:init.cache,body:init.body})
+  return await respond(String(url),init,calls.length)
  }
- runInNewContext(code,sandbox,{timeout:1500,filename:'provider-connection-check.ts'})
- return {service:mod.exports,calls}
+ const modules={
+  './provider-probe-response.ts':'lib/administration/provider-probe-response.ts',
+  '../strict-json-body.ts':'lib/strict-json-body.ts',
+  '../request-deadline.ts':'lib/request-deadline.ts',
+  './request-deadline.ts':'lib/request-deadline.ts',
+ }
+ const loaded=new Map()
+ function load(path){
+  if(loaded.has(path))return loaded.get(path)
+  const code=transpileModule(read(path),{compilerOptions:{
+   target:ScriptTarget.ES2022,module:ModuleKind.CommonJS
+  }}).outputText
+  const mod={exports:{}}
+  const sandbox={
+   module:mod,exports:mod.exports,Buffer,URL,AbortSignal,AbortController,DOMException,
+   TextDecoder,Uint8Array,setTimeout,clearTimeout,fetch,process:{env:{}},
+   require:name=>{
+    if(name==='server-only')return {}
+    if(name==='./provider-account-access')return {validAccountAccess}
+    if(Object.hasOwn(modules,name))return load(modules[name])
+    throw Error('Unexpected dependency in isolated provider probe: '+name)
+   },
+  }
+  runInNewContext(code,sandbox,{timeout:1500,filename:path})
+  loaded.set(path,mod.exports)
+  return mod.exports
+ }
+ return {service:load('lib/administration/provider-connection-check.ts'),calls}
 }
 
 test('all four real provider probes fail closed with no secrets and ZERO external HTTP requests',async()=>{

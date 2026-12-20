@@ -16,10 +16,6 @@ export function canTransitionEvent(from: EventPhase, to: EventPhase): boolean {
   return Object.prototype.hasOwnProperty.call(NEXT_PHASES,from) && NEXT_PHASES[from].includes(to)
 }
 
-export function eventIsOperational(phase: EventPhase): boolean {
-  return phase === 'setup' || phase === 'live' || phase === 'teardown'
-}
-
 export function eventIsEditable(phase: EventPhase): boolean {
   return Object.prototype.hasOwnProperty.call(NEXT_PHASES,phase) && phase !== 'archived'
 }

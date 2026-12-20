@@ -1,0 +1,499 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {decode,encode} from '../../lib/migration/wire.ts'
+import app from '../src/api/worker.ts'
+import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
+
+const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [actor,event,workplace,other]=[1,2,3,4].map(key)
+const start='2026-12-19T20:00:00+01:00',end='2026-12-20T05:30:00+01:00'
+const db=new URL(MAIN_QA_DATABASE)
+const env={SUPABASE_URL:db.origin,SUPABASE_ANON_KEY:'sb_publishable_route_fixture',UPT_MIGRATION_NATIVE_AUTH_ENABLED:'true',
+ UPT_MIGRATION_RUNTIME_TARGET:'main-standalone',UPT_MIGRATION_ALLOW_WRITES:'true'}
+const base64=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),exp=Math.floor(Date.now()/1000)+3600
+const token=base64({alg:'HS256',typ:'JWT'})+'.'+base64({sub:actor,exp})+'.synthetic'
+const user={id:actor,role:'authenticated',app_metadata:{},user_metadata:{}}
+const cookie='sb-'+db.hostname.split('.')[0]+'-auth-token=base64-'+base64({access_token:token,refresh_token:'fixture-refresh',expires_at:exp,user})
+const routes=[
+ ['updateEvent','events',event,{event_id:event,name:'Fixture event',start_at:start,end_at:end,radius:'100'}],
+ ['updateWorkplace','workplaces',workplace,{workplace_id:workplace,name:'Fixture workplace',default_shift_start:start,default_shift_end:end}],
+]
+
+for(const [action,table,target,fields] of routes){
+ test('Main routed '+action+' asks the signed database to return only the changed record ID',async t=>{
+  const originalFetch=globalThis.fetch
+  t.after(()=>{globalThis.fetch=originalFetch})
+  const unconfirmed=409
+  for(const [label,receipt,status] of [['no matching row',[],unconfirmed],['other row',[{id:other}],unconfirmed],['exact row',[{id:target}],200]]){
+   const patches=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init)
+    const url=new URL(req.url)
+    assert.equal(url.origin,db.origin,'Transport is intercepted; no network fallback')
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(url.pathname==='/rest/v1/rpc/upt_current_session_context')return Response.json([
+     {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+    ])
+    if(url.pathname==='/rest/v1/rpc/upt_is_admin')return Response.json(true)
+    assert.equal(url.pathname,'/rest/v1/'+table)
+    assert.equal(url.searchParams.get('id'),'eq.'+target)
+    if(req.method==='GET'){
+     assert.equal(table,'workplaces')
+     assert.equal(url.searchParams.get('select'),'event_id')
+     return Response.json({event_id:event})
+    }
+    assert.equal(req.method,'PATCH')
+    if(table==='workplaces')assert.equal(url.searchParams.get('event_id'),'eq.'+event)
+    patches.push({fields:url.searchParams.get('select'),prefer:req.headers.get('prefer'),row:await req.json()})
+    return Response.json(receipt)
+   }
+   const fd=new FormData()
+   for(const [k,v] of Object.entries(fields))fd.set(k,v)
+   const id='lib/actions/uptilldawn.ts#'+action,body=new FormData()
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json()
+   assert.equal(res.status,status,label+': '+JSON.stringify(result))
+   assert.equal(result.refresh===true,status===200,label)
+   if(status!==200)assert.equal(result.code,action==='updateEvent'?'event_configuration_unconfirmed':'platform_operation_unknown')
+   assert.equal(patches.length,1,label+': single write without replay')
+   assert.equal(patches[0].fields,'id')
+   assert.match(patches[0].prefer,/return=representation/)
+   assert.equal(patches[0].row.name,fields.name)
+  }
+ })
+}
+
+test('Main event template routing preserves a healthy action and a safe retry when authorization stalls',async t=>{
+ const schedule=globalThis.setTimeout
+ t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>schedule(fn,ms===3500?35:ms,...args))
+ const template=key(5),id='lib/actions/events.ts#captureEventTemplate'
+ for(const [mode,status] of [['healthy',200],['denied',422],['stalled',503]]){
+  const calls=[]
+  let cancelled
+  t.mock.method(globalThis,'fetch',async(input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin,'Every outbound read or write is a synthetic fixture')
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   calls.push(url.pathname)
+   if(url.pathname==='/auth/v1/user')return Response.json(user)
+   if(url.pathname==='/rest/v1/rpc/upt_current_session_context')return Response.json([
+    {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+   ])
+   if(url.pathname==='/rest/v1/rpc/upt_is_approved')return Response.json(true)
+   if(url.pathname==='/rest/v1/rpc/upt_is_admin'){
+    if(mode!=='stalled')return Response.json(mode==='healthy')
+    cancelled=req.signal
+    return new Promise((resolve,reject)=>{
+     if(req.signal.aborted)reject(req.signal.reason)
+     else req.signal.addEventListener('abort',()=>reject(req.signal.reason),{once:true})
+    })
+   }
+   assert.equal(url.pathname,'/rest/v1/rpc/upt_capture_event_template')
+   assert.equal(mode,'healthy')
+   assert.deepEqual(await req.json(),{p_event:event,p_name:'Fixture preparation',p_sections:['workplaces']})
+   return Response.json(template)
+  })
+  const fd=new FormData(),body=new FormData()
+  for(const [k,v] of Object.entries({event_id:event,template_name:'Fixture preparation',section_workplaces:'on'}))fd.set(k,v)
+  body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+  const result=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+  assert.equal(result.status,status,mode)
+  const value=await result.json()
+  assert.equal(calls.filter(path=>path.endsWith('/upt_is_admin')).length,1)
+  assert.equal(calls.filter(path=>path.endsWith('/upt_capture_event_template')).length,mode==='healthy'?1:0)
+  if(mode==='healthy')assert.equal(value.refresh,true)
+  else assert.notEqual(value.refresh,true)
+  if(mode==='stalled'){
+   assert.equal(cancelled?.aborted,true)
+   assert.equal(value.code,'catalog_access_unavailable')
+   assert.match(value.error,/Nothing was saved/)
+  }
+ }
+})
+
+test('Main routes regular crew and office submissions to their own signed receipts without switching portals',async t=>{
+ const seed=key(8)
+ const src='lib/actions/uptilldawn.ts#'
+ const cases=[
+  [src+"completeOperationalChecklistItem",{item_id:other},"upt_set_operational_checklist_item",{p_item:other,p_complete:true},null,409,"checklist_completion_unknown"],
+  [src+'markNotificationRead',{notification_id:other},'upt_mark_notification_read',{p_notification:other},null,409,'crew_confirmation_unconfirmed'],
+  [src+'confirmShift',{shift_id:workplace},'upt_confirm_shift',{p_shift:workplace},null,409,'shift_plan_unconfirmed'],
+  [src+'restockInventoryItem',{item_id:other,quantity:'2',notes:'Fixture restock'},'upt_restock_inventory_item',
+   {p_item:other,p_quantity:2,p_notes:'Fixture restock'},null,409,'inventory_write_unconfirmed'],
+  [src+'setEventAvailability',{event_id:event,response:'can',setup_available:'yes',breakdown_available:'no',reason:'Fixture availability'},
+   'upt_set_event_availability_with_reason',{p_event:event,p_response:'can',p_setup:true,p_breakdown:false,p_reason:'Fixture availability'},null,200,null],
+  ['app/(app)/portals/administration/modules/[slug]/page.tsx#markAdministrationNotificationRead',{notification_id:other},
+   'upt_mark_notification_read',{p_notification:other},null,409,'crew_confirmation_unconfirmed'],
+  [src+'createTask',{event_id:event,user_id:other,title:'Fixture setup',description:'Prepare the entrance'},
+   'upt_create_assigned_task',{p_event:event,p_workplace:null,p_user:other,p_title:'Fixture setup',p_description:'Prepare the entrance'},seed,409,'task_save_unconfirmed'],
+  ['components/administration/operational-work-queue.tsx#saveCase',{kind:'logistics',title:'Fixture delivery',details:'Confirm crew',deadline:'2026-12-19'},
+   'admin_operational_obligations',null,seed,409,'platform_operation_unknown'],
+ ]
+ const originalFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=originalFetch})
+ for(const [id,fields,target,args,ack,unknownStatus,code] of cases){
+  for(const confirmed of [false,true]){
+   const writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init)
+    const url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([
+     {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+    ])
+    if(name==='upt_current_profile')return Response.json([{approved:true,account_blocked:false,role:'admin'}])
+    if(name==='upt_is_approved'||name==='upt_is_admin')return Response.json(true)
+    if(name==='upt_current_effective_role')return Response.json('admin')
+    if(name==='event_members'||name==='event_availability'){
+     assert.equal(req.method,'GET')
+     assert.equal(url.searchParams.get('event_id'),'eq.'+event)
+     return Response.json([{user_id:other}])
+    }
+    assert.equal(name,target)
+    assert.equal(req.method,'POST')
+    const payload=await req.json()
+    writes.push(payload)
+    if(args){
+     assert.deepEqual(payload,args)
+     return Response.json(confirmed?ack:{fixture:'incomplete response'})
+    }
+    const {id:created,created_by,...patch}=payload
+    assert.match(created,/^[a-f0-9-]{36}$/)
+    assert.equal(created_by,actor)
+    assert.deepEqual(patch,{kind:'logistics',title:'Fixture delivery',details:'Confirm crew',event_id:null,
+     due_at:'2026-12-19T22:59:59.000Z'})
+    return Response.json([{id:confirmed?created:other}])
+   }
+   const form=new FormData(),body=new FormData()
+   for(const [name,value] of Object.entries(fields))form.set(name,value)
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json()
+   assert.equal(res.status,confirmed?200:unknownStatus,id+' '+JSON.stringify(result))
+   assert.equal(result.refresh===true,confirmed,id)
+   assert.equal(result.redirect,undefined)
+   if(!confirmed&&code)assert.equal(result.code,code,id)
+   assert.equal(writes.length,1,id)
+  }
+ }
+})
+
+test('Main routes Promotion edits with optimistic version and retains the current list on every outcome',async t=>{
+ const id='lib/actions/promotion-tasks.ts#editPromotionTask',version='2026-12-19T20:00:00Z'
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const adminView of ['0','1']){
+  for(const [mode,expected] of [['saved','saved'],['different','unconfirmed'],['changed','conflict'],['rejected','save'],['invalid','invalid']]){
+   const writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(url.pathname.endsWith('/upt_current_session_context'))return Response.json([
+     {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+    ])
+    assert.equal(url.pathname,'/rest/v1/rpc/upt_admin_update_promotion_task')
+    assert.equal(req.method,'POST')
+    writes.push(await req.json())
+    if(mode==='changed'||mode==='rejected')return Response.json({code:mode==='changed'?'40001':'23514'},{status:409})
+    return Response.json(mode==='different'?other:workplace)
+   }
+   const fields={task_id:workplace,title:'Fixture production meeting',description:'Confirm the schedule',
+    expected_updated_at:mode==='invalid'?'':version,admin_view:adminView,return_q:'Fixture crew',return_scope:'event',return_page:'3'}
+   const fd=new FormData(),body=new FormData()
+   for(const [k,v] of Object.entries(fields))fd.set(k,v)
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json()
+   assert.equal(res.status,200,mode+' '+JSON.stringify(result))
+   const redirect=new URL(result.redirect,MAIN_ORIGIN)
+   assert.equal(redirect.pathname,adminView==='1'?'/admin/management/promotion-tasks':'/portals/administration/promotion-tasks')
+   assert.deepEqual(Object.fromEntries(redirect.searchParams),
+    {q:'Fixture crew',scope:'event',page:'3',...(expected==='saved'?{saved:'1'}:{action_error:expected})})
+   assert.deepEqual(writes,mode==='invalid'?[]:[{p_task:workplace,p_title:fields.title,p_description:fields.description,p_expected_updated_at:version}])
+  }
+ }
+})
+
+test('Main finance contact create and edit retain the submitting portal and distinguish lost receipts',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const adminView of [false,true])for(const edit of [false,true]){
+  const id='app/(app)/portals/administration/finance/page.tsx#'+(edit?'updateCounterparty':'createCounterparty')
+  for(const [mode,query] of [['saved',''],['missing','?contactUnconfirmed=1'],['other','?contactUnconfirmed=1'],['rejected','?error=1'],['invalid','?error=1']]){
+   const writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(url.pathname.endsWith('/upt_current_session_context'))return Response.json([
+     {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+    ])
+    if(url.pathname.endsWith('/upt_is_admin'))return Response.json(true)
+    assert.equal(url.pathname,'/rest/v1/admin_counterparties')
+    assert.equal(req.method,edit?'PATCH':'POST')
+    assert.equal(url.searchParams.get('id'),edit?'eq.'+workplace:null)
+    assert.equal(url.searchParams.get('select'),'id')
+    const row=await req.json()
+    const {id:created,...fields}=row
+    if(edit)assert.equal(created,undefined)
+    else assert.match(created,/^[a-f0-9-]{36}$/)
+    assert.deepEqual(fields,{name:'Fixture production supplies',kind:'supplier',email:null,street_address:null,
+     postal_code:null,city:null,country_code:'BE',iban:null,bic:null,payment_terms_days:null,
+     vat_number:null,enterprise_number:null,peppol_endpoint:null})
+    writes.push(row)
+    if(mode==='rejected')return Response.json({code:'23505'},{status:409})
+    return Response.json(mode==='missing'?[]:[{id:mode==='other'?other:edit?workplace:created}])
+   }
+   const fd=new FormData(),body=new FormData()
+   fd.set('name',mode==='invalid'?' ':' Fixture production supplies ')
+   fd.set('kind','supplier');fd.set('country_code','be')
+   if(edit)fd.set('counterparty_id',workplace)
+   if(adminView)fd.set('admin_finance_workspace','admin')
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json()
+   assert.equal(res.status,200,mode+' '+JSON.stringify(result))
+   assert.equal(result.redirect,(adminView?'/admin/management/finance':'/portals/administration/finance')+query)
+   assert.equal(writes.length,mode==='invalid'?0:1,mode)
+  }
+ }
+})
+
+test('Main routes negotiated artist terms with exact revision and reports save only on the correct booking',async t=>{
+ const id='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#saveTerms'
+ const revision='2026-12-19T20:00:00.123Z'
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const eventContext of [false,true])for(const [mode,status,code] of [
+  ['saved',200,null],['stale',422,'action_failed'],['different',503,'agreement_terms_unavailable'],
+  ['rejected',422,'action_failed'],['unavailable',503,'agreement_terms_unavailable'],['invalid',422,'action_failed'],
+ ]){
+  const writes=[],scopeReads=[]
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin)
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   if(url.pathname==='/auth/v1/user')return Response.json(user)
+   if(url.pathname.endsWith('/upt_current_session_context'))return Response.json([
+    {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+   ])
+   if(url.pathname.endsWith('/upt_is_admin'))return Response.json(true)
+   assert.equal(url.pathname,'/rest/v1/admin_artist_bookings')
+   assert.equal(url.searchParams.get('id'),'eq.'+workplace)
+   assert.equal(url.searchParams.get('event_id'),eventContext?'eq.'+event:null)
+   if(req.method==='GET'){
+    scopeReads.push(url.searchParams.get('select'))
+    return Response.json([{id:workplace,event_id:event}])
+   }
+   assert.equal(req.method,'PATCH')
+   assert.equal(url.searchParams.get('updated_at'),'eq.'+revision)
+   assert.equal(url.searchParams.get('status'),'in.(enquiry,negotiating)')
+   assert.equal(url.searchParams.get('select'),'id')
+   const patch=await req.json()
+   const {updated_at,...terms}=patch
+   assert.ok(Date.parse(updated_at)>Date.parse(revision))
+   assert.deepEqual(terms,{agreement_payment_terms:'Net 30',agreement_cancellation_terms:null,
+    agreement_liability_terms:'Supplier clause',agreement_governing_law:'Belgium'})
+   writes.push(patch)
+   if(mode==='rejected'||mode==='unavailable')return Response.json({code:mode==='rejected'?'23514':'57014'},{status:400})
+   return Response.json(mode==='stale'?[]:[{id:mode==='different'?other:workplace}])
+  }
+  const fields={id:workplace,terms_revision:mode==='invalid'?'':revision,agreement_payment_terms:' Net 30 ',
+   agreement_cancellation_terms:' ',agreement_liability_terms:'Supplier clause',agreement_governing_law:'Belgium'}
+  if(eventContext)fields.admin_artist_event=event
+  const fd=new FormData(),body=new FormData()
+  for(const [k,v] of Object.entries(fields))fd.set(k,v)
+  body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+  const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+  const result=await res.json()
+  assert.equal(res.status,status,mode+' '+JSON.stringify(result))
+  assert.deepEqual(scopeReads,eventContext&&mode!=='invalid'?['id,event_id']:[])
+  assert.equal(writes.length,mode==='invalid'?0:1,mode)
+  if(code)assert.equal(result.code,code)
+  else assert.equal(result.redirect,eventContext?'/events/'+event+'/command?artists=agreement&booking='+workplace:
+   '/portals/administration/modules/artists/'+workplace+'/agreement')
+ }
+})
+
+test('Main guestlist uploads validate local CSV and reconcile the signed atomic batch without replay',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const header='artiest;plaatsen;drank;backstage\n'
+ const valid=header+'Fixture DJ;2;Water;Quiet room\nFixture opener;1;Tea;Stage left\n'
+ const confirmed={inserted:1,duplicates:1,supplemented:1}
+ const cases=[
+  ['confirmed',valid,confirmed,200],['all existing',valid,{inserted:0,duplicates:2,supplemented:0},200],
+  ['missing row',valid,{inserted:1,duplicates:0,supplemented:0},502],
+  ['impossible supplement',valid,{inserted:1,duplicates:1,supplemented:2},502],
+  ['database rejected',valid,{code:'23514'},400],['database uncertain',valid,{code:'57014'},502],
+  ['blank template',header,null,400],['invalid quantity',header+'Fixture DJ;0;Water;Room',null,400],
+  ['duplicate header','artiest;plaatsen;plaatsen\nFixture DJ;1;2',null,400],
+ ]
+ for(const [label,csv,receipt,status] of cases){
+  const writes=[]
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin)
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   if(url.pathname==='/auth/v1/user')return Response.json(user)
+   if(url.pathname.endsWith('/upt_current_session_context'))return Response.json([
+    {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+   ])
+   if(url.pathname.endsWith('/upt_is_approved')||url.pathname.endsWith('/upt_is_admin'))return Response.json(true)
+   assert.equal(url.pathname,'/rest/v1/rpc/upt_guestlist_import')
+   assert.equal(req.method,'POST')
+   writes.push(await req.json())
+   return Response.json(receipt,{status:receipt?.code?400:200})
+  }
+  const body=new FormData()
+  body.set('event_id',event)
+  body.set('file',new File([csv],'fixture guestlist.csv',{type:'text/csv'}))
+  const res=await app.request(new Request(MAIN_ORIGIN+'/api/guestlist/import',{method:'POST',
+   headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),{},env)
+  const result=await res.json()
+  assert.equal(res.status,status,label+' '+JSON.stringify(result))
+  assert.equal(res.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(writes,receipt?[{p_event:event,p_source_document:'fixture guestlist.csv',p_entries:[
+   {name:'Fixture DJ',type:'artist',spots:'2',notes:'',drinks:'Water',hospitality_notes:'Quiet room'},
+   {name:'Fixture opener',type:'artist',spots:'1',notes:'',drinks:'Tea',hospitality_notes:'Stage left'},
+  ]}]:[])
+  if(status===200)assert.deepEqual(result,receipt)
+  else if(status===502)assert.match(result.error,/niet bevestigd/i)
+  else assert.ok(result.error,label)
+ }
+})
+
+test('Main routes stateful archive and restore controls and does not refresh on rejected or uncertain changes',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const [command,rpc,reason,force] of [
+  ['archive','upt_archive_event',null,false],['archive','upt_force_archive_event','Venue closure',true],
+  ['restore','upt_restore_event','Replacement venue confirmed',false],['restore','upt_restore_event',null,false],
+ ])for(const [mode,receipt] of [['saved',null],['unconfirmed',{}],['rejected',{code:'23514'}],
+  ...['event_id','reason',...(command==='archive'?['force']:[])].flatMap(control=>[[control+':duplicate',null],[control+':file',null]]),
+ ]){
+  const invalid=mode.includes(':')
+  const writes=[]
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin)
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   if(url.pathname==='/auth/v1/user')return Response.json(user)
+   if(url.pathname.endsWith('/upt_current_session_context'))return Response.json([
+    {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+   ])
+   if(url.pathname.endsWith('/upt_is_admin'))return Response.json(true)
+   assert.equal(url.pathname,'/rest/v1/rpc/'+rpc)
+   assert.equal(req.method,'POST')
+   writes.push(await req.json())
+   return Response.json(receipt,{status:mode==='rejected'?400:200})
+  }
+  const id='lib/actions/events.ts#'+command+'EventWithState'
+  const fd=new FormData(),body=new FormData()
+  fd.set('event_id',event)
+  if(reason)fd.set('reason',' '+reason+' ')
+  if(force)fd.set('force','on')
+  if(invalid){
+   const [control,kind]=mode.split(':')
+   if(kind==='file')fd.set(control,new File(['fixture'],'draft.txt'))
+   else{
+    if(!fd.has(control))fd.set(control,control==='force'?'on':'First explanation')
+    fd.append(control,control==='event_id'?other:control==='force'?'off':'Conflicting explanation')
+   }
+  }
+  body.set('_id',id);body.set('_args',JSON.stringify(encode([{error:null},fd],body)))
+  const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+  const result=await res.json(),value=decode(result.value,new FormData())
+  assert.equal(res.status,200,command+' '+JSON.stringify(result))
+  assert.equal(result.refresh,mode==='saved')
+  assert.equal(result.redirect,undefined)
+  assert.deepEqual(writes,invalid?[]:[{p_event:event,...(reason?{p_reason:reason}:{})}])
+  if(mode==='saved')assert.deepEqual(value,{error:null})
+  else if(mode==='unconfirmed'){
+   assert.equal(value.unconfirmed,true)
+   assert.match(value.error,/event list/)
+  }else{
+   assert.equal(value.unconfirmed,undefined)
+   assert.match(value.error,/Evenement (archiveren|herstellen) mislukt/)
+  }
+ }
+})
+
+test('Main event task editing and assignment reconcile recovered writes only against the exact task',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const assignment=key(9)
+ for(const edit of [false,true])for(const [mode,status] of [
+  ['direct',200],['recovered',200],['different',409],['unavailable',409],['rejected',422],
+  ...(edit?['task_id','title','description']:['task_id','user_id','operation']).flatMap(control=>[[control+':duplicate',422],[control+':file',422]]),
+ ]){
+  const invalid=mode.includes(':')
+  const calls=[]
+  const id='app/(app)/admin/management/event-tasks/page.tsx#'+(edit?'editEventTask':'updateAssignment')
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin)
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   if(url.pathname==='/auth/v1/user')return Response.json(user)
+   if(url.pathname.endsWith('/upt_current_session_context'))return Response.json([
+    {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+   ])
+   if(url.pathname.endsWith('/upt_is_admin'))return Response.json(true)
+   const name=url.pathname.split('/').at(-1)
+   calls.push(name)
+   if(req.method==='POST'){
+    assert.equal(name,edit?'upt_admin_update_event_task':'upt_assign_task')
+    assert.deepEqual(await req.json(),edit?{p_task:workplace,p_title:'Prepare signs',p_description:'Stage entrance'}:{p_task:workplace,p_user:other})
+    if(mode==='direct')return Response.json(edit?workplace:assignment)
+    if(mode==='rejected')return Response.json({code:'23514'},{status:400})
+    return Response.json(null)
+   }
+   assert.equal(req.method,'GET')
+   if(name==='tasks'){
+    assert.equal(url.searchParams.get('id'),'eq.'+workplace)
+    if(!edit)return Response.json([{id:workplace,event_id:event}])
+    return Response.json(mode==='unavailable'?[]:[{id:workplace,event_id:event,title:'Prepare signs',
+     description:mode==='different'?'Different station':'Stage entrance'}])
+   }
+   assert.equal(name,'task_assignments')
+   assert.equal(url.searchParams.get('task_id'),'eq.'+workplace)
+   assert.equal(url.searchParams.get('user_id'),'eq.'+other)
+   return Response.json(mode==='unavailable'?[]:[{id:assignment,task_id:workplace,user_id:mode==='different'?actor:other}])
+  }
+  const fd=new FormData(),body=new FormData()
+  for(const [k,v] of Object.entries(edit?{task_id:workplace,title:' Prepare signs ',description:'Stage entrance'}:
+   {task_id:workplace,user_id:other,operation:'add'}))fd.set(k,v)
+  if(invalid){
+   const [control,kind]=mode.split(':')
+   if(kind==='file')fd.set(control,new File(['fixture'],'draft.txt'))
+   else fd.append(control,control.endsWith('_id')?event:'Conflicting field')
+  }
+  body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+  const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+  const result=await res.json()
+  assert.equal(res.status,status,mode+' '+JSON.stringify(result))
+  assert.equal(result.redirect,undefined)
+  assert.equal(result.refresh===true,status===200)
+  if(status===409)assert.equal(result.code,'task_save_unconfirmed')
+  if(status===200)assert.deepEqual(decode(result.value,new FormData()),{saved:true})
+  const recovered=mode!=='direct'&&mode!=='rejected'
+  assert.deepEqual(calls,invalid?[]:edit?['upt_admin_update_event_task',...(recovered?['tasks']:[])]:
+   ['tasks','upt_assign_task',...(recovered?['task_assignments']:[])])
+ }
+})

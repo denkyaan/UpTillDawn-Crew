@@ -11,3 +11,24 @@ export const briefingAttachmentListCopy={
  fr:'Certaines pièces jointes n’ont pas pu être chargées. Les instructions restent disponibles.',
  de:'Einige Anhänge konnten nicht geladen werden. Die Anweisungen bleiben verfügbar.',
 } as const
+
+export const briefingListUnavailableCopy={
+ nl:'Instructies konden niet volledig worden geladen. Opnieuw proberen verandert geen instructies.',
+ en:'Not all instructions could be loaded. Retrying does not change any instructions.',
+ fr:'Toutes les instructions n’ont pas pu être chargées. Réessayer ne modifie aucune instruction.',
+ de:'Nicht alle Anweisungen konnten geladen werden. Ein erneuter Versuch ändert keine Anweisungen.',
+} as const
+
+export const briefingDirectoryUnavailableCopy={
+ nl:'De personeelslijst kon niet worden gecontroleerd. De bevestigde checklists en instructies blijven beschikbaar.',
+ en:'The staff list could not be verified. Confirmed checklists and instructions are still available.',
+ fr:'Impossible de vérifier la liste du personnel. Les listes de contrôle et consignes confirmées restent disponibles.',
+ de:'Die Personalliste konnte nicht geprüft werden. Bestätigte Checklisten und Anweisungen bleiben verfügbar.',
+} as const
+
+export const briefingAcknowledgementUnavailableCopy={
+ nl:'De leesbevestiging kon niet worden gecontroleerd.',
+ en:'The read confirmation could not be verified.',
+ fr:'Impossible de vérifier la confirmation de lecture.',
+ de:'Die Lesebestätigung konnte nicht geprüft werden.',
+} as const

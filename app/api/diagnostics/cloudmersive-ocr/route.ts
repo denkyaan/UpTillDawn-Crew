@@ -1,5 +1,6 @@
 import {NextResponse} from "next/server"
-import {verifyMainDeployOIDC} from "@/lib/administration/github-oidc-deploy-test"
+import {readStrictJson} from "@/lib/strict-json-body"
+import {verifyMainDeployOIDC} from "@/lib/administration/github-oidc-deploy-identity"
 
 /** Authenticated synthetic smoke test used only by the signed main GitHub
  * deployment identity. Never accepts user files or exposes the provider key.
@@ -25,11 +26,12 @@ export async function POST(request:Request){
  const bytes=Uint8Array.from(atob(SYNTHETIC_PNG),value=>value.charCodeAt(0))
  data.append("imageFile",new Blob([bytes],{type:"image/png"}),"uptilldawn-ocr-smoke.png")
  try{
+  const signal=AbortSignal.any([request.signal,AbortSignal.timeout(26000)])
   const response=await fetch("https://api.cloudmersive.com/ocr/image/toText",{
    method:"POST",
    headers:{Apikey:key,language:"ENG",recognitionMode:"Basic"},
    body:data,
-   signal:AbortSignal.timeout(26000),
+   signal,
    redirect:"manual",
    cache:"no-store",
   })
@@ -51,12 +53,15 @@ export async function POST(request:Request){
     allowedMethods
    })
   }
-  const len=Number(response.headers.get("content-length")||0)
-  if(len>60000)return reply("provider_response_too_large",502)
-  const raw=await response.text()
-  if(raw.length>60000)return reply("provider_response_too_large",502)
   let result:unknown
-  try{result=JSON.parse(raw)}catch{return reply("invalid_provider_response",502)}
+  try{result=await readStrictJson(response,60000,{signal,timeoutMs:26000})}
+  catch(error){
+   if(!signal.aborted&&error instanceof Error){
+    if(error.message==="too_large")return reply("provider_response_too_large",502)
+    if(error.message==="invalid_json")return reply("invalid_provider_response",502)
+   }
+   throw error
+  }
   if(!result||typeof result!=="object"||Array.isArray(result))return reply("invalid_provider_response",502)
   const object=result as Record<string,unknown>
   const normalized=typeof object.TextResult==="string"?object.TextResult.toUpperCase().replace(/[^A-Z]/g,""):""

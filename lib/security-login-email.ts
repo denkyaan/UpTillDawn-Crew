@@ -1,3 +1,5 @@
+import {withRequestDeadline} from './request-deadline.ts'
+
 type SecurityLoginOutcome = 'success' | 'failure' | 'blocked' | 'denied'
 
 export type SecurityLoginEmail = {
@@ -117,40 +119,37 @@ export async function sendSecurityLoginEmail(event: SecurityLoginEmail): Promise
     </table>
   `
 
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 3500)
-
   try {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from,
-        to: [recipient],
-        subject: `[UpTillDawn] Admin login ${status}`,
-        text,
-        html,
-      }),
-      signal: controller.signal,
-    })
-
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '')
-      console.error('[security-email] Resend weigerde de login-alert', {
-        status: response.status,
-        detail: detail.slice(0, 1000),
+    const response = await withRequestDeadline(3500, async signal => {
+      const receipt = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: [recipient],
+          subject: `[UpTillDawn] Admin login ${status}`,
+          text,
+          html,
+        }),
+        redirect: 'error',
+        signal,
       })
+      // Neither a success nor a refusal needs the provider's private body.
+      void receipt.body?.cancel().catch(() => {})
+      return receipt
+    })
+    if (!response.ok) {
+      console.error('[security-email] Resend weigerde de login-alert', { status: response.status })
       return false
     }
-
     return true
   } catch (error) {
-    console.error('[security-email] Login-alert kon niet worden verstuurd', error instanceof Error ? error.message : 'onbekende fout')
+    console.error('[security-email] Login-alert kon niet worden verstuurd', {
+      timedOut: error instanceof DOMException && error.name === 'TimeoutError',
+    })
     return false
-  } finally {
-    clearTimeout(timeout)
   }
 }

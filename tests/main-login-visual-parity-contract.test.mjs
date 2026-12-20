@@ -11,7 +11,9 @@ const baseline = {
  // 2026-11-25: narrowly scoped touch-focus repair; all other original bytes verified unchanged.
  // 2026-11-26: menu labels use the active locale synchronously; no geometry, styling or auth change.
  // 2026-12-03: preserve credential focus only while touching submit; no style or auth change.
- "components/auth/login-form.tsx":"ec34ed3bb2a73fd9d4f38b5f96ca6670c404a178",
+ // 2026-12-19: login transport recovery only; the rendered JSX and layout are unchanged.
+ // 2026-12-20: only two known outage codes use the existing localized message; JSX and layout remain unchanged.
+ "components/auth/login-form.tsx":"6c71680a49e823e3dd9faf5b0f8a751c821dee4c",
  "app/(auth)/login/page.tsx":"28cc96ab2b86bf123e738ab6d321a01cfaec7df0",
  "app/(auth)/login/[portal]/page.tsx":"1778597f285f0f1b43bdecc6ba6454b6e9bd359b",
  "app/(auth)/login/admin/page.tsx":"ae74ccca116a733cc2a969c280fc587d4f9b1d7a",

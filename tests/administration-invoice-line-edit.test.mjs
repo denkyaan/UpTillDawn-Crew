@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 const page=readFileSync('app/(app)/portals/administration/finance/page.tsx','utf8')
 test('invoice line editing is restricted to drafts and validates all amounts',()=>{
  const action=page.slice(page.indexOf('async function updateInvoiceLine('),page.indexOf('async function removeInvoiceLine('))
- assert.match(action,/document\?\.status!=='draft'/)
+ assert.match(action,/readFinanceStatus\(documentId,signal=>requestQueryOnce\([\s\S]*?\.eq\('id',documentId\)[\s\S]*?,signal\)\)\s+if\(draft!=='draft'\)/)
  assert.match(action,/parseInvoiceLineForm\(formData\)/)
  assert.match(action,/\|\|!line\)redirect/)
  assert.match(action,/\.eq\('id',lineId\)\.eq\('document_id',documentId\)/)

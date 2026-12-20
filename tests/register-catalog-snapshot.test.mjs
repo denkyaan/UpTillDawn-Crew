@@ -36,3 +36,23 @@ test('ordinary Tokens setup has a status but no inventory editor; old snapshots 
  assert.equal(read({...token,canEdit:true},'desk'),null)
  assert.equal(read({...token,checkoutEnabled:'true'},'desk'),null)
 })
+
+test('configured tile previews keep the contract when optional stock and photo details are absent',()=>{
+ const stock=[{id:'stock-active',name:'Water',catalogItemId:null},{id:'stock-catalogued',name:'Sap',catalogItemId:'catalogue-1'}]
+ const x={...base,checkoutEnabled:false,tariffReady:false,stock,tiles:[{...bar,hasPhoto:false}]}
+ assert.deepEqual(read(x,'desk')?.stock,stock)
+ assert.deepEqual(read(x,'desk')?.photoIds,[])
+ assert.equal(read(x,'desk')?.checkoutEnabled,false)
+ assert.equal(read(x,'desk')?.tariffReady,false)
+ for(const stock of [[{id:'',name:'Water'}],[{id:' working',name:'Water'}],[{id:'working',name:' '}],
+  [{id:'stock-a',name:'Water',catalogItemId:''}],[{id:'same',name:'Water'},{id:'same',name:'Sap'}]]){
+  assert.equal(read({...x,stock},'desk'),null)
+ }
+ assert.equal(read({...x,tariffReady:1},'desk'),null)
+ assert.equal(read({...x,mode:'eventpay',station:null,canEdit:false,canConfigure:true,tiles:[],stock:[],checkoutEnabled:null},'desk'),null)
+ assert.equal(read({...x,mode:null,station:null,canEdit:false,tiles:[],stock:[],checkoutEnabled:true},'desk'),null)
+ const merch=read({...x,station:'merch',tiles:[{...bar,hasPhoto:false,menu:'hoodies',price:9999999,color:'#aabbcc'}]},'desk')
+ assert.equal(merch?.tiles[0].priceCents,9999999)
+ assert.equal(merch?.tiles[0].color,'#aabbcc')
+ assert.equal(read({...x,station:'merch',tiles:[{...bar,menu:'hoodies',price:10000000}]},'desk'),null)
+})

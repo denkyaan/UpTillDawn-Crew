@@ -26,17 +26,24 @@ function post(name,fields={},opts={}){
  form.set("_args",JSON.stringify(encode([fd],form)))
  return new Request(origin+"/api/migration/actions",{
   method:"POST",headers:{Origin:opts.origin??origin,"Sec-Fetch-Site":"same-origin",
-   "X-UpTillDawn-Action-Hint":original},body:form
+   "X-UpTillDawn-Action-Hint":original},body:form,signal:opts.signal
  })
 }
-function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadError=null}={}){
+function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadError=null,checklistRow,workplaceRead,photoUpload,checklistWrite}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:false,is_owner:false,effective_role:role}
  const table=name=>{
+  let signal
   const q={
-   select:()=>q,eq:()=>q,in:()=>q,retry:()=>q,abortSignal:()=>q,is:()=>q,
-   single:async()=>({data:{event_id:event,is_active:true},error:null}),
-   maybeSingle:async()=>({data:{id:target,profile_photo_url:"photo.jpg"},error:null}),
+   select:()=>q,eq:()=>q,in:()=>q,retry:()=>q,abortSignal:active=>{signal=active;return q},is:()=>q,
+   single:async()=>workplaceRead?workplaceRead(signal):({data:{event_id:event,is_active:true},error:null}),
+   maybeSingle:async()=>{
+    if(name==="checklist_items"){
+     const path=calls.find(entry=>entry[0]==="upload")?.[2]
+     return {data:checklistRow?.(path)??null,error:null}
+    }
+    return {data:{id:target,profile_photo_url:"photo.jpg"},error:null}
+   },
    then:(accept,reject)=>Promise.resolve({
     data:name==="work_attachments"?[{storage_path:"work-photo.jpg"}]:[],error:null
    }).then(accept,reject)
@@ -49,12 +56,19 @@ function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadErro
    if(name==="upt_admin_profiles")return table("profiles")
    if(name==="upt_current_session_context")return {data:[actor],error:null}
    if(name==="upt_is_admin")return {data:admin,error:null}
-   if(name==="upt_create_event_document"&&!rpcError)return {data:item,error:null}
+   if(name==="upt_create_event_document")return {
+    retry(enabled){assert.equal(enabled,false);return this},
+    abortSignal(signal){assert.equal(signal.aborted,false);return Promise.resolve({data:rpcError?null:item,error:rpcError})}
+   }
+   if(name==="upt_set_operational_checklist_item")return {
+    retry(enabled){assert.equal(enabled,false);return this},
+    abortSignal(signal){assert.equal(signal.aborted,false);return checklistWrite?checklistWrite(signal):Promise.resolve({data:null,error:rpcError})}
+   }
    return {data:null,error:rpcError}
   },
   from:name=>{calls.push(["from",name]);return table(name)},
   storage:{from:bucket=>({
-   upload:async(path,blob,opts)=>{calls.push(["upload",bucket,path,blob.size,opts]);return {error:uploadError}},
+   upload:async(path,blob,opts)=>{calls.push(["upload",bucket,path,blob.size,opts]);return photoUpload?photoUpload():{data:uploadError?null:{id:item,path,fullPath:bucket+'/'+path},error:uploadError}},
    remove:async(paths)=>{calls.push(["remove",bucket,paths]);return {error:null}}
   })}
  }
@@ -123,7 +137,7 @@ test("invalid origin, mismatched IDs, denied role and self-deletion never mutate
  assert.equal(own.status,422)
  assert.equal(f.calls.some(x=>x[0]==="remove"),false)
 })
-test("unconfirmed document metadata preserves uploaded media; checklist recovery is unchanged",async()=>{
+test("unconfirmed document and checklist writes preserve uploaded media",async()=>{
  for(const [name,fields] of cases.slice(0,2)){
   const f=fixture({rpcError:{code:"TEST_REJECT"}})
   const r=await nativeWaveNineResponse(post(name,fields),f.db,"lib/actions/"+name)
@@ -135,8 +149,26 @@ test("unconfirmed document metadata preserves uploaded media; checklist recovery
  const f=fixture({role:"staff",admin:false,rpcError:{code:"TEST_REJECT"}})
  const r=await nativeWaveNineResponse(post(cases[2][0],{item_id:item,photo:png}),f.db,
   "lib/actions/uptilldawn.ts#completeOperationalChecklistItem")
- assert.equal(r.status,422)
- assert.equal(f.calls.some(x=>x[0]==="remove"),true)
+ assert.equal(r.status,409)
+ assert.equal((await r.json()).code,"checklist_completion_unknown")
+ assert.equal(f.calls.some(x=>x[0]==="remove"),false)
+})
+test("checklist recovery binds the signed item, finisher and unique photo before showing success",async()=>{
+ const png=new File([new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,0])],"ok.png",{type:"image/png"})
+ const correct=path=>({id:item,completed_by:user,completed_at:"2035-02-01T10:00:00Z",photo_path:path})
+ const wrong=path=>({...correct(path),completed_by:target})
+ for(const [rpcError,checklistRow,status,cleanup] of [
+  [{code:"FETCH_ERROR"},correct,200,false],
+  [{code:"FETCH_ERROR"},wrong,409,false],
+  [{code:"P0001"},correct,422,true],
+ ]){
+  const f=fixture({role:"staff",admin:false,rpcError,checklistRow})
+  const result=await nativeWaveNineResponse(post(cases[2][0],{item_id:item,photo:png}),f.db,
+   "lib/actions/uptilldawn.ts#completeOperationalChecklistItem")
+  assert.equal(result.status,status)
+  assert.equal(f.calls.filter(x=>x[0]==="rpc"&&x[1]==="upt_set_operational_checklist_item").length,1)
+  assert.equal(f.calls.some(x=>x[0]==="remove"),cleanup)
+ }
 })
 test("personnel deletion uses the signed profile RPC and never removes media if account deletion fails",async()=>{
  const [name,fields]=cases[3],id="lib/actions/"+name
@@ -161,5 +193,155 @@ test("public deployed Worker rejects all four actions before any backend call",a
   const res=await app.request(post(name,fields),{},env)
   assert.equal(res.status,503,name)
   assert.deepEqual(await res.json(),{error:"migration_writes_disabled"})
+ }
+})
+test('a typed price list also saves when its valid workplace label uses all 200 units',async()=>{
+ const [name,fields]=cases[1]
+ const f=fixture()
+ const response=await nativeWaveNineResponse(post(name,{...fields,workplace_name:'A'.repeat(187)+'🌙'+'B'.repeat(11)}),f.db,"lib/actions/"+name)
+ assert.equal(response.status,200)
+ const writes=f.calls.filter(c=>c[0]==="rpc"&&c[1]==="upt_create_event_document")
+ assert.equal(writes.length,1)
+ const args=writes[0][2]
+ assert.ok(args.p_title.startsWith("Prijslijst · "))
+ assert.ok(args.p_title.length<=200&&args.p_title.isWellFormed())
+ assert.equal(args.p_workplace,workplace)
+})
+
+test("closing the Worker text form stops the signed workplace check without a late upload",async()=>{
+ for(const [name,fields] of cases.slice(0,2)){
+  const controller=new AbortController()
+  let release,observed
+  const started=new Promise(resolve=>{observed=resolve})
+  const f=fixture({workplaceRead:signal=>new Promise(resolve=>{release=resolve;observed(signal)})})
+  const pending=nativeWaveNineResponse(post(name,fields,{signal:controller.signal}),f.db,"lib/actions/"+name)
+  const signal=await started
+  assert.equal(signal.aborted,false)
+  controller.abort()
+  const response=await pending
+  assert.equal(response.status,422)
+  assert.equal(signal.aborted,true)
+  release({data:{event_id:event,is_active:true},error:null})
+  await Promise.resolve()
+  assert.equal(f.calls.some(c=>c[0]==="upload"||c[1]==="upt_create_event_document"),false)
+ }
+})
+test("a Worker price list requires an exactly active signed workplace",async()=>{
+ for(const data of [{event_id:event,is_active:"true"},{event_id:target,is_active:true},{event_id:event,is_active:false},null]){
+  const [name,fields]=cases[1]
+  const f=fixture({workplaceRead:()=>({data,error:null})})
+  const response=await nativeWaveNineResponse(post(name,fields),f.db,"lib/actions/"+name)
+  assert.equal(response.status,422)
+  assert.equal(f.calls.some(c=>c[0]==="upload"||c[1]==="upt_create_event_document"),false)
+ }
+})
+
+
+test("closing the Worker checklist leaves a late photo or completion untouched",async()=>{
+ const png=new File([new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,0])],"check.png",{type:"image/png"})
+ for(const step of ["photo","write"]){
+  const c=new AbortController()
+  let release,begin
+  const started=new Promise(resolve=>{begin=resolve})
+  const stall=signal=>new Promise(resolve=>{release=resolve;begin(signal)})
+  const f=fixture(step==="photo"?{photoUpload:stall}:{checklistWrite:stall})
+  const [name,fields]=cases[2]
+  const pending=nativeWaveNineResponse(post(name,{...fields,photo:png},{signal:c.signal}),f.db,"lib/actions/"+name)
+  const signal=await started
+  c.abort()
+  const response=await pending
+  assert.equal(response.status,409)
+  assert.equal((await response.json()).code,"checklist_completion_unknown")
+  if(step==="write")assert.equal(signal.aborted,true)
+  release(step==="photo"?{error:null}:{data:null,error:{code:"P0001"}})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.calls.filter(x=>x[1]==="upt_set_operational_checklist_item").length,step==="photo"?0:1)
+  assert.equal(f.calls.some(x=>x[0]==="remove"||x[1]==="checklist_items"),false)
+ }
+})
+
+test("typed workplace documents retain accented filenames, with a clear fallback for symbols only",async()=>{
+ for(const [caseIndex,key,value,expected] of [
+  [0,"title","Re\u0301serve boissons","Réserve-boissons.txt"],
+  [0,"title","🌙","inventaris.txt"],
+  [1,"workplace_name","Straße Süd","Straße-Süd-prijzen.txt"],
+  [1,"workplace_name","---","prijslijst-prijzen.txt"],
+  [1,"workplace_name","x".repeat(59)+"𐐀"+"d","x".repeat(59)+"-prijzen.txt"],
+ ]){
+  const f=fixture(),[action,fields]=cases[caseIndex]
+  const result=await nativeWaveNineResponse(post(action,{...fields,[key]:value}),f.db,"lib/actions/"+action)
+  assert.equal(result.status,200)
+  const metadata=f.calls.find(([,name])=>name==="upt_create_event_document")?.[2]
+  assert.equal(metadata.p_file_name,expected)
+  const storage=f.calls.filter(([op])=>op==="upload")
+  assert.equal(storage.length,1)
+  assert.equal(metadata.p_storage_path,storage[0][2])
+ }
+})
+
+test('checklist completion accepts one photo, never silently substitutes a second file, and can correct its selection',async()=>{
+ const action=cases[2][0], id='lib/actions/'+action
+ const photo=new File([Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0)],'fixture.png',{type:'image/png'})
+ const text=new File(['Fictieve notitie'],'note.txt',{type:'text/plain'})
+ const empty=new File([],'empty.png',{type:'image/png'})
+ for(const [fields,status,expectedCode] of [
+  [{photo,attachment:text},422,'action_failed'],
+  [{photo:text},422,'checklist_completion_rejected'],
+  [{photo:'',attachment:text},422,'action_failed'],
+  [{photo:empty},200,null],
+  [{photo},200,null],
+ ]){
+  const f=fixture({role:'staff'})
+  const result=await nativeWaveNineResponse(post(action,{item_id:item,...fields}),f.db,id)
+  assert.equal(result.status,status,JSON.stringify(Object.keys(fields)))
+  const parsed=await result.json()
+  const changed=f.calls.filter(c=>c[0]==='upload'||c[1]==='upt_set_operational_checklist_item')
+  if(expectedCode){
+   assert.equal(parsed.code,expectedCode)
+   assert.deepEqual(changed,[])
+  }else if(fields.photo===empty){
+   assert.equal(parsed.refresh,true)
+   assert.deepEqual(changed,[['rpc','upt_set_operational_checklist_item',{p_item:item,p_complete:true}]])
+  }else{
+   assert.equal(parsed.refresh,true)
+   assert.deepEqual(changed.map(row=>row[0]),['upload','rpc'])
+   assert.equal(changed[1][2].p_photo_path,changed[0][2])
+  }
+ }
+})
+
+test('checklist photo storage outages never mark an item complete and allow a fresh corrected submission',async()=>{
+ const action=cases[2][0], id='lib/actions/'+action
+ const photo=new File([Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0)],'fixture.png',{type:'image/png'})
+ for(const [photoUpload,status,code] of [
+  [()=>({error:{message:'Upload rejected'}}),422,'checklist_completion_rejected'],
+  [()=>{throw new TypeError('Fixture upload disconnected')},409,'checklist_completion_unknown'],
+ ]){
+  const f=fixture({role:'staff',photoUpload})
+  const result=await nativeWaveNineResponse(post(action,{item_id:item,photo}),f.db,id)
+  assert.equal(result.status,status)
+  assert.equal((await result.json()).code,code)
+  assert.equal(f.calls.filter(c=>c[0]==='upload').length,1)
+  assert.equal(f.calls.some(c=>c[1]==='upt_set_operational_checklist_item'||c[0]==='remove'),false)
+ }
+ const f=fixture({role:'staff'})
+ const result=await nativeWaveNineResponse(post(action,{item_id:item,photo}),f.db,id)
+ assert.equal(result.status,200)
+ assert.equal(f.calls.filter(c=>c[1]==='upt_set_operational_checklist_item').length,1)
+})
+
+test('Worker typed documents retain a full file and save a Unicode-safe 2000-character preview',async()=>{
+ const preview="x".repeat(1999)+"🚚"
+ const contents=preview+" café à 12 €"
+ for(const [name,fields] of cases.slice(0,2)){
+  const key=name.includes("PriceList")?"price_list_text":"content"
+  const f=fixture()
+  const response=await nativeWaveNineResponse(post(name,{...fields,[key]:contents}),f.db,"lib/actions/"+name)
+  assert.equal(response.status,200,name)
+  const upload=f.calls.find(call=>call[0]==="upload")
+  const write=f.calls.find(call=>call[0]==="rpc"&&call[1]==="upt_create_event_document")
+  assert.equal(write[2].p_description,preview)
+  assert.equal(write[2].p_file_size_bytes,Buffer.byteLength(contents))
+  assert.equal(upload[3],Buffer.byteLength(contents))
  }
 })

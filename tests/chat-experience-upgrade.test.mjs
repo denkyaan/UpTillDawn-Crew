@@ -44,7 +44,7 @@ test('advanced chat experience remains wired end to end',async()=>{
   assert.match(queue,/upt_send_chat_photo_message_operation_v2/)
 
   assert.match(page,/upt_chat_channel_summaries/)
-  assert.match(page,/focusMessageId=\{params\.message\|\|null\}/)
+  assert.match(page,/focusMessageId=\{params\.channel===defaultChannelId\?params\.message\|\|null:null\}/)
 
   assert.match(layout,/upt_chat_unread_total/)
   assert.match(layout,/uptilldawn-chat-read/)

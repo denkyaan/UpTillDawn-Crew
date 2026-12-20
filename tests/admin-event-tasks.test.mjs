@@ -23,18 +23,22 @@ test('event task overview stays within admin and has all locales',()=>{
 })
 
 test('admin creates tasks through existing authorized server action with eligible event members',()=>{
- assert.ok(page.includes('form action={createTask}'))
+ assert.ok(page.includes('<TaskCreateForm createAction={createTask}'))
+ const form=readFileSync('components/crew/task-create-form.tsx','utf8')
+ assert.match(form,/const result=await .*createAction\(data\)/)
+ assert.ok(form.includes('blocked.current'))
  assert.ok(page.includes('name="event_id" value={selectedEvent}'))
- assert.ok(page.includes('name="user_id" required'))
+ assert.match(page,/<select[^>]* name="user_id"[^>]* required\b/)
  assert.ok(page.includes('.eq("response","can")'))
  assert.ok(page.includes('.eq("approved",true)'))
  assert.ok(page.includes('directoryIncomplete'))
 })
 
 test('multi-assignment uses repeated user_id fields and invalid event does not select another event',()=>{
- assert.ok(page.includes('name="user_id" required multiple'))
- assert.ok(page.includes('requestedEvent?(event??null)'))
- assert.ok(page.includes('!selectedEvent||!eligible.length'))
+ assert.match(page,/<select[^>]* name="user_id"[^>]* required multiple\b/)
+ assert.match(page,/const selectedEvent=requestedEvent\?event:\(upcomingError\?null:/)
+ assert.ok(page.indexOf('if(requestedEvent&&!event)')<page.indexOf('const selectedEvent='))
+ assert.match(page,/:!selectedEvent\?<p[^>]*>\{guide\.noEvent\}<\/p>:!eligible\.length\?<p>\{t\.unavailable\}/)
 })
 
 test('admin task assignment changes require authorization and audited RPCs',()=>{
@@ -44,17 +48,20 @@ test('admin task assignment changes require authorization and audited RPCs',()=>
  assert.ok(page.includes('upt_remove_task_assignment'))
  assert.ok(page.includes('revalidatePath("/admin/management/event-tasks")'))
  assert.ok(page.includes('assignmentOverflow'))
- assert.ok(page.includes('action={updateAssignment}'))
+ assert.ok(page.includes('createAction={updateAssignment}'))
 })
 
 test('admin assignment lists show staff names and fail closed on incomplete directory',()=>{
  assert.ok(page.includes('assignedNames.get(item.user_id)'))
  assert.ok(page.includes('assignmentNamesIncomplete'))
- assert.ok(page.includes('!assignedProfilesError&&!assignmentNamesIncomplete'))
+ assert.match(page,/const assignmentsUnavailable=Boolean\(assignmentError\|\|assignmentOverflow\|\|assignedProfilesError\|\|assignmentNamesIncomplete\)/)
+ assert.match(page,/const canAssign=!directoryError&&!assignmentsUnavailable&&eligible.length>0/)
+ assert.match(page,/assignmentUsers.length&&!assignmentError&&!assignmentOverflow&&!assignmentNamesIncomplete/)
+ assert.match(page,/eligibleIds.length&&!availabilityError&&!membersError&&!directoryIncomplete/)
 })
 
 test('task editing uses authenticated audited RPC and bounded fields',()=>{
- assert.ok(page.includes('action={editEventTask}'))
+ assert.ok(page.includes('createAction={editEventTask}'))
  assert.ok(page.includes('upt_admin_update_event_task'))
  assert.ok(page.includes('title.length>200||description.length>4000'))
  assert.ok(page.includes('revalidatePath("/tasks")'))

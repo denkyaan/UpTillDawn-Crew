@@ -9,7 +9,7 @@ const origin='http://127.0.0.1:39594',bundleUrl=origin+'/bundle.js'
 const evidencePlan=browserEvidencePlan({root,fixture:'localized-shift-change',
  tracked:['components/crew/shift-change-controls.tsx'],bundleUrl})
 const actions=['cancelShiftChange','claimOpenShift','decideShiftChange','requestShiftReplacement','requestShiftSwap','respondShiftChange']
-const stubs=actions.map(name=>`export async function ${name}(fd){window.sent.push([${JSON.stringify(name)},Object.fromEntries(fd)])}`).join('\n')
+const stubs=actions.map(name=>`export async function ${name}(fd){window.sent.push([${JSON.stringify(name)},Object.fromEntries(fd)]);if(window.actionFailure&&fd.get("request_id")==="pending")throw Error("fixture unavailable")}`).join('\n')
 const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,write:false,absWorkingDir:root,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
@@ -31,6 +31,7 @@ const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,write:
  window.sent=[]
  createRoot(document.querySelector('main')).render(<>
  <div id="crew"><ShiftChangeCenter locale={locale} userId="colleague" isAdmin={false} requests={[...pending,...closed]} claimableShifts={open}/></div>
+ <div id="decliner"><ShiftChangeCenter locale={locale} userId="colleague" isAdmin={false} requests={[{...base,id:"other-pending"}]} claimableShifts={[]}/></div>
  <div id="owner"><ShiftChangeCenter locale={locale} userId="owner" isAdmin={false} requests={[base]} claimableShifts={[]}/></div>
  <div id="admin"><ShiftChangeCenter locale={locale} userId="admin" isAdmin requests={pending} claimableShifts={open}/></div>
  <div id="own"><OwnShiftChangeControls locale={locale} shiftId="shift" replacementCandidates={replacement} swapCandidates={swap} hasOpenRequest={false}/></div>
@@ -66,7 +67,7 @@ try{
    })
    await evidence?.start(page)
    await page.goto(origin+'/workplaces')
-   const [crew,owner,admin,own,already,empty]=['crew','owner','admin','own','already','empty'].map(id=>page.locator('#'+id))
+   const [crew,decliner,owner,admin,own,already,empty]=['crew','decliner','owner','admin','own','already','empty'].map(id=>page.locator('#'+id))
    const click=control=>mobile?control.tap():control.click()
    const button=(area,index)=>area.getByRole('button',{name:copy[index],exact:true})
    await crew.getByRole('heading',{name:copy[0],exact:true}).waitFor()
@@ -85,10 +86,19 @@ try{
    assert.equal(await approvals.nth(1).isDisabled(),true)
    assert.equal(await approvals.nth(2).isEnabled(),true)
    assert.equal(await approvals.nth(3).isDisabled(),true)
-   for(const action of [button(crew,1),button(crew,2),button(owner,5),approvals.nth(2)])await click(action)
+   await click(button(crew,1))
+   assert.equal(await button(crew,2).isDisabled(),true,'confirmed accept locks competing response until refresh')
+   for(const action of [button(decliner,2),button(owner,5),approvals.nth(2)])await click(action)
    const reject=admin.locator('form').filter({has:button(page,4)}).first()
    await reject.getByLabel(copy[12],{exact:true}).fill('Fixture rejection')
+   await page.evaluate(()=>{window.actionFailure=true})
    await click(button(reject,4))
+   const warning={nl:'Aanvraag niet bevestigd.',en:'Request unconfirmed.',fr:'Demande non confirmée.',de:'Anfrage nicht bestätigt.'}
+   await reject.getByRole('alert').filter({hasText:warning[locale]}).waitFor()
+   assert.equal(await reject.getByLabel(copy[12],{exact:true}).inputValue(),'Fixture rejection')
+   assert.equal(await button(reject,4).isDisabled(),true)
+   assert.equal(page.url(),origin+'/workplaces')
+   await page.evaluate(()=>{window.actionFailure=false})
    await click(crew.locator('summary').first())
    assert.ok(await crew.getByLabel(copy[13],{exact:true}).inputValue())
    await click(button(crew,6))
@@ -102,7 +112,7 @@ try{
    const sent=await page.evaluate(()=>window.sent)
    assert.deepEqual(sent.slice(0,5),[
     ['respondShiftChange',{request_id:'pending',response:'accepted'}],
-    ['respondShiftChange',{request_id:'pending',response:'declined'}],
+    ['respondShiftChange',{request_id:'other-pending',response:'declined'}],
     ['cancelShiftChange',{request_id:'pending'}],
     ['decideShiftChange',{request_id:'ready',decision:'approved'}],
     ['decideShiftChange',{request_id:'pending',decision:'rejected',reason:'Fixture rejection'}],

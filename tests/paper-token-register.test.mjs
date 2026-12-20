@@ -1,9 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {changeTokenBasket,emptyTokenBasket,inspectTokenSettings,normalizeTokenSettings,standardTokenAmounts,standardTokenMinimum,tokenBasketFor,splitTokenVouchers,tokenEurosToCents,tokenQuote} from '../lib/venue/paper-token-register.ts'
+import {changeTokenBasket,emptyTokenBasket,inspectTokenSettings,normalizeTokenSettings,sameTokenTariff,standardTokenAmounts,standardTokenMinimum,tokenBasketFor,splitTokenVouchers,tokenEurosToCents,tokenQuote} from '../lib/venue/paper-token-register.ts'
 
 const defaults=['2','5','10','20','50']
 const settings={voucherCents:250,vouchersPerStrip:5,allowHalf:false,minimumCents:standardTokenMinimum,amounts:standardTokenAmounts}
+test('a saved tariff must match every field and the order of its tiles',()=>{
+ assert.equal(sameTokenTariff({...settings,amounts:[...settings.amounts]},settings),true)
+ assert.equal(sameTokenTariff({...settings,ecoCupCents:125},{...settings,ecoCupCents:125}),true)
+ for(const change of [
+  {voucherCents:200},{minimumCents:1500},{vouchersPerStrip:10},{allowHalf:true},{ecoCupCents:125},
+  {amounts:settings.amounts.slice(1)},{amounts:[...settings.amounts].reverse()},
+ ])assert.equal(sameTokenTariff({...settings,...change},settings),false)
+})
 test('euro entries are exact and all five amounts remain configurable',()=>{
  for(const [text,cents] of [['1,50',150],['2.5',250],['05',500],['0,01',1]])assert.equal(tokenEurosToCents(text),cents)
  for(const text of ['1,005','NaN','-1','1e2','€5','0','5.000,00',''])assert.equal(tokenEurosToCents(text),null)
@@ -106,4 +114,16 @@ test('settings admit a reachable purchase under real register voucher and per-ti
  assert.equal(inspectTokenSettings('0.01','10',['10'],'5').status,'ready')
  assert.equal(inspectTokenSettings('0.02','19.99',['0.01','0.02'],'5').status,'ready')
  assert.deepEqual(inspectTokenSettings('0.02','19.99',['0.01'],'5'),{status:'unreachable'})
+})
+
+test('practice and settings preview respect the same hard order limits as checkout',()=>{
+ const small={voucherCents:1,vouchersPerStrip:5,allowHalf:true,minimumCents:1000,amounts:[1000,1]}
+ assert.deepEqual(tokenQuote(small,[1,0]),{status:'ready',totalCents:1000,vouchers:1000})
+ assert.deepEqual(tokenQuote(small,[1,1]),{status:'limit',totalCents:0,vouchers:null})
+ const capped=Object.freeze([1,0])
+ assert.equal(changeTokenBasket(small,capped,1,1),capped,'adding beyond the voucher limit keeps the current basket')
+ const perTile={voucherCents:2,vouchersPerStrip:5,allowHalf:false,minimumCents:1000,amounts:[1,2]}
+ assert.equal(tokenQuote(perTile,[999,1]).status,'not-divisible')
+ assert.equal(tokenQuote(perTile,[1000,0]).status,'limit')
+ assert.deepEqual(changeTokenBasket(perTile,[999,0],0,-1),[998,0])
 })

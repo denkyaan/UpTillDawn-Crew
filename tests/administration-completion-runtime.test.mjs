@@ -1,6 +1,7 @@
+import {isFinanceCalendarDate} from '../lib/administration/finance-draft-links.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {financeContactFields} from '../lib/administration/finance-contact-form.ts'
 import {administrationDeadline} from '../lib/administration/deadline.ts'
 import {payrollCsv} from '../lib/administration/payroll-export.ts'
 import {validateTicketSalesCsv} from '../lib/administration/ticket-import.ts'
@@ -28,14 +29,16 @@ test('payroll rejects pending, duplicate and inconsistent time records',()=>{
  assert.throws(()=>payrollCsv([{...row,net_seconds:7000}]))
  assert.throws(()=>payrollCsv([{...row,gross_seconds:0,break_seconds:0,net_seconds:0}]))
 })
-test('actual finance input regexes accept valid dates, spaced IBANs and agency emails',()=>{
- const finance=readFileSync('app/(app)/portals/administration/finance/page.tsx','utf8')
- const dateSource=finance.match(/const datePattern=(\/.*?\/)/)[1]
- const datePattern=Function('return '+dateSource)()
- assert.ok(datePattern.test('2026-10-30'));assert.ok(!datePattern.test('wrong'))
- const emailSource=finance.match(/email&&!\/(.*?)\/\.test\(email\)/)[1]
- const emailPattern=new RegExp(emailSource)
- assert.ok(emailPattern.test('sales@artist.agency'));assert.ok(!emailPattern.test('wrong email'))
- const ibanSource=finance.match(/get\('iban'\).*?replace\((\/.*?\/g),/)[1]
- assert.equal('BE68 5390 0754 7034'.replace(Function('return '+ibanSource)(),''),'BE68539007547034')
+test('actual finance validation accepts valid dates, spaced IBANs and agency emails',()=>{
+ assert.ok(isFinanceCalendarDate('2026-10-30'));assert.ok(!isFinanceCalendarDate('wrong'))
+ const form=new FormData()
+ form.set('name','Fictional artist agency')
+ form.set('kind','supplier')
+ form.set('email','sales@artist.agency')
+ form.set('iban','BE68 5390 0754 7034')
+ const contact=financeContactFields(form)
+ assert.equal(contact?.email,'sales@artist.agency')
+ assert.equal(contact?.iban,'BE68539007547034')
+ form.set('email','wrong email')
+ assert.equal(financeContactFields(form),null)
 })

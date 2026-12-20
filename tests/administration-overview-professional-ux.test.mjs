@@ -36,7 +36,8 @@ test('Every operational status has exactly one canonical action, without duplica
 
 test('Zero counts and unavailable sources are distinct; no false assurance for failed queries',()=>{
  assert.match(overview,/hasDataError/)
- assert.match(overview,/events\.error\?w\.loadError:w\.noEvents/)
+ assert.match(overview,/confirmedEvents===null\?w\.loadError:w\.noEvents/)
+ assert.match(overview,/confirmOverviewEvents\(events\.data,events\.error\)/)
  assert.match(overview,/item\.error\?w\.loadError:item\.detail/)
  assert.match(overview,/item\.error\?"—":item\.count\?\?"—"/)
  assert.match(overview,/draftDocuments\.error/)

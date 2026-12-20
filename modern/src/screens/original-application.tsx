@@ -1,3 +1,4 @@
+import {QR_LOGIN_RETURN,qrLoginPreference} from "../../../lib/qr-login-continuity.ts"
 import {originalSearchParams} from '../compat/search-params'
 import {Component,Suspense,lazy,startTransition,useEffect,useMemo,useState,type ReactNode,type ComponentType} from 'react'
 import {Navigate,Route,Routes,matchPath,useLocation,useParams} from 'react-router-dom'
@@ -7,12 +8,9 @@ import {AdminSelectionProvider} from 'main-source/lib/admin-selection-context.ts
 import {LazyPwaRegister} from 'main-source/components/lazy-client-bootstraps.tsx'
 import {WorkspaceContinuity} from 'main-source/components/auth/workspace-continuity.tsx'
 import {Toaster} from 'main-source/components/ui/sonner.tsx'
-import {PushPermissionPrompt} from 'main-source/components/push-permission-prompt.tsx'
 import {FirstUseInstallPrompt} from 'main-source/components/first-use-install-prompt.tsx'
 import {LocaleSync} from '@/components/locale-sync'
 import AppLayout from 'main-source/app/(app)/layout.tsx'
-import AdministrationLayout from 'main-source/app/(app)/portals/administration/layout.tsx'
-import PromotionLayout from 'main-source/app/(app)/portals/promotion/layout.tsx'
 import OriginalLoading from 'main-source/app/(app)/loading.tsx'
 import SettingsLoading from 'main-source/app/(app)/settings/loading.tsx'
 import OriginalError from 'main-source/app/(app)/error.tsx'
@@ -25,7 +23,14 @@ import {needsRouteReload} from '../shared/route-load-recovery'
 import {ProtectedStartupRecovery} from '../shared/startup-recovery'
 import styles from '../app.css?inline'
 
+// A dedicated portal still resolves its original permission-gated layout
+// before rendering any children; unrelated routes don't download the layout.
+const AdministrationLayout=lazy(()=>import('main-source/app/(app)/portals/administration/layout.tsx'))
+const PromotionLayout=lazy(()=>import('main-source/app/(app)/portals/promotion/layout.tsx'))
+
 // Save notices are persisted in a cookie until the toaster reads them.
+const PushPermissionPrompt=lazy(()=>import('main-source/components/push-permission-prompt.tsx')
+ .then(module=>({default:module.PushPermissionPrompt})).catch(()=>({default:()=>null})))
 const SaveSuccessToaster=lazy(()=>import('main-source/components/save-success-toaster.tsx').then(module=>({default:module.SaveSuccessToaster})))
 const pages=routes.map(r=>({...r,Page:lazy(r.load)}))
 class Boundary extends Component<{children:ReactNode;reset:()=>void;revision:string},{error:Error|null;revision:string}>{
@@ -58,6 +63,11 @@ function AuthenticatedRoutes(){
  const [revision,setRevision]=useState(0)
  useEffect(()=>{const refresh=()=>startTransition(()=>setRevision(n=>n+1));window.addEventListener('upt-source-refresh',refresh);return()=>window.removeEventListener('upt-source-refresh',refresh)},[])
  useEffect(()=>{document.body.classList.add('font-sans','antialiased');return()=>document.body.classList.remove('font-sans','antialiased')},[])
+ useEffect(()=>{
+  if(auth.loading||auth.user)return
+  const qr=qrLoginPreference(location.pathname)
+  if(qr)try{window.sessionStorage.setItem(QR_LOGIN_RETURN,qr)}catch{/* Login remains usable without storage. */}
+ },[auth.loading,auth.user,location.pathname])
  // Scope and error state are discarded on identity, role, query or route change.
  const identityKey=[auth.user?.id,auth.roleMode,auth.isOwner].join(':')
  const requestKey=[identityKey,location.key,revision].join(':')
@@ -69,9 +79,13 @@ function AuthenticatedRoutes(){
   return <Route key={path} path={path} element={node}/>
  })}<Route path="*" element={<AppLayout><NotFound/></AppLayout>}/></Routes>,[requestKey])
  if(auth.loading)return <Loading/>
- // The original proxy redirects these protected entry URLs to /login and
- // clears the query before a page runs for an anonymous visitor. Once a
- // session exists, keep the page's original signed QR and Maker checks.
+ // A failed permission read is not a verified denial. Keep the requested
+ // route and reveal no protected content until the profile can be confirmed.
+ if(auth.profileUnavailable)return <div data-app-error="true" data-session-profile-recovery>
+  <ProtectedStartupRecovery/>
+ </div>
+ // The QR location is only a return preference; the original page still
+ // validates the signed session and resolves the resource after login.
  const godModeTarget=godModeEntryRedirect(location.pathname,{signedIn:!!auth.user,owner:auth.isOwner})
  if(godModeTarget)return <Navigate to={godModeTarget} replace/>
  if(!auth.user&&(['/maker-mode','/qr'].includes(location.pathname)||
@@ -103,7 +117,7 @@ function AuthenticatedRoutes(){
 }
 export default function OriginalApplication(){
  return <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange><style>{styles}</style>
-  <AuthProvider><AdminSelectionProvider><WorkspaceContinuity/><LazyPwaRegister/><FirstUseInstallPrompt/><PushPermissionPrompt/><Suspense fallback={null}><SaveSuccessToaster/></Suspense><AuthenticatedRoutes/><Toaster richColors position="top-right"/></AdminSelectionProvider></AuthProvider>
+  <AuthProvider><AdminSelectionProvider><WorkspaceContinuity/><LazyPwaRegister/><FirstUseInstallPrompt/><Suspense fallback={null}><PushPermissionPrompt/></Suspense><Suspense fallback={null}><SaveSuccessToaster/></Suspense><AuthenticatedRoutes/><Toaster richColors position="top-right"/></AdminSelectionProvider></AuthProvider>
   <LocaleSync clientRendered/>
  </ThemeProvider>
 }

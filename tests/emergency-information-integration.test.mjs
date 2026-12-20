@@ -112,3 +112,18 @@ test('ambiguous contacts are not marked as usable emergency telephone numbers',(
   assert.equal(emergencyInformationIsUsable({eventName:'Festival',eventAddress:'Fixture hall',emergencyNumber,updatedAt:1}),false,emergencyNumber)
  }
 })
+
+test('emergency observation distinguishes a confirmed empty list from missing, partial and duplicate data',async()=>{
+ const {observeEventEmergencyRead}=await import('../lib/events/emergency-observation.ts')
+ const event_id='d4e22682-f91f-4d6e-85ea-677123ef9161'
+ const complete={event_id,emergency_number:'112',first_aid_contact:'Fixture first aid',security_contact:null,
+  assembly_point:null,procedure:null,updated_at:'2026-01-01T00:00:00.000Z'}
+ assert.equal(observeEventEmergencyRead({data:[],error:null}).size,0)
+ assert.equal(observeEventEmergencyRead({data:[complete],error:null}).get(event_id),complete)
+ for(const data of [null,{},[null],[complete,null],[complete,complete],[complete,{...complete,event_id:event_id.toUpperCase()}],
+  [{...complete,emergency_number:''}],[{...complete,updated_at:''}],[{...complete,security_contact:9}],
+  [{...complete,event_id:'unknown'}],[{...complete,procedure:undefined}]]){
+  assert.equal(observeEventEmergencyRead({data,error:null}),null)
+ }
+ assert.equal(observeEventEmergencyRead({data:[complete],error:Error('fixture')}),null)
+})

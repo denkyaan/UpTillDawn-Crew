@@ -27,6 +27,10 @@ export function TokenAmountTile({amount,count,quantity,helpId,change}:{
    press.current={id:event.pointerId,time:performance.now(),x:event.clientX,y:event.clientY,moved:false}
   }}
   onPointerMove={event=>{press.current=moveBarTilePress(press.current,event.pointerId,event.clientX,event.clientY)}}
+  onPointerLeave={event=>{
+   const active=press.current
+   if(active?.id===event.pointerId)press.current={...active,moved:true}
+  }}
   onPointerCancel={event=>{if(press.current?.id===event.pointerId){press.current=null;suppressed.current=true}}}
   onPointerUp={event=>{
    const box=event.currentTarget.getBoundingClientRect()
@@ -57,6 +61,7 @@ const stillNeeded={
  fr:(amount:string)=>`Ajoutez au moins ${amount} pour atteindre le montant minimum.`,
  de:(amount:string)=>`Füge noch mindestens ${amount} hinzu, um den Mindestbetrag zu erreichen.`,
 } as const
+const overLimit={nl:"Bedrag niet toegevoegd: bestellimiet bereikt.",en:"Amount not added: order limit reached.",fr:"Montant non ajouté : limite de commande atteinte.",de:"Betrag nicht hinzugefügt: Bestelllimit erreicht."} as const
 const simulationRejected={
  nl:'De oefenkassa heeft deze uitgifte niet verwerkt.',
  en:'The practice register did not record this handout.',
@@ -70,7 +75,7 @@ export function PaperTokenPractice({settings,locale,recordPracticeHandout}:{sett
  return <PracticeBasket key={config} settings={settings} locale={locale} recordPracticeHandout={recordPracticeHandout}/>
 }
 function PracticeBasket({settings,locale,recordPracticeHandout}:{settings:TokenSettings;locale:Locale;recordPracticeHandout?:(vouchers:number)=>boolean}){
- const [basket,setBasket]=useState(()=>tokenBasketFor(settings.amounts))
+ const [{basket,rejected},setSelection]=useState(()=>({basket:tokenBasketFor(settings.amounts),rejected:false}))
  const [preview,setPreview]=useState<string|null>(null)
  const [failed,setFailed]=useState(false)
  const confirmedBasket=useRef(false)
@@ -86,14 +91,14 @@ function PracticeBasket({settings,locale,recordPracticeHandout}:{settings:TokenS
   :null
  function resetBasket(){
   setPreview(null);setFailed(false);confirmedBasket.current=false
-  setBasket(tokenBasketFor(settings.amounts))
+  setSelection({basket:tokenBasketFor(settings.amounts),rejected:false})
  }
  function checkOut(){
   if(quote.status!=='ready'||confirmedBasket.current)return
   if(recordPracticeHandout&&!recordPracticeHandout(quote.vouchers)){setFailed(true);return}
   if(recordPracticeHandout){
    confirmedBasket.current=true
-   setBasket(tokenBasketFor(settings.amounts))
+   setSelection({basket:tokenBasketFor(settings.amounts),rejected:false})
   }
   setFailed(false);setPreview(handOut)
  }
@@ -103,7 +108,10 @@ function PracticeBasket({settings,locale,recordPracticeHandout}:{settings:TokenS
   <p id={helpId}>{help}</p>
   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
    {settings.amounts.map((amount,index)=><TokenAmountTile key={amount} amount={euro(amount)} count={basket[index]}
-    quantity={quantity} helpId={helpId} change={delta=>{setPreview(null);setFailed(false);confirmedBasket.current=false;setBasket(b=>changeTokenBasket(settings,b,index,delta))}}/>)}
+    quantity={quantity} helpId={helpId} change={delta=>{setPreview(null);setFailed(false);confirmedBasket.current=false;setSelection(previous=>{
+     const next=changeTokenBasket(settings,previous.basket,index,delta)
+     return {basket:next,rejected:delta===1&&next===previous.basket}
+    })}}/>)}
   </div>
   <p>{minimum}: {euro(settings.minimumCents)}</p>
   <div role="status">
@@ -111,6 +119,7 @@ function PracticeBasket({settings,locale,recordPracticeHandout}:{settings:TokenS
    <p>{vouchers}: <output data-token-vouchers>{handOut}</output></p>
    {purchaseHint&&<p data-token-minimum-needed>{purchaseHint}</p>}
   </div>
+  {rejected&&<p role="alert" data-token-limit>{overLimit[locale]}</p>}
   {quote.status==='not-divisible'&&<p role="alert" data-token-whole-only>{remainder}</p>}
   <div className="flex flex-wrap gap-2">
    <button type="button" className="rounded border px-3 py-2" onClick={resetBasket}>{clear}</button>

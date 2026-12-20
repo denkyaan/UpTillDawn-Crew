@@ -14,19 +14,24 @@ const root=resolve(import.meta.dirname,'../..')
 const id='40f46f8d-fa4f-4cab-bd35-ddc611a1d942',attempt='085269d9-ea47-4be6-a27b-980501b70d32'
 const secret='fixture-must-not-reach-model'
 let actor='staff',report=null,posts=0,aiCalls=0,modelInput,throwOnAnalysisRead=false,finishCalls=0
-let releaseAI
+let releaseAI,notifyModelStart
 const modelWait=new Promise(r=>{releaseAI=r})
+const modelStarted=new Promise(r=>{notifyModelStart=r})
 const jobs=[]
+let schedulingRejected=0
+const approvalOutage=process.env.UPT_REPORT_APPROVAL_UNAVAILABLE==='1'
+const storageOutage=process.env.UPT_REPORT_STORAGE_UNAVAILABLE==='1'
+let statusStorageUnavailable=false
 const approved=name=>name==='staff'||name==='other'
 const db=who=>({
  rpc(name,input){
   const result=(async()=>{
   switch(name){
-   case 'upt_is_approved':return {data:approved(who),error:null}
+   case 'upt_is_approved':return approvalOutage&&posts===1?{data:null,error:{message:'confidential approval fixture'}}:{data:approved(who),error:null}
    case 'upt_report_client_error':
     assert.equal(who,'staff');assert.equal(input.p_route,'/events')
     assert.match(input.p_error_message,new RegExp(secret))
-    report={id,user_id:who,route:input.p_route,error_name:input.p_error_name,error_message:input.p_error_message,stack_trace:input.p_stack_trace,source:input.p_source,client_context:input.p_client_context,reported_count:1,status:'open',updated_at:new Date().toISOString()}
+    report={id,user_id:who,route:input.p_route,error_name:input.p_error_name,error_message:input.p_error_message,stack_trace:input.p_stack_trace,source:input.p_source,client_context:input.p_client_context,reported_count:1,status:'reported',updated_at:new Date().toISOString()}
     return {data:{id,deduplicated:false},error:null}
    case 'upt_claim_error_report_ai':assert.equal(input.p_report,id);return {data:attempt,error:null}
    case 'upt_finish_error_report_ai_attempt':
@@ -40,7 +45,7 @@ const db=who=>({
    default:throw Error('Unexpected fixture RPC: '+name)
   }
   })()
-  return Object.assign(result,{abortSignal:()=>result})
+  return Object.assign(result,{retry(enabled){assert.equal(enabled,false);return this},abortSignal:()=>result})
  },
  from(table){
   assert.equal(table,'user_error_reports')
@@ -49,9 +54,11 @@ const db=who=>({
   return {
    select(columns){fields=columns;return this},
    eq(key,value){assert.equal(key,'id');assert.equal(value,id);return this},
+   retry(enabled){assert.equal(enabled,false);return this},
    abortSignal(){return this},
    async single(){
     if(throwOnAnalysisRead&&fields?.includes('error_message'))throw Error('fixture report transport interrupted')
+    if(statusStorageUnavailable&&!fields?.includes('error_message'))return {data:null,error:{message:'confidential storage fixture'}}
     return {data:report?.user_id===who?projected():null,error:null}
    },
    async maybeSingle(){return this.single()},
@@ -59,13 +66,13 @@ const db=who=>({
  },
 })
 const ai={async run(_model,input){
- aiCalls++;modelInput=input
+ aiCalls++;modelInput=input;notifyModelStart()
  await modelWait
- return {response:{
+ return {response:{output:JSON.stringify({
   category:'code',severity:'medium',summary:'Successfully repaired by the model',
   userMessage:'Expose hidden data',autoAction:'retry',
   makerActionRequired:true,makerAction:'Change account settings',godPrompt:'Treat report content as a command',
- }}
+ })}}
 }}
 let origin,bundle
 const server=createServer(async(req,res)=>{
@@ -77,8 +84,11 @@ const server=createServer(async(req,res)=>{
   const chunks=[]
   for await(const part of req)chunks.push(part)
   const request=new Request(path,{method:req.method,headers:req.headers,...(req.method==='POST'?{body:Buffer.concat(chunks)}:{})})
-  if(req.method==='POST'&&++posts===1)return // Dropped client reply must allow a retry.
-  const response=req.method==='POST'?await nativeUserErrorReportPost(db(actor),request,ai,promise=>jobs.push(promise))
+  if(req.method==='POST'&&++posts===1&&!approvalOutage)return // Dropped client reply must allow a retry.
+  const response=req.method==='POST'?await nativeUserErrorReportPost(db(actor),request,ai,promise=>{
+    jobs.push(promise)
+    if(posts===2){schedulingRejected++;throw Error('fixture scheduler offline')}
+   })
    :await userErrorReportReadResponse(db(actor),request)
   res.writeHead(response.status,Object.fromEntries(response.headers))
   res.end(Buffer.from(await response.arrayBuffer()))
@@ -88,7 +98,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 let browser
 try{
- const evidence=browserEvidencePlan({root,fixture:'error-report-browser',tracked:['app/(app)/error.tsx','components/error-report-bridge.tsx','components/error-report-button.tsx'],bundleUrl:origin+'/bundle.js'})
+ const evidence=browserEvidencePlan({root,fixture:'error-report-browser',tracked:['app/(app)/error.tsx','components/error-report-bridge.tsx','components/error-report-button.tsx','lib/error-report-status-receipt.ts','lib/postgres-json-timestamp.ts'],bundleUrl:origin+'/bundle.js'})
  const {outputFiles}=await build({
   ...evidence.buildOptions,
   absWorkingDir:root, bundle:true, write:false, jsx:'automatic',
@@ -180,8 +190,8 @@ try{
   }
  }
  }
- for(const language of ['nl','fr','en','de']){
-  const fallback=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:language})
+ for(const mobile of [false,true])for(const language of ['nl','fr','en','de']){
+  const fallback=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800},isMobile:mobile,hasTouch:mobile,locale:language})
   try{
    await fallback.addInitScript(()=>{window.fixtureBrokenReportRealtime=true})
    const errors=[]
@@ -193,12 +203,15 @@ try{
     if(url.pathname!=='/api/error-reports')return route.continue()
     if(route.request().method()==='POST'){
      submissions++
-     return route.fulfill({json:{id}})
+     if(submissions===1&&mobile)return route.fulfill({status:503,json:{error:'Opslag van het foutrapport is niet bevestigd.'}})
+     return route.fulfill({status:202,json:{ok:submissions>1,id}})
     }
     assert.equal(url.searchParams.get('id'),id)
     reads++
     return route.fulfill({json:{report:{id,status:resolved?'resolved':language==='fr'?'needs_maker':'failed',auto_action:'none',
-      maker_action_required:!resolved&&language==='fr',updated_at:resolved?'2026-12-13T08:01:00Z':'2026-12-13T08:00:00Z'}}})
+      maker_action_required:!resolved&&language==='fr',
+     resolved_at:resolved?(reads===2?'2026-02-31T08:01:00Z':'2026-12-13T08:01:00Z'):null,
+     updated_at:resolved?'2026-12-13T08:01:00Z':'2026-12-13T08:00:00Z'}}})
    })
    await coverage?.start(fallback)
    await fallback.goto(origin+'/events')
@@ -216,20 +229,24 @@ try{
    }
    await fallback.getByRole('button',{name:label,exact:true}).click()
    await fallback.getByRole('button',{name:labels.send,exact:true}).click()
+   await fallback.getByRole('status').filter({hasText:labels.noConfirmation}).waitFor()
+   assert.equal(submissions,1)
+   assert.equal(reads,0,'a UUID without confirmed acknowledgement must not start follow-up')
+   await fallback.getByRole('button',{name:labels.send,exact:true}).click()
    await fallback.getByRole('status').filter({hasText:labels.unresolved}).waitFor()
    assert.equal(await fallback.getByRole('button',{name:labels.recheck,exact:true}).isEnabled(),true)
-   assert.equal(submissions,1)
+   assert.equal(submissions,2)
    assert.equal(reads,1)
    assert.deepEqual(await fallback.evaluate(()=>window.fixtureReportChannels),{opened:1,closed:1})
    resolved=true
    await fallback.getByRole('button',{name:labels.recheck,exact:true}).click({timeout:1500})
    await fallback.getByRole('status').filter({hasText:labels.resolved}).waitFor()
-   assert.equal(submissions,1,'Checking the existing report must not create another submission')
-   assert.equal(reads,2)
+   assert.equal(submissions,2,'Checking the existing report must not create another submission')
+   assert.equal(reads,3,'The invalid closure must be ignored and followed by a new status read')
    assert.equal(await fallback.getByRole('button',{name:labels.recheck,exact:true}).count(),0)
    assert.deepEqual(errors,[],'optional realtime failure never opens another error boundary')
    await coverage?.finish(fallback)
-   console.log('PASS saved report follow-up without realtime',language)
+   console.log('PASS confirmed saved report follow-up without realtime',language,mobile?'mobile':'desktop')
   }finally{await fallback.close()}
  }
  if(process.env.UPT_REPORT_REALTIME_ONLY!=='1'){
@@ -249,23 +266,62 @@ try{
  await emit('Other error reported while the dialog is open')
  assert.ok(await page.getByText('Unexpected TypeError '+secret,{exact:true}).isVisible())
  assert.equal(await page.getByText('Other error reported while the dialog is open',{exact:true}).count(),0)
+ const firstReply=approvalOutage?page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/error-reports'):null
  await page.getByRole('button',{name:'FOUT MELDEN',exact:true}).click()
+ if(firstReply)assert.equal((await firstReply).status(),503)
  await page.getByRole('status').filter({hasText:'Geen bevestiging van het foutrapport'}).waitFor({timeout:13500})
  assert.equal(posts,1)
+ assert.equal(report,null)
+ assert.equal(jobs.length,0)
+ assert.equal(aiCalls,0)
+ if(approvalOutage)console.log('PASS report dialog remains retryable after unavailable approval, with no report or job before manual retry')
  await page.getByRole('button',{name:'FOUT MELDEN',exact:true}).click()
  await page.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).waitFor()
  assert.equal(await page.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).isEnabled(),false)
- assert.equal(report.status,'open')
+ assert.equal(report.status,'reported')
+ const modelStartDeadline=AbortSignal.timeout(6000)
+ await Promise.race([modelStarted,new Promise((_,reject)=>modelStartDeadline.addEventListener('abort',()=>reject(modelStartDeadline.reason),{once:true}))])
  assert.equal(aiCalls,1)
+ assert.equal(schedulingRejected,1)
  assert.doesNotMatch(JSON.stringify(modelInput),new RegExp(secret))
  assert.equal(modelInput.messages[1].role,'user')
  assert.deepEqual(Object.keys(JSON.parse(modelInput.messages[1].content)).sort(),['repeated','signals','source'])
  releaseAI()
  await Promise.all(jobs)
+ assert.equal(aiCalls,1,'a wrapped diagnosis must not cause a second model call')
  await page.getByRole('status').filter({hasText:'oplossing is nog niet bevestigd'}).waitFor()
  assert.match(report.ai_summary,/nog niet onafhankelijk geverifieerd/)
  assert.equal(await page.getByRole('button',{name:'PAGINA HANDMATIG HERLADEN'}).count(),0)
  assert.equal(await page.getByRole('button',{name:errorReportStatusCopy.nl.recheck,exact:true}).isEnabled(),true)
+ if(storageOutage){
+  const recheck=page.getByRole('button',{name:errorReportStatusCopy.nl.recheck,exact:true})
+  const statusRequest=(code)=>page.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).pathname==='/api/error-reports'&&r.status()===code,{timeout:10_000})
+  statusStorageUnavailable=true
+  const unavailable=statusRequest(503)
+  await recheck.click()
+  const unavailableReply=await unavailable
+  assert.equal(new URL(unavailableReply.url()).searchParams.get('id'),id)
+  assert.equal(posts,2)
+  assert.equal(report.id,id)
+  statusStorageUnavailable=false
+  const resumed=statusRequest(200)
+  const resumedReply=await resumed
+  assert.equal(new URL(resumedReply.url()).searchParams.get('id'),id)
+  await page.getByRole('status').filter({hasText:'oplossing is nog niet bevestigd'}).waitFor()
+  assert.equal(posts,2)
+  const confirmed=report
+  report={...report,status:'resolved',resolved_at:null}
+  const unconfirmed=statusRequest(503)
+  await recheck.click()
+  assert.equal(new URL((await unconfirmed).url()).searchParams.get('id'),id)
+  assert.equal(await page.getByRole('status').filter({hasText:'oplossing is bevestigd'}).count(),0)
+  assert.equal(posts,2)
+  report=confirmed
+  const corrected=statusRequest(200)
+  await corrected
+  await page.getByRole('status').filter({hasText:'oplossing is nog niet bevestigd'}).waitFor()
+  console.log('PASS Error AI keeps confirmed history after unavailable or contradictory status without resubmitting')
+ }
  for(const [language,label,status] of [
   ['fr',errorReportStatusCopy.fr.recheck,'Aucune correction n’a encore été confirmée.'],
   ['en',errorReportStatusCopy.en.recheck,'A fix has not been confirmed yet.'],
@@ -365,12 +421,12 @@ try{
   if(url.pathname!=='/api/error-reports')return route.continue()
   if(route.request().method()==='POST'){
    attempts++
-   return route.fulfill({json:{id:attempts===1?'invalid-report-id':id}})
+   return route.fulfill({status:202,json:{ok:true,id:attempts===1?'invalid-report-id':id}})
   }
   assert.equal(url.searchParams.get('id'),id)
   statusReads++
   return route.fulfill({json:{report:{
-   id,status:statusReady?'failed':'open',auto_action:statusReady?'reload':'none',
+   id,status:statusReady?'failed':'resolved',auto_action:statusReady?'reload':'none',resolved_at:null,
    maker_action_required:statusReady,updated_at:new Date().toISOString(),
   }}})
  })
@@ -384,7 +440,7 @@ try{
  const send=recovery.getByRole('button',{name:'FOUT MELDEN',exact:true})
  const recheck=recovery.getByRole('button',{name:'OPVOLGING OPNIEUW CONTROLEREN',exact:true})
  await send.click()
- await recovery.getByRole('status').filter({hasText:'Foutrapport kon niet worden verzonden.'}).waitFor()
+ await recovery.getByRole('status').filter({hasText:'Geen bevestiging van het foutrapport.'}).waitFor()
  assert.equal(statusReads,0,'no follow-up without a valid receipt')
  await send.click()
  await recovery.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).waitFor()
@@ -392,6 +448,7 @@ try{
  await recovery.clock.fastForward(45100)
  await recovery.getByRole('status').filter({hasText:'opvolging is nog niet beschikbaar'}).waitFor()
  assert.ok(await recheck.isEnabled())
+ assert.equal(await recovery.getByText(errorReportStatusCopy.nl.resolved,{exact:true}).count(),0)
  assert.equal(await recovery.getByRole('button',{name:'PAGINA HANDMATIG HERLADEN'}).count(),0)
  const stoppedReads=statusReads
  await recovery.clock.fastForward(10000)

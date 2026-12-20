@@ -7,6 +7,8 @@ import { Menu, X, Eye, EyeOff, Loader2, AlertCircle, ArrowRight, ShieldCheck, Us
 import { LanguageSwitcher } from "@/components/language-switcher"
 import {activeUiLocale,initialUiLocale,LANGUAGE_APPLIED_EVENT} from "@/lib/locale-preferences"
 import {translateRuntimeUi} from "@/lib/ui-translation-runtime"
+import {withRequestDeadline} from "@/lib/request-deadline"
+import {safeAuthReturnPath} from "@/lib/auth-return-path"
 
 const portals = {
   staff: { label: "Personeel", icon: Users },
@@ -56,20 +58,29 @@ function temporaryLoginError(code="auth_temporarily_unavailable"){
 async function signInFromStaticShell(formData:FormData):Promise<{
   error?:string;code?:string;success?:boolean;redirectTo?:string
 }> {
-  const response=await fetch('/api/auth/portal-login',{
-    method:'POST',
-    credentials:'same-origin',
-    cache:'no-store',
-    headers:{Accept:'application/json'},
-    body:formData,
+  return withRequestDeadline(12_000,async signal=>{
+    const response=await fetch('/api/auth/portal-login',{
+      method:'POST',
+      credentials:'same-origin',
+      cache:'no-store',
+      headers:{Accept:'application/json'},
+      body:formData,signal,
+    })
+    if(response.status===429)return temporaryLoginError("auth_rate_limited")
+    if(response.status>=500)return temporaryLoginError()
+    if(!response.ok)return {
+      error:loginRequestRejected[initialUiLocale()],
+      code:"login_request_rejected",
+    }
+    const result=await response.json()
+    if(result?.code==="auth_temporarily_unavailable"||result?.code==="login_temporarily_unavailable")
+      return temporaryLoginError(result.code)
+    if(result?.success===true&&result.error==null&&typeof result.redirectTo==="string"&&
+       safeAuthReturnPath(result.redirectTo,window.location.origin)===result.redirectTo)return result
+    if((result?.success===undefined||result.success===false)&&typeof result?.error==="string"&&result.error.trim())
+      return {error:result.error,code:typeof result.code==="string"?result.code:undefined}
+    return temporaryLoginError()
   })
-  if(response.status===429)return temporaryLoginError("auth_rate_limited")
-  if(response.status>=500)return temporaryLoginError()
-  if(!response.ok)return {
-    error:loginRequestRejected[initialUiLocale()],
-    code:"login_request_rejected",
-  }
-  return await response.json()
 }
 
 export function LoginForm({
@@ -114,10 +125,11 @@ export function LoginForm({
     const requestedNext = new URLSearchParams(window.location.search).get("next")
     if (requestedNext && requestedNext.startsWith("/") && !requestedNext.startsWith("//") && !requestedNext.includes("\\")) {
       formData.set("next", requestedNext)
-      window.sessionStorage.setItem("uptilldawn-return-after-login", requestedNext)
-    } else {
-      window.sessionStorage.removeItem("uptilldawn-return-after-login")
     }
+    try{
+      if(formData.has("next"))window.sessionStorage.setItem("uptilldawn-return-after-login",String(formData.get("next")))
+      else window.sessionStorage.removeItem("uptilldawn-return-after-login")
+    }catch{/* Login and the submitted next path do not require browser storage. */}
     startTransition(async () => {
       try {
         const result = await signInFromStaticShell(formData)

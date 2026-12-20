@@ -93,3 +93,60 @@ test('changing conversation cancels both active and waiting translations without
  await settle()
  assert.equal(oldDone,false)
 })
+
+test('manual and automatic views reuse the exact same translated message without a second request',async()=>{
+ const q=createChatTranslationQueue(),release=Promise.withResolvers(),started=Promise.withResolvers()
+ const delivered=[]
+ q.replaceAutomatic([job('message',()=>{started.resolve();return release.promise},v=>delivered.push(v))])
+ await started.promise
+ const opened=q.manual(job('message',()=>assert.fail('duplicate request')))
+ release.resolve('Goedenavond')
+ assert.equal(await opened,'Goedenavond')
+ await settle()
+ assert.equal(await q.manual(job('message',()=>assert.fail('manual cache should be enough'))),'Goedenavond')
+ q.replaceAutomatic([job('message',()=>assert.fail('automatic cache should be enough'),v=>delivered.push(v))])
+ assert.deepEqual(delivered,['Goedenavond','Goedenavond'])
+})
+
+test('queued translations yield to an explicit choice without discarding other ordinary messages',async()=>{
+ const q=createChatTranslationQueue(),initial=Promise.withResolvers(),started=Promise.withResolvers(),last=Promise.withResolvers()
+ const order=[]
+ q.replaceAutomatic([
+  job('first',()=>{started.resolve();order.push('first');return initial.promise}),
+  job('open manually',()=>assert.fail('removed from automatic work')),
+  job('last',async()=>{order.push('last');return 'last'},last.resolve),
+ ])
+ await started.promise
+ const userChoice=q.manual(job('open manually',async()=>{order.push('manual');return 'manual'}))
+ await assert.rejects(q.manual(job('another manual',()=>assert.fail('busy manual queue'))),{message:'CHAT_TRANSLATION_BUSY'})
+ initial.reject(new Error('automatic fixture unavailable'))
+ assert.equal(await userChoice,'manual')
+ assert.equal(await last.promise,'last')
+ assert.deepEqual(order,['first','manual','last'])
+})
+
+test('resetting the conversation before its first network turn cancels that work immediately',async()=>{
+ const q=createChatTranslationQueue(),done=[]
+ q.replaceAutomatic([job('previous',()=>assert.fail('old conversation may not start a request'),v=>done.push(v))])
+ q.resetScope()
+ assert.equal(await q.manual(job('current',async()=>'current conversation')),'current conversation')
+ await settle()
+ assert.deepEqual(done,[])
+})
+
+test('the queue bounds saved translations without evicting current recent results',async()=>{
+ const q=createChatTranslationQueue()
+ for(let n=0;n<161;n++)assert.equal(await q.manual(job('fixture'+n,async()=>String(n))),String(n))
+ assert.equal(await q.manual(job('fixture160',()=>assert.fail('recent cached translation'))),'160')
+ const runs=[]
+ assert.equal(await q.manual(job('fixture0',async()=>{runs.push('oldest');return 'again'})),'again')
+ assert.deepEqual(runs,['oldest'])
+
+ const first=key('cache-first')
+ let cache=rememberChatTranslation({},first,'old')
+ for(let n=0;n<159;n++)cache=rememberChatTranslation(cache,key('other'+n),String(n))
+ cache=rememberChatTranslation(cache,first,'updated')
+ cache=rememberChatTranslation(cache,key('new'),'new')
+ assert.equal(cache[first],'updated')
+ assert.equal(cache[key('other0')],undefined)
+})

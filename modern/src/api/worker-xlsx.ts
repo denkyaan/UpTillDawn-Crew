@@ -8,12 +8,14 @@ const MAX_BYTES=24*1024*1024
 const MAX_ROWS=16000
 const xmlStart='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
-const escapeXml=(value:string)=>value.replace(/[&<>"'\u0000-\u001f]/g,char=>{
+// Keep valid surrogate pairs (emoji, for example); replace only XML-incompatible code points.
+const escapeXml=(value:string)=>value.replace(/[&<>"'\u0000-\u001f\uD800-\uDFFF\uFFFE\uFFFF]/gu,char=>{
  if(char==='&')return '&amp;'
  if(char==='<')return '&lt;'
  if(char==='>')return '&gt;'
  if(char==='"')return '&quot;'
  if(char==="'")return '&apos;'
+ if(char>='\uD800')return '\uFFFD'
  return char==='\t'||char==='\n'||char==='\r'?char:''
 })
 function column(n:number){let out='';for(n++;n>0;n=Math.floor((n-1)/26))out=String.fromCharCode(65+(n-1)%26)+out;return out}

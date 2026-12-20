@@ -1,11 +1,21 @@
+import {rosterControl} from '../../../lib/crew/roster-form-control.ts'
+import {confirmShiftPlan,ShiftPlanUnconfirmed,shiftPlanUnconfirmedResponse} from "../../../lib/crew/shift-change-request-receipt.ts"
+import {confirmHandoverWrite,handoverUnconfirmedResponse} from '../../../lib/operations/handover-save-receipt.ts'
+import {handoverSaveFields,handoverAcceptFields} from '../../../lib/operations/handover-form.ts'
+import {confirmEmergencySave,EmergencySaveUnconfirmed,emergencySaveUnconfirmedResponse} from '../../../lib/events/emergency-save-confirmation.ts'
 // Fifth extracted original server-action wave: scheduling, attendance
 // availability, responsible handovers and emergency contacts.
 // Main/production behavior is unchanged: published write gate remains OFF.
 import {z} from "zod"
 import {emergencyDialNumber} from "../../../lib/emergency-mode.ts"
+import {parseEmergencyForm} from "../../../lib/events/emergency-form-fields.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {availabilityUnconfirmed,confirmEventAvailability} from "../../../lib/crew/event-availability-receipt.ts"
+import {qrSignedSession} from "../../../lib/qr-entry-read.ts"
+import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {capacityActionFailure} from "./native-mega-helpers.ts"
 
 export const nativeRosterAdminActionIds=[
  "lib/actions/uptilldawn.ts#createShift",
@@ -39,11 +49,11 @@ const fail=(status:number,code:string)=>Response.json({
  error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code
 },{status,headers:noStore})
 const optional=(fd:FormData,name:string,max:number)=>
- String(fd.get(name)||"").trim().slice(0,max)||undefined
+ String(rosterControl(fd,name)||"").trim().slice(0,max)||undefined
 type Command={rpc:string;args:Record<string,unknown>}
 function span(fd:FormData){
- const start=date.parse(fd.get("start"))
- const end=date.parse(fd.get("end"))
+ const start=date.parse(rosterControl(fd,"start"))
+ const end=date.parse(rosterControl(fd,"end"))
  if(Date.parse(end)<=Date.parse(start))throw Error("End before start")
  return [start,end] as const
 }
@@ -52,67 +62,46 @@ export function originalRosterCommand(id:NativeRosterActionId,fd:FormData):Comma
   case "lib/actions/uptilldawn.ts#createShift":{
    const [start,end]=span(fd)
    return {rpc:"upt_create_shift",args:{
-    p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_user:uuid.parse(fd.get("user_id")),
-    p_role_name:text.parse(fd.get("role_name")||"Personeel"),
+    p_workplace:uuid.parse(rosterControl(fd,"workplace_id")),
+    p_user:uuid.parse(rosterControl(fd,"user_id")),
+    p_role_name:text.parse(rosterControl(fd,"role_name")||"Personeel"),
     p_start:start,p_end:end,
-    p_overlap_allowed:fd.get("overlap_allowed")==="on",
-    p_shift_kind:shiftKind.parse(fd.get("shift_kind")||"event"),
+    p_overlap_allowed:rosterControl(fd,"overlap_allowed")==="on",
+    p_shift_kind:shiftKind.parse(rosterControl(fd,"shift_kind")||"event"),
    }}
   }
   case "lib/actions/uptilldawn.ts#updateShift":{
    const [start,end]=span(fd)
    return {rpc:"upt_update_shift",args:{
-    p_shift:uuid.parse(fd.get("shift_id")),
-    p_role_name:text.parse(fd.get("role_name")||"Personeel"),
+    p_shift:uuid.parse(rosterControl(fd,"shift_id")),
+    p_role_name:text.parse(rosterControl(fd,"role_name")||"Personeel"),
     p_start:start,p_end:end,
-    p_overlap_allowed:fd.get("overlap_allowed")==="on",
-    p_shift_kind:shiftKind.parse(fd.get("shift_kind")||"event"),
+    p_overlap_allowed:rosterControl(fd,"overlap_allowed")==="on",
+    p_shift_kind:shiftKind.parse(rosterControl(fd,"shift_kind")||"event"),
    }}
   }
   case "lib/actions/uptilldawn.ts#updateEventEmergencyInformation":{
-   const phone=String(fd.get("emergency_number")||"").trim()
-   if(!emergencyDialNumber(phone))throw Error("One emergency number is required")
-   return {rpc:"upt_upsert_event_emergency_information",args:{
-    p_event:uuid.parse(fd.get("event_id")),
-    p_emergency_number:phone,
-    p_first_aid_contact:optional(fd,"first_aid_contact",300),
-    p_security_contact:optional(fd,"security_contact",300),
-    p_assembly_point:optional(fd,"assembly_point",500),
-    p_procedure:optional(fd,"procedure",5000)
-   }}
+   const args=parseEmergencyForm(fd)
+   if(!args||!emergencyDialNumber(args.p_emergency_number))throw Error("Invalid emergency information form")
+   return {rpc:"upt_upsert_event_emergency_information",args:{...args,p_event:uuid.parse(args.p_event)}}
   }
-  case "lib/actions/uptilldawn.ts#saveShiftHandover":{
-   const incomingRaw=String(fd.get("incoming_user_id")||"").trim()
-   const incoming=incomingRaw?uuid.parse(incomingRaw):undefined
-   const markReady=String(fd.get("mark_ready")||"false")==="true"
-   if(markReady&&!incoming)throw Error("Incoming responsible required")
-   return {rpc:"upt_save_shift_handover",args:{
-    p_event:uuid.parse(fd.get("event_id")),
-    p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_incoming:incoming,
-    p_equipment_notes:optional(fd,"equipment_notes",2000),
-    p_notes:optional(fd,"notes",4000),
-    p_mark_ready:markReady
-   }}
-  }
+  case "lib/actions/uptilldawn.ts#saveShiftHandover":
+   return {rpc:"upt_save_shift_handover",args:handoverSaveFields(fd)}
   case "lib/actions/uptilldawn.ts#acceptShiftHandover":
-   return {rpc:"upt_accept_shift_handover",args:{
-    p_handover:uuid.parse(fd.get("handover_id"))
-   }}
+   return {rpc:"upt_accept_shift_handover",args:handoverAcceptFields(fd)}
   case "lib/actions/uptilldawn.ts#setEventAvailability":
    return {rpc:"upt_set_event_availability_with_reason",args:{
-    p_event:uuid.parse(fd.get("event_id")),
-    p_response:z.enum(["can","cannot"]).parse(fd.get("response")),
-    p_setup:z.enum(["yes","no"]).parse(fd.get("setup_available"))==="yes",
-    p_breakdown:z.enum(["yes","no"]).parse(fd.get("breakdown_available"))==="yes",
+    p_event:uuid.parse(rosterControl(fd,"event_id")),
+    p_response:z.enum(["can","cannot"]).parse(rosterControl(fd,"response")),
+    p_setup:z.enum(["yes","no"]).parse(rosterControl(fd,"setup_available"))==="yes",
+    p_breakdown:z.enum(["yes","no"]).parse(rosterControl(fd,"breakdown_available"))==="yes",
     p_reason:optional(fd,"reason",1000),
    }}
   case "lib/actions/uptilldawn.ts#declineShift":{
-   const reason=String(fd.get("reason")||"").trim().slice(0,500)
+   const reason=String(rosterControl(fd,"reason")||"").trim().slice(0,500)
    if(!reason)throw Error("Decline reason required")
    return {rpc:"upt_respond_shift",args:{
-    p_shift:uuid.parse(fd.get("shift_id")),
+    p_shift:uuid.parse(rosterControl(fd,"shift_id")),
     p_response:"declined",p_reason:reason
    }}
   }
@@ -139,27 +128,70 @@ export async function nativeRosterActionResponse(
  if(!Array.isArray(args)||args.length!==1||!(args[0] instanceof FormData))
   return fail(400,"invalid_arguments")
  try{
-  const {data:{user},error:authError}=await db.auth.getUser()
-  if(authError||!user)return fail(401,"authentication_required")
-  if(adminIds.has(selected)){
-   const {data:approved,error:approvalError}=await db.rpc("upt_is_approved")
-   if(approvalError||approved!==true)return fail(422,"action_failed")
-   const {data:admin,error:adminError}=await db.rpc("upt_is_admin",{uid:user.id})
-   if(adminError||admin!==true)return fail(422,"action_failed")
-  }else{
-   const {data:rows,error:profileError}=await db.rpc("upt_current_profile")
-   const profile=Array.isArray(rows)?rows[0]:null
-   if(profileError||profile?.approved!==true||profile?.account_blocked===true)
-    return fail(422,"action_failed")
-   if(responsibleIds.has(selected)){
-    const {data:effective}=await db.rpc("upt_current_effective_role")
-    const role=typeof effective==="string"&&effective?effective:profile.role
-    if(role!=="responsible_lead")return fail(422,"action_failed")
+  const access=await withRequestDeadline(4500,async signal=>{
+   const actor=qrSignedSession(await db.auth.getUser())
+   signal.throwIfAborted()
+   if(actor.status!=="ready")return actor.status
+   if(adminIds.has(selected)){
+    const {data:approved,error:approvalError}=await requestQueryOnce(db.rpc("upt_is_approved"),signal)
+    signal.throwIfAborted()
+    if(approvalError||typeof approved!=="boolean")return "unavailable"
+    if(!approved)return "restricted"
+    const {data:admin,error:adminError}=await requestQueryOnce(db.rpc("upt_is_admin",{uid:actor.user.id}),signal)
+    signal.throwIfAborted()
+    if(adminError||typeof admin!=="boolean")return "unavailable"
+    return admin?"ready":"restricted"
    }
-  }
+   const {data:rows,error:profileError}=await requestQueryOnce(db.rpc("upt_current_profile"),signal)
+   signal.throwIfAborted()
+   if(profileError||!Array.isArray(rows)||rows.length>1)return "unavailable"
+   const profile=rows[0]
+   if(!profile||profile.approved===false||profile.account_blocked===true)return "restricted"
+   if(profile.approved!==true)return "unavailable"
+   if(responsibleIds.has(selected)){
+    const {data:role,error:roleError}=await requestQueryOnce(db.rpc("upt_current_effective_role"),signal)
+    signal.throwIfAborted()
+    if(roleError||typeof role!=="string"||!role.trim())return "unavailable"
+    if(role!=="responsible_lead")return "restricted"
+   }
+   return "ready"
+  },request.signal).catch(()=>"unavailable" as const)
+  if(access==="signIn")return fail(401,"authentication_required")
+  if(access==="restricted")return fail(422,"action_failed")
+  if(access!=="ready"||request.signal.aborted)return fail(503,"action_unavailable")
   const cmd=originalRosterCommand(selected,args[0])
-  const {error}=await db.rpc(cmd.rpc,cmd.args)
-  if(error)return fail(422,"action_failed")
+  const once=(signal:AbortSignal)=>{
+   const pending=db.rpc(cmd.rpc,cmd.args)
+   type OptionalTransport=typeof pending&{
+    retry?:(enabled:boolean)=>OptionalTransport
+    abortSignal?:(signal:AbortSignal)=>OptionalTransport
+   }
+   const transport=pending as OptionalTransport
+   const single=transport.retry?.(false)??transport
+   return single.abortSignal?.(signal)??single
+  }
+  if(cmd.rpc==="upt_upsert_event_emergency_information"){
+   if(!await confirmEmergencySave(once,{signal:request.signal}))return fail(422,"emergency_save_rejected")
+  }else if(cmd.rpc==="upt_set_event_availability_with_reason"){
+   const receipt=await confirmEventAvailability(once,request.signal)
+   if(receipt.state==="unconfirmed")return Response.json({value:encode(availabilityUnconfirmed,new FormData()),refresh:false},{headers:noStore})
+   if(receipt.state==="rejected")return fail(422,"action_failed")
+   return Response.json({value:encode({saved:true},new FormData()),refresh:true},{headers:noStore})
+  }else if(cmd.rpc==="upt_save_shift_handover"||cmd.rpc==="upt_accept_shift_handover"){
+   const result=await confirmHandoverWrite(cmd.rpc==="upt_save_shift_handover"?"save":"accept",once,{signal:request.signal})
+   if(result==="unconfirmed")return handoverUnconfirmedResponse(request)
+   if(result==="rejected")return fail(422,"action_failed")
+  }else if(cmd.rpc==="upt_create_shift"||cmd.rpc==="upt_update_shift"){
+   const receipt=await confirmShiftPlan(()=>db.rpc(cmd.rpc,cmd.args),cmd.rpc==="upt_create_shift"?"created":"void",request.signal)
+   if(!receipt.confirmed)return capacityActionFailure(receipt.error)??fail(422,"action_failed")
+   return Response.json({value:encode({saved:true},new FormData()),refresh:true},{headers:noStore})
+  }else{
+   const receipt=await confirmShiftPlan(()=>db.rpc(cmd.rpc,cmd.args),"void",request.signal)
+   if(!receipt.confirmed)return fail(422,"action_failed")
+  }
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
- }catch{return fail(422,"action_failed")}
+ }catch(error){
+  if(error instanceof ShiftPlanUnconfirmed)return shiftPlanUnconfirmedResponse(request)
+  return error instanceof EmergencySaveUnconfirmed?emergencySaveUnconfirmedResponse(request):fail(422,"action_failed")
+ }
 }

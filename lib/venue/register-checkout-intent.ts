@@ -1,4 +1,5 @@
 import {expectedTenderTotal} from './paper-register.ts'
+import {withRequestDeadline} from '../request-deadline.ts'
 
 /**
  * Register transport contract. Not an active checkout or authorization
@@ -48,6 +49,9 @@ function identity(value:unknown):CheckoutReference|null{
 }
 function barReceiptSummary(value:Record<string,unknown>):RegisterReceipt['barSummary']{
  if(!whole(value.redeemedHalfUnits,1,200_000)||!Array.isArray(value.lines)||value.lines.length<1||value.lines.length>100)return
+ // Old voucher-only slips may omit these fields. A supplied cash or issuance
+ // amount must always be zero, regardless of whether cup deposits were used.
+ if([value.originalCents,value.cashCents,value.issuedVouchers].some(amount=>amount!==undefined&&amount!==0))return
  const pieces=value.receivedHalfPieces
  // Historical receipts may predate composition evidence; absence is not zero.
  if(pieces!==undefined&&(!whole(pieces,0,value.redeemedHalfUnits)||(value.redeemedHalfUnits-pieces)%2!==0))return
@@ -143,17 +147,22 @@ export function scanEarlierRegisterReceipts(actorId:string,scope:EarlierRegister
  const prefix='upt-register-intent-v1:'+actorId+':'
  const events=new Set(scope.eventIds.filter(uuid))
  const current=scope.active?registerPendingKey(actorId,scope.active):null
+ if(events.size===0)return {attempts:[],incomplete:false}
  const found:PinnedCheckout[]=[]
  let incomplete=false
- for(let i=0;i<storage.length;i++){
-  const key=storage.key(i)
-  if(!key?.startsWith(prefix)||key===current)continue
-  const [kind,event,desk,extra]=key.slice(prefix.length).split(':')
-  if(!station(kind)||!events.has(event)||!uuid(desk)||extra!==undefined)continue
+ let slots:number
+ try{slots=storage.length}catch{return {attempts:[],incomplete:true}}
+ for(let i=0;i<slots;i++){
   try{
+   const key=storage.key(i)
+   if(key===null){incomplete=true;continue}
+   if(!key.startsWith(prefix)||key===current)continue
+   const [kind,event,desk,extra]=key.slice(prefix.length).split(':')
+   if(!station(kind)||!events.has(event)||!uuid(desk)||extra!==undefined)continue
    const raw=storage.getItem(key)
-   if(raw!==null)found.push(parsePinnedCheckout(actorId,key,raw))
-  }catch{incomplete=true} // Never send or repair an unreadable pointer.
+   if(raw===null){incomplete=true;continue}
+   found.push(parsePinnedCheckout(actorId,key,raw))
+  }catch{incomplete=true} // Keep other readable receipts; never repair or replay an unreadable pointer.
  }
  return {attempts:found.sort((a,b)=>a.reference.station.localeCompare(b.reference.station)||
   a.reference.workplaceId.localeCompare(b.reference.workplaceId)||a.reference.eventId.localeCompare(b.reference.eventId)),incomplete}
@@ -170,23 +179,32 @@ const deskSuffix=(actorId:string,desk:RegisterDesk)=>[actorId,desk.station,desk.
 
 /** No order is recoverable until an intent exists. Preserve the physical
  * warning separately, scoped to this signed actor and the visible event. */
-export function earlierUnsubmittedTenders(actorId:string,scope:EarlierRegisterScope,storage:Pick<EarlierTenderStorage,'length'|'key'|'getItem'>):RegisterDesk[]{
- if(!uuid(actorId))return []
+export function scanEarlierUnsubmittedTenders(actorId:string,scope:EarlierRegisterScope,
+ storage:Pick<EarlierTenderStorage,'length'|'key'|'getItem'>):{items:RegisterDesk[];incomplete:boolean}{
+ if(!uuid(actorId))return {items:[],incomplete:false}
  const prefix=tenderFlag+actorId+':'
  const events=new Set(scope.eventIds.filter(uuid))
  const current=scope.active?tenderFlag+deskSuffix(actorId,scope.active):null
- const found:RegisterDesk[]=[]
- for(let i=0;i<storage.length;i++){
-  const key=storage.key(i)
-  if(!key?.startsWith(prefix)||key===current)continue
-  const [kind,eventId,workplaceId,extra]=key.slice(prefix.length).split(':')
-  if(!station(kind)||!events.has(eventId)||!uuid(workplaceId)||extra!==undefined)continue
-  const desk={station:kind,eventId,workplaceId}
-  // A submitted (even unreadable) pointer must never be treated as unsubmitted.
-  if(storage.getItem(intentFlag+deskSuffix(actorId,desk))!==null)continue
-  if(storage.getItem(key)==='1')found.push(desk)
+ if(!events.size)return {items:[],incomplete:false}
+ const items:RegisterDesk[]=[]
+ let incomplete=false
+ let slots:number
+ try{slots=storage.length}catch{return {items:[],incomplete:true}}
+ for(let i=0;i<slots;i++){
+  try{
+   const key=storage.key(i)
+   if(key===null){incomplete=true;continue}
+   if(!key.startsWith(prefix)||key===current)continue
+   const [kind,eventId,workplaceId,extra]=key.slice(prefix.length).split(':')
+   if(!station(kind)||!events.has(eventId)||!uuid(workplaceId)||extra!==undefined)continue
+   const desk={station:kind,eventId,workplaceId}
+   // A submitted (even unreadable) pointer must never be treated as unsubmitted.
+   if(storage.getItem(intentFlag+deskSuffix(actorId,desk))!==null)continue
+   if(storage.getItem(key)==='1')items.push(desk)
+   else incomplete=true
+  }catch{incomplete=true}
  }
- return found
+ return {items,incomplete}
 }
 
 /** Clear only an unsubmitted local marker; no checkout, stock, refund or receipt action. */
@@ -196,15 +214,15 @@ export async function resolveEarlierUnsubmittedTender(actorId:string,scope:Earli
  try{
   const suffix=deskSuffix(actorId,desk)
   const pinnedKey=intentFlag+suffix
-  if(!earlierUnsubmittedTenders(actorId,scope,storage).some(candidate=>deskSuffix(actorId,candidate)===suffix))return false
-  return await locks.request(pinnedKey+':physical-tender',{ifAvailable:true},held=>{
-   if(!held)return false
+  if(!scanEarlierUnsubmittedTenders(actorId,scope,storage).items.some(candidate=>deskSuffix(actorId,candidate)===suffix))return false
+  return await withRequestDeadline(8_000,signal=>locks.request(pinnedKey+':physical-tender',{ifAvailable:true},held=>{
+   if(!held||signal.aborted)return false
    return locks.request(pinnedKey,{ifAvailable:true},checkoutLock=>{
-    if(!checkoutLock||storage.getItem(pinnedKey)!==null||storage.getItem(tenderFlag+suffix)!=='1')return false
+    if(!checkoutLock||signal.aborted||storage.getItem(pinnedKey)!==null||storage.getItem(tenderFlag+suffix)!=='1')return false
     storage.removeItem(tenderFlag+suffix)
     return storage.getItem(tenderFlag+suffix)===null
    })
-  })
+  }))
  }catch{return false}
 }
 
@@ -277,8 +295,8 @@ export function registerSettlementItems(intent:CheckoutIntent){
 
 /** For manual handoffs only: never silently resubmit after an unknown outcome.
  * Store only the reference, not the tender, product choice, or customer data. */
-export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,transport,hasEarlierTender,randomId=()=>crypto.randomUUID(),timeout=8_000}:{
- actorId:string;scope:CheckoutScope;storage:RegisterStorage;locks?:RegisterLocks;transport:RegisterCheckoutTransport;hasEarlierTender?:()=>boolean;randomId?:()=>string;timeout?:number;
+export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,transport,hasEarlierTender,acceptReceipt,randomId=()=>crypto.randomUUID(),timeout=8_000}:{
+ actorId:string;scope:CheckoutScope;storage:RegisterStorage;locks?:RegisterLocks;transport:RegisterCheckoutTransport;hasEarlierTender?:()=>boolean;acceptReceipt?:(receipt:RegisterReceipt)=>boolean;randomId?:()=>string;timeout?:number;
 }){
  const context={...scope}
  const key=registerPendingKey(actorId,context)
@@ -289,12 +307,23 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   if(raw===null)return null
   return parsePinnedCheckout(actorId,key,raw)
  }
- const persist=(pending:PinnedCheckout)=>storage.setItem(key,JSON.stringify(pending))
+ const persist=(pending:PinnedCheckout)=>{
+  const raw=JSON.stringify(pending)
+  storage.setItem(key,raw)
+  if(storage.getItem(key)!==raw)throw Error('Register reference could not be verified in storage')
+ }
  let tenderRelease:(()=>void)|null=null
  let tenderStarting=false
  const tenderLock=key+':physical-tender'
  const tenderMarker=key.replace(/^upt-register-intent-v1:/,'upt-register-tender-v1:')
  const tenderMarked=()=>storage.getItem(tenderMarker)!==null
+ const clearSettledOrder=()=>{
+  // Keep the order reference if the tender marker could not be cleared.
+  storage.removeItem(tenderMarker)
+  if(tenderMarked())return false
+  storage.removeItem(key)
+  return storage.getItem(key)===null
+ }
 
  // A physical handoff spans separate clicks. This lock only coordinates tabs
  // for the same signed browser desk; the server still validates every checkout.
@@ -303,8 +332,22 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   if(!locks||tenderStarting||tenderRelease||signal.aborted)return Promise.resolve(false)
   tenderStarting=true
   return new Promise(resolve=>{
-   void Promise.resolve().then(()=>locks.request(tenderLock,{ifAvailable:true},async held=>{
-    if(!held||signal.aborted||pinned()||tenderMarked()||hasEarlierTender?.())return
+   let settled=false
+   const finish=(acquired:boolean)=>{
+    if(settled)return
+    settled=true
+    tenderStarting=false
+    clearTimeout(deadline)
+    signal.removeEventListener('abort',cancel)
+    resolve(acquired)
+   }
+   const cancel=()=>finish(false)
+   const deadline=setTimeout(cancel,timeout)
+   signal.addEventListener('abort',cancel,{once:true})
+   // A late browser reply cannot reopen tender once the operator was told
+   // it was unavailable. The deadline covers acquiring, not holding, the lock.
+   void Promise.resolve().then(()=>settled?undefined:locks.request(tenderLock,{ifAvailable:true},async held=>{
+    if(settled||!held||signal.aborted||pinned()||tenderMarked()||hasEarlierTender?.())return
     await new Promise<void>(release=>{
      const done=()=>{
       signal.removeEventListener('abort',done)
@@ -313,9 +356,9 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
      }
      tenderRelease=done
      signal.addEventListener('abort',done,{once:true})
-     resolve(true)
+     finish(true)
     })
-   })).catch(()=>{}).finally(()=>{tenderStarting=false;resolve(false)})
+   })).catch(()=>{}).finally(cancel)
   })
  }
  // Persist only the fact that the employee could now receive money or
@@ -337,25 +380,37 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   }catch{return false}
   finally{endTender()}
  }
- async function resolveInterruptedTender(returned:boolean):Promise<boolean>{
-  if(returned!==true||!locks||tenderStarting||tenderRelease)return false
-  try{
-   return await locks.request(tenderLock,{ifAvailable:true},held=>{
-    if(!held||pinned())return false
-    const marker=storage.getItem(tenderMarker)
-    if(marker===null)return true
-    if(marker!=='1')return false
-    storage.removeItem(tenderMarker)
-    return !tenderMarked()
-   })
-  }catch{return false}
+ // Limit only the wait for the browser to answer the lock request. An
+ // admitted operation keeps the lock until its own bounded I/O settles.
+ function withAvailableLock<T>(name:string,unavailable:T,operation:(held:Lock|null)=>T|Promise<T>):Promise<T>{
+  if(!locks)return Promise.resolve(unavailable)
+  const manager=locks
+  return new Promise<T>(resolve=>{
+   let expired=false
+   const deadline=setTimeout(()=>{expired=true;resolve(unavailable)},timeout)
+   void Promise.resolve().then(()=>manager.request(name,{ifAvailable:true},held=>{
+    if(expired)return unavailable
+    clearTimeout(deadline)
+    return operation(held)
+   })).then(resolve,()=>resolve(unavailable)).finally(()=>clearTimeout(deadline))
+  })
+ }
+ function resolveInterruptedTender(returned:boolean):Promise<boolean>{
+  if(returned!==true||!locks||tenderStarting||tenderRelease)return Promise.resolve(false)
+  return withAvailableLock(tenderLock,false,held=>{
+   if(!held||pinned())return false
+   const marker=storage.getItem(tenderMarker)
+   if(marker===null)return true
+   if(marker!=='1')return false
+   storage.removeItem(tenderMarker)
+   return !tenderMarked()
+  })
  }
  async function locked(operation:()=>Promise<RegisterCheckoutResult>):Promise<RegisterCheckoutResult>{
   if(!locks)return passive('unavailable')
   if(busy)return passive('busy')
   busy=true
-  try{return await locks.request(key,{ifAvailable:true},held=>held?operation():Promise.resolve(passive('busy')))}
-  catch{return passive('unavailable')}
+  try{return await withAvailableLock(key,passive('unavailable'),held=>held?operation():passive('busy'))}
   finally{busy=false}
  }
  async function bounded(operation:(signal:AbortSignal)=>Promise<Reply>):Promise<Reply|null>{
@@ -368,7 +423,7 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   }catch{return null}
   finally{clearTimeout(timer)}
  }
- function confirm(reply:Reply|null,pending:PinnedCheckout):RegisterCheckoutResult{
+ function confirm(reply:Reply|null,pending:PinnedCheckout,check?:(receipt:RegisterReceipt)=>boolean):RegisterCheckoutResult{
   if(reply?.status==='closed-unbooked'){
    if(pending.receiptId||!row(reply.closure)||reply.closure.status!=='closed-unbooked'||
     !keys(reply.closure,['status','station','eventId','workplaceId','workSessionId','requestId']))return passive('unverified')
@@ -384,6 +439,8 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   const merchSummary=actual.station==='merch'?merchReceiptSummary(reply.receipt):undefined
   const receipt={...actual,receiptId:reply.receipt.receiptId,...(barSummary?{barSummary}:{}),
    ...(tokenSummary?{tokenSummary}:{}),...(merchSummary?{merchSummary}:{})}
+  // Never pin a receipt the active register cannot use to finish the order.
+  if((acceptReceipt&&!acceptReceipt(receipt))||(check&&!check(receipt)))return passive('unverified')
   try{persist({...pending,receiptId:receipt.receiptId})}catch{/* Keep the original write-ahead reference. */}
   return {status:'confirmed',receipt}
  }
@@ -431,20 +488,17 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
     if(!pending||pending.receiptId)return passive('pending')
     const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending)
     if(result.status!=='closed-unbooked')return passive('unverified')
-    storage.removeItem(tenderMarker)
-    storage.removeItem(key)
-    return result
+    return clearSettledOrder()?result:passive('unavailable')
    }).then(result=>result.status==='closed-unbooked')
   },
   dismiss(verifiedReceiptId:string,validReceipt?:(receipt:RegisterReceipt)=>boolean):Promise<boolean>{
    return locked(async()=>{
     const pending=pinned()
     if(!pending||!uuid(verifiedReceiptId)||(pending.receiptId&&pending.receiptId!==verifiedReceiptId))return passive('pending')
-    const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending)
-    if(result.status!=='confirmed'||result.receipt.receiptId!==verifiedReceiptId||(validReceipt&&!validReceipt(result.receipt)))return passive('unverified')
-    storage.removeItem(tenderMarker)
-    storage.removeItem(key)
-    return result
+    const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending,
+     receipt=>receipt.receiptId===verifiedReceiptId&&(!validReceipt||validReceipt(receipt)))
+    if(result.status!=='confirmed')return passive('unverified')
+    return clearSettledOrder()?result:passive('unavailable')
    }).then(result=>result.status==='confirmed')
   },
  }

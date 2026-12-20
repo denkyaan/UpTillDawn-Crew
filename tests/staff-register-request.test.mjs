@@ -194,3 +194,186 @@ test('photos are private single-tile reads, not extra catalogue data or settleme
   assert.deepEqual(await invalid.json(),{status:'unavailable'})
  }
 })
+
+test('leaving during the identity check never starts a late checkout',async()=>{
+ const abort=new AbortController()
+ let identityStarted,allowIdentity,settlements=0
+ const started=new Promise(resolve=>{identityStarted=resolve})
+ const identity=new Promise(resolve=>{allowIdentity=resolve})
+ const handler=staffRegisterRequest({origin,prefix,async authorize(){
+  identityStarted()
+  await identity
+  return {async checkout(){settlements++;return {status:'found',receipt}}}
+ }})
+ const source=request('/checkout',{body:tender})
+ const response=handler(new Request(source,{signal:abort.signal}))
+ await started
+ abort.abort()
+ allowIdentity()
+ assert.equal((await response).status,503)
+ assert.equal(settlements,0)
+})
+
+test('incomplete checkout body is cancelled and never reaches the signed database',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const f=fixture()
+ let streamCancelled=false,pulling
+ const pulled=new Promise(resolve=>{pulling=resolve})
+ const input=new ReadableStream({pull(){pulling()},cancel(){streamCancelled=true}},{highWaterMark:0})
+ const pending=f.handler(new Request(origin+prefix+'/checkout',{
+  method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:input,duplex:'half',
+ }))
+ await pulled
+ t.mock.timers.tick(3000)
+ const response=await pending
+ assert.equal(response.status,503)
+ assert.equal(streamCancelled,true)
+ assert.deepEqual(f.calls,[])
+})
+
+test('unconfirmed checkout is never replayed; a separate exact receipt read can recover it',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let started,finish
+ const dispatched=new Promise(resolve=>{started=resolve})
+ const delayed=new Promise(resolve=>{finish=resolve})
+ let settlements=0
+ const f=fixture({override:{checkout(){settlements++;started();return delayed}}})
+ const pending=f.handler(request('/checkout',{body:tender}))
+ await dispatched
+ t.mock.timers.tick(7000)
+ const result=await pending
+ assert.equal(result.status,503)
+ assert.deepEqual(await result.json(),{status:'unavailable'})
+ finish({status:'found',receipt})
+ const read=await f.handler(request('/receipt'+query(ref)))
+ assert.equal(read.status,200)
+ assert.deepEqual(await read.json(),{status:'found',receipt})
+ assert.equal(settlements,1)
+ assert.deepEqual(f.calls,[['receipt',ref]])
+})
+
+test('cashier receipt dates cannot roll over to a different calendar day',async()=>{
+ const cases=[
+  ['2032-02-29T23:59:49.123456+01:00',200],
+  ['2034-01-03T08:30:09Z',200],
+  ['2034-02-29T23:59:49Z',503],
+  ['2034-04-31T08:30:09+02:00',503],
+  ['2034-01-03T08:30:09',503],
+  ['2034-01-03',503],
+  ['2',503],
+  [null,503],
+ ]
+ for(const [recordedAt,expected] of cases){
+  let reads=0
+  const body={...receipt,recordedAt}
+  const f=fixture({override:{receipt:async r=>{
+   reads++
+   assert.deepEqual(r,ref)
+   return {status:'found',receipt:body}
+  }}})
+  const res=await f.handler(request('/receipt'+query(ref)))
+  assert.equal(res.status,expected,String(recordedAt))
+  assert.deepEqual(await res.json(),expected===200?{status:'found',receipt:body}:{status:'unavailable'})
+  assert.equal(reads,1)
+  assert.deepEqual(f.calls,[],'reading a receipt never starts another sale')
+ }
+})
+
+test('bar and merch return the confirmed station-specific totals without changing tender type',async()=>{
+ const bar={...ref,station:'bar'}
+ const merch={...ref,station:'merch'}
+ for(const [desk,order,summary] of [
+  [bar,{receivedHalfUnits:10,receivedHalfPieces:0,tiles:[{tileId:id(7),quantity:2,unitVouchers:2}],ecoCup:{revision:1,returned:1}},
+   {redeemedHalfUnits:10,receivedHalfPieces:0,originalCents:0,cashCents:0,issuedVouchers:0,cupEligible:2,cupReturned:1,cupUnitHalfUnits:2,
+    lines:[{tileId:id(7),label:'Fixture drink',quantity:2,unitHalfUnits:4}]}],
+  [merch,{receivedCents:1100,tiles:[{tileId:id(8),quantity:1,unitCents:1099}]},
+   {originalCents:1099,cashCents:1100,redeemedHalfUnits:0,issuedVouchers:0,
+    lines:[{tileId:id(8),label:'Fixture shirt',quantity:1,unitCents:1099}]}],
+ ]){
+  const confirmed={...desk,receiptId:id(5),...summary}
+  const checkout={...desk,...order}
+  const f=fixture({override:{
+   checkout:async intent=>{assert.deepEqual(intent,checkout);return {status:'found',receipt:confirmed}},
+   receipt:async selected=>{assert.deepEqual(selected,desk);return {status:'found',receipt:confirmed}},
+  }})
+  for(const req of [request('/checkout',{body:checkout}),request('/receipt'+query(desk))]){
+   const response=await f.handler(req)
+   assert.equal(response.status,200,desk.station)
+   assert.deepEqual(await response.json(),{status:'found',receipt:confirmed})
+  }
+  const different={...confirmed,cashCents:desk.station==='bar'?500:1099}
+  const mismatch=fixture({override:{checkout:async()=>({status:'found',receipt:different})}})
+  const response=await mismatch.handler(request('/checkout',{body:checkout}))
+  assert.equal(response.status,503,desk.station)
+  assert.deepEqual(await response.json(),{status:'unavailable'})
+ }
+})
+
+test('old register sessions only expose resolution controls when the backend can confirm them',async()=>{
+ const notAvailable=fixture({override:{shiftSummary:undefined,closeUnbooked:undefined,photo:undefined}})
+ for(const req of [
+  request('/shift-summary'+query(scope)),
+  request('/tile-photo'+query({...scope,station:'merch',tileId:id(8)})),
+  request('/close-unbooked',{body:{ref,tenderClear:true}}),
+ ]){
+  const response=await notAvailable.handler(req)
+  assert.equal(response.status,404)
+  assert.deepEqual(await response.json(),{status:'unavailable'})
+ }
+ assert.deepEqual(notAvailable.calls,[])
+})
+
+test('cashier viewing keeps incomplete active shifts distinct from a confirmed inactive shift',async()=>{
+ let active=scope
+ const f=fixture({override:{discover:async()=>active}})
+ for(const incomplete of [
+  {},[],{...scope,workSessionId:null},{...scope,workplaceId:null},{...scope,eventId:null},
+  {...scope,station:'entrance'},
+ ]){
+  active=incomplete
+  const res=await f.handler(request('/active-register'))
+  assert.equal(res.status,503)
+  assert.deepEqual(await res.json(),{status:'unavailable'})
+ }
+ active=null
+ assert.deepEqual(await (await f.handler(request('/active-register'))).json(),null)
+ active={...scope,station:'bar'}
+ assert.deepEqual(await (await f.handler(request('/active-register'))).json(),active)
+ assert.deepEqual(f.calls,[])
+})
+
+test('cashier history distinguishes a confirmed absent or closed attempt from a temporarily incomplete read',async()=>{
+ const closed={status:'closed-unbooked',closure:{...ref,status:'closed-unbooked'}}
+ let read=null
+ const f=fixture({override:{receipt:async selected=>{assert.deepEqual(selected,ref);return read}}})
+ for(const [result,status,body] of [
+  [null,503,{status:'unavailable'}], [[],503,{status:'unavailable'}],
+  [{status:'absent',morePages:true},503,{status:'unavailable'}],
+  [{status:'closed-unbooked',closure:{...ref}},503,{status:'unavailable'}],
+  [{status:'absent'},200,{status:'absent'}],[closed,200,closed],
+  [{status:'found',receipt},200,{status:'found',receipt}],
+ ]){
+  read=result
+  const reply=await f.handler(request('/receipt'+query(ref)))
+  assert.equal(reply.status,status)
+  assert.deepEqual(await reply.json(),body)
+ }
+ assert.deepEqual(f.calls,[])
+})
+
+test('missing optional cashier capabilities do not prevent normal catalogue and receipt reads',async()=>{
+ const f=fixture({override:{shiftSummary:undefined,photo:undefined,closeUnbooked:undefined}})
+ const bar={...scope,station:'bar'}
+ for(const req of [
+  request('/shift-summary'+query(scope)),
+  request('/tile-photo'+query({...bar,tileId:id(7)})),
+  request('/close-unbooked',{body:{ref,tenderClear:true}}),
+ ]){
+  const res=await f.handler(req)
+  assert.equal(res.status,404)
+  assert.deepEqual(await res.json(),{status:'unavailable'})
+ }
+ assert.deepEqual(await (await f.handler(request('/catalogue'+query(scope)))).json(),catalogue)
+ assert.deepEqual(await (await f.handler(request('/receipt'+query(ref)))).json(),{status:'found',receipt})
+ assert.deepEqual(f.calls,[['catalogue',scope],['receipt',ref]])
+})

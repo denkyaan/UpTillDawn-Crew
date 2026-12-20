@@ -1,9 +1,11 @@
 "use client"
 
 import Link from "next/link"
-import { useEffect } from "react"
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { acceptShiftHandover, saveShiftHandover } from "@/lib/actions/uptilldawn"
 import { handoverCanBeAccepted, type HandoverStatus } from "@/lib/shift-handover"
+import {handoverSaveCopy} from "@/lib/operations/handover-save-receipt"
+import type {SupportedUiLocale} from "@/lib/locale-preferences"
 import type { Json } from "@/types/crew-database"
 
 export type HandoverScope={
@@ -11,6 +13,7 @@ export type HandoverScope={
   eventName:string
   workplaceId:string
   workplaceName:string
+  candidatesUnavailable?:boolean
 }
 
 export type HandoverCandidate={
@@ -88,18 +91,46 @@ function canAccept(row:HandoverView){
   })
 }
 
+function HandoverActionForm({children,action,locale,className}:{
+ children:ReactNode;action:(fd:FormData)=>Promise<void>;locale:SupportedUiLocale;className?:string
+}){
+ const active=useRef(false)
+ const [busy,setBusy]=useState(false)
+ const [unconfirmed,setUnconfirmed]=useState(false)
+
+ async function submit(event:FormEvent<HTMLFormElement>){
+  event.preventDefault()
+  if(active.current)return
+  const submitter=(event.nativeEvent as SubmitEvent).submitter
+  const payload=new FormData(event.currentTarget,submitter??undefined)
+  active.current=true
+  setBusy(true)
+  setUnconfirmed(false)
+  try{await action(payload)}
+  catch{setUnconfirmed(true)}
+  finally{active.current=false;setBusy(false)}
+ }
+
+ return <form action={action} onSubmit={submit} aria-busy={busy} className={className}>
+  <fieldset disabled={busy} className="contents">{children}</fieldset>
+  {unconfirmed&&<p role="alert" data-no-translate className="mt-2 text-sm text-amber-600">{handoverSaveCopy[locale]}</p>}
+ </form>
+}
+
 export function ShiftHandoverPanel({
   userId,
   scopes,
   candidates,
   handovers,
   focusHandoverId,
+  locale="nl",
 }:{
   userId:string
   scopes:HandoverScope[]
   candidates:HandoverCandidate[]
   handovers:HandoverView[]
   focusHandoverId?:string
+  locale?:SupportedUiLocale
 }){
   const incomingReady=handovers.filter(row=>row.incomingResponsibleId===userId&&row.status==="ready")
   const accepted=handovers.filter(row=>row.status==="accepted").slice(0,3)
@@ -136,10 +167,10 @@ export function ShiftHandoverPanel({
             {row.openTaskIds.length>0&&<Link href="/tasks" className="rounded-lg border px-3 py-2">OPEN TAKEN BEKIJKEN</Link>}
             {row.openIncidentIds.length>0&&<Link href="/incidents" className="rounded-lg border px-3 py-2">OPEN INCIDENTEN BEKIJKEN</Link>}
           </div>
-          {canAccept(row)&&<form action={acceptShiftHandover}>
+          {canAccept(row)&&<HandoverActionForm action={acceptShiftHandover} locale={locale}>
             <input type="hidden" name="handover_id" value={row.id}/>
             <button className="w-full rounded-lg bg-violet-600 p-3 font-bold text-white">OVERDRACHT ACCEPTEREN</button>
-          </form>}
+          </HandoverActionForm>}
         </article>
       })}
     </div>}
@@ -154,13 +185,15 @@ export function ShiftHandoverPanel({
       const options=candidates.filter(item=>item.eventId===scope.eventId&&item.workplaceId===scope.workplaceId)
       return <details key={scope.eventId+":"+scope.workplaceId} className="rounded-xl border p-3" open={Boolean(current)}>
         <summary data-assigned-workplace-id={scope.workplaceId} className="cursor-pointer font-semibold">{scope.eventName} · {scope.workplaceName}{current?" · "+(current.status==="ready"?"klaar":"concept"):""}</summary>
-        <form action={saveShiftHandover} className="mt-3 grid gap-3">
+        <HandoverActionForm action={saveShiftHandover} locale={locale} className="mt-3">
+         <fieldset disabled={scope.candidatesUnavailable} className="grid gap-3">
           <input type="hidden" name="event_id" value={scope.eventId}/>
           <input type="hidden" name="workplace_id" value={scope.workplaceId}/>
           <label className="grid gap-1 text-sm">
             Inkomende verantwoordelijke
-            <select name="incoming_user_id" defaultValue={current?.incomingResponsibleId||""} className="rounded-lg border bg-background p-3">
+            <select name="incoming_user_id" required defaultValue={current?.incomingResponsibleId||""} className="rounded-lg border bg-background p-3">
               <option value="">Nog niet gekozen</option>
+              {scope.candidatesUnavailable&&current?.incomingResponsibleId&&<option value={current.incomingResponsibleId}>{current.incomingName||"Verantwoordelijke"}</option>}
               {options.map(option=><option key={option.userId} value={option.userId}>{option.fullName}</option>)}
             </select>
           </label>
@@ -176,12 +209,13 @@ export function ShiftHandoverPanel({
             <p className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">Snapshot: {current.openTaskIds.length} open taken · {current.openIncidentIds.length} open incidenten. Opnieuw klaarzetten vernieuwt de snapshot.</p>
             <InventorySnapshot snapshot={current.inventorySnapshot}/>
           </>}
-          {!options.length&&<p className="text-sm text-muted-foreground">Er is momenteel geen andere verantwoordelijke aan deze werkplek gekoppeld. Een concept kan wel worden opgeslagen.</p>}
+          {!scope.candidatesUnavailable&&!options.length&&<p className="text-sm text-muted-foreground">Er is momenteel geen andere verantwoordelijke aan deze werkplek gekoppeld. Een concept kan wel worden opgeslagen.</p>}
           <div className="grid gap-2 sm:grid-cols-2">
-            <button name="mark_ready" value="false" className="rounded-lg border p-3 font-bold">CONCEPT OPSLAAN</button>
+            <button name="mark_ready" value="false" formNoValidate className="rounded-lg border p-3 font-bold">CONCEPT OPSLAAN</button>
             <button name="mark_ready" value="true" disabled={!options.length} className="rounded-lg bg-violet-600 p-3 font-bold text-white disabled:opacity-50">KLAAR VOOR OVERDRACHT</button>
           </div>
-        </form>
+         </fieldset>
+        </HandoverActionForm>
       </details>
     })}
 

@@ -1,3 +1,4 @@
+import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from "../../../lib/request-deadline.ts"
 import {supabase} from "./supabase"
 import {requireUuid,verifyOwnSession} from "./operational-writes"
 import {validateCheckinDecision} from "../shared/approval-validation"
@@ -24,25 +25,27 @@ export async function pendingReviewCheckouts(eventId:string|null,signal:AbortSig
  if(error)throw new Error("pending_checkouts_unavailable")
  return (data||[]) as PendingCheckout[]
 }
-export async function decideAllowedCheckout(id:string,approve:boolean,notes:string):Promise<void>{
+// The authoritative SQL returns the exact selected attendance ID, for
+// either decision. A lost or unrelated reply is never an acknowledgement.
+async function confirmDecision(
+ id:string,approve:boolean,notes:string,error:string,
+ query:(clean:string|null)=>CancellableQuery<{data:unknown;error:unknown}>,
+){
  requireUuid(id)
  const clean=validateCheckinDecision(approve,notes)
  await verifyOwnSession()
- // This audited DB RPC closes active breaks and work time only on approval.
- // Merely requesting a stop does not end the work session.
- const {error}=await supabase().rpc("upt_decide_check_out",{
+ const result=await withRequestDeadline(8000,signal=>requestQueryOnce(query(clean),signal)).catch(()=>null)
+ if(result?.error!==null||typeof result.data!=="string"||result.data.toLowerCase()!==id.toLowerCase())
+  throw new Error(error)
+}
+
+export async function decideAllowedCheckout(id:string,approve:boolean,notes:string):Promise<void>{
+ return confirmDecision(id,approve,notes,"checkout_decision_rejected",clean=>supabase().rpc("upt_decide_check_out",{
   p_check_out:id,p_approve:approve,p_notes:clean
- })
- if(error)throw new Error("checkout_decision_rejected")
+ }))
 }
 export async function decideAllowedCheckin(id:string,approve:boolean,notes:string):Promise<void>{
- requireUuid(id)
- const clean=validateCheckinDecision(approve,notes)
- await verifyOwnSession()
- // Authoritative server contract rejects own-hour approvals, wrong reviewer,
- // expired shift windows and duplicate decisions; creates work session only on approval.
- const {error}=await supabase().rpc("upt_decide_check_in",{
+ return confirmDecision(id,approve,notes,"checkin_decision_rejected",clean=>supabase().rpc("upt_decide_check_in",{
   p_check_in:id,p_approve:approve,p_notes:clean
- })
- if(error)throw new Error("checkin_decision_rejected")
+ }))
 }

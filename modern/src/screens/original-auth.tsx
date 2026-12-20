@@ -57,7 +57,11 @@ export default function OriginalAuth(){
  else if(["staff","responsible","admin","promotion","administration"].includes(portal))
   screen=<LoginForm key={portal} portal={portal as Parameters<typeof LoginForm>[0]["portal"]}/>
  else if(pathname==="/signup")screen=<SignupPage/>
- else if(pathname==="/forgot-password")screen=<ForgotPasswordForm initialError={new URLSearchParams(search).get("error")==="invalid_or_expired"?"De herstel-link is ongeldig of verlopen. Vraag hieronder een nieuwe herstel-link aan.":null}/>
+ else if(pathname==="/forgot-password"){
+  const error=new URLSearchParams(search).get("error")
+  screen=<ForgotPasswordForm initialError={error==="invalid_or_expired"?"De herstel-link is ongeldig of verlopen. Vraag hieronder een nieuwe herstel-link aan.":
+   error==="temporarily_unavailable"?"Aanmelden tijdelijk niet beschikbaar. Probeer opnieuw.":null}/>
+ }
  else if(pathname==="/auth/reset-password")screen=<ResetPasswordPage/>
  else if(pathname==="/verify-email")screen=<VerifyEmailClient/>
  else if(pathname==="/pending-approval")screen=<PendingApproval/>

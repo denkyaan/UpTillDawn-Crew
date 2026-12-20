@@ -6,19 +6,36 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39589'
-const plan=browserEvidencePlan({root,fixture:'sync-discard',tracked:['components/crew/sync-center.tsx'],bundleUrl:origin+'/bundle.js'})
+const plan=browserEvidencePlan({root,fixture:'sync-discard',tracked:['components/crew/sync-center.tsx','lib/crew-queue.ts'],bundleUrl:origin+'/bundle.js'})
 const stubs={
  '@/lib/providers':'export const useAuth=()=>({user:{id:"fixture-crew"}})',
- '@/lib/supabase/crew-client':'export const createClient=()=>{throw Error("OFFLINE_FIXTURE_NETWORK_FORBIDDEN")}',
+ '@/lib/supabase/crew-client':`export const createClient=()=>{
+  if(!window.fixture.allowSync)throw Error('OFFLINE_FIXTURE_NETWORK_FORBIDDEN')
+  return {
+   auth:{getUser:async()=>{
+    if(window.fixture.awaitSession)throw Error('Fixture session temporarily unavailable')
+    return {data:{user:{id:'fixture-crew'}},error:null}
+   }},
+   rpc:async(name,args)=>{
+    if(name!=='upt_sync_operation')throw Error('Unexpected queued action')
+    window.fixture.sent.push(args)
+    return {data:{id:'10000000-0000-4000-8000-000000000003'},error:null}
+   },
+  }
+ }`,
 }
 const {outputFiles}=await build({...plan.buildOptions,bundle:true,write:false,absWorkingDir:root,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
   import {SyncCenter} from './components/crew/sync-center'
+  import {enqueue} from './lib/crew-queue'
   import {LocaleSync} from './components/locale-sync'
-  const fixture={writes:[],rejects:[],abort:true}
+  const fixture={writes:[],rejects:[],sent:[],abort:true}
   window.fixture=fixture
   window.addEventListener('unhandledrejection',event=>fixture.rejects.push(String(event.reason)))
+  fixture.saveChecklist=()=>enqueue('fixture-crew','checklist_item',{
+   item_id:'10000000-0000-4000-8000-000000000003',done:true,
+  })
   const open=()=>new Promise((resolve,reject)=>{
    const request=indexedDB.open('uptilldawn-operations',2)
    request.onupgradeneeded=()=>{
@@ -34,6 +51,19 @@ const {outputFiles}=await build({...plan.buildOptions,bundle:true,write:false,ab
     request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)
    })}finally{db.close()}
   }
+  fixture.seedPauses=async()=>{
+   const db=await open()
+   try{await new Promise((resolve,reject)=>{
+    const tx=db.transaction('operations','readwrite'),store=tx.objectStore('operations')
+    const row={userId:'fixture-crew',createdAt:Date.now(),attempts:0,type:'stop_break'}
+    store.put({...row,id:'fixture-unreadable-stop',payload:{}})
+    store.put({...row,id:'fixture-recorded-stop',createdAt:row.createdAt+1,
+     payload:{break_operation_id:'10000000-0000-4000-8000-000000000002'}})
+    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)
+   })}finally{db.close()}
+   fixture.allowSync=true
+   window.dispatchEvent(new Event('crew-queue-change'))
+  }
   async function seed(){
    const db=await open()
    const row={userId:'fixture-crew',createdAt:Date.now(),attempts:0,payload:{}}
@@ -44,6 +74,15 @@ const {outputFiles}=await build({...plan.buildOptions,bundle:true,write:false,ab
     tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)
    })
    db.close()
+   const all=IDBObjectStore.prototype.getAll
+   IDBObjectStore.prototype.getAll=function(...args){
+    const req=all.apply(this,args)
+    if(fixture.stallNext===this.name){
+     fixture.stallNext=null
+     Object.defineProperty(req,'onsuccess',{set(callback){fixture.late=()=>callback.call(req)}})
+    }
+    return req
+   }
    const remove=IDBObjectStore.prototype.delete
    fixture.changeElsewhere=async add=>{
     const db=await open()
@@ -87,8 +126,8 @@ const absent={
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
 try{
- for(const [lang,[opLabel,uploadLabel,error,opSuccess,uploadSuccess,opConfirm,uploadConfirm]] of Object.entries(labels)){
-  const page=await browser.newPage({locale:lang,offline:true,viewport:{width:lang==='nl'||lang==='de'?390:1280,height:840}})
+ for(const [lang,[opLabel,uploadLabel,error,opSuccess,uploadSuccess,opConfirm,uploadConfirm]] of Object.entries(labels))for(const mobile of [false,true]){
+  const page=await browser.newPage({locale:lang,offline:true,isMobile:mobile,hasTouch:mobile,viewport:{width:mobile?390:1280,height:840}})
   await coverage?.start(page)
   const errors=[]
   page.on('pageerror',err=>errors.push(err.message))
@@ -98,6 +137,7 @@ try{
     ?{contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)}
     :{contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+lang+'"><main></main><script src="/bundle.js"></script></html>'})
   })
+  await page.addInitScript(()=>{const run=window.setTimeout.bind(window);window.setTimeout=(fn,n,...args)=>run(fn,n===2200?400:n,...args)})
   await page.goto(origin+'/sync')
   const ids=store=>page.evaluate(store=>window.fixture.ids(store),store)
   async function clickDialog(button,accept){
@@ -116,6 +156,14 @@ try{
    const button=page.getByRole('button',{name:label,exact:true})
    await button.waitFor()
    const count=await page.evaluate(()=>window.fixture.writes.length)
+   await page.evaluate(store=>{window.fixture.stallNext=store},store)
+   assert.equal(await clickDialog(button,true),confirm)
+   await page.getByRole('status').filter({hasText:error}).waitFor({timeout:1800})
+   assert.equal(await page.evaluate(()=>window.fixture.writes.length),count)
+   await page.evaluate(()=>window.fixture.late())
+   assert.deepEqual(await ids(store),[id])
+   assert.equal(await button.isEnabled(),true,'a stalled lookup releases the original action')
+   assert.equal(await page.evaluate(()=>window.fixture.writes.length),count,'late lookup must not delete')
    const cancelPrompt=await clickDialog(button,false)
    assert.equal(await page.evaluate(()=>window.fixture.writes.length),count)
    await page.evaluate(()=>{window.fixture.abort=true})
@@ -144,12 +192,48 @@ try{
   await stale.waitFor({state:'detached'})
   assert.equal(await page.evaluate(()=>window.fixture.writes.length),writes,'a row already removed elsewhere is not written again')
   assert.deepEqual(await ids('operations'),[])
+  await page.evaluate(()=>window.fixture.seedPauses())
+  await page.context().setOffline(false)
+  const sync=page.getByRole('button',{name:({
+   nl:'OPNIEUW SYNCHRONISEREN',fr:'RESYNCHRONISER',en:'SYNC AGAIN',de:'ERNEUT SYNCHRONISIEREN',
+  })[lang],exact:true})
+  const review=({
+   nl:'CONTROLE NODIG',fr:'VÉRIFICATION REQUISE',en:'CHECK REQUIRED',de:'PRÜFUNG ERFORDERLICH',
+  })[lang]
+  await sync.click()
+  const held=page.locator('article').filter({has:page.getByText(review,{exact:true})})
+  await held.waitFor()
+  assert.deepEqual(await ids('operations'),['fixture-recorded-stop','fixture-unreadable-stop'])
+  assert.deepEqual(await page.evaluate(()=>window.fixture.sent.map(row=>row.p_id)),['fixture-unreadable-stop'])
+  assert.equal(await clickDialog(held.getByRole('button',{name:opLabel,exact:true}),true),opConfirm)
+  await held.waitFor({state:'detached'})
+  await sync.click()
+  await page.locator('article').waitFor({state:'detached'})
+  assert.deepEqual(await ids('operations'),[])
+  assert.deepEqual(await page.evaluate(()=>window.fixture.sent.map(row=>row.p_id)),['fixture-unreadable-stop','fixture-recorded-stop'])
+  const checklist=await page.evaluate(()=>{
+   window.fixture.awaitSession=true
+   return window.fixture.saveChecklist()
+  })
+  await page.locator('article').waitFor()
+  assert.deepEqual(await ids('operations'),[checklist])
+  assert.deepEqual(await page.evaluate(()=>window.fixture.sent.map(row=>row.p_id)),
+   ['fixture-unreadable-stop','fixture-recorded-stop'])
+  await page.evaluate(()=>{window.fixture.awaitSession=false})
+  await sync.click()
+  await page.locator('article').waitFor({state:'detached'})
+  assert.deepEqual(await ids('operations'),[])
+  assert.deepEqual(await page.evaluate(()=>window.fixture.sent.at(-1)),{
+   p_id:checklist,p_type:'checklist_item',p_payload:{item_id:'10000000-0000-4000-8000-000000000003',done:true},
+  })
+  assert.equal(await page.evaluate(id=>window.fixture.sent.filter(row=>row.p_id===id).length,checklist),1)
   assert.deepEqual(await page.evaluate(()=>window.fixture.rejects),[])
   assert.deepEqual(errors,[])
   await coverage?.finish(page)
+  console.log('PASS stalled local lookup, rollback, scoped pause reconciliation and checklist retry',lang,mobile?'mobile':'desktop')
   await page.close()
  }
  coverage?.write()
- console.log('PASS NL/FR/EN/DE: cancellation, real IndexedDB rollback, feedback and explicit successful retry for queued action and file')
+ console.log('Offline queue: 8/8 profiles; real IndexedDB rollback, explicit removal ordered pause and checklist confirmation')
 
 }finally{await browser.close()}

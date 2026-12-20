@@ -1,4 +1,7 @@
-import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
+
+import {priceListDocumentTitle,workplaceTextDocumentFileName,eventDocumentDescriptionPreview} from '../../../lib/crew/price-list-document-title.ts'
+import {uploadChecklistEvidence,confirmChecklistCompletion,ChecklistCompletionFailure,checklistCompletionFailure} from "../../../lib/crew/checklist-completion-result.ts"
+import {confirmedDocumentWorkplace,confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed,uploadEventDocumentOnce} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Ninth guarded extraction: original text documents, checklist photo and
 // personnel cleanup. Main UI and production are unchanged; public writes off.
 import {z} from "zod"
@@ -19,33 +22,30 @@ export const nativeWaveNineAllowed=(id:string|null):id is NativeWaveNineActionId
 const title=z.string().trim().min(1).max(200)
 const text=z.string().trim().min(1).max(12000)
 function check(result:{error?:unknown}){if(result.error)throw Error("Source operation denied")}
-async function writeTextDocument(fd:FormData,db:any,userId:string,priceList:boolean){
+async function writeTextDocument(fd:FormData,db:any,userId:string,priceList:boolean,signal:AbortSignal){
  const event=uuid(fd.get("event_id")),workplace=uuid(fd.get("workplace_id"))
  const name=priceList?title.parse(fd.get("workplace_name")):title.parse(fd.get("title"))
  const body=text.parse(fd.get(priceList?"price_list_text":"content"))
- const {data:post,error:postError}=await db.from("workplaces")
-  .select("event_id,is_active").eq("id",workplace).single()
- if(postError||!post?.is_active||post.event_id!==event)
+ if(!await confirmedDocumentWorkplace(event,active=>db.from("workplaces")
+  .select("event_id,is_active").eq("id",workplace).retry(false).abortSignal(active).single(),signal))
   throw Error("Source workplace validation denied")
- const heading=title.parse(priceList?"Prijslijst · "+name:name)
- const safe=name.replace(/[^a-z0-9-_]+/gi,"-").slice(0,priceList?60:80)||
-  (priceList?"prijslijst":"inventaris")
- const fileName=priceList?safe+"-prijzen.txt":safe+".txt"
+ const heading=title.parse(priceList?priceListDocumentTitle(name):name)
+ const fileName=workplaceTextDocumentFileName(name,priceList?"price-list":"inventory")
  const path=userId+"/document/"+crypto.randomUUID()+".txt"
  const blob=new Blob([body],{type:"text/plain"})
- check(await db.storage.from("work-media").upload(path,blob,{
+ await uploadEventDocumentOnce(path,()=>db.storage.from("work-media").upload(path,blob,{
   contentType:"text/plain",upsert:false
- }))
+ }),signal)
  const args={
    p_event:event,p_workplace:workplace,p_kind:"technical",p_audience:"employee",
-   p_title:heading,p_description:body.slice(0,2000),p_storage_path:path,
+   p_title:heading,p_description:eventDocumentDescriptionPreview(body),p_storage_path:path,
    p_file_name:fileName,p_mime_type:"text/plain",
    p_file_size_bytes:new TextEncoder().encode(body).byteLength,
    p_offline_critical:true
  }
- await confirmUploadedEventDocument(db,userId,args,()=>db.rpc("upt_create_event_document",args))
+ await confirmUploadedEventDocument(db,userId,args,active=>db.rpc("upt_create_event_document",args).retry(false).abortSignal(active),signal)
 }
-async function finishChecklistItem(fd:FormData,db:any,userId:string){
+async function finishChecklistItem(fd:FormData,db:any,userId:string,signal:AbortSignal){
  const item=uuid(fd.get("item_id"))
  const raw=fd.get("photo")
  const photo=raw instanceof File&&raw.size>0?raw:null
@@ -56,18 +56,21 @@ async function finishChecklistItem(fd:FormData,db:any,userId:string){
  }
  let path:string|undefined
  if(photo){
-  const verified=await validateUploadSecurity(photo,{allowDocuments:false})
-  if(verified.kind!=="image")throw Error("Not a checklist photo")
-  path=userId+"/checklist/"+item+"/"+crypto.randomUUID()+"."+verified.extension
-  check(await db.storage.from("work-media").upload(path,photo,{
-   contentType:photo.type,upsert:false
-  }))
+  try{
+   const verified=await validateUploadSecurity(photo,{allowDocuments:false})
+   if(verified.kind!=="image")throw Error("Not a checklist photo")
+   path=userId+"/checklist/"+item+"/"+crypto.randomUUID()+"."+verified.extension
+   const object=path
+   await uploadChecklistEvidence(()=>db.storage.from("work-media").upload(object,photo,{contentType:photo.type,upsert:false}),signal)
+  }catch(error){if(error instanceof ChecklistCompletionFailure)throw error;throw new ChecklistCompletionFailure('rejected')}
  }
- const result=await db.rpc("upt_set_operational_checklist_item",{
-  p_item:item,p_complete:true,...(path?{p_photo_path:path}:{})
+ await confirmChecklistCompletion({
+  item,actor:userId,path,parent:signal,
+  write:active=>db.rpc("upt_set_operational_checklist_item",{p_item:item,p_complete:true,...(path?{p_photo_path:path}:{})}).retry(false).abortSignal(active),
+  read:signal=>db.from("checklist_items").select("id,completed_by,completed_at,photo_path")
+   .eq("id",item).retry(false).abortSignal(signal).maybeSingle(),
+  remove:path=>db.storage.from("work-media").remove([path]),
  })
- if(result.error&&path)await db.storage.from("work-media").remove([path])
- check(result)
 }
 async function deleteOriginalPersonnel(fd:FormData,db:any,actor:string){
  const target=uuid(fd.get("user_id"))
@@ -105,17 +108,18 @@ export async function nativeWaveNineResponse(
  try{
   switch(action){
    case "createInventoryTextEntry":
-    await writeTextDocument(fd,client,actor.id,false);break
+    await writeTextDocument(fd,client,actor.id,false,req.signal);break
    case "createPriceListTextEntry":
-    await writeTextDocument(fd,client,actor.id,true);break
+    await writeTextDocument(fd,client,actor.id,true,req.signal);break
    case "completeOperationalChecklistItem":
-    await finishChecklistItem(fd,client,actor.id);break
+    await finishChecklistItem(fd,client,actor.id,req.signal);return done({saved:true})
    case "deletePersonnel":
     await deleteOriginalPersonnel(fd,client,actor.id);break
    default:return failure(404,"unknown_action")
   }
   return done()
  }catch(error){
+  if(error instanceof ChecklistCompletionFailure)return checklistCompletionFailure(req,error)
   if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(req)
   return failure(422,"action_failed")
  }

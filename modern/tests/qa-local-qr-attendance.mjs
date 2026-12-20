@@ -16,13 +16,14 @@ const mocks={
   const scenario=()=>new URLSearchParams(location.search).get("case")??"normal"
   const rpc=async(name,args)=>{
    window.calls.push({name,args})
-   if(name==="upt_confirm_shift"||name==="upt_acknowledge_briefing"){window.confirmed=true;return {data:true,error:null}}
+   if(name==="upt_confirm_shift"||name==="upt_acknowledge_briefing"){window.confirmed=true;return {status:204,data:null,error:null}}
    if(name!=="upt_qr_request")throw Error("unexpected rpc")
+   if(scenario()==="missing-next"&&window.calls.length===1)return {data:{action:"outside_window"},error:null}
    if(scenario()==="malformed"&&window.calls.length===1)return {data:{action:"confirm_required",kind:"shift",items:[]},error:null}
    if(scenario()==="unavailable"&&window.calls.length===1)throw Error("network error")
    if(scenario()==="outside-winter")return {data:{action:"outside_window",next_start:"2026-12-19T23:30:00Z"},error:null}
    if(scenario()==="outside-summer")return {data:{action:"outside_window",next_start:"2026-07-14T22:30:00Z"},error:null}
-   if(["outside","malformed","unavailable"].includes(scenario()))return {data:{action:"outside_window",next_start:null},error:null}
+   if(["outside","malformed","unavailable","missing-next"].includes(scenario()))return {data:{action:"outside_window",next_start:null},error:null}
    if(scenario()==="remote-stop"){
     if(window.requested)return {data:{action:"pending",kind:"stop",request_id:id},error:null}
     if(args?.p_remote===true){
@@ -52,18 +53,30 @@ const mocks={
    if(args?.p_contact_confirmed===false)return {data:{action:"remote_required",kind:"start",shift_id:shift,reviewer:"responsible"},error:null}
    return {data:{action:"contact",kind:"start",shift_id:shift},error:null}
   }
-  const client={rpc:(name,args)=>({abortSignal:()=>rpc(name,args)})}
+  const client={rpc:(name,args)=>{const request={retry:()=>request,abortSignal:()=>rpc(name,args)};return request}}
   export function createClient(){return client}
  `,
+ "@/lib/server-locale":'export async function requestUiLocale(){return new URLSearchParams(location.search).get("locale")??"nl"}',
  "@/lib/supabase/crew-server":`
-  export async function createClient(){return {
-   auth:{getUser:async()=>({data:{user:location.search==="?anon"?null:{id:"fixture-user"}}})},
-   rpc:async(name,args)=>{
-    window.calls.push({name,args})
-    if(location.search==="?missing")return {data:null,error:null}
-    return {data:{route:"/inventory"},error:null}
+  export async function createClient(){
+   const mode=new URLSearchParams(location.search).get("mode")
+   return {
+    auth:{getUser:async()=>{
+     if(mode==="session-outage")return {data:{user:null},error:{status:503}}
+     return {data:{user:location.search==="?anon"||mode==="anonymous"?null:{id:"fixture-user"}}}
+    }},
+    rpc(name,args){
+     window.calls.push({name,args})
+     if(name==="upt_current_profile")return {abortSignal:async()=>mode==="profile-outage"?{data:null,error:{code:"offline"}}:
+      {data:[{id:"fixture-user",approved:mode!=="unapproved",account_blocked:false}],error:null}}
+     return {abortSignal:async()=>{
+      if(mode==="resource-outage")return {data:null,error:{code:"offline"}}
+      if(location.search==="?missing")return {data:null,error:null}
+      return {data:{route:"/inventory"},error:null}
+     }}
+    }
    }
-  }}
+  }
  `
 }
 let javascript
@@ -75,19 +88,23 @@ await new Promise((ok,fail)=>{server.once("error",fail);server.listen(0,"127.0.0
 const origin=`http://127.0.0.1:${server.address().port}`
 let browser
 try{
- const plan=browserEvidencePlan({root,fixture:"qr-attendance-status",tracked:["components/crew/qr-shift-request.tsx","lib/qr-attendance-copy.ts"],bundleUrl:origin+"/fixture.js"})
+ const plan=browserEvidencePlan({root,fixture:"qr-attendance-status",tracked:["components/crew/qr-shift-request.tsx","lib/qr-attendance-copy.ts","lib/qr-attendance-status.ts"],bundleUrl:origin+"/fixture.js"})
  const fixture=await build({...plan.buildOptions,absWorkingDir:root,stdin:{contents:`
  import React from "react"
  import {createRoot} from "react-dom/client"
  import Attendance from "./components/crew/qr-shift-request"
  import ResourcePage from "./app/q/[code]/page"
+ import QrEntryPage from "./app/qr/page"
  window.calls=[]
  if(location.pathname==="/qr")createRoot(document.querySelector("#root")).render(React.createElement(Attendance))
- else ResourcePage({params:Promise.resolve({code:"crew-fixture-inventory"})}).catch(error=>{
+ else if(location.pathname==="/entry")QrEntryPage().then(element=>createRoot(document.querySelector("#root")).render(element)).catch(error=>{
+  document.querySelector("#root").textContent=error.to??"unexpected_error"
+ })
+ else ResourcePage({params:Promise.resolve({code:"crew-fixture-inventory"})}).then(element=>createRoot(document.querySelector("#root")).render(element)).catch(error=>{
   document.querySelector("#root").textContent=error.to??"unexpected_error"
  })
 `,resolveDir:root,loader:"tsx"},plugins:[{name:"fixture-rpcs",setup(plugin){
- plugin.onResolve({filter:/^(next\/(link|navigation)|@\/lib\/supabase\/crew-(client|server))$/},args=>({path:args.path,namespace:"fixture"}))
+ plugin.onResolve({filter:/^(next\/(link|navigation)|@\/lib\/supabase\/crew-(client|server)|@\/lib\/server-locale)$/},args=>({path:args.path,namespace:"fixture"}))
  plugin.onLoad({filter:/.*/,namespace:"fixture"},args=>({contents:mocks[args.path],resolveDir:root,loader:"js"}))
 }}],alias:{"@":root},nodePaths:[resolve(root,"modern/node_modules")],jsx:"automatic",bundle:true,write:false,platform:"browser",logLevel:"silent"})
  javascript=fixture.outputFiles.find(file=>!file.path.endsWith(".map")).contents
@@ -130,6 +147,48 @@ try{
    assert.equal(call.args?.p_contact_confirmed,undefined)
    assert.notEqual(call.args?.p_remote,true)
   }
+  if(process.env.UPT_QR_RESOURCE_ONLY==="1"){
+   for(const [mode,lookups] of [["session-outage",0],["resource-outage",1]]){
+    const target=origin+"/q/crew-fixture-inventory?mode="+mode+"&locale="+language
+    await page.goto(target)
+    await page.getByRole("alert").getByText(qrAttendanceCopy[language].unavailable,{exact:true}).waitFor()
+    const retry=page.getByRole("link",{name:t.retry,exact:true})
+    assert.equal(await retry.getAttribute("href"),"/q/crew-fixture-inventory")
+    assert.equal(page.url(),target)
+    assert.equal((await calls()).length,lookups)
+    await tap(retry)
+    await page.getByText('/inventory',{exact:true}).waitFor()
+    assert.deepEqual(await calls(),[{name:"upt_resolve_qr_resource",args:{p_code:"crew-fixture-inventory"}}])
+   }
+   assert.deepEqual(errors,[])
+   await ctx.close()
+   console.log("PASS scanned QR resource can be retried after temporary access or lookup failure",language,name)
+   continue
+  }
+  const validateEntry=process.env.UPT_QR_ENTRY_ONLY==="1"
+  if(validateEntry){
+   for(const [mode,profileLookups] of [["session-outage",0],["profile-outage",1]]){
+    const target=origin+"/entry?mode="+mode+"&locale="+language
+    await page.goto(target)
+    await page.getByRole("alert").getByText(qrAttendanceCopy[language].unavailable,{exact:true}).waitFor()
+    assert.equal(await page.getByRole("link",{name:t.retry,exact:true}).getAttribute("href"),"/qr")
+    assert.equal(page.url(),target)
+    assert.equal((await calls()).length,profileLookups)
+    assert.ok((await calls()).every(call=>call.name==="upt_current_profile"))
+   }
+   for(const [mode,destination] of [["anonymous","/login?next=/qr"],["unapproved","/unauthorized"]]){
+    await page.goto(origin+"/entry?mode="+mode+"&locale="+language)
+    await page.getByText(destination,{exact:true}).waitFor()
+    assert.ok((await calls()).every(call=>call.name==="upt_current_profile"))
+   }
+   await page.goto(origin+"/entry?mode=approved&case=outside&locale="+language)
+   await heading(t.outside).waitFor()
+   assert.deepEqual((await calls()).map(call=>call.name),["upt_current_profile","upt_qr_request"])
+   assert.deepEqual(errors,[])
+   await ctx.close()
+   console.log("PASS QR entry handles temporary access reads, normal denial and approved controls",language,name)
+   continue
+  }
   await view("outside")
   await heading(t.main).waitFor()
   await heading(t.outside).waitFor()
@@ -148,7 +207,7 @@ try{
    assert.deepEqual(await calls(),[{name:"upt_qr_request",args:undefined}])
    await assertLocationUnused()
   }
-  for(const name of ["malformed","unavailable"]){
+  for(const name of ["malformed","unavailable","missing-next"]){
    await view(name)
    await retry().waitFor()
    assert.equal(await button("qr-confirm-shift").count(),0)

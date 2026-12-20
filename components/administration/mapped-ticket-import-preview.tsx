@@ -1,6 +1,7 @@
 "use client"
 import {useEffect,useRef,useState,type ChangeEvent} from "react"
 import {useRouter} from "next/navigation"
+import {readLocalCsvFile,unreadableLocalCsv} from "@/lib/administration/local-csv-file"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {validateTicketSalesCsv} from "@/lib/administration/ticket-import"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
@@ -47,6 +48,7 @@ export default function MappedTicketImportPreview({events,locale}:{events:EventC
  const [file,setFile]=useState<File|null>(null),[csv,setCsv]=useState<string|null>(null)
  const [feedback,setFeedback]=useState(""),[busy,setBusy]=useState(false)
  const [reviewRequired,setReviewRequired]=useState(false)
+ const reading=useRef<AbortController|null>(null)
  const checking=useRef(false),submitting=useRef(false)
  const [unconfirmed,checkReport]=recoveryCopy[locale]
  const selected=mappings.find(mapping=>mapping.id===mappingId)??null
@@ -72,20 +74,25 @@ export default function MappedTicketImportPreview({events,locale}:{events:EventC
    setMappingId(previous=>active.some(mapping=>mapping.id===previous)?previous:active[0]?.id??"")
    setLoadState("ready")
   }).catch(()=>{if(!controller.signal.aborted)setLoadState("error")})
-  return ()=>controller.abort()
+  return ()=>{controller.abort();reading.current?.abort()}
  },[])
  const eventName=events.find(event=>event.id===selected?.event_id)?.name??selected?.event_id??""
  const result=selected&&csv!==null?validateTicketSalesCsv(csv,selected.event_id,10000,selected.external_event_id):null
- function clearFile(){revision.current++;setFile(null);setCsv(null);setFeedback("")}
+ function clearFile(){revision.current++;reading.current?.abort();setFile(null);setCsv(null);setFeedback("")}
  async function onFileChange(event:ChangeEvent<HTMLInputElement>){
-  const chosen=event.target.files?.[0],version=++revision.current
+  reading.current?.abort()
+  const input=event.currentTarget,chosen=input.files?.[0],version=++revision.current
   setFile(null);setCsv(null);setFeedback("")
   if(!chosen)return
-  if(chosen.size===0||chosen.size>2_000_000||!chosen.name.toLowerCase().endsWith(".csv")){setFeedback(t.invalid);return}
+  if(chosen.size===0||chosen.size>2_000_000||!chosen.name.toLowerCase().endsWith(".csv")){input.value="";setFeedback(t.invalid);return}
+  const controller=new AbortController()
+  reading.current=controller
   try{
-   const content=await chosen.text()
-   if(version===revision.current){setCsv(content);setFile(chosen)}
-  }catch{if(version===revision.current)setFeedback(t.invalid)}
+   const content=await readLocalCsvFile(chosen,controller.signal)
+   if(version===revision.current&&!controller.signal.aborted){setCsv(content);setFile(chosen)}
+  }catch{
+   if(version===revision.current&&!controller.signal.aborted){input.value="";setFeedback(unreadableLocalCsv[locale])}
+  }finally{if(reading.current===controller)reading.current=null}
  }
  async function save(){
   if(busy||submitting.current||checking.current||reviewRequired||loadState!=="ready"||!selected||!file||!result||result.errors.length||!result.rows.length)return

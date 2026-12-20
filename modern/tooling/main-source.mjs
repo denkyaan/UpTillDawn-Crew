@@ -16,19 +16,27 @@ export function sourceFile(path){
 export function filesBelow(dir){return readdirSync(resolve(root,dir),{withFileTypes:true}).flatMap(x=>x.isDirectory()?filesBelow(dir+'/'+x.name):[dir+'/'+x.name])}
 export const pages=filesBelow('app/(app)').filter(p=>p.endsWith('/page.tsx')).concat(['app/maker-mode/page.tsx','app/god-mode/page.tsx','app/god-mode/login/page.tsx','app/god-mode/setup/page.tsx','app/qr/page.tsx','app/q/[code]/page.tsx'])
 export function routePath(file){return '/'+file.replace(/^app\//,'').replace(/\([^/]+\)\//g,'').replace(/\/page\.tsx$/,'').replace(/^page\.tsx$/,'').replace(/\[([^\]]+)\]/g,':$1')}
-export function parse(file,source=readFileSync(resolve(root,file),'utf8')){return ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,file.endsWith('.tsx')?ts.ScriptKind.TSX:file.endsWith('.jsx')?ts.ScriptKind.JSX:/\.[cm]?js$/.test(file)?ts.ScriptKind.JS:ts.ScriptKind.TS)}
+export function parse(file,source=readFileSync(resolve(root,file),'utf8'),setParentNodes=true){return ts.createSourceFile(file,source,ts.ScriptTarget.Latest,setParentNodes,file.endsWith('.tsx')?ts.ScriptKind.TSX:file.endsWith('.jsx')?ts.ScriptKind.JSX:/\.[cm]?js$/.test(file)?ts.ScriptKind.JS:ts.ScriptKind.TS)}
 export const directive=(node,value)=>Boolean(node.body&&ts.isBlock(node.body)&&node.body.statements.some(s=>ts.isExpressionStatement(s)&&ts.isStringLiteral(s.expression)&&s.expression.text===value))
 export const isAction=node=>ts.isFunctionDeclaration(node)&&directive(node,'use server')
 const isExport=node=>node.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword)
-export function exportedActions(file){
- const ast=parse(file)
- if(!ast.statements.some(s=>ts.isExpressionStatement(s)&&ts.isStringLiteral(s.expression)&&s.expression.text==='use server'))return []
- return ast.statements.filter(s=>ts.isFunctionDeclaration(s)&&isExport(s)&&s.name).map(s=>s.name.text)
+// Only skip files that cannot contain the directive. Escapes may decode to
+// the same directive text (e.g. "use \x73erver"), so retain AST validation there.
+function actionStatements(file){
+ const source=readFileSync(resolve(root,file),'utf8')
+ if(!source.includes('use server')&&!source.includes('\\'))return []
+ return parse(file,source,false).statements
 }
-const privateAuth=new Set(['signUp','signIn','signInAdmin','signOut','forgotPassword','updatePassword','resendVerificationEmail','verifyAdminSettingsCode'])
+const exportedActionNames=statements=>statements.filter(s=>ts.isFunctionDeclaration(s)&&isExport(s)&&s.name).map(s=>s.name.text)
+export function exportedActions(file){
+ const statements=actionStatements(file)
+ if(!statements.some(s=>ts.isExpressionStatement(s)&&ts.isStringLiteral(s.expression)&&s.expression.text==='use server'))return []
+ return exportedActionNames(statements)
+}
+const privateAuth=new Set(['signUp','signIn','signInAdmin','signOut','forgotPassword','updatePassword','resendVerificationEmail'])
 export function actionEntries(){
- const library=filesBelow('lib/actions').filter(f=>f.endsWith('.ts')&&!f.includes('god-mode-login')).flatMap(file=>exportedActions(file).filter(name=>file!=='lib/actions/auth.ts'||!privateAuth.has(name)).map(name=>({id:file+'#'+name,file,name})))
- const inline=filesBelow('app/(app)').concat(filesBelow('components')).filter(f=>/\.tsx?$/.test(f)).flatMap(file=>parse(file).statements.filter(isAction).map(s=>({id:file+'#'+s.name.text,file,name:s.name.text,inline:true})))
+ const library=filesBelow('lib/actions').filter(f=>f.endsWith('.ts')).flatMap(file=>exportedActions(file).filter(name=>file!=='lib/actions/auth.ts'||!privateAuth.has(name)).map(name=>({id:file+'#'+name,file,name})))
+ const inline=filesBelow('app/(app)').concat(filesBelow('components')).filter(f=>/\.tsx?$/.test(f)).flatMap(file=>actionStatements(file).filter(isAction).map(s=>({id:file+'#'+s.name.text,file,name:s.name.text,inline:true})))
  return library.concat(inline)
 }
 const adapters={
@@ -58,7 +66,7 @@ export function clientSource(file,options={}){
  const ast=parse(file),f=ts.factory
  const serverModule=ast.statements.some(s=>ts.isExpressionStatement(s)&&ts.isStringLiteral(s.expression)&&s.expression.text==='use server')
  if(serverModule){
-  const exports=exportedActions(file)
+  const exports=exportedActionNames(ast.statements)
   return `import {invokeOriginalAction} from ${JSON.stringify(resolve(root,'modern/src/original/transport.ts'))};\n`+exports.map(name=>`export const ${name}=(...args)=>invokeOriginalAction(${JSON.stringify(file+'#'+name)},args);`).join('\n')
  }
  const clientModule=ast.statements.some(s=>ts.isExpressionStatement(s)&&ts.isStringLiteral(s.expression)&&s.expression.text==='use client')
@@ -188,6 +196,8 @@ const mappedRouteSources=[
  'app/(app)/portals/administration/finance/page.tsx',
  'components/crew/timesheet-controls.tsx',
  'components/administration/inventory-receipts.tsx',
+ 'components/administration/inventory-bulk-receipts.tsx',
+ 'lib/administration/inventory-receipt-matching.ts',
  'lib/administration/inventory-receipt-remaining.ts',
  'app/(app)/settings/page.tsx',
  'app/(app)/portals/promotion/profile/page.tsx',

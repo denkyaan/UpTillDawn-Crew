@@ -32,6 +32,7 @@ test('register revenue never mixes paper vouchers with booked cash or crosses sc
  assert.deepEqual(parse({...byDesk,recentCorrections:[row]},'one',workplace)?.recentCorrections,[dto])
  assert.deepEqual(parse({...wrapped,correctionSummary:{...summary,total:0,wrong_items:0},recentCorrections:[]},'one',null)?.recentCorrections,[])
  for(const rows of [[],[row,row],[{...row,station:'cash'}],[{...row,reason:'wrong_tender'}],[{...row,requestedAt:'yesterday'}],
+  [{...row,requestedAt:'2026-02-29T16:30:12Z'}],[{...row,requestedAt:'2026-12-06T24:00:00Z'}],
   [{...row,receiptId:'invalid'}],[{...row,eventId:'two'}],[{...row,requestedBy:row.caseId}],[{...row,workplaceId:row.receiptId}]]){
   const valid=parse({...byDesk,recentCorrections:rows},'one',workplace)
   assert.equal(valid?.recentCorrections,null)
@@ -84,10 +85,14 @@ test('review pages require the scoped cursor, bounded rows and newer-to-older or
  for(const invalid of [{...data,eventId:id(99)},{...data,workplaceId:null},{...data,afterCase:id(77)},
   {...data,hasOlder:true},{...data,cases:[tail,older]},{...data,cases:[anchor]},{...data,cases:[row(11)]},
   {...data,cases:[older,{...tail,receiptId:older.receiptId}]},{...data,cases:[{...older,requestedBy:id(1)}]},
-  {...data,cases:[{...older,workplaceId:id(999)}]}]){
+  {...data,cases:[{...older,workplaceId:id(999)}]},
+  {...data,cases:[row(7,'2026-11-31T02:25:00+01:00')]},
+  {...data,cases:[row(7,'0000-11-30T00:00:00Z')]}]){
   assert.equal(page(invalid),null)
  }
  assert.deepEqual(page({...data,cases:[]}),{rows:[],hasOlder:false})
+ const leap=row(7,'2024-02-29T02:25:00.123456+01:00')
+ assert.equal(page({...data,cases:[leap]})?.rows[0].requestedAt,leap.requestedAt)
 })
 
 test('cash rounding stays within two cents per bon, including small amounts and downward rounding',()=>{
@@ -103,4 +108,27 @@ test('cash rounding stays within two cents per bon, including small amounts and 
   ...value(1,102,100,0,0),outstandingHalfUnits:0,stations:{tokens:value(0,0,0,0,0),bar:value(0,0,0,0,0),merch:value(1,102,100,0,0)}}}
  assert.equal(parse({...payload,report:{...payload.report,cashRoundingDeltaCents:2}},'one',null),null)
  assert.equal(parse({...payload,report:{...payload.report,cashRoundingDeltaCents:-2}},'one',null)?.totals.bookedCashCents,100)
+})
+
+test('the first correction page only accepts the database order, keeping confirmed totals on uncertainty',()=>{
+ const id=n=>'f3500000-0000-4000-8000-'+String(n).padStart(12,'0')
+ const event=id(500),workplace=id(501)
+ const zero=value(0,0,0,0,0),merch=value(12,1200,1200,0,0)
+ const report={source:'own-register-receipts',scope:'workplace',eventId:event,workplaceId:workplace,workSessionId:null,
+  ...merch,outstandingHalfUnits:null,stations:{tokens:zero,bar:zero,merch}}
+ const correctionSummary={total:12,wrong_items:12,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}
+ const rows=Array.from({length:10},(_,i)=>({
+  eventId:event,workplaceId:workplace,caseId:id(i+1),receiptId:id(i+20),station:'merch',reason:'wrong_items',
+  requestedAt:'2026-12-06T16:30:12.12345'+(9-i)+'+00:00',
+ }))
+ const read=recentCorrections=>parse({status:'confirmed',report,correctionSummary,recentCorrections},event,workplace)
+ assert.deepEqual(read(rows)?.recentCorrections.map(x=>x.caseId),rows.map(x=>x.caseId))
+ const sameTime=rows.map(row=>({...row,requestedAt:rows[0].requestedAt})).reverse()
+ assert.deepEqual(read(sameTime)?.recentCorrections.map(x=>x.caseId),sameTime.map(x=>x.caseId))
+ for(const wrong of [[rows[1],rows[0],...rows.slice(2)], [...sameTime].reverse()]){
+  const rejected=read(wrong)
+  assert.equal(rejected?.recentCorrections,null)
+  assert.equal(rejected?.correctionSummary.total,12)
+  assert.equal(rejected?.totals.bookedCashCents,1200)
+ }
 })

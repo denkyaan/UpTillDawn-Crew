@@ -4,7 +4,8 @@ import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {useEffect} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
-import {collectOfflineCriticalDocuments,offlineDocumentFailure} from '@/lib/offline-critical-documents'
+import {collectOfflineCriticalDocuments,isCompleteOfflineDocumentManifest,offlineDocumentFailure} from '@/lib/offline-critical-documents'
+import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import {loadOfflineDocuments,replaceOfflineDocuments,saveOfflineBriefings,saveOfflineBrowseData,saveOfflineEmergency,saveOfflineOperationalData,saveOfflineTasks,saveOfflineKnowledge,saveOfflineGuestlistAndSales,type OfflineBriefing,type OfflineChecklist,type OfflineEmergencyInfo,type OfflineEvent,type OfflineGuestlistEntry,type OfflineIncident,type OfflineInventoryIssue,type OfflineInventoryItem,type OfflineKnowledgeArticle,type OfflineSaleItem,type OfflineShift,type OfflineTask,type OfflineWorkplace} from '@/lib/crew-offline-snapshot'
 
 export function GlobalOfflineContentSync({userId}:{userId:string}){
@@ -85,8 +86,7 @@ export function GlobalOfflineContentSync({userId}:{userId:string}){
    // A failed or partial manifest is not a new authorization decision.
    // Preserve the prior snapshot unchanged on network/gateway failures;
    // do not extend its freshness or attempt storage fallbacks.
-   if(result.error||!result.data||result.count!==result.data.length||
-      new Set(result.data.map(row=>row.id)).size!==result.data.length)return true
+   if(result.error||!isCompleteOfflineDocumentManifest(result.data,result.count))return true
    const before=await s.auth.getSession()
    if(!active())return false
    if(before.error){
@@ -185,8 +185,10 @@ export function GlobalOfflineContentSync({userId}:{userId:string}){
    ],2)
    if(!active())return
    const documentSync=syncDocuments(snapshotResults[4]).then(updateDocumentRetry,()=>updateDocumentRetry(true))
-   // Keep the other snapshot datasets unchanged if one of their RLS reads failed.
-   if(snapshotResults.some((result,index)=>index!==4&&Boolean(result.error))){
+   // Only a confirmed list (including a genuine []) may replace cached data.
+   if(snapshotResults.some((result,index)=>index!==4&&(result.error||!Array.isArray(result.data)||
+     result.data.some(row=>!row||typeof row!=='object'||Array.isArray(row))))||
+     !observeEventEmergencyRead(snapshotResults[3])){
     await documentSync
     return
    }

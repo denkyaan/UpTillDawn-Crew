@@ -14,9 +14,9 @@ export async function readChecklistItemPages<Row extends {id:string;checklist_id
   const expected=new Set(batch)
   for(let offset=0;;offset+=ITEM_PAGE_SIZE){
    const {data,error}=await read(batch,offset,offset+ITEM_PAGE_SIZE-1)
-   if(error||!data||data.length>ITEM_PAGE_SIZE)throw new Error('Checklist items unavailable')
+   if(error||!Array.isArray(data)||data.length>ITEM_PAGE_SIZE)throw new Error('Checklist items unavailable')
    for(const row of data){
-    if(!expected.has(row.checklist_id)||seen.has(row.id))throw new Error('Checklist items unavailable')
+    if(!row||typeof row.id!=='string'||!row.id.trim()||!expected.has(row.checklist_id)||seen.has(row.id))throw new Error('Checklist items unavailable')
     seen.add(row.id)
     rows.push(row)
    }

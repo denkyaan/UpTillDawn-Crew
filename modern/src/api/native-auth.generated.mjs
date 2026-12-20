@@ -58,6 +58,46 @@ import { createServerClient } from "@supabase/ssr";
 
 // lib/security-login-email.ts
 import { nativeEnvironment as __nativeEnvironment } from "./native-auth-context.ts";
+
+// lib/request-deadline.ts
+async function withRequestDeadline(timeoutMs, load, parent) {
+  const cancelled = () => parent?.reason ?? new DOMException("Request cancelled", "AbortError");
+  if (parent?.aborted)
+    throw cancelled();
+  const controller = new AbortController();
+  let rejectStopped;
+  const stopped = new Promise((_, reject3) => {
+    rejectStopped = reject3;
+  });
+  const stop = (reason) => {
+    if (controller.signal.aborted)
+      return;
+    rejectStopped(reason);
+    controller.abort(reason);
+  };
+  const cancel = () => stop(cancelled());
+  parent?.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(() => stop(new DOMException("Request timed out", "TimeoutError")), timeoutMs);
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => {
+        if (controller.signal.aborted)
+          throw cancelled();
+        return load(controller.signal);
+      }),
+      stopped
+    ]);
+  } finally {
+    clearTimeout(timer);
+    parent?.removeEventListener("abort", cancel);
+  }
+}
+function requestQueryOnce(query, signal) {
+  const once = query.retry?.(false) ?? query;
+  return once.abortSignal?.(signal) ?? once;
+}
+
+// lib/security-login-email.ts
 function escapeHtml(value) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 }
@@ -165,38 +205,38 @@ async function sendSecurityLoginEmail(event) {
       <tr><td><strong>Reden</strong></td><td>${escapeHtml(reason)}</td></tr>
     </table>
   `;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3500);
   try {
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        from,
-        to: [recipient],
-        subject: `[UpTillDawn] Admin login ${status}`,
-        text,
-        html
-      }),
-      signal: controller.signal
+    const response = await withRequestDeadline(3500, async (signal) => {
+      const receipt = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          from,
+          to: [recipient],
+          subject: `[UpTillDawn] Admin login ${status}`,
+          text,
+          html
+        }),
+        redirect: "error",
+        signal
+      });
+      void receipt.body?.cancel().catch(() => {
+      });
+      return receipt;
     });
     if (!response.ok) {
-      const detail = await response.text().catch(() => "");
-      console.error("[security-email] Resend weigerde de login-alert", {
-        status: response.status,
-        detail: detail.slice(0, 1e3)
-      });
+      console.error("[security-email] Resend weigerde de login-alert", { status: response.status });
       return false;
     }
     return true;
   } catch (error) {
-    console.error("[security-email] Login-alert kon niet worden verstuurd", error instanceof Error ? error.message : "onbekende fout");
+    console.error("[security-email] Login-alert kon niet worden verstuurd", {
+      timedOut: error instanceof DOMException && error.name === "TimeoutError"
+    });
     return false;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -216,7 +256,8 @@ function resolveLoginEmail(value) {
 }
 
 // lib/bounded-form-data.ts
-async function readBoundedFormData(request, maxBytes = 16384, allowUrlEncoded = false) {
+async function readBoundedFormData(request, maxBytes = 16384, allowUrlEncoded = false, signal) {
+  signal?.throwIfAborted();
   const type = (request.headers.get("content-type") || "").trim();
   const multipart = type.toLowerCase().startsWith("multipart/form-data;");
   const encoded = allowUrlEncoded && /^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/i.test(type);
@@ -235,20 +276,26 @@ async function readBoundedFormData(request, maxBytes = 16384, allowUrlEncoded = 
     throw new Error("invalid_form");
   const chunks = [];
   let total = 0;
+  const cancel = () => {
+    void reader.cancel().catch(() => {
+    });
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
     for (; ; ) {
       const part = await reader.read();
+      signal?.throwIfAborted();
       if (part.done)
         break;
       total += part.value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel().catch(() => {
-        });
+        cancel();
         throw new Error("too_large");
       }
       chunks.push(part.value);
     }
   } finally {
+    signal?.removeEventListener("abort", cancel);
     reader.releaseLock();
   }
   const bytes = new Uint8Array(total);
@@ -276,11 +323,17 @@ function loginUrl(request, error) {
   return url;
 }
 async function POST(request) {
-  const sessionResponse = new NextResponse();
+  const sessionCookies = /* @__PURE__ */ new Map();
+  const discardNewSession = () => {
+    for (const [key, cookie] of sessionCookies) {
+      if (cookie.value !== "" || cookie.options.maxAge !== 0)
+        sessionCookies.delete(key);
+    }
+  };
   const redirectWithSession = (url) => {
     const response = NextResponse.redirect(url, 303);
-    for (const cookie of sessionResponse.cookies.getAll())
-      response.cookies.set(cookie);
+    for (const { name, value, options } of sessionCookies.values())
+      response.cookies.set(name, value, options);
     response.headers.set("Cache-Control", "private, no-store");
     return response;
   };
@@ -298,8 +351,10 @@ async function POST(request) {
     return redirectWithSession(loginUrl(request, "Ongeldige aanvraag."));
   let formData;
   try {
-    formData = await readBoundedFormData(request, 16384, true);
+    formData = await withRequestDeadline(8e3, (signal) => readBoundedFormData(request, 16384, true, signal), request.signal);
   } catch (error) {
+    if (request.signal.aborted || error instanceof DOMException && error.name === "TimeoutError")
+      return redirectWithSession(loginUrl(request, "Aanmelden is tijdelijk niet beschikbaar. Probeer opnieuw."));
     return redirectWithSession(loginUrl(request, error instanceof Error && error.message === "too_large" ? "Aanvraag te groot." : "Ongeldig formulier."));
   }
   try {
@@ -318,11 +373,18 @@ async function POST(request) {
         setAll(updates) {
           for (const { name, value, options } of updates) {
             request.cookies.set(name, value);
-            sessionResponse.cookies.set(name, value, options);
+            sessionCookies.set(name + "|" + (options.domain ?? "") + "|" + (options.path ?? "/"), { name, value, options });
           }
         }
       }
     });
+    async function signOutDeniedSession() {
+      try {
+        await withRequestDeadline(2500, () => supabase.auth.signOut(), request.signal);
+      } finally {
+        discardNewSession();
+      }
+    }
     const ip = request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || null;
     const approximateLocation = [
       request.headers.get("cf-ipcity"),
@@ -353,68 +415,62 @@ async function POST(request) {
       });
     };
     enterPhase("password_auth");
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    const { data, error } = await withRequestDeadline(8e3, () => supabase.auth.signInWithPassword({ email, password }), request.signal);
     if (error || !data.user) {
+      discardNewSession();
       enterPhase("failure_notification");
       await notify("failure", "invalid_credentials");
       return redirectWithSession(loginUrl(request, "Foute logingegevens of u heeft geen toegang tot deze rol."));
     }
     enterPhase("admin_access");
-    const [{ data: profileRows, error: profileError }, { data: isOwner }] = await Promise.all([
-      supabase.rpc("upt_current_profile"),
-      supabase.rpc("upt_current_is_owner")
-    ]);
+    const [{ data: profileRows, error: profileError }, { data: isOwner }] = await withRequestDeadline(4500, (signal) => Promise.all([
+      requestQueryOnce(supabase.rpc("upt_current_profile"), signal),
+      requestQueryOnce(supabase.rpc("upt_current_is_owner"), signal)
+    ]), request.signal);
     const profile = profileRows?.[0] ?? null;
     const hasAdminAccess = Boolean(isOwner === true || !profileError && profile?.approved === true && profile.role === "admin");
     if (!hasAdminAccess) {
       enterPhase("denied_notification");
       await notify("denied", "wrong_portal");
-      await supabase.auth.signOut();
+      await signOutDeniedSession();
       return redirectWithSession(loginUrl(request, "Foute logingegevens of u heeft geen toegang tot deze rol."));
     }
     enterPhase("role_mode");
-    const { data: roleMode, error: roleModeError } = await supabase.rpc("upt_set_admin_role_mode", {
-      p_role: "admin"
-    });
+    const { data: roleMode, error: roleModeError } = await withRequestDeadline(4500, (signal) => requestQueryOnce(supabase.rpc("upt_set_admin_role_mode", { p_role: "admin" }), signal), request.signal);
     if (roleModeError || roleMode !== "admin") {
       enterPhase("role_mode_notification");
       await notify("denied", "role_mode_error");
-      await supabase.auth.signOut();
+      await signOutDeniedSession();
       return redirectWithSession(loginUrl(request, "De beheerdermodus kon niet worden geactiveerd."));
     }
     enterPhase("success_audit");
     try {
-      const { error: auditError } = await supabase.rpc("upt_admin_login_success", {
+      const { error: auditError } = await withRequestDeadline(2e3, (signal) => supabase.rpc("upt_admin_login_success", {
         p_login: email,
         p_ip: ip ?? void 0,
         p_location: approximateLocation ?? void 0,
         p_user_agent: userAgent ?? void 0
-      });
-      if (auditError) {
-        console.error("[admin-login] success audit rejected", { message: auditError.message });
-      }
-    } catch (auditError) {
-      console.error("[admin-login] success audit failed", {
-        message: auditError instanceof Error ? auditError.message : String(auditError)
-      });
+      }).retry(false).abortSignal(signal), request.signal);
+      if (auditError)
+        console.error("[admin-login] success audit rejected");
+    } catch {
+      console.error("[admin-login] success audit unavailable");
     }
     enterPhase("success_notification");
     try {
       await notify("success", "login_success");
-    } catch (notifyError) {
-      console.error("[admin-login] success notification failed", {
-        message: notifyError instanceof Error ? notifyError.message : String(notifyError)
-      });
+    } catch {
+      console.error("[admin-login] success notification failed");
     }
     enterPhase("redirect");
     const destination = isOwner === true ? new URL("/maker-mode?portal=admin", origin) : new URL("/admin", origin);
     console.info("[admin-login] completed", { durationMs: Date.now() - startedAt, destination: isOwner === true ? "maker" : "admin" });
     return redirectWithSession(destination);
-  } catch (error) {
+  } catch {
+    discardNewSession();
     console.error("[admin-login] unhandled failure", {
       phase,
-      durationMs: Date.now() - startedAt,
-      message: error instanceof Error ? error.message : String(error)
+      durationMs: Date.now() - startedAt
     });
     return redirectWithSession(loginUrl(request, `Admin-login kon niet worden verwerkt (fase: ${phase}). Probeer opnieuw.`));
   }
@@ -434,6 +490,7 @@ import { nativeEnvironment as __nativeEnvironment4 } from "./native-auth-context
 import { redirect } from "./native-auth-context.ts";
 import { cache as cache2 } from "./native-auth-context.ts";
 import { cookies as cookies3, headers } from "./native-auth-context.ts";
+import { isChunkLike } from "@supabase/ssr";
 
 // lib/supabase/crew-server.ts
 import { nativeEnvironment as __nativeEnvironment3 } from "./native-auth-context.ts";
@@ -458,6 +515,41 @@ var createRequestClient = cache(async () => {
 });
 async function createClient() {
   return createRequestClient();
+}
+async function createCallbackClient(signal) {
+  const cookieStore = await cookies();
+  signal.throwIfAborted();
+  const pending = /* @__PURE__ */ new Map();
+  const supabase = createServerClient2(__nativeEnvironment3().NEXT_PUBLIC_SUPABASE_URL, __nativeEnvironment3().NEXT_PUBLIC_SUPABASE_ANON_KEY, {
+    global: { fetch: (input, init) => {
+      signal.throwIfAborted();
+      const upstream = init?.signal ?? (input instanceof Request ? input.signal : null);
+      return fetch(input, { ...init, signal: upstream ? AbortSignal.any([signal, upstream]) : signal });
+    } },
+    cookies: {
+      getAll: () => cookieStore.getAll(),
+      setAll(updates) {
+        if (signal.aborted)
+          return;
+        for (const update of updates)
+          pending.set(update.name + "|" + (update.options.domain ?? "") + "|" + (update.options.path ?? "/"), update);
+      }
+    }
+  });
+  return { supabase, confirm() {
+    signal.throwIfAborted();
+    for (const { name, value, options } of pending.values())
+      cookieStore.set(name, value, options);
+    pending.clear();
+  } };
+}
+async function createLogoutClient(signal) {
+  const cookieStore = await cookies();
+  return createServerClient2(__nativeEnvironment3().NEXT_PUBLIC_SUPABASE_URL, __nativeEnvironment3().NEXT_PUBLIC_SUPABASE_ANON_KEY, {
+    global: { fetch: (input, init) => fetch(input, { ...init, signal }) },
+    cookies: { getAll: () => cookieStore.getAll(), setAll: () => {
+    } }
+  });
 }
 
 // lib/password-policy.ts
@@ -529,28 +621,26 @@ async function lookupIpLocation(ip) {
   const apiKey = __nativeEnvironment4().GEOAPIFY_API_KEY;
   if (!apiKey || !ip)
     return null;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 2e3);
   try {
-    const url = new URL("https://api.geoapify.com/v1/ipinfo");
-    url.searchParams.set("ip", ip);
-    url.searchParams.set("apiKey", apiKey);
-    url.searchParams.set("lang", "nl");
-    const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
-    if (!response.ok)
-      return null;
-    const payload = await response.json();
-    const parts = [
-      payload.city?.name,
-      payload.postcode,
-      payload.state?.name,
-      payload.country?.name
-    ].filter((value) => Boolean(value));
-    return parts.join(", ") || null;
+    return await withRequestDeadline(2e3, async (signal) => {
+      const url = new URL("https://api.geoapify.com/v1/ipinfo");
+      url.searchParams.set("ip", ip);
+      url.searchParams.set("apiKey", apiKey);
+      url.searchParams.set("lang", "nl");
+      const response = await fetch(url, { signal, cache: "no-store" });
+      if (!response.ok)
+        return null;
+      const payload = await response.json();
+      const parts = [
+        payload?.city?.name,
+        payload?.postcode,
+        payload?.state?.name,
+        payload?.country?.name
+      ].flatMap((value) => typeof value === "string" && value.trim() ? [value.trim().slice(0, 100)] : []);
+      return parts.join(", ") || null;
+    });
   } catch {
     return null;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 async function requestSecurityContext() {
@@ -583,12 +673,18 @@ function signUpError(error) {
       code: "email_rate_limit"
     };
   }
-  if (code === "unexpected_failure" && (message.includes("send email") || message.includes("smtp") || message.includes("gomail") || message.includes("testing emails") || message.includes("verify a domain"))) {
+  if (code === "unexpected_failure" && (message.includes("testing emails") || message.includes("verify a domain"))) {
     return {
       error: "Registratie kan niet worden afgerond omdat de verificatiemail niet kan worden verzonden. De e-maildienst staat momenteel in testmodus en accepteert nog niet alle e-mailadressen. Neem contact op met de beheerder of probeer een toegestaan testadres.",
       code: "email_delivery_test_mode"
     };
   }
+  const technicalFailure = {
+    error: "Registratie is mislukt door een technische fout bij de authenticatieservice. Probeer opnieuw; blijft dit gebeuren, meld foutcode signup_auth_error aan de beheerder.",
+    code: code === "unexpected_failure" ? "signup_auth_error" : code || "signup_auth_error"
+  };
+  if (code === "unexpected_failure")
+    return technicalFailure;
   if (code === "email_address_invalid" || code === "validation_failed" || message.includes("invalid email")) {
     return {
       error: "Dit e-mailadres is niet geldig. Controleer het adres en probeer opnieuw.",
@@ -613,10 +709,7 @@ function signUpError(error) {
       code: "captcha_failed"
     };
   }
-  return {
-    error: "Registratie is mislukt door een technische fout bij de authenticatieservice. Probeer opnieuw; blijft dit gebeuren, meld foutcode signup_auth_error aan de beheerder.",
-    code: code || "signup_auth_error"
-  };
+  return technicalFailure;
 }
 async function signUp(formData) {
   const email = String(formData.get("email") || "").trim().toLowerCase();
@@ -635,14 +728,27 @@ async function signUp(formData) {
   const origin = appOrigin(formData.get("_callback_origin"));
   if (!origin)
     return { error: "De applicatieconfiguratie is onvolledig. Neem contact op met de beheerder." };
-  const supabase = await createClient();
-  const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: `${origin}/auth/callback`, data: { full_name: fullName, pwa_install_prompt_pending: true } } });
+  const confirmationUnknown = {
+    error: "Registratie kon niet worden bevestigd. Controleer eerst je inbox en spammap op de verificatiemail voordat je opnieuw probeert.",
+    code: "signup_not_confirmed"
+  };
+  const result = await withRequestDeadline(1e4, async (signal) => {
+    const supabase = await createClient();
+    signal.throwIfAborted();
+    return supabase.auth.signUp({ email, password, options: { emailRedirectTo: `${origin}/auth/callback`, data: { full_name: fullName, pwa_install_prompt_pending: true } } });
+  }).catch(() => null);
+  if (!result)
+    return confirmationUnknown;
+  const { data, error } = result;
   if (error)
     return signUpError(error);
+  const accountId = data?.user?.id;
+  if (typeof accountId !== "string" || !accountId.trim())
+    return confirmationUnknown;
   return {
     success: true,
     redirectTo: data.session ? "/pending-approval" : "/verify-email",
-    userId: data.user?.id
+    userId: accountId
   };
 }
 async function signIn(formData) {
@@ -654,18 +760,26 @@ async function signIn(formData) {
     return { error: "Ongeldig inlogportaal.", code: "invalid_portal" };
   if (!submittedEmail || !password)
     return { error: "E-mail en wachtwoord zijn verplicht." };
-  const supabase = await createClient();
-  const securityRelevant = true;
-  let security = securityRelevant ? await requestSecurityContext() : null;
-  const getSecurity = async () => {
-    if (!security)
-      security = await requestSecurityContext();
-    return security;
+  const unavailable = {
+    error: "De aanmeldservice is tijdelijk niet bereikbaar. Probeer opnieuw zodra de verbinding hersteld is.",
+    code: "auth_temporarily_unavailable"
   };
+  const signed = await withRequestDeadline(1e4, async (signal) => {
+    const supabase2 = await createClient();
+    signal.throwIfAborted();
+    const security2 = await requestSecurityContext();
+    signal.throwIfAborted();
+    const result = await supabase2.auth.signInWithPassword({ email, password });
+    return { supabase: supabase2, security: security2, result };
+  }).catch(() => null);
+  if (!signed || signed.result?.error === void 0)
+    return unavailable;
+  const { supabase, security, result: { data, error } } = signed;
+  const accountId = data?.user?.id;
+  if (!error && (typeof accountId !== "string" || !accountId.trim()))
+    return unavailable;
   const notifySecurity = async (outcome, reason) => {
-    if (!securityRelevant)
-      return;
-    const context = await getSecurity();
+    const context = security;
     await sendSecurityLoginEmail({
       outcome,
       login: submittedEmail,
@@ -677,43 +791,51 @@ async function signIn(formData) {
       reason: reason ?? null
     });
   };
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error || !data.user) {
+  if (error) {
     const status = error?.status ?? 0;
     const authCode = String(error?.code || "").toLowerCase();
     if (status === 429 || authCode.includes("rate_limit")) {
       return { error: "De aanmeldservice ontvangt tijdelijk te veel aanvragen. Probeer over enkele minuten opnieuw.", code: "auth_rate_limited" };
     }
-    if (status >= 500 || /network|fetch failed|timed? out|connection|context canceled/i.test(error?.message || "")) {
-      return { error: "De aanmeldservice is tijdelijk niet bereikbaar. Probeer opnieuw zodra de verbinding hersteld is.", code: "auth_temporarily_unavailable" };
+    const message = typeof error.message === "string" ? error.message : "";
+    if (!message.trim() || status >= 500 || /network|fetch failed|timed? out|connection|context canceled/i.test(message)) {
+      return unavailable;
     }
-    await notifySecurity("failure", error?.message.includes("Email not confirmed") ? "email_not_confirmed" : error?.message.includes("Invalid login credentials") ? "invalid_credentials" : "auth_failure");
+    const unverifiedEmail = message.includes("Email not confirmed");
+    const invalidCredentials = message.includes("Invalid login credentials");
+    await notifySecurity("failure", unverifiedEmail ? "email_not_confirmed" : invalidCredentials ? "invalid_credentials" : "auth_failure");
     if (requestedPortal === "admin" || requestedPortal === "responsible")
       return { error: "Foute logingegevens of u heeft geen toegang tot deze rol.", code: "invalid_credentials_or_role" };
-    if (error?.message.includes("Email not confirmed"))
+    if (unverifiedEmail)
       return { error: "Verifieer eerst je e-mailadres.", code: "email_not_confirmed" };
-    if (error?.message.includes("Invalid login credentials"))
+    if (invalidCredentials)
       return { error: "Onjuist e-mailadres of wachtwoord.", code: "invalid_credentials" };
     return { error: "Aanmelden mislukt. Probeer opnieuw." };
   }
-  const [{ data: profileRows, error: profileError }, { data: isOwner, error: ownerError }] = await Promise.all([
-    supabase.rpc("upt_current_profile"),
-    supabase.rpc("upt_current_is_owner")
-  ]);
+  const clearUnconfirmedSession = () => withRequestDeadline(2500, () => supabase.auth.signOut({ scope: "local" })).catch(() => null);
+  const access = await withRequestDeadline(4500, (signal) => Promise.all([
+    requestQueryOnce(supabase.rpc("upt_current_profile"), signal),
+    requestQueryOnce(supabase.rpc("upt_current_is_owner"), signal)
+  ])).catch(() => null);
+  if (!access?.[0] || !access[1]) {
+    await clearUnconfirmedSession();
+    return unavailable;
+  }
+  const [{ data: profileRows, error: profileError }, { data: isOwner, error: ownerError }] = access;
   const profile = profileRows?.[0] ?? null;
   if (ownerError) {
     await notifySecurity("denied", "owner_lookup_error");
-    await supabase.auth.signOut();
+    await clearUnconfirmedSession();
     return { error: "Makerrechten konden niet worden gecontroleerd. Probeer opnieuw.", code: "owner_lookup_error" };
   }
   if (profileError || !profile) {
     await notifySecurity("denied", "profile_error");
-    await supabase.auth.signOut();
+    await clearUnconfirmedSession();
     return { error: "Je profiel kon niet worden geladen. Probeer opnieuw.", code: "profile_error" };
   }
   if (profile.account_blocked && isOwner !== true) {
     await notifySecurity("denied", "account_blocked");
-    await supabase.auth.signOut();
+    await clearUnconfirmedSession();
     return { error: "ACCOUNT GEBLOKKEERD", code: "account_blocked" };
   }
   if (!profile.approved && isOwner !== true) {
@@ -721,56 +843,75 @@ async function signIn(formData) {
     if (requestedPortal === "staff") {
       return { success: true, redirectTo: "/pending-approval", code: "account_not_approved" };
     }
-    await supabase.auth.signOut();
+    await clearUnconfirmedSession();
     return { error: "ACCOUNT NOG NIET GOEDGEKEURD", code: "account_not_approved" };
   }
   const role = profile.role;
   const hasPermanentAdminAccess = isOwner === true || profile.approved === true && role === "admin";
   let assignedPortalAccess = false;
   if ((requestedPortal === "promotion" || requestedPortal === "administration") && !hasPermanentAdminAccess) {
-    const { data: assignments, error: assignmentError } = await supabase.rpc("upt_my_portal_assignments");
-    if (assignmentError) {
+    const lookup = await withRequestDeadline(4e3, (signal) => requestQueryOnce(supabase.rpc("upt_my_portal_assignments"), signal)).catch(() => null);
+    const assignments = lookup?.data;
+    if (!lookup || lookup.error || !Array.isArray(assignments) || assignments.some((entry) => !entry || typeof entry !== "object" || typeof entry.portal !== "string" || typeof entry.role !== "string" || typeof entry.approved !== "boolean" || !(entry.revoked_at === null || typeof entry.revoked_at === "string"))) {
       await notifySecurity("denied", "portal_access_unavailable");
-      await supabase.auth.signOut();
+      await clearUnconfirmedSession();
       return { error: "Aanmelden mislukt. Probeer opnieuw.", code: "portal_access_unavailable" };
     }
-    assignedPortalAccess = (assignments ?? []).some((entry) => entry.portal === requestedPortal && entry.approved && !entry.revoked_at && (requestedPortal === "promotion" ? ["promoter", "admin"].includes(entry.role) : ["administrative_staff", "admin"].includes(entry.role)));
+    assignedPortalAccess = assignments.some((entry) => entry.portal === requestedPortal && entry.approved === true && entry.revoked_at === null && (requestedPortal === "promotion" ? ["promoter", "admin"].includes(entry.role) : ["administrative_staff", "admin"].includes(entry.role)));
   }
   const allowed = requestedPortal === "promotion" || requestedPortal === "administration" ? assignedPortalAccess || hasPermanentAdminAccess : requestedPortal === "admin" ? hasPermanentAdminAccess : requestedPortal === "responsible" ? role === "responsible_lead" || hasPermanentAdminAccess : role === "staff" || role === "responsible_lead" || hasPermanentAdminAccess;
   if (!allowed) {
     await notifySecurity("denied", "wrong_portal");
-    await supabase.auth.signOut();
+    await clearUnconfirmedSession();
     return { error: requestedPortal === "admin" || requestedPortal === "responsible" ? "Foute logingegevens of u heeft geen toegang tot deze rol." : "Dit account heeft geen toegang tot het gekozen portaal.", code: "wrong_portal" };
   }
   if (hasPermanentAdminAccess) {
     const requestedRoleMode = requestedPortal === "admin" || requestedPortal === "administration" ? "admin" : requestedPortal === "responsible" ? "responsible_lead" : "staff";
-    const { data: roleMode, error: roleModeError } = await supabase.rpc("upt_set_admin_role_mode", { p_role: requestedRoleMode });
-    if (roleModeError || roleMode !== requestedRoleMode) {
+    const roleMode = await withRequestDeadline(4500, (signal) => requestQueryOnce(supabase.rpc("upt_set_admin_role_mode", { p_role: requestedRoleMode }), signal)).catch(() => null);
+    if (!roleMode || roleMode.error || roleMode.data !== requestedRoleMode) {
       await notifySecurity("denied", "role_mode_error");
-      await supabase.auth.signOut();
+      await clearUnconfirmedSession();
       return { error: "De gekozen rolweergave kon niet worden geactiveerd.", code: "role_mode_error" };
     }
   }
   if (requestedPortal === "admin") {
-    const context = await getSecurity();
+    const context = security;
     await adminSecurityRpc(supabase, "upt_admin_login_success", { p_login: email, p_ip: context.ip ?? null, p_location: context.approximateLocation ?? null, p_user_agent: context.userAgent ?? null });
   }
   await notifySecurity("success", "login_success");
   const workspace = requestedPortal === "administration" || requestedPortal === "promotion" ? requestedPortal : requestedPortal === "admin" ? "admin" : "events";
-  (await cookies3()).set("uptilldawn-last-workspace", data.user.id + ":" + workspace, { path: "/", sameSite: "lax", secure: __nativeEnvironment4().NODE_ENV === "production", maxAge: 60 * 60 * 24 * 90 });
+  (await cookies3()).set("uptilldawn-last-workspace", accountId + ":" + workspace, { path: "/", sameSite: "lax", secure: __nativeEnvironment4().NODE_ENV === "production", maxAge: 60 * 60 * 24 * 90 });
   const redirectTo = isOwner === true ? `/maker-mode?portal=${requestedPortal}` : requestedPortal === "promotion" || requestedPortal === "administration" ? "/portals/" + requestedPortal : requestedPortal === "admin" ? "/admin" : "/";
   return { success: true, redirectTo };
 }
 async function signOut() {
-  const supabase = await createClient();
-  await supabase.auth.signOut();
   const cookieStore = await cookies3();
+  try {
+    await withRequestDeadline(3500, async (signal) => {
+      const supabase = await createLogoutClient(signal);
+      signal.throwIfAborted();
+      await supabase.auth.signOut();
+    });
+  } catch {
+  }
+  const projectUrl = URL.parse(__nativeEnvironment4().NEXT_PUBLIC_SUPABASE_URL ?? "");
+  if (projectUrl && (projectUrl.protocol === "https:" || projectUrl.protocol === "http:")) {
+    const storageKey = `sb-${projectUrl.hostname.split(".")[0]}-auth-token`;
+    for (const { name } of cookieStore.getAll()) {
+      if (isChunkLike(name, storageKey) || isChunkLike(name, `${storageKey}-code-verifier`))
+        cookieStore.delete(name);
+    }
+  }
   cookieStore.delete("uptilldawn-admin-edit-mode");
   cookieStore.delete("uptilldawn-admin-edit-role");
   cookieStore.delete("uptilldawn-last-workspace");
   cookieStore.delete("uptilldawn-last-portal");
   redirect("/login");
 }
+var mailDeliveryUnconfirmed = {
+  error: "Verzending niet bevestigd. Controleer je inbox en spammap voordat je opnieuw probeert.",
+  code: "mail_delivery_unconfirmed"
+};
 async function forgotPassword(formData) {
   const submittedEmail = String(formData.get("email") || "").trim().toLowerCase();
   if (!submittedEmail)
@@ -779,15 +920,25 @@ async function forgotPassword(formData) {
   const origin = appOrigin(formData.get("_callback_origin"));
   if (!origin)
     return { error: "De applicatieconfiguratie is onvolledig. Neem contact op met de beheerder." };
-  const supabase = await createClient();
-  const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${origin}/auth/callback?next=/auth/reset-password` });
-  if (error) {
-    if (error.status === 429 || error.code === "over_email_send_rate_limit" || error.message.toLowerCase().includes("rate limit")) {
+  const unavailable = { error: "De herstelmail kon niet worden verstuurd. Probeer het later opnieuw." };
+  try {
+    const result = await withRequestDeadline(1e4, async (signal) => {
+      const supabase = await createClient();
+      signal.throwIfAborted();
+      return supabase.auth.resetPasswordForEmail(email, { redirectTo: `${origin}/auth/callback?next=/auth/reset-password` });
+    });
+    if (result?.error === null)
+      return { success: true, message: "Als dit account bestaat, is een herstel-link naar het e-mailadres verstuurd." };
+    const error = result?.error;
+    if (!error)
+      return unavailable;
+    if (error.status === 429 || error.code === "over_email_send_rate_limit" || String(error.message ?? "").toLowerCase().includes("rate limit")) {
       return { error: "Er is zojuist al een herstelmail verstuurd. Wacht even en gebruik de meest recente herstelmail in je inbox." };
     }
-    return { error: "De herstelmail kon niet worden verstuurd. Probeer het later opnieuw." };
+    return unavailable;
+  } catch (error) {
+    return error instanceof DOMException && error.name === "TimeoutError" ? mailDeliveryUnconfirmed : unavailable;
   }
-  return { success: true, message: "Als dit account bestaat, is een herstel-link naar het e-mailadres verstuurd." };
 }
 async function updatePassword(formData) {
   const password = String(formData.get("password") || "");
@@ -797,27 +948,51 @@ async function updatePassword(formData) {
   const passwordError = passwordPolicyMessage(password);
   if (passwordError)
     return { error: passwordError };
-  const supabase = await createClient();
-  const { data: { user }, error: userError } = await supabase.auth.getUser();
-  if (userError || !user)
+  const accessUnavailable = { error: "De herstel-link kon niet worden gecontroleerd. Probeer opnieuw." };
+  const preflight = await withRequestDeadline(2500, async () => {
+    const supabase2 = await createClient();
+    return { supabase: supabase2, verification: await supabase2.auth.getUser() };
+  }).catch(() => null);
+  if (!preflight)
+    return accessUnavailable;
+  const { supabase, verification } = preflight;
+  const verificationError = verification?.error;
+  if (verificationError !== null && verificationError?.status !== 401 && verificationError?.status !== 403)
+    return accessUnavailable;
+  const user = verification?.data?.user;
+  if (verificationError !== null || typeof user?.id !== "string" || !user.id.trim())
     return { error: "De herstel-link is ongeldig of verlopen. Vraag een nieuwe herstel-link aan." };
-  const { error } = await supabase.auth.updateUser({ password });
-  if (error) {
-    if (error.code === "same_password" || error.message.toLowerCase().includes("different from the old password")) {
-      return { error: "Je nieuwe wachtwoord moet verschillen van je huidige wachtwoord." };
-    }
-    if (error.code === "weak_password") {
-      return { error: "Dit wachtwoord wordt door de beveiligingsregels geweigerd. Kies een sterker en uniek wachtwoord." };
-    }
-    return { error: "Het wachtwoord kon niet worden gewijzigd. Probeer opnieuw." };
+  const unconfirmed = { error: "De wijziging van je wachtwoord kon niet worden bevestigd.", code: "password_update_unconfirmed" };
+  const updated = await withRequestDeadline(3500, () => supabase.auth.updateUser({ password })).catch(() => null);
+  const error = updated?.error;
+  if (error && (error.code === "same_password" || String(error.message ?? "").toLowerCase().includes("different from the old password"))) {
+    return { error: "Je nieuwe wachtwoord moet verschillen van je huidige wachtwoord." };
   }
-  const { error: signOutError } = await supabase.auth.signOut({ scope: "global" });
-  if (signOutError)
-    await supabase.auth.signOut({ scope: "local" });
-  const cookieStore = await cookies3();
-  cookieStore.delete("uptilldawn-admin-edit-mode");
-  cookieStore.delete("uptilldawn-admin-edit-role");
-  await markSaveSuccess();
+  if (error?.code === "weak_password") {
+    return { error: "Dit wachtwoord wordt door de beveiligingsregels geweigerd. Kies een sterker en uniek wachtwoord." };
+  }
+  if (error !== null || updated?.data?.user?.id !== user.id)
+    return unconfirmed;
+  const confirmSignOut = async (scope) => {
+    try {
+      const result = await withRequestDeadline(2500, () => supabase.auth.signOut({ scope }));
+      return result?.error === null;
+    } catch {
+      return false;
+    }
+  };
+  const globalConfirmed = await confirmSignOut("global");
+  const localConfirmed = globalConfirmed || await confirmSignOut("local");
+  try {
+    const cookieStore = await cookies3();
+    cookieStore.delete("uptilldawn-admin-edit-mode");
+    cookieStore.delete("uptilldawn-admin-edit-role");
+    if (globalConfirmed)
+      await markSaveSuccess();
+  } catch {
+  }
+  if (!globalConfirmed)
+    return { success: true, sessionWarning: localConfirmed ? "other_devices" : "this_device" };
   return { success: true, message: "Wachtwoord is bijgewerkt. Log opnieuw in." };
 }
 async function resendVerificationEmail(formData) {
@@ -828,11 +1003,19 @@ async function resendVerificationEmail(formData) {
   const origin = appOrigin(formData.get("_callback_origin"));
   if (!origin)
     return { error: "De applicatieconfiguratie is onvolledig. Neem contact op met de beheerder." };
-  const supabase = await createClient();
-  const { error } = await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: `${origin}/auth/callback` } });
-  if (error)
-    return { error: "De verificatiemail kon niet worden verstuurd. Probeer opnieuw." };
-  return { success: true, message: "Verificatiemail opnieuw verstuurd." };
+  const unavailable = { error: "De verificatiemail kon niet worden verstuurd. Probeer opnieuw." };
+  try {
+    const result = await withRequestDeadline(1e4, async (signal) => {
+      const supabase = await createClient();
+      signal.throwIfAborted();
+      return supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: `${origin}/auth/callback` } });
+    });
+    if (result?.error !== null)
+      return unavailable;
+    return { success: true, message: "Verificatiemail opnieuw verstuurd." };
+  } catch (error) {
+    return error instanceof DOMException && error.name === "TimeoutError" ? mailDeliveryUnconfirmed : unavailable;
+  }
 }
 var getCurrentUser = cache2(async function getCurrentUser2() {
   const hasSessionCookie = (await cookies3()).getAll().some((cookie) => /^sb-[a-z0-9]+-auth-token(?:\.\d+)?$/i.test(cookie.name) && cookie.value.length > 0);
@@ -888,8 +1071,10 @@ async function POST2(request) {
     return reject(413, "form_too_large");
   let form;
   try {
-    form = await readBoundedFormData(request, 16384);
+    form = await withRequestDeadline(8e3, (signal) => readBoundedFormData(request, 16384, false, signal), request.signal);
   } catch (error) {
+    if (request.signal.aborted || error instanceof DOMException && error.name === "TimeoutError")
+      return reject(503, "login_temporarily_unavailable");
     return error instanceof Error && error.message === "too_large" ? reject(413, "form_too_large") : reject(400, "invalid_form");
   }
   try {
@@ -929,8 +1114,10 @@ async function POST3(request) {
     return reject2(415, "invalid_content_type");
   let form;
   try {
-    form = await readBoundedFormData(request, 16384);
+    form = await withRequestDeadline(8e3, (signal) => readBoundedFormData(request, 16384, false, signal), request.signal);
   } catch (error) {
+    if (request.signal.aborted || error instanceof DOMException && error.name === "TimeoutError")
+      return reject2(503, "auth_temporarily_unavailable");
     return reject2(error instanceof Error && error.message === "too_large" ? 413 : 400, "invalid_form");
   }
   const action = String(form.get("_action") || "");
@@ -979,6 +1166,7 @@ function safeAuthReturnPath(value, origin) {
 }
 
 // app/auth/callback/route.ts
+var unavailableCopy = "Aanmelden tijdelijk niet beschikbaar. Probeer opnieuw.";
 var EMAIL_OTP_TYPES = /* @__PURE__ */ new Set([
   "email",
   "signup",
@@ -989,43 +1177,56 @@ var EMAIL_OTP_TYPES = /* @__PURE__ */ new Set([
 ]);
 async function GET(request) {
   const params = request.nextUrl.searchParams;
-  const supabase = await createClient();
   const code = params.get("code");
   const tokenHash = params.get("token_hash");
   const rawType = params.get("type");
   const type = rawType && EMAIL_OTP_TYPES.has(rawType) ? rawType : null;
-  let error = params.get("error");
-  if (!error && code) {
-    ;
-    ({ error } = await supabase.auth.exchangeCodeForSession(code));
-  } else if (!error && tokenHash && type) {
-    ;
-    ({ error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type }));
-  } else {
-    error = true;
-  }
   const requested = safeAuthReturnPath(params.get("next"), request.nextUrl.origin);
   const isRecovery = type === "recovery" || params.get("next") === "/auth/reset-password";
-  if (error) {
+  const redirect2 = (target) => NextResponse4.redirect(new URL(target, request.nextUrl.origin), {
+    status: 307,
+    headers: { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" }
+  });
+  const invalidLink = () => {
     const target = isRecovery ? "/forgot-password?error=invalid_or_expired" : "/verify-email?error=De%20link%20is%20ongeldig%20of%20verlopen.";
-    return NextResponse4.redirect(new URL(target, request.nextUrl.origin));
+    return redirect2(target);
+  };
+  const unavailable = () => redirect2(isRecovery ? "/forgot-password?error=temporarily_unavailable" : "/verify-email?error=" + encodeURIComponent(unavailableCopy));
+  if (params.has("error") || !code && !(tokenHash && type))
+    return invalidLink();
+  try {
+    return await withRequestDeadline(12e3, async (signal) => {
+      const { supabase, confirm } = await createCallbackClient(signal);
+      signal.throwIfAborted();
+      const result = code ? await supabase.auth.exchangeCodeForSession(code) : tokenHash && type ? await supabase.auth.verifyOtp({ token_hash: tokenHash, type }) : null;
+      signal.throwIfAborted();
+      if (result?.error !== null) {
+        const status = result?.error?.status;
+        return result?.error?.name === "AuthRetryableFetchError" || status === 429 || typeof status === "number" && status >= 500 ? unavailable() : invalidLink();
+      }
+      if (!result.data.session)
+        return unavailable();
+      confirm();
+      if (isRecovery)
+        return redirect2("/auth/reset-password");
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      signal.throwIfAborted();
+      if (userError || !user)
+        return redirect2("/verify-email");
+      confirm();
+      const { data: rows, error: profileError } = await requestQueryOnce(supabase.rpc("upt_current_profile"), signal);
+      signal.throwIfAborted();
+      const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+      const profile = row?.id === user.id ? row : null;
+      if (profile?.account_blocked === true)
+        return redirect2("/disabled");
+      if (profileError || profile?.approved !== true)
+        return redirect2("/pending-approval");
+      return redirect2(requested);
+    }, request.signal);
+  } catch {
+    return unavailable();
   }
-  if (isRecovery) {
-    return NextResponse4.redirect(new URL("/auth/reset-password", request.nextUrl.origin));
-  }
-  const { data: { user }, error: userError } = await supabase.auth.getUser();
-  if (userError || !user) {
-    return NextResponse4.redirect(new URL("/verify-email", request.nextUrl.origin));
-  }
-  const { data: rows, error: profileError } = await supabase.rpc("upt_current_profile");
-  const profile = rows?.length === 1 && rows[0].id === user.id ? rows[0] : null;
-  if (profile?.account_blocked === true) {
-    return NextResponse4.redirect(new URL("/disabled", request.nextUrl.origin));
-  }
-  if (profileError || profile?.approved !== true) {
-    return NextResponse4.redirect(new URL("/pending-approval", request.nextUrl.origin));
-  }
-  return NextResponse4.redirect(new URL(requested, request.nextUrl.origin));
 }
 
 // <stdin>

@@ -12,7 +12,7 @@ const evidencePlan=browserEvidencePlan({root,fixture:'driver-transport-form',
  tracked:['components/crew/driver-transport-form.tsx'],bundleUrl})
 const stubs={
  '@/lib/locale-preferences':'export const activeUiLocale=()=>document.documentElement.lang; export const LANGUAGE_APPLIED_EVENT="fixture-language"',
- '@/lib/actions/uptilldawn':'export async function createDriverTransportTask(fields){window.fixtureSubmissions.push(Object.fromEntries(fields));if(window.fixtureReject){await new Promise(r=>window.finishFixture=r);throw Error("Fixture confirmation lost")}}',
+ '@/lib/actions/uptilldawn':'export async function createDriverTransportTask(fields){window.fixtureSubmissions.push(Object.fromEntries(fields));if(window.routeOffline)return {code:"driver_route_unavailable"};if(window.stallDriverSave)await new Promise(r=>window.finishDriverSave=r);if(window.fixtureReject){await new Promise(r=>window.finishFixture=r);throw Error("Fixture confirmation lost")}}',
 }
 const {outputFiles}=await build({...evidencePlan.buildOptions,absWorkingDir:root,write:false,bundle:true,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
@@ -20,7 +20,7 @@ const {outputFiles}=await build({...evidencePlan.buildOptions,absWorkingDir:root
  import {DriverTransportForm} from './components/crew/driver-transport-form'
  window.fixtureSubmissions=[]
  createRoot(document.querySelector('main')).render(<DriverTransportForm shiftId=${JSON.stringify(shiftId)}
-  artists={[{id:${JSON.stringify(artistId)},name:'Fixture Artist'}]}/>)
+  artists={[{id:${JSON.stringify(artistId)},name:'Fixture Artist'}]} artistsUnavailable={location.search==='?unavailable=1'}/>)
  `},
  define:{'process.env.NODE_ENV':'"production"'},
  plugins:[{name:'driver-form-fixtures',setup(plugin){
@@ -36,11 +36,18 @@ const labels={
  en:['Add driver trip','Trip direction','Link artist (optional)','Person name','Phone number','Pickup/drop-off address','ADD TRIP'],
  de:['Fahrerfahrt hinzufügen','Fahrtrichtung','Künstler verknüpfen (optional)','Name der Person','Telefonnummer','Abhol-/Absetzadresse','FAHRT HINZUFÜGEN'],
 }
+const savingLabels={nl:"Opslaan…",en:"Saving…",fr:"Enregistrement…",de:"Wird gespeichert…"}
 const notices={
  nl:['Kies een geldig, eenduidig tijdstip in Brussel.','Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.','Rit opgeslagen.'],
  fr:['Choisissez une heure valide et sans ambiguïté à Bruxelles.','Enregistrement non confirmé. Vérifiez les tâches avant de réessayer.','Trajet enregistré.'],
  en:['Choose a valid, unambiguous Brussels time.','Save unconfirmed. Check Tasks before retrying.','Trip saved.'],
  de:['Wähle eine gültige, eindeutige Brüsseler Uhrzeit.','Speichern nicht bestätigt. Prüfe die Aufgaben vor einem neuen Versuch.','Fahrt gespeichert.'],
+}
+const routeNotice={
+ nl:'Online route niet beschikbaar. Er is geen rit opgeslagen. Vul reistijd en afstand handmatig in.',
+ fr:'Itinéraire en ligne indisponible. Aucun trajet n’a été enregistré. Saisissez la durée et la distance manuellement.',
+ en:'Online route unavailable. No trip was saved. Enter the travel time and distance manually.',
+ de:'Online-Route nicht verfügbar. Es wurde keine Fahrt gespeichert. Gib Fahrzeit und Entfernung manuell ein.',
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
@@ -53,7 +60,7 @@ try{
    await page.route('**/*',route=>{
     const url=route.request().url()
     if(url===bundleUrl)return route.fulfill({contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)})
-    if(url===origin+'/driver')return route.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+locale+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script></html>'})
+    if(url===origin+'/driver'||url===origin+'/driver?unavailable=1')return route.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+locale+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script></html>'})
     return route.abort()
    })
    await evidence?.start(page)
@@ -71,10 +78,13 @@ try{
    await name.fill('Fixture passenger')
    await artist.selectOption(artistId)
    assert.equal(await name.inputValue(),'Fixture Artist')
-   await name.fill('Fixture updated artist')
-   assert.equal(await name.inputValue(),'Fixture updated artist')
+   assert.equal(await name.getAttribute('readonly'),'','A linked artist name must not accept edits the server discards')
+   const linkedHelp={nl:'De naam komt uit de gastenlijst.',fr:'Le nom vient de la liste des invités.',en:'The name comes from the guest list.',de:'Der Name stammt aus der Gästeliste.'}
+   assert.equal(await name.getAttribute('aria-describedby'),await form.getByText(linkedHelp[locale],{exact:true}).getAttribute('id'))
    await artist.selectOption('')
    assert.equal(await name.inputValue(),'Fixture passenger','A detached artist must not leak into a different passenger draft')
+   assert.equal(await name.isEditable(),true)
+   assert.equal(await form.getByText(linkedHelp[locale],{exact:true}).count(),0)
    await minutes.fill('24')
    await km.fill('18.5')
    await online.check()
@@ -104,15 +114,52 @@ try{
     assert.equal(await name.inputValue(),'Fixture passenger')
    }
    await scheduled.fill('2026-12-19T20:30')
-   await page.evaluate(()=>window.fixtureReject=true)
+   await online.check()
+   await page.evaluate(()=>window.routeOffline=true)
+   await tap()
+   await form.getByRole('alert').filter({hasText:routeNotice[locale]}).waitFor()
+   assert.equal(await online.isChecked(),false)
+   assert.equal(await name.inputValue(),'Fixture passenger')
+   assert.equal(await scheduled.inputValue(),'2026-12-19T20:30')
+   assert.equal(await minutes.inputValue(),'24')
+   assert.equal(await km.inputValue(),'18.5')
+   const attemptedRoute=await page.evaluate(()=>window.fixtureSubmissions)
+   assert.equal(attemptedRoute.length,1,'manual recovery must not submit automatically')
+   assert.equal(attemptedRoute[0].use_online_route,'on')
+   // Let the real request deadline execute, without making each browser profile wait 25 seconds.
+   await page.evaluate(()=>{
+    window.routeOffline=false;window.fixtureSubmissions=[];window.stallDriverSave=true
+    const original=window.setTimeout.bind(window)
+    window.setTimeout=(handler,ms,...args)=>original(handler,ms===25000?300:ms,...args)
+   })
+   await tap()
+   await page.waitForFunction(()=>typeof window.finishDriverSave==='function')
+   await form.getByRole('alert').filter({hasText:notices[locale][1]}).waitFor()
+   assert.equal(await form.getAttribute('aria-busy'),'false')
+   assert.equal(await name.inputValue(),'Fixture passenger')
+   assert.equal(await scheduled.inputValue(),'2026-12-19T20:30')
+   await page.evaluate(()=>{window.stallDriverSave=false;window.finishDriverSave()})
+   await page.waitForFunction(async()=>{await new Promise(r=>setTimeout(r,40));return true})
+   assert.equal(await form.getByRole('status').filter({hasText:notices[locale][2]}).count(),0)
+   assert.equal(await name.inputValue(),'Fixture passenger')
+   assert.equal(await page.evaluate(()=>window.fixtureSubmissions.length),1,'No automatic repeat after uncertainty')
+   await page.evaluate(()=>{window.routeOffline=false;window.fixtureSubmissions=[];window.fixtureReject=true})
    await tap()
    await page.waitForFunction(()=>typeof window.finishFixture==='function')
-   assert.equal(await submit.isDisabled(),true)
+   assert.equal(await form.getByRole("button",{name:savingLabels[locale],exact:true}).isDisabled(),true)
+   assert.equal(await form.getAttribute("aria-busy"),"true")
+   for(const control of [direction,artist,name,phone,form.getByRole('combobox',{name:copy[5],exact:true}),online,minutes,km,scheduled]){
+    assert.equal(await control.isDisabled(),true,'The in-flight snapshot must not accept edits that would silently disappear')
+   }
+
    await form.evaluate(el=>el.requestSubmit())
    assert.equal(await page.evaluate(()=>window.fixtureSubmissions.length),1)
    await page.evaluate(()=>{window.fixtureReject=false;window.finishFixture()})
    await form.getByRole('alert').filter({hasText:notices[locale][1]}).waitFor()
    assert.equal(await submit.isEnabled(),true)
+   assert.equal(await name.isEnabled(),true)
+   assert.equal(await online.isEnabled(),true)
+   assert.equal(await name.inputValue(),'Fixture passenger')
    assert.equal(await scheduled.inputValue(),'2026-12-19T20:30')
    assert.equal(await phone.inputValue(),'000000000')
    await tap()
@@ -132,14 +179,25 @@ try{
    assert.equal(await artist.inputValue(),'')
    assert.equal(await direction.inputValue(),'pickup')
    await artist.selectOption(artistId)
-   await name.fill('Fixture performer')
    assert.equal((await fields()).guestlist_entry_id,artistId)
-   assert.equal((await fields()).passenger_name,'Fixture performer')
+   assert.equal((await fields()).passenger_name,'Fixture Artist')
    await artist.selectOption('')
    assert.equal(await name.inputValue(),'','A new unlinked draft cannot inherit the selected artist name')
+   await evidence?.finish(page)
+   await evidence?.start(page)
+   await page.goto(origin+'/driver?unavailable=1')
+   await (mobile?summary.tap():summary.click())
+   const unavailable=form.locator('[data-driver-artist-list-unavailable]')
+   await unavailable.getByRole('status').waitFor()
+   assert.equal(await artist.isDisabled(),true)
+   assert.equal(await unavailable.getByRole('link').count(),1)
+   await name.fill('Manual fallback passenger')
+   assert.equal((await fields()).passenger_name,'Manual fallback passenger')
+   assert.equal((await fields()).guestlist_entry_id,undefined)
+   assert.equal(await page.evaluate(()=>window.fixtureSubmissions.length),0)
    assert.deepEqual(errors,[])
    await evidence?.finish(page)
-   console.log(JSON.stringify({locale,mobile,labels:true,artistDetached:true,manualEstimateRestored:true,dstValidation:true,unconfirmedDraftRetained:true,localSubmit:true}))
+   console.log(JSON.stringify({locale,mobile,labels:true,artistDetached:true,manualEstimateRestored:true,dstValidation:true,unconfirmedDraftRetained:true,inFlightEditsPrevented:true,localSubmit:true}))
   }finally{await page.close()}
  }
  evidence?.write()

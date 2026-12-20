@@ -1,9 +1,10 @@
+import {GOD_SESSION_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
 // Shared isolated God Mode mutation boundary. Original Main and Production
 // are not modified. Each route also has the outer signed SSR guard in Hono.
 import {parseCookieHeader} from "@supabase/ssr"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
-import {readStrictJson} from "../../../lib/strict-json-body.ts"
+import {godRequestJsonFailure,readGodRequestJson} from "../../../lib/god-request-json.ts"
 
 const QA_DB="https://npbjrtiolqperdgljnhi.supabase.co"
 const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"} as const
@@ -26,18 +27,16 @@ export async function makerAuthorization(
   throw new MakerExecutionError("Ongeldige oorsprong.",403)
  const token=parseCookieHeader(cookieHeader).find(x=>x.name==="uptilldawn-god-session")?.value
  if(!token)throw new MakerExecutionError("Meld opnieuw aan bij God Mode.",401)
- const {data,error}=await db.rpc("upt_god_session_valid",{p_token:token})
- if(error||data!==true)throw new MakerExecutionError("God Mode sessie verlopen.",401)
+ const state=await signedReadAccess(()=>db.rpc("upt_god_session_valid",{p_token:token}),request.signal)
+ if(state==="unavailable")throw new MakerExecutionError(GOD_SESSION_UNAVAILABLE,503)
+ if(state==="expired")throw new MakerExecutionError("God Mode sessie verlopen.",401)
  return token
 }
 export async function makerRequestBody(request:Request,limit=32_768):Promise<unknown>{
  if(!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
   throw new MakerExecutionError("Ongeldige aanvraag.",415)
- try{return await readStrictJson(request,limit)}
- catch(error){
-  throw new MakerExecutionError("Ongeldige aanvraag.",
-   error instanceof Error&&error.message==="too_large"?413:400)
- }
+ try{return await readGodRequestJson(request,limit)}
+ catch(error){const failure=godRequestJsonFailure(error);throw new MakerExecutionError(failure.copy,failure.status)}
 }
 export type MakerAI={run:(model:string,input:Record<string,unknown>)=>Promise<unknown>}
 export function parseModelReply(raw:unknown):unknown{

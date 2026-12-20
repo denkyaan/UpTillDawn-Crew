@@ -12,11 +12,11 @@ test('promotion task and evidence inputs reject malformed identifiers',()=>{
  assert.match(source,/const validAssignmentId=/)
  assert.match(source,/Invalid promotion task transition/)
  assert.match(source,/Invalid promotion evidence submission/)
- assert.match(source,/\.eq\("user_id",user\.id\)\.maybeSingle\(\)/)
+ assert.match(source,/\.eq\("user_id",user\.id\)\.retry\(false\)\.abortSignal\(signal\)\.maybeSingle\(\)/)
 })
 
 test('starting promotion work requires ownership and an open assignment',()=>{
- assert.match(source,/\.eq\("id",id\)\.eq\("user_id",user\.id\)\.maybeSingle\(\)/)
+ assert.match(source,/\.eq\("id",id\)\.eq\("user_id",user\.id\)\.retry\(false\)\.abortSignal\(signal\)\.maybeSingle\(\)/)
  assert.match(source,/assigned\.status!=="NOT STARTED"/)
  assert.match(source,/Only your open assignment can be started or confirmed/)
  assert.match(source,/assigned\.status!=="IN PROGRESS"\|\|assigned\.confirmed_at!==null/)

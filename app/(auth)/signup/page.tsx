@@ -55,15 +55,19 @@ export default function SignupPage() {
     setFieldErrors({})
 
     startTransition(async () => {
-      const result = await signUp(formData)
-      if ('error' in result && result.error) {
+      const result = await signUp(formData).catch(() => null)
+      if (result && 'error' in result && result.error) {
         setServerError(result.error)
         setServerErrorCode('code' in result && typeof result.code === 'string' ? result.code : 'signup_error')
-      } else if ('success' in result && result.success) {
+      } else if (result && 'success' in result && result.success === true &&
+        (result.redirectTo === '/verify-email' || result.redirectTo === '/pending-approval')) {
         // Registration can require e-mail verification, so there may be no auth
         // session yet. Queue the install UI locally before navigating away.
         queuePwaInstallPrompt()
-        router.push('redirectTo' in result && typeof result.redirectTo === 'string' ? result.redirectTo : '/pending-approval')
+        router.push(result.redirectTo)
+      } else {
+        setServerError('Registratie kon niet worden bevestigd. Controleer eerst je inbox en spammap op de verificatiemail voordat je opnieuw probeert.')
+        setServerErrorCode('signup_not_confirmed')
       }
     })
   }
@@ -83,7 +87,7 @@ export default function SignupPage() {
       <CardContent className="space-y-5 pt-2">
         {/* Server error */}
         {serverError && (
-          <div className="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
+          <div role="alert" className="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
             <AlertCircle className="h-5 w-5 shrink-0 text-destructive mt-0.5" />
             <div>
               <p className="text-sm text-destructive">{serverError}</p>

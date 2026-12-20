@@ -36,7 +36,7 @@ function fixture(message='Unexpected error',options={}){
   route:'/events',error_name:'Error',error_message:message,stack_trace:null,
   source:'runtime',client_context:{},reported_count:1,...options,
  }
- const calls=[],aborted=[],selected=[],waiting=[]
+ const calls=[],aborted=[],selected=[],waiting=[],retryPolicy=[]
  const wait=(signal,phase,resolve)=>{
   if(options.hang!==phase)return resolve()
   waiting.push(phase)
@@ -44,12 +44,13 @@ function fixture(message='Unexpected error',options={}){
   return new Promise(()=>{})
  }
  const client={
-  rpc(name,parameters){return {abortSignal:signal=>wait(signal,name==='upt_claim_error_report_ai'?'claim':'finish',async()=>{
+  rpc(name,parameters){return {retry(enabled){retryPolicy.push([name,enabled]);return this},abortSignal:signal=>wait(signal,name==='upt_claim_error_report_ai'?'claim':'finish',async()=>{
    calls.push({name,parameters})
-   if(name==='upt_claim_error_report_ai')return {data:options.started===false?null:attempt,error:null}
+   if(name==='upt_claim_error_report_ai')return {data:options.started===false?null:options.claimResult??attempt,
+    ...(options.missingError==='claim'?{}:{error:null})}
    if(name==='upt_finish_error_report_ai_attempt'){
     if(options.finishThrows)throw Error('synthetic finish reply lost after commit')
-    return {data:options.finalized!==false,error:null}
+    return {data:options.finalized!==false,...(options.missingError==='finish'?{}:{error:null})}
    }
    throw Error('Unexpected RPC: '+name)
   })}},
@@ -57,17 +58,17 @@ function fixture(message='Unexpected error',options={}){
    assert.equal(table,'user_error_reports')
    let signal
    return {select(fields){selected.push(fields);return this},eq(key,id){assert.equal(key,'id');assert.equal(id,report.id);return this},
-    abortSignal(value){signal=value;return this},
+    retry(enabled){retryPolicy.push(['read',enabled]);return this},abortSignal(value){signal=value;return this},
     single:()=>wait(signal,'read',async()=>{
      if(options.throwRead)throw Error('synthetic read interruption')
      return {
       data:options.loadError?null:options.wrongReport?{...report,id:attempt}:report,
-      error:options.loadError?{code:'PGRST116'}:null,
+      ...(options.missingError==='read'?{}:{error:options.loadError?{code:'PGRST116'}:null}),
      }
     })}
   },
  }
- return {client,calls,report,aborted,selected,waiting}
+ return {client,calls,report,aborted,selected,waiting,retryPolicy}
 
 }
 const model=(overrides={})=>({
@@ -80,6 +81,19 @@ const model=(overrides={})=>({
 })
 const finalized=calls=>calls.findLast(x=>x.name==='upt_finish_error_report_ai_attempt')?.parameters
 
+test('both diagnostic runtimes hand unsuccessful transport back to the existing lease recovery, not SDK retries',async()=>{
+ for(const process of [processErrorReport,nativeProcessErrorReport]){
+  const x=fixture('Synthetic error',{throwRead:true})
+  const modelCalls=[]
+  await process(x.client,x.report.id,{run:async()=>{modelCalls.push(true);return model()}})
+  assert.deepEqual(x.retryPolicy,[
+   ['upt_claim_error_report_ai',false],['read',false],['upt_finish_error_report_ai_attempt',false],
+  ])
+  assert.equal(finalized(x.calls).p_status,'failed')
+  assert.equal(finalized(x.calls).p_attempt,attempt)
+  assert.deepEqual(modelCalls,[])
+ }
+})
 test('real Error-AI pipeline does not dispatch nonexistent self-heal workflow or falsely resolve issues',async()=>{
  const x=fixture('Unexpected exception')
  const ai={run:async()=>model()}
@@ -319,6 +333,9 @@ test('normal provider wrappers and boundaries are decoded identically by both im
  for(const wrapped of [
   {response:{result:diagnosis}},
   {response:JSON.stringify({output:diagnosis})},
+  {response:{result:JSON.stringify(diagnosis)}},
+  {response:JSON.stringify({output:JSON.stringify(diagnosis)})},
+  {response:{output:'Diagnostic output:\n```json\n'+JSON.stringify(diagnosis)+'\n```'}},
   {response:'Diagnostic {schema} follows:\n```json\n'+JSON.stringify(diagnosis)+'\n```'},
   {response:'Diagnosis: '+JSON.stringify(diagnosis)+' end.'},
  ]){
@@ -344,6 +361,89 @@ test('known React boundary recovery and ordinary runtime errors never trigger au
    assert.equal(finalized(f.calls)?.p_auto_action,expected)
    assert.equal(finalized(f.calls)?.p_status,'failed')
    assert.equal(modelRuns,0)
+  }
+ }
+})
+
+for(const [runtime,pipeline] of [['Original',processErrorReport],['Main Worker',nativeProcessErrorReport]]){
+ test(runtime+' keeps confirmed permissions incidents from suggesting a reload',async()=>{
+  for(const exception of ['Hydration mismatch after permission denied','Unauthorized: workspace is read-only']){
+   const f=fixture(exception,{source:'boundary'})
+   let runs=0
+   await pipeline(f.client,f.report.id,{run:async()=>{runs++;return model()}})
+   const report=finalized(f.calls)
+   assert.equal(report.p_category,'permission')
+   assert.equal(report.p_severity,'high')
+   assert.equal(report.p_auto_action,'none')
+   assert.doesNotMatch(report.p_summary,/hydration mismatch/i)
+   assert.equal(runs,0,'a known permissions error does not wait on a remote model')
+  }
+ })
+ test(runtime+' ignores oversized textual diagnostics without reporting them as accepted',async()=>{
+  const f=fixture('Unexpected rendering failure')
+  const good=model({category:'configuration'}).response
+  const wrapper={response:' '.repeat(24_580)+JSON.stringify(good)}
+  let runs=0
+  await pipeline(f.client,f.report.id,{run:async()=>{runs++;return wrapper}})
+  assert.equal(runs,2)
+  assert.equal(finalized(f.calls)?.p_category,'unknown')
+  assert.equal(finalized(f.calls)?.p_auto_action,'none')
+ })
+}
+
+test('incomplete Error AI receipts never authorise diagnosis or confirm background storage',async()=>{
+ for(const process of [processErrorReport,nativeProcessErrorReport]){
+  for(const phase of ['claim','read','finish']){
+   diagnostic.length=0
+   const f=fixture('Synthetic unexpected exception',{missingError:phase})
+   let diagnoses=0
+   await process(f.client,f.report.id,{run:async()=>{diagnoses++;return model()}})
+   assert.equal(diagnoses,phase==='finish'?1:0)
+   assert.deepEqual(f.calls.map(x=>x.name),phase==='claim'?['upt_claim_error_report_ai']:
+    ['upt_claim_error_report_ai','upt_finish_error_report_ai_attempt'])
+   if(phase==='read'){
+    assert.equal(finalized(f.calls)?.p_status,'failed')
+    assert.equal(finalized(f.calls)?.p_category,'unknown')
+   }
+   assert.equal(diagnostic.some(([message])=>message.includes('diagnose geregistreerd')),false)
+   assert.ok(diagnostic.some(([message])=>message.includes(phase==='claim'?'claim niet bevestigd':
+    phase==='read'?'rapport lezen mislukt':'afronding niet bevestigd')))
+  }
+ }
+})
+
+test('both diagnostic runtimes refuse a zero claim without reading, classifying or completing the report',async()=>{
+ for(const process of [processErrorReport,nativeProcessErrorReport]){
+  const zero='00000000-0000-0000-0000-000000000000'
+  const f=fixture('Synthetic diagnostic',{claimResult:zero})
+  const forbidden={run:async()=>assert.fail('Unconfirmed lease cannot analyze')}
+  await process(f.client,zero,forbidden)
+  assert.deepEqual(f.calls,[])
+  await process(f.client,f.report.id,forbidden)
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_claim_error_report_ai'])
+  assert.deepEqual(f.selected,[])
+ }
+})
+
+test('both diagnostic runtimes fast-classify the same confirmed access and connectivity errors in four languages',async()=>{
+ const labels=[
+  ['Je hebt geen toegang tot deze actie.','Je bent momenteel offline. Controleer je internetverbinding en probeer opnieuw.'],
+  ['You don’t have permission to perform this action.','You are offline. Check your internet connection and try again.'],
+  ['Tu n’as pas accès à cette action.','Tu es hors ligne. Vérifie ta connexion Internet et réessaie.'],
+  ['Du hast keine Berechtigung für diese Aktion.','Du bist offline. Prüfe deine Internetverbindung und versuche es erneut.'],
+ ]
+ for(const pipeline of [processErrorReport,nativeProcessErrorReport])for(const [permission,network] of labels){
+  for(const [text,category] of [['React error #418: '+permission,'permission'],[network,'network']]){
+   const f=fixture(text,{source:'boundary'})
+   let runs=0
+   await pipeline(f.client,f.report.id,{run:async()=>{runs++;return model()}})
+   const report=finalized(f.calls)
+   assert.equal(report.p_category,category,text)
+   assert.equal(report.p_auto_action,'none',text)
+   assert.equal(report.p_status,'failed',text)
+   if(category==='permission')assert.equal(report.p_severity,'high',text)
+   assert.equal(runs,0,text)
+   assert.equal(f.calls.length,2,text)
   }
  }
 })

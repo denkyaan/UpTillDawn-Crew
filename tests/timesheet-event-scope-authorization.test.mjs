@@ -13,3 +13,28 @@ test('timesheets cannot query event IDs outside the role-scoped event directory'
  assert.match(source,/const eventId=requestedId\?\?eventOptions\[0\]\?\.id/)
  assert.match(source,/if\(!rows\|\|rows\.some\(row=>row\?\.event_id!==eventId\)\)return unavailable\(true,\[\],eventId\)/)
 })
+
+test('all five paginated timesheet reads share the transport deadline with the page loop',()=>{
+ for(const [scope,count] of [['timesheet_event_directory_unavailable',2],['timesheet_scope_unavailable',1],['timesheet_driving_unavailable',2]]){
+  assert.equal(source.split("'"+scope+"',signal)").length-1,count,scope)
+ }
+ assert.match(source,/from\('driver_sessions'\)[^\n]+\.retry\(false\)\.abortSignal\(signal\)/)
+ assert.match(source,/from\('work_sessions'\)[^\n]+\.retry\(false\)\.abortSignal\(signal\)/)
+})
+
+test('a late successful page after cancellation never starts another timesheet read',async()=>{
+ const {readCompleteRowPages}=await import('../lib/complete-row-pages.ts')
+ const controller=new AbortController()
+ const waiting=Promise.withResolvers()
+ const offsets=[]
+ const read=readCompleteRowPages(async from=>{
+  offsets.push(from)
+  return waiting.promise
+ },row=>row.id,'timesheet_scope_unavailable',controller.signal)
+ assert.deepEqual(offsets,[0])
+ const cancelled=assert.rejects(read,{message:'timesheet_scope_unavailable'})
+ controller.abort()
+ waiting.resolve({data:Array.from({length:500},(_,id)=>({id:String(id)})),count:501,error:null})
+ await cancelled
+ assert.deepEqual(offsets,[0])
+})

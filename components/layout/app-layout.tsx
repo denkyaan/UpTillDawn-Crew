@@ -1,15 +1,20 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { confirmedPushUnreadCount } from "@/lib/push-security"
+import { navigationSeenStorage } from "@/lib/navigation-seen-storage"
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
+import {HelpDestinationAvailability,helpDestinations} from "./help-destination-availability"
 import { AppSidebar } from "@/components/layout/sidebar"
 import { Topbar } from "@/components/layout/topbar"
 import { MobileBottomNav } from "@/components/layout/mobile-nav"
-import { FloatingChatButton } from "@/components/layout/floating-chat-button"
 import { createClient } from "@/lib/supabase/crew-client"
 import {boundedQueries} from "@/lib/administration/bounded-queries"
+import {confirmedOwnWorkplaceRows,ownWorkplaceRetryCopy} from "@/lib/crew/own-workplace-read-state"
+import {withRequestDeadline} from "@/lib/request-deadline"
+import {readRoleUiRuleSnapshot} from "@/lib/role-ui-rule-snapshot"
 import { useAuth } from "@/lib/providers"
 import { getDefaultRoleUiRules, hasActiveResponsibleAssignment, ruleMatches, ruleUsable, type RoleUiContext, type RoleUiRule } from "@/lib/role-ui"
 import {featureForNotificationLink,featureForShellPath} from "@/lib/app-shell-route-features"
@@ -18,6 +23,7 @@ import { LANGUAGE_APPLIED_EVENT, activeUiLocale, type SupportedUiLocale } from "
 // Both AI panels are closed on ordinary page loads. Keep their client-only
 // feature bundles out of the first Worker SSR and browser hydration path.
 // The button and panels remain fully available when a user actually opens AI.
+const FloatingChatButton = dynamic(() => import("@/components/layout/floating-chat-button").then(m => m.FloatingChatButton), {ssr:false})
 const PlatformAiAssistant = dynamic(() => import("@/components/admin/platform-ai-assistant").then(m => m.PlatformAiAssistant), {ssr:false})
 const AdministrationAiChat = dynamic(() => import("@/components/administration/administration-ai-chat").then(m => m.AdministrationAiChat), {ssr:false})
 const AdminContextBar = dynamic(() => import("@/components/admin/admin-context-bar").then(m => m.AdminContextBar), {ssr:false})
@@ -35,16 +41,20 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname=usePathname()
   const {user,roles,isAdmin}=useAuth()
   const supabase=useMemo(()=>createClient(),[])
+  const navigationSeen=useMemo(()=>navigationSeenStorage(()=>window.localStorage),[])
   const refreshInFlight=useRef(false)
   const lastRefreshAttemptAt=useRef(0)
-  const [chatMissed,setChatMissed]=useState(0)
+  const [chatBadge,setChatBadge]=useState<{actor:string;count:number}|null>(null)
+  const chatMissed=chatBadge?.actor===user?.id?chatBadge?.count??0:0
   const [incidentMissed,setIncidentMissed]=useState(0)
   const [taskMissed,setTaskMissed]=useState(0)
-  const [notificationMissed,setNotificationMissed]=useState(0)
-  const [notificationFeatureCounts,setNotificationFeatureCounts]=useState<Record<string,number>>({})
+  const [notificationBadges,setNotificationBadges]=useState<{actor:string;total:number;features:Record<string,number>}|null>(null)
+  const ownBadges=notificationBadges?.actor===user?.id?notificationBadges:null
+  const notificationMissed=ownBadges?.total??0
+  const notificationFeatureCounts=ownBadges?.features??{}
   const [context,setContext]=useState<RoleUiContext>(emptyContext)
-  const [verifiedWorkplaceContext,setVerifiedWorkplaceContext]=useState<{key:string;assigned:boolean}|null>(null)
-  const [rules,setRules]=useState<RoleUiRule[]>([])
+  const [verifiedWorkplaceContext,setVerifiedWorkplaceContext]=useState<{key:string;assigned:boolean|null;event:boolean|null}|null>(null)
+  const [rules,setRules]=useState<{key:string;rows:RoleUiRule[]}|null>(null)
   const [adminAiOpen,setAdminAiOpen]=useState(false)
  const [navigationExpanded,setNavigationExpanded]=useState(false)
  useEffect(()=>{const on=(event:Event)=>{const open=Boolean((event as CustomEvent<{open:boolean}>).detail?.open);setNavigationExpanded(open);if(open)setAdminAiOpen(false)};window.addEventListener("uptilldawn-navigation-expanded",on);return()=>window.removeEventListener("uptilldawn-navigation-expanded",on)},[])
@@ -56,15 +66,32 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const roleKey=activeUiRole==="responsible_lead"?"responsible_lead":activeUiRole==="admin"?"admin":activeUiRole==="employee"?"staff":null
   const defaultRules=useMemo(()=>roleKey?getDefaultRoleUiRules(roleKey):[],[roleKey])
 
-  const loadRules=useCallback(async()=>{
-    if(!roleKey){setRules([]);return}
-    const {data}=await supabase.from("role_ui_rules").select("role,feature_key,label,group_key,visible,enabled,condition_key,sort_order,settings").eq("role",roleKey).order("sort_order")
-    setRules((data?.length?data:defaultRules) as RoleUiRule[])
-  },[defaultRules,roleKey,supabase])
+  const ruleScope=user?.id&&roleKey?user.id+":"+roleKey:null
+  useEffect(()=>{
+    if(!roleKey||!ruleScope)return
+    let current:AbortController|undefined
+    const refreshRules=()=>{
+      current?.abort()
+      const request=current=new AbortController()
+      void withRequestDeadline(4500,signal=>supabase.from("role_ui_rules")
+        .select("role,feature_key,label,group_key,visible,enabled,condition_key,sort_order,settings")
+        .eq("role",roleKey).order("sort_order").retry(false).abortSignal(signal),request.signal)
+        .then(({data,error})=>{
+          if(request.signal.aborted||error)return
+          const rows=readRoleUiRuleSnapshot(data,roleKey)
+          if(rows)setRules({key:ruleScope,rows})
+        }).catch(()=>{}) // A failed refresh must not replace the last confirmed settings with defaults.
+    }
+    const first=window.setTimeout(refreshRules,0)
+    window.addEventListener("uptilldawn-role-rules-updated",refreshRules)
+    return ()=>{
+      window.clearTimeout(first)
+      current?.abort()
+      window.removeEventListener("uptilldawn-role-rules-updated",refreshRules)
+    }
+  },[roleKey,ruleScope,supabase])
 
-  useEffect(()=>{const first=window.setTimeout(()=>void loadRules(),0);const fn=()=>void loadRules();window.addEventListener("uptilldawn-role-rules-updated",fn);return()=>{window.clearTimeout(first);window.removeEventListener("uptilldawn-role-rules-updated",fn)}},[loadRules])
-
-  const effectiveRules=rules.length?rules:defaultRules
+  const effectiveRules=rules?.key===ruleScope&&rules.rows.length?rules.rows:defaultRules
   const ruleMap=useMemo(()=>new Map(effectiveRules.map(rule=>[rule.feature_key,rule])),[effectiveRules])
   const previewAll=false
   const effectiveContext=context
@@ -77,17 +104,24 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   const currentFeature=featureForShellPath(pathname)
   const currentRule=currentFeature?ruleMap.get(currentFeature):undefined
+  const destinationAvailability=Object.fromEntries(helpDestinations.map(key=>{
+    const routeFeature=featureForShellPath("/"+key)
+    return [key,!routeFeature||!roleKey||(isAdmin&&(key==="operations"||key==="briefings"))||
+      ruleUsable(ruleMap.get(routeFeature),effectiveContext)]
+  }))
   // Every Staff or Responsible feature gated on a workplace assignment
   // must wait for signed context before displaying a denial. Explicit hidden
   // rules and all server-side scope checks still apply.
   const workplaceContextKey=user?.id&&activeUiRole?user.id+":"+activeUiRole:null
+  const workplaceUsesEvent=currentFeature==="workplaces"&&currentRule?.condition_key==="assigned_event"
   const workplaceRouteNeedsContext=Boolean(workplaceContextKey&&(roleKey==="staff"||roleKey==="responsible_lead")&&
-    currentRule?.visible===true&&currentRule.condition_key==="assigned_workplace_role")
+    currentRule?.visible===true&&(workplaceUsesEvent||currentRule.condition_key==="assigned_workplace_role"))
   const verifiedWorkplaceAssignment=verifiedWorkplaceContext?.key===workplaceContextKey
-    ? verifiedWorkplaceContext?.assigned : undefined
+    ? (workplaceUsesEvent?verifiedWorkplaceContext?.event:verifiedWorkplaceContext?.assigned) : undefined
   const workplaceContextPending=workplaceRouteNeedsContext&&verifiedWorkplaceAssignment===undefined
-  const currentRouteContext=workplaceRouteNeedsContext&&verifiedWorkplaceAssignment!==undefined
-    ? {...effectiveContext,assignedWorkplaceRole:verifiedWorkplaceAssignment}:effectiveContext
+  const workplaceContextUnavailable=workplaceRouteNeedsContext&&verifiedWorkplaceAssignment===null
+  const currentRouteContext=workplaceRouteNeedsContext&&typeof verifiedWorkplaceAssignment==="boolean"
+    ? {...effectiveContext,[workplaceUsesEvent?"assignedEvent":"assignedWorkplaceRole"]:verifiedWorkplaceAssignment}:effectiveContext
   const rulesReady=!roleKey||effectiveRules.length>0
   const adminAlwaysRoute=Boolean(isAdmin&&(
     pathname.startsWith("/operations")
@@ -119,17 +153,13 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     refreshInFlight.current=true
     const badgeController=new AbortController()
     const badgeTimer=setTimeout(()=>badgeController.abort(),9_000)
+    let scopeObserved=false
     try{
     const now=new Date()
     const nowIso=now.toISOString()
     // Keep routine nav badges responsive during Supabase gateway timeouts.
     // Failed reads must settle; they must not accumulate on the next focus.
     const badgeSignal=badgeController.signal
-    const incidentKey=`uptilldawn-last-incidents-view:${user.id}`
-    const taskKey=`uptilldawn-last-tasks-view:${user.id}`
-    let incidentSince=window.localStorage.getItem(incidentKey)
-    const taskSince=window.localStorage.getItem(taskKey)||"1970-01-01T00:00:00.000Z"
-    if(!incidentSince){incidentSince=nowIso;window.localStorage.setItem(incidentKey,incidentSince)}
     // Dedicated Promotion/Administration pages use their own scoped actions
     // and navigation. Their shared shell needs only unread badges and the
     // active shift for the urgent HELP affordance, not the complete events,
@@ -140,21 +170,27 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       supabase.rpc("upt_chat_unread_total").abortSignal(badgeSignal),
       supabase.from("crew_notifications").select("id,link,kind").eq("user_id",user.id).is("read_at",null).limit(500).abortSignal(badgeSignal),
     ] as const
-    const applyNotificationBadges=(rows: {link:string|null}[]|null)=>{
-      setNotificationMissed(rows?.length||0)
-      const featureCounts:Record<string,number>={}
-      for(const row of rows||[]){
+    const actor=user.id
+    function applyBadgeReads(chat:{data:unknown;error:unknown},notices:{data:unknown;error:unknown}){
+      // A missed refresh does not mark a known unread item as read.
+      const count=chat.error?null:confirmedPushUnreadCount(chat.data)
+      if(count!==null)setChatBadge({actor,count})
+      const rows=notices.data
+      if(notices.error||!Array.isArray(rows))return
+      const features:Record<string,number>={}
+      for(const row of rows){
+        if(!row||typeof row.id!=="string"||(row.link!==null&&typeof row.link!=="string"))return
         const key=featureForNotificationLink(row.link)
-        if(key)featureCounts[key]=(featureCounts[key]||0)+1
+        if(key)features[key]=(features[key]||0)+1
       }
-      setNotificationFeatureCounts(featureCounts)
+      setNotificationBadges({actor,total:rows.length,features})
     }
     const dedicatedPortal=pathname.startsWith("/portals/promotion")||
       pathname.startsWith("/portals/administration")
     if(dedicatedPortal){
       const [
-        {data:chatUnreadTotal},
-        {data:unreadNotifications},
+        chatRead,
+        notificationRead,
         {data:activeShifts},
       ]=await boundedQueries([
         ...badgeQueries,
@@ -162,19 +198,18 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           .eq("user_id",user.id).neq("status","cancelled")
           .lte("scheduled_start",nowIso).gte("scheduled_end",nowIso).limit(1).abortSignal(badgeSignal),
       ],2)
-      setChatMissed(Number(chatUnreadTotal||0))
-      applyNotificationBadges(unreadNotifications)
+      applyBadgeReads(chatRead,notificationRead)
       const shiftActive=Boolean(activeShifts?.length)
       setContext({assignedEvent:false,assignedWorkplaceRole:shiftActive,eventActive:shiftActive,shiftActive})
       return
     }
     const [
-      {data:events},
-      {data:memberships},
-      {data:shifts,error:shiftsError},
-      {data:responsibleAssignments,error:responsibleAssignmentsError},
-      {data:chatUnreadTotal},
-      {data:unreadNotifications},
+      {data:events,error:eventsError},
+      {data:memberships,error:membershipsError},
+      shiftRead,
+      responsibilityRead,
+      chatRead,
+      notificationRead,
     ]=await boundedQueries([
       supabase.from("events").select("id,start_at,end_at,status").neq("status","archived").gte("end_at",nowIso).abortSignal(badgeSignal),
       supabase.from("event_members").select("event_id,event_role").eq("user_id",user.id).abortSignal(badgeSignal),
@@ -182,10 +217,17 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       supabase.from("responsible_assignments").select("event_id,workplace_id").eq("user_id",user.id).abortSignal(badgeSignal),
       ...badgeQueries,
     ],3)
-    applyNotificationBadges(unreadNotifications)
+    applyBadgeReads(chatRead,notificationRead)
 
-    const eventRows=events||[]
-    const assignedIds=new Set([...(memberships||[]),...(shifts||[]),...(responsibleAssignments||[])].map(row=>row.event_id))
+    const ownShifts=confirmedOwnWorkplaceRows(shiftRead,true)
+    const ownResponsibilities=confirmedOwnWorkplaceRows(responsibilityRead,false)
+    const shifts=ownShifts||[],responsibleAssignments=ownResponsibilities||[]
+    const eventRows=Array.isArray(events)?events:[]
+    // An unconfirmed membership list must not block an independently confirmed shift.
+    const membershipsConfirmed=!membershipsError&&Array.isArray(memberships)&&
+      memberships.every(row=>typeof row?.event_id==="string"&&row.event_id.length>0)
+    const memberRows=membershipsConfirmed?memberships:[]
+    const assignedIds=new Set([...memberRows,...(shifts||[]),...(responsibleAssignments||[])].map(row=>row.event_id))
     const nowMs=now.getTime()
     const assignedEvent=eventRows.some(e=>assignedIds.has(e.id))||
       (shifts||[]).some(shift=>Date.parse(shift.scheduled_end)>=nowMs)
@@ -196,8 +238,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       hasActiveResponsibleAssignment(eventRows,responsibleAssignments||[],nowMs)
     setContext({assignedEvent,assignedWorkplaceRole,eventActive,shiftActive,activeResponsibleAssignment,
       activeWorkSession:shifts?.some(shift=>shift.work_sessions?.length)})
-    if(workplaceContextKey&&!shiftsError&&!responsibleAssignmentsError){
-      setVerifiedWorkplaceContext({key:workplaceContextKey,assigned:assignedWorkplaceRole})
+    if(workplaceContextKey){
+      setVerifiedWorkplaceContext({key:workplaceContextKey,assigned:ownShifts&&ownResponsibilities?assignedWorkplaceRole:null,
+        event:assignedEvent||(!eventsError&&Array.isArray(events)&&membershipsConfirmed&&ownShifts&&ownResponsibilities)?assignedEvent:null})
+      scopeObserved=true
     }
 
     const activeShiftRows=(shifts||[]).filter(shift=>
@@ -210,7 +254,14 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       [...responsibleWorkplaceIds].filter(workplaceId=>activeShiftWorkplaceIds.has(workplaceId))
     )
 
-    if(pathname.startsWith("/tasks")){window.localStorage.setItem(taskKey,nowIso);setTaskMissed(0)}
+    const incidentKey=`uptilldawn-last-incidents-view:${user.id}`
+    const taskKey=`uptilldawn-last-tasks-view:${user.id}`
+    const taskSince=navigationSeen.read(taskKey)||"1970-01-01T00:00:00.000Z"
+    const storedIncidentSince=navigationSeen.read(incidentKey)
+    const incidentSince=storedIncidentSince||nowIso
+    if(!storedIncidentSince)navigationSeen.write(incidentKey,incidentSince)
+
+    if(pathname.startsWith("/tasks")){navigationSeen.write(taskKey,nowIso);setTaskMissed(0)}
     else if(activeUiRole==="admin"){
       const {count}=await supabase.from("task_assignments").select("id,tasks!inner(event_id)",{count:"exact",head:true}).not("tasks.event_id","is",null).gt("created_at",taskSince).neq("status","COMPLETED")
       setTaskMissed(count??0)
@@ -230,9 +281,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       setTaskMissed(count)
     }
 
-    setChatMissed(Number(chatUnreadTotal||0))
-
-    if(pathname.startsWith("/incidents")){window.localStorage.setItem(incidentKey,nowIso);setIncidentMissed(0)}
+    if(pathname.startsWith("/incidents")){navigationSeen.write(incidentKey,nowIso);setIncidentMissed(0)}
     else if(activeUiRole==="admin"){
       const {count}=await supabase.from("incidents").select("id",{count:"exact",head:true}).gt("created_at",incidentSince)
       setIncidentMissed(count??0)
@@ -247,8 +296,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         .gt("created_at",incidentSince)
       setIncidentMissed(count??0)
     }else setIncidentMissed(0)
+    }catch{
+      if(workplaceContextKey&&!scopeObserved)setVerifiedWorkplaceContext({key:workplaceContextKey,assigned:null,event:null})
     }finally{clearTimeout(badgeTimer);refreshInFlight.current=false}
-  },[activeUiRole,pathname,supabase,user,workplaceContextKey])
+  },[activeUiRole,navigationSeen,pathname,supabase,user,workplaceContextKey])
 
   useEffect(()=>{
     // Stable user-specific jitter keeps simultaneous event logins from
@@ -272,27 +323,26 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     }
   },[refresh,pathname,user?.id,workplaceContextPending])
 
-  const showOverview=feature("overview",true)
-  const showEvents=feature("events",true)
-  const showShifts=false
-  const showBriefings=feature("briefings",Boolean(isAdmin)||context.assignedEvent)
-  const showOperations=feature("operations",isAdmin?true:context.shiftActive)
-  const showWorkplaces=feature("workplaces",Boolean(isAdmin)||context.assignedWorkplaceRole)
-  const showInventory=feature("inventory",context.assignedWorkplaceRole)
-  const showGuestlist=feature("guestlist",Boolean(isAdmin)||context.assignedEvent)
-  const showSales=Boolean(isAdmin)&&feature("sales",true)
+  const taskRule=ruleMap.get("tasks")
   const showTasks=feature("tasks",Boolean(isAdmin)||context.shiftActive)||
     Boolean((roleKey==="staff"||roleKey==="responsible_lead")&&
-      ruleMap.get("tasks")?.visible===true&&ruleMap.get("tasks")?.enabled===true&&
-      ruleMap.get("tasks")?.condition_key==="shift_active")
+      taskRule?.visible===true&&taskRule.enabled===true&&taskRule.condition_key==="shift_active")
   const showIncidents=feature("incidents",isAdmin?true:context.shiftActive)
   const showChat=feature("chat",true)
-  const showCrew=feature("crew",true)
-  const showExports=feature("exports",Boolean(isAdmin))
-  const showPersonnel=feature("personnel",Boolean(isAdmin))
-  const showSettings=feature("settings",true)
-  const showPlatform=feature("platform",Boolean(isAdmin))
-  const featureVisibility={overview:showOverview,events:showEvents,operations:showOperations,workplaces:showWorkplaces,inventory:showInventory,guestlist:showGuestlist,sales:showSales,shifts:showShifts,briefings:showBriefings,tasks:showTasks,chat:showChat,crew:showCrew,incidents:showIncidents,exports:showExports,personnel:showPersonnel,platform:showPlatform,settings:showSettings}
+  const featureVisibility={
+    overview:feature("overview",true),events:feature("events",true),
+    operations:feature("operations",isAdmin?true:context.shiftActive),
+    workplaces:feature("workplaces",Boolean(isAdmin)||context.assignedWorkplaceRole),
+    inventory:feature("inventory",context.assignedWorkplaceRole),
+    guestlist:feature("guestlist",Boolean(isAdmin)||context.assignedEvent),
+    sales:Boolean(isAdmin)&&feature("sales",true),shifts:false,
+    briefings:feature("briefings",Boolean(isAdmin)||context.assignedEvent),
+    tasks:showTasks,chat:showChat,crew:feature("crew",true),incidents:showIncidents,
+    exports:feature("exports",Boolean(isAdmin)),personnel:feature("personnel",Boolean(isAdmin)),
+    platform:feature("platform",Boolean(isAdmin)),settings:feature("settings",true),
+  }
+  const navProps={chatMissed,incidentMissed,taskMissed,notificationFeatureCounts,
+    featureOrder:order,featureLabels:labels,featureVisibility}
   const officeIncidents="/portals/administration/modules/incidents"
   const promotionHelp="/portals/promotion/help"
   const showUrgent=!pathname.startsWith("/chat")&&pathname!==officeIncidents&&pathname!==promotionHelp&&!isAdmin&&showIncidents&&effectiveContext.shiftActive
@@ -314,27 +364,27 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     {/* Mobile shell lives at the AppLayout root so iOS fixed positioning is not
         clipped by the nested overflow scroll container. */}
     <div className="print:hidden">
-      {!inDedicatedPortal&&!pathname.startsWith("/portals/")&&<MobileBottomNav chatMissed={chatMissed} incidentMissed={incidentMissed} taskMissed={taskMissed} notificationFeatureCounts={notificationFeatureCounts} featureOrder={order} featureLabels={labels} featureVisibility={featureVisibility} assignedEvent={effectiveContext.assignedEvent} shiftActive={effectiveContext.shiftActive}/>}
+      {!inDedicatedPortal&&!pathname.startsWith("/portals/")&&<MobileBottomNav {...navProps} assignedEvent={effectiveContext.assignedEvent} shiftActive={effectiveContext.shiftActive}/>}
     </div>
     {showFloatingChat&&!pathname.startsWith("/chat")&&<FloatingChatButton count={chatMissed} stackedAboveAdminAi={Boolean(isAdmin)} href="/chat"/>}
 
-    {!inDedicatedPortal&&<div className="print:hidden"><AppSidebar chatMissed={chatMissed} incidentMissed={incidentMissed} taskMissed={taskMissed} notificationFeatureCounts={notificationFeatureCounts} featureOrder={order} featureLabels={labels} featureVisibility={featureVisibility}/></div>}
+    {!inDedicatedPortal&&<div className="print:hidden"><AppSidebar {...navProps}/></div>}
     <div className="flex flex-1 flex-col overflow-hidden print:block print:overflow-visible">
-      <div className="print:hidden"><Topbar notificationMissed={notificationMissed} adminAiAction={adminAiAction}/><QueueStatus/>{isAdmin&&!inDedicatedPortal&&<AdminContextBar/>}</div>
+      <div className="print:hidden"><Topbar notificationMissed={notificationMissed} adminAiAction={adminAiAction} locale={uiLocale}/><QueueStatus/>{isAdmin&&!inDedicatedPortal&&<AdminContextBar locale={uiLocale}/>}</div>
       <div id="app-scroll" className="flex-1 overflow-y-auto bg-background scroll-smooth print:overflow-visible">
         <main className="min-h-[calc(100dvh-theme(spacing.16)-theme(spacing.12))] pb-20 lg:pb-0 print:min-h-0 print:pb-0">
-          {(workplaceContextPending||!currentVisible)&&!previewAll
+          {workplaceContextUnavailable&&!previewAll
+            ? <div data-workplace-own-scope-recovery className="m-4 rounded-2xl border p-6 text-muted-foreground"><p role="status">{ownWorkplaceRetryCopy[uiLocale][0]}</p><a href="" className="mt-2 inline-block rounded-lg border px-3 py-2">{ownWorkplaceRetryCopy[uiLocale][1]}</a></div>
+            : (workplaceContextPending||!currentVisible)&&!previewAll
             ? <div role={workplaceContextPending?"status":undefined} data-feature-hidden={!workplaceContextPending||undefined} className="m-4 rounded-2xl border p-6 text-muted-foreground">{workplaceContextPending?"LADEN…":"Deze functie is verborgen voor jouw rol of huidige context."}</div>
             : <>
                 {!currentUsable&&!previewAll&&<p className="m-3 rounded-xl border p-3 text-sm text-muted-foreground">Alleen-lezen: deze functie is zichtbaar, maar momenteel niet bruikbaar voor jouw rol.</p>}
-                <div inert={contentLocked&&!previewAll} data-workplace-context-ready={currentFeature==="workplaces"?verifiedWorkplaceAssignment===true:undefined}>{children}</div>
+                <div inert={contentLocked&&!previewAll} data-workplace-context-ready={currentFeature==="workplaces"?verifiedWorkplaceAssignment===true:undefined}>{pathname==="/help"?<HelpDestinationAvailability.Provider value={destinationAvailability}>{children}</HelpDestinationAvailability.Provider>:children}</div>
               </>}
         </main>
       </div>
     </div>
 
-    {!pathname.startsWith("/chat")&&<>
-      {showUrgent&&<Link prefetch={false} href={administrationPortal?officeIncidents+"?help=1":inDedicatedPortal?promotionHelp:"/incidents"} className="fixed bottom-20 left-4 z-50 rounded-full bg-red-600 px-5 py-4 font-black text-white print:hidden lg:hidden">{({nl:"HELP",en:"HELP",fr:"AIDE",de:"HILFE"} as Record<SupportedUiLocale,string>)[uiLocale]}<CountBadge count={incidentMissed}/></Link>}
-    </>}
+    {showUrgent&&<Link prefetch={false} href={administrationPortal?officeIncidents+"?help=1":inDedicatedPortal?promotionHelp:"/incidents"} className="fixed bottom-20 left-4 z-50 rounded-full bg-red-600 px-5 py-4 font-black text-white print:hidden lg:hidden">{({nl:"HELP",en:"HELP",fr:"AIDE",de:"HILFE"} as Record<SupportedUiLocale,string>)[uiLocale]}<CountBadge count={incidentMissed}/></Link>}
   </div>
 }

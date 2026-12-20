@@ -67,6 +67,7 @@
     "upt_create_event_document",
     "upt_create_inventory_item",
     "upt_create_operational_checklist",
+    "upt_create_qr_resource",
     "upt_create_shift",
     "upt_create_workplace_catalog",
     "upt_create_workplace_catalog_item",
@@ -173,6 +174,7 @@
     "upt_set_operational_checklist_item",
     "upt_set_own_workplace_preference",
     "upt_settle_inventory_issue",
+    "upt_shift_change_requests",
     "upt_snapshot_platform_configuration",
     "upt_start_break",
     "upt_start_promotion_task",
@@ -222,6 +224,12 @@
     "ownerAuthorizedProduction": true
   },
   "pendingLiveCatalogReverification": [
+    {
+      "rpc": "upt_create_qr_resource",
+      "migration": "20260928072444_platform_operations_intelligence.sql",
+      "mainQaVerified": false,
+      "productionVerified": false
+    },
     {
       "rpc": "upt_god_open_error_report",
       "migration": "20261208191937_maker_error_closure_requires_current_occurrence.sql",

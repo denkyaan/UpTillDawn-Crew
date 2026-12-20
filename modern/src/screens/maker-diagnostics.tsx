@@ -4,8 +4,8 @@ import {useLocale} from "../lib/use-locale"
 import {makerCopy} from "../shared/maker-copy"
 import {checkedDiagnostics,makerPulse,visibleMakerErrors,type MakerItem,type Diagnostics} from "../shared/maker-triage"
 
-function Section({title,rows,empty,actionLabel,reportsLabel}:{title:string;rows:MakerItem[];
- empty:string;actionLabel:string;reportsLabel:string}){
+function Section({title,rows,empty,actionLabel,reportsLabel,locale}:{title:string;rows:MakerItem[];
+ empty:string;actionLabel:string;reportsLabel:string;locale:string}){
  return <section className="card"><h2>{title}</h2>
   {rows.length===0?<p className="muted">{empty}</p>:
    <ul className="list">{rows.map((item,index)=><li key={(item.at||"")+":"+(item.name||item.action||item.type||"")+":"+index}>
@@ -14,7 +14,7 @@ function Section({title,rows,empty,actionLabel,reportsLabel}:{title:string;rows:
     {item.route&&<p className="muted">{item.route}</p>}
     {item.needsMaker&&<p role="status"><strong>{actionLabel}</strong></p>}
     {item.count!==null&&item.count!==undefined&&<p>{reportsLabel}: {item.count}</p>}
-    <p className="muted">{item.at?new Date(item.at).toLocaleString(): "—"}</p>
+    <p className="muted">{item.at?new Date(item.at).toLocaleString(locale): "—"}</p>
    </li>)}</ul>}
  </section>
 }
@@ -22,7 +22,7 @@ export default function MakerDiagnostics(){
  const {locale}=useLocale(),t=makerCopy(locale)
  const [result,setResult]=useState<Diagnostics|null>(null)
  const [loading,setLoading]=useState(false)
- const [error,setError]=useState("")
+ const [error,setError]=useState(false)
  const [onlyAction,setOnlyAction]=useState(false)
  const [query,setQuery]=useState("")
  const pulse=useMemo(()=>result?makerPulse(result):null,[result])
@@ -30,29 +30,29 @@ export default function MakerDiagnostics(){
   [result,onlyAction,query])
  const load=async()=>{
   if(loading)return
-  setLoading(true);setResult(null);setError("")
+  setLoading(true);setResult(null);setError(false)
   try{
    // A verified, ephemeral Maker session is required at the Worker on every
    // explicit refresh; no background polling or cross-environment token reuse.
    const value=await protectedCandidateGet<Diagnostics>("/api/v1/god/diagnostics")
    setResult(checkedDiagnostics(value))
-  }catch{setError(t.error)}
+  }catch{setError(true)}
   finally{setLoading(false)}
  }
  async function exportSanitized(){
   if(!result||!visible.length)return
   const m=await import("../lib/export-csv")
   m.downloadCsv("maker-errors-sanitized.csv",
-   ["Fout","Route","Status","Ernst","Maker actie","Aantal","Datum"],
+   [t.errorColumn,t.routeColumn,t.statusColumn,t.severityColumn,t.needsMaker,t.count,t.occurred],
    visible.map(x=>[x.name||"",x.route||"",x.status||"",x.severity||"",
-    x.needsMaker?"yes":"no",x.count??"",x.at||""]))
+    x.needsMaker?t.yes:t.no,x.count??"",x.at||""]))
  }
  return <><h1>{t.heading}</h1>
   <p>{t.details}</p>
   <p className="muted">{t.environment}</p>
   <button type="button" disabled={loading} className="primary" onClick={()=>void load()}>
    {loading?t.busy:t.refresh}</button>
-  {error&&<p role="alert" className="error">{error}</p>}
+  {error&&<p role="alert" className="error">{t.error}</p>}
   {result&&<>
    {pulse&&<section className="card" aria-label={t.needsMaker}>
     <div className="grid">
@@ -68,18 +68,18 @@ export default function MakerDiagnostics(){
      <label><input type="checkbox" checked={onlyAction}
       onChange={e=>setOnlyAction(e.target.checked)}/>{t.onlyAction}</label>
      <button type="button" disabled={!visible.length}
-      onClick={()=>void exportSanitized().catch(()=>setError(t.error))}>{t.export}</button>
+      onClick={()=>void exportSanitized().catch(()=>setError(true))}>{t.export}</button>
     </div>
     <label>{t.search}<input type="search" value={query} maxLength={100}
      onChange={e=>setQuery(e.target.value)}/></label>
    </div>
    <Section title={t.errors} rows={visible} empty={t.noMatches}
-    actionLabel={t.needsMaker} reportsLabel={t.reports}/>
+    actionLabel={t.needsMaker} reportsLabel={t.reports} locale={locale}/>
    <Section title={t.recovery} rows={result.recovery} empty={t.empty}
-    actionLabel={t.needsMaker} reportsLabel={t.reports}/>
+    actionLabel={t.needsMaker} reportsLabel={t.reports} locale={locale}/>
    <Section title={t.audit} rows={result.audit} empty={t.empty}
-    actionLabel={t.needsMaker} reportsLabel={t.reports}/>
+    actionLabel={t.needsMaker} reportsLabel={t.reports} locale={locale}/>
   </>}
-  <p className="muted">{t.privacy} Geen autonoom herstel in deze kandidaat.</p>
+  <p className="muted">{t.privacy}</p>
  </>
 }

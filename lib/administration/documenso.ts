@@ -3,10 +3,9 @@
  * Sending envelopes remains disabled until a signing instance is configured.
  */
 import "server-only"
+import {inspectDocumensoStatus,notConfiguredSigningConnection,type SigningConnectionStatus} from "./documenso-probe-status.ts"
 
-export type SigningConnectionStatus =
- | {configured:false;healthy:false;certificateReady:false;reason:"not_configured"}
- | {configured:true;healthy:boolean;certificateReady:boolean;reason:"ready"|"unreachable"|"certificate_missing"}
+export type {SigningConnectionStatus} from "./documenso-probe-status.ts"
 
 export function getDocumensoConfig(){
  const raw=process.env.DOCUMENSO_BASE_URL
@@ -19,22 +18,9 @@ export function getDocumensoConfig(){
  return {baseUrl:url.origin,apiKey:token}
 }
 
-export async function checkSigningConnection():Promise<SigningConnectionStatus>{
+export async function checkSigningConnection(signal?:AbortSignal):Promise<SigningConnectionStatus>{
  const config=getDocumensoConfig()
- if(!config)return {configured:false,healthy:false,certificateReady:false,reason:"not_configured"}
- try{
-  const [health,certificate]=await Promise.all([
-   fetch(config.baseUrl+"/api/health",{cache:"no-store",signal:AbortSignal.timeout(5000)}),
-   fetch(config.baseUrl+"/api/certificate-status",{cache:"no-store",signal:AbortSignal.timeout(5000)})
-  ])
-  if(!health.ok||!certificate.ok)return {configured:true,healthy:false,certificateReady:false,reason:"unreachable"}
-  const healthData:unknown=await health.json()
-  const certData:unknown=await certificate.json()
-  const status=(value:unknown)=>value!==null&&typeof value==="object"&&"status" in value?String(value.status):""
-  const healthy=status(healthData)==="ok"
-  const certificateReady=status(certData)==="ok"
-  return {configured:true,healthy,certificateReady,reason:healthy&&certificateReady?"ready":"certificate_missing"}
- }catch{return {configured:true,healthy:false,certificateReady:false,reason:"unreachable"}}
+ return config?inspectDocumensoStatus(config.baseUrl,signal):notConfiguredSigningConnection
 }
 
 /** Explicitly disabled until a validated document-upload and signing flow exists. */

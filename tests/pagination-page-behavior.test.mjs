@@ -1,3 +1,6 @@
+import {confirmedRouteLists,hasText,maybeText} from '../lib/administration/confirmed-route-list.ts'
+import {observePromotionTaskList,observePromotionEvidenceList} from '../lib/promotion-task-observations.ts'
+import {confirmInvoiceRegisterPage} from '../lib/administration/invoice-register-observation.ts'
 // Execute the actual server pages with a read-only in-memory Supabase client.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -5,6 +8,8 @@ import {readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
+import {confirmedNotificationInboxPage,confirmedNotificationInboxSample} from '../lib/notification-inbox-read.ts'
+import {confirmedPushUnreadCount} from '../lib/push-security.ts'
 import {withRequestDeadline} from '../lib/request-deadline.ts'
 import {listPage,escapeLikeSearch} from '../lib/list-query.ts'
 import {administrationModules,administrationCopy} from '../lib/administration/modules.ts'
@@ -19,7 +24,7 @@ function database(target){
  const db={
   auth:{getUser:async()=>({data:{user:{id:userId}},error:null})},
   rpc:name=>{
-   if(name==='upt_admin_promotion_task_members')return {order(){return this},range:async()=>({data:[],error:null,count:0})}
+   if(name==='upt_admin_promotion_task_members')return {order(){return this},range(){return this},abortSignal:async()=>({data:[],error:null,count:0})}
    if(name==='upt_promotion_is_blocked')return {abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:false,error:null})}}
    return Promise.resolve({data:name==='upt_notification_badge_count'?0:[],error:null})
   },
@@ -31,7 +36,7 @@ function database(target){
      const start=range?.[1]??0
      const data=table===target&&range?Array.from({length:range[2]-start+1},(_,n)=>{
       const index=start+n
-      return {id:'00000000-0000-4000-8000-'+String(index).padStart(12,'0'),name:'Item '+index,title:'Item '+index,description:'Details',kind:'supplier',event_id:null,status:'NOT STARTED',created_at:'2026-11-07T10:00:00Z',user_id:userId,read_at:null,link:null,tasks:{id:'task-'+index,title:'Item '+index,description:'Details',event_id:null}}
+      return {id:'00000000-0000-4000-8000-'+String(index).padStart(12,'0'),name:'Item '+index,title:'Item '+index,body:null,description:'Details',workplace_id:null,updated_at:'2026-11-07T10:00:00Z',promotion_only:true,kind:'supplier',event_id:null,status:'NOT STARTED',created_at:'2026-11-07T10:00:00Z',user_id:userId,read_at:null,link:null,confirmed_at:null,portal_scope:'promotion',tasks:{id:'10000000-0000-4000-8000-'+String(index).padStart(12,'0'),title:'Item '+index,body:null,description:'Details',event_id:null,promotion_only:true}}
      }):[]
      return Promise.resolve({data,error:null,count:table===target?1000:0}).then(resolve)
     }
@@ -47,8 +52,12 @@ function loadPage(path,db){
  const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText
  const moduleExports={exports:{}}
  const mocks={
+  '@/lib/administration/confirmed-route-list':{confirmedRouteLists,hasText,maybeText},
   '@/lib/request-deadline':{withRequestDeadline},
+  '@/lib/push-security':{confirmedPushUnreadCount},
+  '@/lib/notification-inbox-read':{confirmedNotificationInboxPage,confirmedNotificationInboxSample},
   '@/lib/list-query':{listPage,escapeLikeSearch},
+  '@/lib/promotion-task-observations':{observePromotionTaskList,observePromotionEvidenceList},
   '@/lib/actions/auth':{getCurrentUser:async()=>user},
   '@/lib/supabase/crew-server':{createClient:async()=>db},
   '@/lib/server-locale':{requestUiLocale:async()=> 'en'},
@@ -58,6 +67,7 @@ function loadPage(path,db){
   '@/lib/administration/workflow-links':{administrationWorkflowHref:()=>null},
   '@/lib/portal-access':{canOpenPortal:()=>true},
   '@/lib/administration/page-access':{administrationPageAccess:async()=>({ok:true,db,user})},
+  '@/lib/administration/invoice-register-observation':{confirmInvoiceRegisterPage},
   '@/lib/administration/invoice-filter-validation':{invoiceDateRange:()=>({from:'',to:''})},
   '@/lib/administration/navigation':{administrationNotificationHref:value=>value},
   'next/navigation':{redirect:path=>{throw Error('Unexpected redirect '+path)},notFound:()=>{throw Error('Unexpected 404')}},
@@ -65,6 +75,7 @@ function loadPage(path,db){
  const stub=()=>null
  const require=name=>{
   if(mocks[name])return mocks[name]
+  if(name==='@/components/notification-badge-sync')return {NotificationBadgeSync:()=>null}
   if(name.startsWith('@/components/')||name==='next/link')return {__esModule:true,default:stub}
   if(name.startsWith('@/'))return new Proxy({},{get:()=>value=>value})
   return nodeRequire(name)
@@ -102,3 +113,97 @@ for(const scenario of [
   }
  })
 }
+
+const inboxPage='app/(app)/notifications/page.tsx'
+function renderedText(node){
+ if(typeof node==='string'||typeof node==='number')return String(node)
+ if(Array.isArray(node))return node.map(renderedText).join('')
+ if(!node||typeof node!=='object')return ''
+ return renderedText(node.props?.children)
+}
+async function renderInbox(rows,count,scope='promotion',pageNumber='1',sampleRow={read_at:'2026-03-08T10:00:00Z'}){
+ let samples=0
+ const db={
+  auth:{getUser:async()=>({data:{user:{id:userId}},error:null})},
+  rpc:name=>{assert.equal(name,'upt_notification_badge_count');return {retry(enabled){assert.equal(enabled,false);return this},abortSignal:async()=>({data:count,error:null})}},
+  from:table=>{
+   assert.equal(table,'crew_notifications')
+   let sample=false
+   const query=new Proxy({}, {get(_t,key){
+    if(key==='then')return resolve=>Promise.resolve({data:sample?sampleRow:rows,error:null}).then(resolve)
+    if(key==='select')return fields=>{sample=fields==='read_at';if(sample)samples++;return query}
+    return ()=>query
+   }})
+   return query
+  },
+ }
+ const page=loadPage(inboxPage,db)
+ const tree=await page({searchParams:Promise.resolve({page:pageNumber,view:'unread',scope})})
+ return {tree,nodes:elements(tree),samples}
+}
+test('inbox does not clear a badge or fabricate a zero when the count is unconfirmed',async()=>{
+ for(const invalid of [null,undefined,-1,1.5,'0',Number.MAX_SAFE_INTEGER+1]){
+  const {nodes,tree,samples}=await renderInbox([],invalid)
+  assert.ok(nodes.some(node=>node.props?.role==='alert'))
+  assert.match(renderedText(tree),/Could not check the status of your entire inbox/)
+  assert.ok(!nodes.some(node=>Object.hasOwn(node.props??{},'count')))
+  assert.ok(!renderedText(tree).includes('Unread (0)'))
+  assert.equal(samples,1,'confirmed rows are fetched independently')
+  assert.ok(nodes.some(node=>node.props?.href==='/portals/promotion/notifications?view=all&scope=promotion'))
+ }
+ for(const valid of [0,5]){
+  const {nodes,tree}=await renderInbox([],valid)
+  assert.ok(!nodes.some(node=>node.props?.role==='alert'))
+  assert.ok(nodes.some(node=>node.props?.count===valid))
+  assert.ok(renderedText(tree).includes('Unread ('+valid+')'))
+ }
+})
+test('inbox does not present a missing or malformed page as proof of no unread rows',async()=>{
+ for(const rows of [null,undefined,{},[null],[{}]]){
+  const {nodes,tree,samples}=await renderInbox(rows,2,'administration','2')
+  assert.ok(nodes.some(node=>node.props?.role==='alert'))
+  assert.ok(!renderedText(tree).includes('No unread notifications.'))
+  assert.equal(samples,0,'avoid deriving bulk actions from an invalid page')
+  assert.ok(!nodes.some(node=>typeof node.props?.action==='function'))
+  const hrefs=nodes.map(node=>node.props?.href)
+  assert.ok(hrefs.includes('/portals/administration/modules/notifications?page=1&view=unread&scope=administration'))
+  assert.ok(!hrefs.includes('/portals/administration/modules/notifications?page=3&view=unread&scope=administration'))
+ }
+})
+test('an invalid inbox sample does not expose a bulk removal button or disable page recovery',async()=>{
+ const {nodes,tree,samples}=await renderInbox([],0,'promotion','2',{})
+ assert.equal(samples,1)
+ assert.match(renderedText(tree),/Could not check the status of your entire inbox/)
+ assert.ok(!nodes.some(node=>typeof node.props?.action==='function'))
+ assert.ok(nodes.some(node=>node.props?.href==='/portals/promotion/notifications?page=1&view=unread&scope=promotion'))
+})
+
+test('counterparty list survives a timed-out selected row without treating it as missing',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const {db,calls}=database('admin_counterparties'),from=db.from
+ let getSignal
+ const started=new Promise(resolve=>{getSignal=resolve})
+ db.from=name=>{
+  const query=from(name)
+  const next=()=>new Promise(()=>{})
+  return {
+   select(fields){return fields.includes('street_address')?this:query.select(fields)},
+   eq(key,value){assert.equal(key,'id');assert.equal(value,userId);return this},
+   retry(value){assert.equal(value,false);return this},
+   abortSignal(signal){getSignal(signal);return this},
+   maybeSingle:next,
+  }
+ }
+ const page=loadPage(directory+'administration/counterparties/page.tsx',db)
+ const rendering=page({searchParams:Promise.resolve({edit:userId,page:'2',kind:'supplier'})})
+ const signal=await started
+ await new Promise(resolve=>setImmediate(resolve)) // Let the independent list resolve first.
+ t.mock.timers.tick(6500)
+ assert.equal(signal.aborted,true)
+ const tree=await rendering
+ const nodes=elements(tree)
+ assert.ok(nodes.some(node=>node.props?.['data-counterparty-read-state']==='record'))
+ assert.ok(!nodes.some(node=>node.props?.['data-counterparty-read-state']==='missing'))
+ assert.match(renderedText(tree),/Item 50/)
+ assert.ok(calls.some(call=>call.method==='retry'&&call.args[0]===false))
+})

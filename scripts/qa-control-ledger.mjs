@@ -55,10 +55,12 @@ function regexpRoute(p){
  if(p==='/' )return /^\/$/
  return new RegExp('^'+p.split('/').map(s=>s.startsWith(':')?'[^/]+':rxEscape(s)).join('/')+'$')
 }
-export function buildControlLedger({binding,screens,interactive,actionMatrix}={}){
+// Use one builder only for an unchanged source tree. Every evidence ledger
+// gets independent observations; no cache is persisted or shared across runs.
+export function createControlLedgerBuilder(){
  const scoped=filesBelow('app').concat(filesBelow('components'),filesBelow('modern/src')).filter(p=>/\.[jt]sx$/.test(p)&&!p.includes('/node_modules/'))
  const routeFiles=scoped.filter(p=>p.startsWith('app/')&&p.endsWith('/page.tsx'))
- const routes=routeFiles.map(file=>({file,route:routePath(file),candidateIds:new Set(),pageObservations:[],executed:[]}))
+ const sourceRoutes=routeFiles.map(file=>({file,route:routePath(file),candidateIds:new Set()}))
  const modules=new Map()
  const getModule=f=>{if(!modules.has(f))modules.set(f,readModule(f));return modules.get(f)}
  const controls=new Map()
@@ -71,7 +73,7 @@ export function buildControlLedger({binding,screens,interactive,actionMatrix}={}
   for(const c of m.controls)ids.add(c.id)
   for(const dep of m.imports)if(!dep.startsWith('lib/actions/')&&!dep.startsWith('types/'))visit(dep,ids,seen)
  }
- for(const r of routes){
+ for(const r of sourceRoutes){
   const treePath=r.file.split('/').slice(0,-1)
   const seen=new Set()
   visit(r.file,r.candidateIds,seen)
@@ -80,6 +82,10 @@ export function buildControlLedger({binding,screens,interactive,actionMatrix}={}
    if(appFiles.has(layout))visit(layout,r.candidateIds,seen)
   }
  }
+ return options=>assembleControlLedger(sourceRoutes,controls,options)
+}
+function assembleControlLedger(sourceRoutes,controls,{binding,screens,interactive,actionMatrix}={}){
+ const routes=sourceRoutes.map(source=>({...source,pageObservations:[],executed:[]}))
  const orderedRoutes=[...routes].sort((a,b)=>a.route.split(':').length-b.route.split(':').length)
  const routeFor=p=>{const actual=typeof p==='string'?normalize(p):null;return actual&&orderedRoutes.find(r=>regexpRoute(r.route).test(actual))}
  const screenBound=artifactMatches(screens,binding,'local-next-vite-browser-with-native-read-adapter')
@@ -123,9 +129,10 @@ export function buildControlLedger({binding,screens,interactive,actionMatrix}={}
    const elapsed=r.executed.filter(x=>x.role===role)
    return {role,pageCases,interactionIds:[...new Set(elapsed.map(x=>x.id))],roleExposure:elapsed.length>0?'proved-in-case':pageCases>0?'observed-page-only':'unverified'}
   })})),
-  controls:[...controls.values()].map(({behavior,...control})=>({...control,behavior:proved.has(control.id)?'verified-in-listed-cases':behavior})),
+  controls:[...controls.values()].map(({behavior,...control})=>({...control,identity:{...control.identity},handlers:[...control.handlers],behavior:proved.has(control.id)?'verified-in-listed-cases':behavior})),
  }
 }
+export function buildControlLedger(options){return createControlLedgerBuilder()(options)}
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const opts=Object.fromEntries(process.argv.slice(2).map(pair=>{const index=pair.indexOf('=');if(!pair.startsWith('--')||index<3)throw Error('Use --key=value');return [pair.slice(2,index),pair.slice(index+1)]}))
  const artifact=key=>opts[key]&&existsSync(opts[key])?JSON.parse(readFileSync(opts[key],'utf8')):null

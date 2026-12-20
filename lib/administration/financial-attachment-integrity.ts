@@ -1,4 +1,7 @@
 import {createHash} from 'node:crypto'
+import {withRequestDeadline} from '../request-deadline.ts'
+
+const maxBytes=20*1024*1024
 
 /**
  * Read the actual upload bytes once and bind the stored object's bytes to
@@ -9,8 +12,10 @@ export async function financialAttachmentPayload(file:Blob):Promise<{
  bytes:Uint8Array
  sha256:string
 }>{
- const bytes=new Uint8Array(await file.arrayBuffer())
- if(bytes.byteLength!==file.size||bytes.byteLength===0||bytes.byteLength>20*1024*1024){
+ const size=file.size
+ if(!Number.isSafeInteger(size)||size<=0||size>maxBytes)throw new Error('Invalid financial attachment size')
+ const bytes=new Uint8Array(await withRequestDeadline(5000,()=>file.arrayBuffer()))
+ if(bytes.byteLength!==size){
   throw new Error('Invalid financial attachment size')
  }
  return {bytes,sha256:createHash('sha256').update(bytes).digest('hex')}

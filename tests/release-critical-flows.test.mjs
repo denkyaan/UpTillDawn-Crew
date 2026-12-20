@@ -19,13 +19,16 @@ test('release keeps God Mode, AI and autonomous error recovery wired',async()=>{
 })
 
 test('release keeps inventory, entrance/guestlist and sales production flows',async()=>{
-  const [inventory,guestlist,importRoute,sales]=await Promise.all([
+  const [inventory,guestlist,importRoute,sales,reviews]=await Promise.all([
     read('components/crew/inventory-panel.tsx'),
     read('components/crew/guestlist-entrance-client.tsx'),
     read('app/api/guestlist/import/route.ts'),
     read('components/sales/sales-report.tsx'),
+    read('components/crew/inventory-return-reviews.tsx'),
   ])
-  for(const label of ['RETOUR MELDEN','BEVESTIGEN','AFWIJZEN','TERUGGEVONDEN'])assert.ok(inventory.includes(label),label)
+  for(const label of ['RETOUR MELDEN','TERUGGEVONDEN'])assert.ok(inventory.includes(label),label)
+  assert.match(reviews,/value="approved"/)
+  assert.match(reviews,/value="rejected"/)
   assert.match(guestlist,/upt_guestlist_checkin/)
   assert.match(guestlist,/Artiesten aanwezig/)
   assert.match(importRoute,/upt_guestlist_import/)

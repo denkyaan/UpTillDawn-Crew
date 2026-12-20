@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {getDefaultRoleUiRules,hasActiveResponsibleAssignment,ruleMatches,ruleUsable} from '../lib/role-ui.ts'
+import {getDefaultRoleUiLabel,getDefaultRoleUiRules,hasActiveResponsibleAssignment,ruleMatches,ruleUsable} from '../lib/role-ui.ts'
 
 const operations=role=>getDefaultRoleUiRules(role).find(rule=>rule.feature_key==='operations')
 const outside={assignedEvent:false,assignedWorkplaceRole:false,eventActive:false,shiftActive:false}
@@ -51,14 +51,18 @@ test('the assigned workplace regression checks the real non-translated title',()
 test('Staff and Responsible workplace-scoped routes wait for signed context without treating failed reads as denial',()=>{
  const layout=readFileSync(new URL('../components/layout/app-layout.tsx',import.meta.url),'utf8')
  const browser=readFileSync(new URL('../scripts/e2e-all-portals.mjs',import.meta.url),'utf8')
- assert.match(layout,/workplaceRouteNeedsContext=Boolean\(workplaceContextKey&&\(roleKey==="staff"\|\|roleKey==="responsible_lead"\)&&\s*currentRule\?\.visible===true&&currentRule\.condition_key==="assigned_workplace_role"/)
- assert.doesNotMatch(layout,/currentFeature==="workplaces"&&currentRule\?\.visible/)
+ assert.match(layout,/workplaceRouteNeedsContext=Boolean\(workplaceContextKey&&\(roleKey==="staff"\|\|roleKey==="responsible_lead"\)&&\s*currentRule\?\.visible===true&&\(workplaceUsesEvent\|\|currentRule\.condition_key==="assigned_workplace_role"/)
+ assert.match(layout,/workplaceUsesEvent=currentFeature==="workplaces"&&currentRule\?\.condition_key==="assigned_event"/)
+ assert.match(layout,/event:assignedEvent\|\|\(!eventsError&&Array\.isArray\(events\)&&membershipsConfirmed&&ownShifts&&ownResponsibilities\)\?assignedEvent:null/)
  const crew=readFileSync(new URL('../scripts/15-bot-browser-test.mjs',import.meta.url),'utf8')
  assert.match(crew,/await requireVisible\(page, inventoryCard, 'inventory lifecycle fixture missing'\)/)
  assert.match(crew,/staff unexpectedly received responsible inventory mutation control/)
  assert.match(crew,/break_sessions.*work_session_id/)
  assert.match(layout,/verifiedWorkplaceContext\?\.key===workplaceContextKey/)
- assert.match(layout,/if\(workplaceContextKey&&!shiftsError&&!responsibleAssignmentsError\)/)
+ assert.match(layout,/const ownShifts=confirmedOwnWorkplaceRows\(shiftRead,true\)/)
+ assert.match(layout,/const ownResponsibilities=confirmedOwnWorkplaceRows\(responsibilityRead,false\)/)
+ assert.match(layout,/assigned:ownShifts&&ownResponsibilities\?assignedWorkplaceRole:null/)
+ assert.match(layout,/workplaceContextUnavailable=workplaceRouteNeedsContext&&verifiedWorkplaceAssignment===null/)
  assert.ok(layout.includes('role={workplaceContextPending?"status":undefined} data-feature-hidden={!workplaceContextPending||undefined}'))
  assert.match(layout,/ruleMatches\(currentRule,currentRouteContext,false\)/)
  assert.match(browser,/workplace\.waitFor\(\{state:'visible',timeout:20_000\}\)/)
@@ -79,5 +83,13 @@ test('an open work session keeps only permitted Operations visible after schedul
    assert.equal(ruleMatches(other,context),false)
   }
   assert.equal(ruleMatches(rule,{...context,activeWorkSession:false}),false)
+ }
+})
+
+test('default navigation labels distinguish operational views and preserve unconfigured labels',()=>{
+ assert.equal(getDefaultRoleUiLabel('admin','operations','Fallback'),'Werkuren')
+ for(const role of ['staff','responsible_lead']){
+  assert.equal(getDefaultRoleUiLabel(role,'operations','Fallback'),'Mijn werkuren')
+  assert.equal(getDefaultRoleUiLabel(role,'unknown','Fallback'),'Fallback')
  }
 })

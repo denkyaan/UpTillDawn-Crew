@@ -54,22 +54,24 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
   lock.current=true;setBusy(true);setFailed(false)
   try{await work()}catch{setFailed(true)}finally{lock.current=false;setBusy(false)}
  }
- async function sendRpc(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1],signal?:AbortSignal){
-  if(rpc)return rpc(name,args)
-  const client=createClient()
-  const run=client.rpc.bind(client) as unknown as (...args:Parameters<DrawerRpc>)=>ReturnType<typeof client.rpc>
-  const query=run(name,args)
-  return signal?query.abortSignal(signal):query
+ function sendRpc(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1]){
+  const reading=name==='upt_own_register_admin_drawer_windows'||args.p_command==='preview'
+  return withRequestDeadline(reading?7000:12000,signal=>{
+   if(rpc)return rpc(name,args)
+   const client=createClient()
+   const run=client.rpc.bind(client) as unknown as (...args:Parameters<DrawerRpc>)=>ReturnType<typeof client.rpc>
+   return run(name,args).abortSignal(signal)
+  })
  }
- async function call(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1],signal?:AbortSignal){
-  const response=await sendRpc(name,args,signal)
+ async function call(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1]){
+  const response=await sendRpc(name,args)
   if(response.error)throw new Error('drawer_unavailable')
   return response.data
  }
  async function readListing(){
-  const data=await withRequestDeadline(7000,signal=>call('upt_own_register_admin_drawer_windows',{
+  const data=await call('upt_own_register_admin_drawer_windows',{
    p_event:scope.eventId,p_workplace:scope.workplaceId,
-  },signal))
+  })
   const next=parseDrawerListing(data,scope)
   if(!next)throw new Error('drawer_list_unavailable')
   return next
@@ -156,7 +158,7 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
  }
  const status=result?.status
  const windowLabel=(item:DrawerWindow)=>(names[item.workplaceId]??item.workplaceId)+' · '+
-  (item.station==='tokens'?text[22]:text[23])+' · '+endpoint(item.startsAt)+' → '+endpoint(item.endsAt)
+  (item.station==='tokens'?text[23]:text[24])+' · '+endpoint(item.startsAt)+' → '+endpoint(item.endsAt)
  return <section className="space-y-3 rounded-xl border p-4" aria-labelledby={id+'-title'} aria-busy={busy} data-ordinary-drawer-closeout>
   <h2 id={id+'-title'} className="text-xl font-bold">{text[0]}</h2><p>{text[1]}</p>
   <button type="button" disabled={busy||planPending} onClick={load} className="rounded border px-3 py-2">{text[2]}</button>

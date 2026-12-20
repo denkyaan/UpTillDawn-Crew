@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {promotionModerationCopy} from '../../lib/promotion-moderation-feedback.ts'
 import {adminAdministrationHref} from '../../lib/admin-administration-navigation.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
@@ -18,12 +19,14 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,'http://127.0.0.1')
  const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
- const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ const types={js:'application/javascript; charset=utf-8',css:'text/css; charset=utf-8',html:'text/html; charset=utf-8',json:'application/json'}
  try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(resolve(root,'.'+asset)))}
  catch{res.statusCode=404;res.end()}
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
+const moderationOnly=process.env.UPT_PROMOTION_MODERATION_ONLY==='1'
+const malformedOnly=process.env.UPT_PROMOTION_BAD_LIST_ONLY==='1'
 const signingOnly=process.env.UPT_PROMOTION_SIGNING_ONLY==='1'
 const visualBefore=process.env.UPT_PROMOTION_VISUAL_BEFORE==='1',visualOnly=signingOnly||visualBefore||process.env.UPT_PROMOTION_VISUAL_ONLY==='1'
 const proof='fixture-proof.png',slow='fixture-slow.png',fast='fixture-good.png'
@@ -67,12 +70,18 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let mode='ready',writes=0
+   let mode='ready',writes=0,modularAction=null
    const observed=[]
    let visualPage=null
    let imageMode='held-reference',signingMode='ready';const imageReads=[],signedBatches=[]
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
+    if(moderationOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
+     writes++
+     modularAction=r.request().headers()['x-uptilldawn-action-hint']
+     assert.ok(modularAction?.endsWith('#reviewEvidence'))
+     return r.fulfill({status:409,json:{code:'promotion_moderation_unconfirmed',error:promotionModerationCopy[locale].unknown}})
+    }
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(visualOnly&&loc.origin===database&&loc.pathname==='/storage/v1/object/sign/work-media'){
      if(r.request().frame().page()!==visualPage)return r.abort()
@@ -110,6 +119,18 @@ try{
     if(visualOnly&&key==='task_assignments')return r.fulfill({json:[{id:eventId,task_id:eventId}],headers})
     if(visualOnly&&key==='promotion_reference_media')return r.fulfill({json:[{id:'ref1',task_id:eventId,storage_path:slow},{id:'ref2',task_id:eventId,storage_path:fast}],headers})
     if(visualOnly&&key==='tasks')return r.fulfill({json:[{id:eventId,title:'Fixture campaign'}],headers:{...headers,'content-range':'0-0/1'}})
+    if(malformedOnly&&key==='promotion_evidence')
+     return r.fulfill({status:200,json:mode==='proof'?[null]:[item(1)],headers:{...headers,'content-range':'0-0/1'}})
+    if(malformedOnly&&key==='task_assignments')
+     return r.fulfill({status:200,json:mode==='assignment'?null:[{id:eventId,task_id:eventId}],headers})
+    if(malformedOnly&&key==='tasks'&&loc.searchParams.get('id')?.startsWith('in.'))
+     return r.fulfill({status:200,json:mode==='title'?{}:[{id:eventId,title:'Verified fixture campaign'}],headers})
+    if(malformedOnly&&key==='promotion_reference_media')
+     return r.fulfill({status:200,json:mode==='reference'?[null]:[],headers})
+    if(malformedOnly&&key==='upt_admin_promotion_discipline_list')
+     return r.fulfill({status:200,json:mode==='restriction'?null:[
+      {user_id:actorId,strikes:1,suspension_count:0,permanently_blocked:false,blocked_until:null}
+     ],headers})
     if(key==='promotion_evidence'){
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||50)
      observed.push({offset,limit,order:loc.searchParams.get('order')})
@@ -128,6 +149,33 @@ try{
 
    for(const path of [adminAdministrationHref('admin-promotion-discipline'),'/portals/administration/promotion-discipline']){
     mode='ready'
+    if(malformedOnly){
+     const current=origin+path+'?reviewPage=2'
+     const warning=({
+      nl:'Gegevens konden niet worden geladen.',fr:'Impossible de charger les données.',
+      en:'Unable to load records.',de:'Datensätze konnten nicht geladen werden.',
+     })[locale]
+     const missingTitle=({nl:'Niet alle taaknamen konden worden geladen.',fr:'Certains noms de tâches n’ont pas pu être chargés.',en:'Some task names could not be loaded.',de:'Einige Aufgabennamen konnten nicht geladen werden.'})[locale]
+     for(const invalid of ['proof','assignment','reference','restriction','title']){
+      mode=invalid
+      await page.goto(current)
+      const alert=page.getByRole('alert').filter({hasText:invalid==='title'?missingTitle:warning}).first()
+      await alert.waitFor()
+      if(invalid!=='proof')await page.getByText('Fictional evidence 1',{exact:true}).waitFor()
+      if(invalid!=='restriction')await page.getByText(/^(Strikes|Avertissements|Verwarnungen): 1\b/).waitFor()
+      const retryList=page.locator('main').getByRole('link',{name:retry,exact:true})
+      assert.equal(await retryList.count(),1)
+      assert.equal(await retryList.getAttribute('href'),path+'?reviewPage=2')
+      mode='ready'
+      await tap(retryList)
+      await alert.waitFor({state:'hidden'})
+      if(invalid==='title')await page.getByText('Verified fixture campaign',{exact:true}).waitFor()
+      await page.getByText('Fictional evidence 1',{exact:true}).waitFor()
+      assert.equal(page.url(),current)
+     }
+     console.log('PASS malformed evidence, assignment, reference, restriction and title recovery',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     if(visualOnly){
      await page.close()
      page=await ctx.newPage()
@@ -148,7 +196,7 @@ try{
      if(signingOnly){
       const row=page.getByText('Fictional evidence 1',{exact:true})
       const note=page.getByRole('alert').filter({hasText:signingCopy[locale]})
-      const retryMedia=note.locator('xpath=..').getByRole('link',{name:retry,exact:true})
+      const retryMedia=page.locator('main').getByRole('link',{name:retry,exact:true})
       const proofLink=page.locator('a[href*="'+proof+'"]')
       const healthyReference=row.locator('xpath=ancestor::li[1]').locator('a[href*="'+fast+'"]')
       await row.waitFor()
@@ -209,6 +257,27 @@ try{
     await page.goto(origin+path)
     const evidence=page.getByText('Fictional evidence 1',{exact:true})
     await evidence.waitFor()
+    if(moderationOnly){
+     const form=evidence.locator('xpath=ancestor::li[1]').locator('form').first()
+     const submit=form.locator('button[type="submit"]')
+     const draft='Fixture decision after checking evidence.'
+     await form.locator('select[name="status"]').selectOption('verified')
+     await form.locator('textarea[name="reason"]').fill(draft)
+     const previousWrites=writes
+     await tap(submit)
+     await form.getByRole('alert').getByText(promotionModerationCopy[locale].unknown,{exact:true}).waitFor()
+     assert.equal(writes,previousWrites+1)
+     assert.equal(await submit.isDisabled(),true)
+     assert.equal(await form.locator('textarea').inputValue(),draft)
+     assert.equal(await form.locator('select').inputValue(),'verified')
+     assert.ok(modularAction?.endsWith('promotion-discipline/page.tsx#reviewEvidence'))
+     await tap(form.getByRole('button',{name:promotionModerationCopy[locale].refresh,exact:true}))
+     await evidence.waitFor()
+     assert.equal(new URL(page.url()).pathname,path)
+     assert.equal(writes,previousWrites+1)
+     console.log('PASS uncertain review retains draft and requires same-portal read',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     const firstSection=evidence.locator('xpath=ancestor::section[1]')
     assert.equal(await firstSection.getByText('Fictional evidence 50',{exact:true}).count(),1)
     assert.equal(await firstSection.getByText('Fictional evidence 51',{exact:true}).count(),0)
@@ -224,7 +293,9 @@ try{
     await queue.getByRole('alert').waitFor()
     assert.equal(await queue.getByText('PRIVATE diagnostic').count(),0)
     mode='ready'
-    await tap(queue.getByRole('link',{name:retry,exact:true}))
+    const retryQueue=page.locator('main').getByRole('link',{name:retry,exact:true})
+    assert.equal(await retryQueue.count(),1)
+    await tap(retryQueue)
     await queue.getByText('Fictional evidence 51',{exact:true}).waitFor()
     assert.equal(page.url(),origin+pageTwo)
     assert.equal(await queue.getByText('Fictional evidence 1',{exact:true}).count(),0)

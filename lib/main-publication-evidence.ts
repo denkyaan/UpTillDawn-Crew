@@ -3,6 +3,7 @@ type WorkflowRun={
  id:number;event:string;head_branch?:string;head_sha:string;status:string;conclusion:string|null;
 }
 const sha=/^[a-f0-9]{40}$/
+const jobStates=new Set(['queued','requested','waiting','pending','in_progress','completed'])
 const raw=(value:unknown):value is Record<string,unknown>=>Boolean(value&&typeof value==='object'&&!Array.isArray(value))
 
 /** Shared by the hosted read paths and both incident closure routes. A green
@@ -20,10 +21,11 @@ export async function inspectMainPublications<T extends WorkflowRun>(runs:T[]|nu
    const jobs=body.jobs.filter(job=>raw(job)&&job.name==='Publiceer Main'&&job.run_id===run.id)
    if(jobs.length!==1){available=false;return null}
    const job=jobs[0]
-   if(job.conclusion==='skipped')return null
-   if(typeof job.status!=='string'||(job.conclusion!==null&&typeof job.conclusion!=='string')){
+   if(typeof job.status!=='string'||!jobStates.has(job.status)||
+      (job.status==='completed'?typeof job.conclusion!=='string'||!job.conclusion.trim():job.conclusion!==null)){
     available=false;return null
    }
+   if(job.conclusion==='skipped')return null
    const display={...run,status:job.status,conclusion:job.conclusion}
    // A selected job alone is insufficient if the enclosing exact workflow
    // failed verification or is still running.

@@ -72,7 +72,7 @@ export function mayRetryEventDossier(error:{code?:string;message?:string}):boole
 
 /** Never translate a failed or silently truncated signed read into a count. */
 export function completeEventReportRows<T>(result:{data:readonly T[]|null;count:number|null;error:unknown}):readonly T[]|null{
- if(result.error||!Array.isArray(result.data)||result.count!==result.data.length)return null
+ if(result.error!==null||!Array.isArray(result.data)||result.count!==result.data.length)return null
  return result.data
 }
 
@@ -86,6 +86,40 @@ export function recordedGrossMinutes(sessions:readonly {started_at:string;ended_
   if(!Number.isSafeInteger(elapsed))return null
  }
  return Math.round(elapsed/60000)
+}
+
+type EventCrewReportRead={data:readonly unknown[]|null;count:number|null;error:unknown}
+const nonBlank=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0
+function exactEventCrewRows(result:EventCrewReportRead,eventId:string){
+ const rows=completeEventReportRows(result)
+ const seen=new Set<string>()
+ if(!rows)return null
+ const confirmed:Array<Record<string,unknown>&{user_id:string}>=[]
+ for(const row of rows){
+  if(!record(row)||row.event_id!==eventId||!nonBlank(row.id)||seen.has(row.id)||!nonBlank(row.user_id))return null
+  seen.add(row.id)
+  confirmed.push({...row,user_id:row.user_id})
+ }
+ return confirmed
+}
+
+export function exactPlannedCrewCount(result:EventCrewReportRead,eventId:string):number|null{
+ const rows=exactEventCrewRows(result,eventId)
+ return rows?new Set(rows.map(row=>row.user_id)).size:null
+}
+
+export function exactWorkedCrewSummary(result:EventCrewReportRead,eventId:string):{attendedCrew:number;grossMinutes:number|null;hasOpenSession:boolean}|null{
+ const rows=exactEventCrewRows(result,eventId)
+ if(!rows)return null
+ const sessions=[]
+ for(const row of rows){
+  const {started_at,ended_at}=row
+  if(typeof started_at!=='string'||!finiteDate(started_at))return null
+  if(ended_at!==null&&(typeof ended_at!=='string'||!finiteDate(ended_at)||Date.parse(ended_at)<Date.parse(started_at)))return null
+  sessions.push({started_at,ended_at})
+ }
+ return {attendedCrew:new Set(rows.map(row=>row.user_id)).size,
+  grossMinutes:recordedGrossMinutes(sessions),hasOpenSession:sessions.some(row=>row.ended_at===null)}
 }
 
 export function exactOperationalAlerts<T extends {id:string;event_id:string}>(

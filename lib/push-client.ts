@@ -1,12 +1,29 @@
 "use client"
 
 import { activeUiLocale } from "@/lib/locale-preferences"
+import {isInstalledPwa} from "./pwa-install-prompt.ts"
+export {isInstalledPwa}
 import {pushRuntime,pushStep,pushTimeout} from "./push-request-deadline"
+import {confirmedPushUnreadCount,validPushSubscriptionId} from "./push-security.ts"
 
 export type PushState="unsupported"|"needs_install"|"default"|"denied"|"granted"|"error"
 
-type PushConfig={publicKey:string;unreadCount:number}
+type PushConfig={publicKey:string;unreadCount:number|null}
 const pushRegistration=(signal:AbortSignal)=>pushStep(signal,()=>navigator.serviceWorker.ready)
+const pushPreferenceCache="uptilldawn-push-preference-v1"
+const pushPausedPath="/__local_push_paused"
+let pausedInMemory=false
+let enrollmentRevision=0
+async function pushPaused(){
+  return pausedInMemory||(typeof caches!=="undefined"&&Boolean(await caches.match(pushPausedPath,{cacheName:pushPreferenceCache})))
+}
+async function setPushPaused(value:boolean){
+  if(typeof caches==="undefined")throw Error("Push device preference unavailable")
+  const cache=await caches.open(pushPreferenceCache)
+  if(value)await cache.put(pushPausedPath,new Response("1"))
+  else await cache.delete(pushPausedPath)
+  pausedInMemory=false
+}
 
 
 function base64UrlToUint8Array(value:string){
@@ -16,13 +33,6 @@ function base64UrlToUint8Array(value:string){
   const output=new Uint8Array(raw.length)
   for(let i=0;i<raw.length;i++)output[i]=raw.charCodeAt(i)
   return output
-}
-
-export function isInstalledPwa(){
-  if(typeof window==="undefined")return false
-  const standalone=window.matchMedia?.("(display-mode: standalone)")?.matches===true
-  const iosStandalone=(window.navigator as Navigator&{standalone?:boolean}).standalone===true
-  return standalone||iosStandalone
 }
 
 function isIosDevice(){
@@ -43,10 +53,17 @@ async function fetchPushConfig(signal:AbortSignal):Promise<PushConfig>{
   return response.json() as Promise<PushConfig>
 }
 
-function sameApplicationServerKey(subscription:PushSubscription,publicKey:string){
+function unpackPushKey(publicKey:unknown){
+  if(typeof publicKey!=="string"||!/^[-_A-Za-z0-9]{87}=?$/.test(publicKey))throw Error("Invalid push configuration")
+  const bytes=base64UrlToUint8Array(publicKey)
+  // Validate the Web Push API's wire format before touching an existing subscription.
+  if(bytes[0]!==4)throw Error("Invalid push configuration")
+  return bytes
+}
+
+function sameApplicationServerKey(subscription:PushSubscription,expected:Uint8Array){
   const current=subscription.options.applicationServerKey
   if(!current)return false
-  const expected=base64UrlToUint8Array(publicKey)
   const actual=new Uint8Array(current)
   if(actual.length!==expected.length)return false
   return actual.every((value,index)=>value===expected[index])
@@ -64,7 +81,8 @@ async function saveSubscription(subscription:PushSubscription,signal:AbortSignal
     headers:{"content-type":"application/json"},
     body:JSON.stringify({endpoint:json.endpoint,keys:{p256dh,auth},locale:activeUiLocale()}),
   })
-  if(!response.ok)throw new Error("Push-subscriptie kon niet worden opgeslagen.")
+  const receipt=response.ok?await response.json().catch(()=>null):null
+  if(receipt?.ok!==true||!validPushSubscriptionId(receipt.id))throw new Error("Push-subscriptie kon niet worden opgeslagen.")
 }
 
 async function removeServerSubscription(endpoint:string,signal:AbortSignal){
@@ -82,23 +100,29 @@ async function removeServerSubscription(endpoint:string,signal:AbortSignal){
   }
 }
 
-async function detach(subscription:PushSubscription,signal:AbortSignal){
-  // Start local removal even if server deletion cannot answer. Both operations
-  // are scoped to this subscription and share the same finite budget.
-  await Promise.all([
+async function detach(manager:PushManager,subscription:PushSubscription,signal:AbortSignal){
+  // Start device removal even if the server deletion cannot answer. A false
+  // browser receipt can mean it is already removed, but only a fresh read can
+  // distinguish that from an active subscription or a replacement in another tab.
+  const [unsubscribed]=await Promise.all([
     pushStep(signal,()=>subscription.unsubscribe()),
     pushStep(signal,()=>removeServerSubscription(subscription.endpoint,signal)),
   ])
+  if(unsubscribed!==true&&await pushStep(signal,()=>manager.getSubscription())){
+    throw Error("Push device detach could not be confirmed")
+  }
 }
 
-export async function syncAppBadgeCount(unreadCount:number){
+export async function syncAppBadgeCount(unreadCount:number|null){
+  const count=confirmedPushUnreadCount(unreadCount)
+  if(count===null)return
   const badgeNavigator=navigator as Navigator&{
     setAppBadge?:(count?:number)=>Promise<void>
     clearAppBadge?:()=>Promise<void>
   }
   try{
-    if(unreadCount>0&&badgeNavigator.setAppBadge)await badgeNavigator.setAppBadge(unreadCount)
-    else if(unreadCount===0&&badgeNavigator.clearAppBadge)await badgeNavigator.clearAppBadge()
+    if(count===0&&badgeNavigator.clearAppBadge)await badgeNavigator.clearAppBadge()
+    else await badgeNavigator.setAppBadge?.(count)
   }catch{}
 }
 
@@ -109,6 +133,7 @@ export async function getPushState():Promise<PushState>{
   if(Notification.permission==="default")return "default"
   try{
     return await pushRuntime<PushState>(async signal=>{
+      if(await pushStep(signal,pushPaused))return "default"
       const registration=await pushRegistration(signal)
       return await pushStep(signal,()=>registration.pushManager.getSubscription())?"granted":"default"
     })
@@ -119,27 +144,59 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
   if(!supportsWebPush())return "unsupported"
   if(isIosDevice()&&!isInstalledPwa())return "needs_install"
 
+  const revision=enrollmentRevision
   try{
     let permission=Notification.permission
-    if(permission==="default"&&requestPermission)permission=await Notification.requestPermission()
+    if(permission==="default"&&requestPermission){
+      // Start while the browser still grants click activation. A missing native
+      // receipt must not keep the button busy or start enrollment later.
+      const nativeDecision=Notification.requestPermission()
+      permission=await pushRuntime(()=>nativeDecision,45_000)
+    }
     if(permission==="denied")return "denied"
     if(permission!=="granted")return "default"
+    const inactiveState=():PushState=>Notification.permission==="denied"?"denied":"default"
+    const permissionChanged=()=>Notification.permission!=="granted"
+    if(revision!==enrollmentRevision||permissionChanged())return inactiveState()
 
     return await pushRuntime<PushState>(async signal=>{
+      const wasPaused=await pushStep(signal,pushPaused)
+      const interrupted=async()=>{
+        const paused=!requestPermission&&await pushPaused()
+        return paused||revision!==enrollmentRevision||permissionChanged()
+      }
+      if(wasPaused&&!requestPermission)return "default"
       const [registration,config]=await Promise.all([
         pushRegistration(signal),
         pushStep(signal,()=>fetchPushConfig(signal)),
       ])
+      if(await pushStep(signal,interrupted))return inactiveState()
+      const key=unpackPushKey(config?.publicKey)
       let subscription=await pushStep(signal,()=>registration.pushManager.getSubscription())
-      if(subscription&&!sameApplicationServerKey(subscription,config.publicKey)){
-        await detach(subscription,signal)
+      if(await pushStep(signal,interrupted))return inactiveState()
+      if(subscription&&!sameApplicationServerKey(subscription,key)){
+        await detach(registration.pushManager,subscription,signal)
         subscription=null
       }
-      subscription??=await pushStep(signal,()=>registration.pushManager.subscribe({
-        userVisibleOnly:true,applicationServerKey:base64UrlToUint8Array(config.publicKey),
-      }))
+      if(await pushStep(signal,interrupted))return inactiveState()
+      if(!subscription){
+        subscription=await pushStep(signal,async()=>{
+          const created=await registration.pushManager.subscribe({
+            userVisibleOnly:true,applicationServerKey:key,
+          })
+          if(await interrupted()){
+            await created.unsubscribe()
+            return null
+          }
+          return created
+        })
+      }
+      if(!subscription||await pushStep(signal,interrupted))return inactiveState()
       const current=subscription
       await pushStep(signal,()=>saveSubscription(current,signal))
+      if(await pushStep(signal,interrupted))return inactiveState()
+      if(wasPaused&&requestPermission)await pushStep(signal,()=>setPushPaused(false))
+      if(await pushStep(signal,interrupted))return inactiveState()
       await pushStep(signal,()=>syncAppBadgeCount(config.unreadCount))
       return "granted"
     })
@@ -149,17 +206,33 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
   }
 }
 
+// Only the settings button persists a device opt-out. Logout just detaches.
+export async function pausePushNotifications():Promise<PushState>{
+  if(!supportsWebPush())return "unsupported"
+  enrollmentRevision++
+  pausedInMemory=true
+  let stored=false
+  try{
+    await pushRuntime(signal=>pushStep(signal,()=>setPushPaused(true)))
+    stored=true
+  }catch{}
+  const state=await disablePushNotifications()
+  return stored?state:"error"
+}
+
 export async function clearLocalPushSubscription():Promise<void>{
   await disablePushNotifications()
 }
 
 export async function disablePushNotifications(timeout=pushTimeout):Promise<PushState>{
   if(!supportsWebPush())return "unsupported"
+  // Sign-out and device detach invalidate work already awaiting browser consent or enrollment.
+  enrollmentRevision++
   try{
     return await pushRuntime<PushState>(async signal=>{
       const registration=await pushRegistration(signal)
       const subscription=await pushStep(signal,()=>registration.pushManager.getSubscription())
-      if(subscription)await detach(subscription,signal)
+      if(subscription)await detach(registration.pushManager,subscription,signal)
       await pushStep(signal,()=>syncAppBadgeCount(0))
       return Notification.permission==="denied"?"denied":"default"
     },timeout)
@@ -171,10 +244,15 @@ export async function disablePushNotifications(timeout=pushTimeout):Promise<Push
 
 export async function refreshPushBadge(){
   if(!supportsWebPush()||Notification.permission!=="granted")return
+  const revision=enrollmentRevision
   try{
     await pushRuntime(async signal=>{
+      if(await pushStep(signal,pushPaused))return
       const config=await pushStep(signal,()=>fetchPushConfig(signal))
-      await pushStep(signal,()=>syncAppBadgeCount(config.unreadCount))
+      if(revision!==enrollmentRevision||await pushStep(signal,pushPaused))return
+      await pushStep(signal,async()=>{
+        if(revision===enrollmentRevision&&Notification.permission==="granted")await syncAppBadgeCount(config.unreadCount)
+      })
     })
   }catch{}
 }

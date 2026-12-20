@@ -1,20 +1,39 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {createRequire} from 'node:module'
-import {pathToFileURL} from 'node:url'
+import {registerHooks} from 'node:module'
 import {PassThrough} from 'node:stream'
 import React from 'react'
 import {renderToPipeableStream} from 'react-dom/server'
-import {clientSource,pages,routePath,actionEntries,root,ts} from '../tooling/main-source.mjs'
+import {clientSource,pages,routePath,actionEntries,ts} from '../tooling/main-source.mjs'
 import {encode,decode} from '../../lib/migration/wire.ts'
 import {originalSearchParams} from '../src/compat/search-params.ts'
 import {originalDateString,originalDateTimeFormat} from '../src/compat/server-date.ts'
 import {boundedMigrationForm} from '../../lib/migration/bounded-form.ts'
 import {boundedMigrationJson} from '../../lib/migration/bounded-json.ts'
-const require=createRequire(import.meta.url)
-const runtimeSource=ts.transpileModule(readFileSync(root+'/modern/src/original/runtime.tsx','utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}}).outputText.replace(/from ['"](react(?:\/jsx-runtime)?)['"]/g,(_,name)=>'from '+JSON.stringify(pathToFileURL(require.resolve(name)).href))
-const {OriginalRequest,sourceView,loadSourceView,originalRoutePromise}=await import('data:text/javascript;base64,'+Buffer.from(runtimeSource).toString('base64'))
+const runtimeUrl=new URL('../src/original/runtime.tsx',import.meta.url)
+const lifecycleSlot=Symbol.for('upt.original-request-lifecycle')
+const reactPath=import.meta.resolve('react')
+const lifecycleAdapter=`import * as actual from ${JSON.stringify(reactPath)};
+export {createContext,isValidElement,use,useContext} from ${JSON.stringify(reactPath)};
+const boundary=()=>globalThis[Symbol.for("upt.original-request-lifecycle")];
+export function useRef(initial){const stage=boundary();return stage?(stage.ref??={current:initial}):actual.useRef(initial)}
+export function useEffect(effect,deps){const stage=boundary();return stage?stage.effects.push({effect,deps}):actual.useEffect(effect,deps)}`
+const runtimeHook=registerHooks({
+ resolve(id,context,next){
+  if(id==='react'&&context.parentURL===runtimeUrl.href)
+   return {url:'data:text/javascript,'+encodeURIComponent(lifecycleAdapter),shortCircuit:true}
+  return next(id,context)
+ },
+ load(url,context,next){
+  if(url!==runtimeUrl.href)return next(url,context)
+  return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(runtimeUrl,'utf8'),{
+   fileName:'runtime.tsx',compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,
+    jsx:ts.JsxEmit.ReactJSX,inlineSourceMap:true,inlineSources:true},
+  }).outputText}
+ },
+})
+const {OriginalRequest,sourceView,loadSourceView,originalRoutePromise}=await import(runtimeUrl.href).finally(()=>runtimeHook.deregister())
 async function render(element){
  return new Promise((resolve,reject)=>{
   const output=new PassThrough();let text=''
@@ -33,6 +52,57 @@ test('async original views reuse suspended promises and isolate different reques
  await render(React.createElement(OriginalRequest,{revision:'admin:2'},React.createElement(React.Suspense,{fallback:'pending'},React.createElement(View,{value:'QA admin'}))))
  assert.equal(calls,2)
  assert.match(await loadSourceView(View,{value:'composed'}).then(x=>render(x)),/composed/)
+})
+test('route promises and stable props deduplicate only equivalent inputs within the same request',async()=>{
+ const calls=[]
+ const View=sourceView('request-context',async(props,request)=>{
+  const params=await props.params
+  calls.push([params,request.cookies])
+  return React.createElement('span',null,params.slug)
+ })
+ const nodes=(values)=>React.createElement(React.Fragment,null,...values.map((p,i)=>
+  React.createElement(View,{key:i,params:originalRoutePromise(p),data:[null,false,undefined,1n,Symbol.for('fixture')]})))
+ const shell=(revision,cookieSnapshot,values)=>React.createElement(OriginalRequest,{revision,cookieSnapshot},
+  React.createElement(React.Suspense,null,nodes(values)))
+ const html=await render(shell('staff:fixture','portal=staff',[
+  {slug:'first',page:1},{page:1,slug:'first'},Object.assign(Object.create(null),{slug:'later',page:2}),
+ ]))
+ assert.equal((html.match(/<span>first<\/span>/g)??[]).length,2)
+ assert.match(html,/<span>later<\/span>/)
+ assert.deepEqual(calls.map(([params,cookies])=>[params.slug,cookies]),[['first','portal=staff'],['later','portal=staff']])
+ await render(shell('admin:fixture','portal=admin',[{page:1,slug:'first'}]))
+ assert.deepEqual(calls.at(-1),[{page:1,slug:'first'},'portal=admin'])
+})
+test('unscoped views surface a useful failure and non-view composition receives its unchanged arguments',async()=>{
+ const View=sourceView('unscoped',()=>null)
+ await assert.rejects(render(React.createElement(View)),/Original view request scope missing/)
+ assert.deepEqual(loadSourceView((...items)=>items,'first',0,null),['first',0,null])
+})
+test('route cache separates opaque request objects and deduplicates reused object identity',async()=>{
+ const slot=new Date('2026-03-20T15:00:00Z')
+ const changed=new Date('2026-03-20T16:00:00Z')
+ const views=[]
+ const View=sourceView('opaque',props=>{views.push(props.slot);return React.createElement('span',null,'shift')})
+ const children=[slot,slot,changed].map((value,index)=>React.createElement(View,{slot:value,key:index}))
+ await render(React.createElement(OriginalRequest,{revision:'fixture'},React.createElement(React.Suspense,null,...children)))
+ assert.deepEqual(views,[slot,changed])
+})
+test('committing a new request prunes stale identity resources but preserves committed cookie snapshot',()=>{
+ const stage={effects:[],ref:undefined}
+ globalThis[lifecycleSlot]=stage
+ try{
+  const open=(revision,cookieSnapshot)=>OriginalRequest({revision,cookieSnapshot,children:null}).props.value
+  const staff=open('staff:1','portal=staff')
+  const admin=open('admin:2','portal=admin')
+  assert.notEqual(staff,admin)
+  assert.equal(open('staff:1','uncommitted hint'),staff,'suspended revision can reuse its own pending view')
+  assert.equal(staff.request.cookies,'portal=staff')
+  const [,committed]=stage.effects
+  assert.deepEqual(committed.deps,['admin:2'])
+  committed.effect()
+  assert.equal(open('admin:2','late hint'),admin)
+  assert.notEqual(open('staff:1','new navigation'),staff,'committed new request removed old revision')
+ }finally{delete globalThis[lifecycleSlot]}
 })
 test('existing Main pages, guards and inline actions remain source based without bundling private implementations',()=>{
  assert.ok(pages.length>=80)

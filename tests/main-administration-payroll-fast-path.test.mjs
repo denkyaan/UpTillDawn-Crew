@@ -1,3 +1,4 @@
+import {confirmInvoiceRegisterPage} from '../lib/administration/invoice-register-observation.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -7,6 +8,12 @@ import {jsx,jsxs,Fragment} from 'react/jsx-runtime'
 import {renderToStaticMarkup} from 'react-dom/server'
 import {listPage} from '../lib/list-query.ts'
 import {withRequestDeadline} from '../lib/request-deadline.ts'
+import {readAutomationRuns,readAutomationTasks} from '../lib/administration/automation-observations.ts'
+
+import {confirmedPayrollEventPage} from '../lib/administration/payroll-event-page.ts'
+import {confirmedArtistRegister} from '../lib/administration/artist-register-observation.ts'
+
+const eventId=index=>'11111111-2222-4333-8444-'+String(index).padStart(12,'0')
 
 const file='app/(app)/portals/administration/modules/[slug]/page.tsx'
 const source=readFileSync(file,'utf8')
@@ -16,14 +23,21 @@ const titles={nl:'Loonexport',fr:'Export paie',en:'Payroll export',de:'Lohnexpor
 const headings={nl:'Payroll-export van goedgekeurde uren',fr:'Export des heures approuvées pour la paie',en:'Approved hours for payroll export',de:'Genehmigte Stunden für Lohnexport'}
 const otherTools=['reports','automations','marketing']
 
-function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-id',name:'QA event'}],adminTool=false,slug='staff',page}={}){
+function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:eventId(0),name:'QA event'}],adminTool=false,slug='staff',page,automation={}}={}){
  const calls=[]
  const redirect=path=>{throw Error('REDIRECT:'+path)}
- const query={select(fields){calls.push('select:'+fields);return query},order(col,options){calls.push('order:'+col+':'+options.ascending);return query},limit(n){calls.push('limit:'+n);return Promise.resolve({data:events})},range(from,to){calls.push('range:'+from+'-'+to);return Promise.resolve({data:events.slice(from,to+1)})}}
+ const query={select(fields){calls.push('select:'+fields);return query},order(col,options){calls.push('order:'+col+':'+options.ascending);return query},limit(n){calls.push('limit:'+n);return Promise.resolve({data:events})},range(from,to){calls.push('range:'+from+'-'+to);return {retry(enabled){assert.equal(enabled,false);calls.push('retry:false');return {abortSignal(signal){assert.ok(signal instanceof AbortSignal);calls.push('abort-signal:events');return Promise.resolve({data:events.slice(from,to+1)})}}}}}}
  const modules={
   'react/jsx-runtime':{jsx,jsxs,Fragment},
   'next/link':{__esModule:true,default:({prefetch,...props})=>{assert.equal(prefetch,false);return jsx('a',props)}},
   'next/navigation':{redirect,notFound:()=>{throw Error('NOT_FOUND')}},
+  '@/components/administration/verified-xlsx-download':{VerifiedXlsxDownload:({href,filename,locale:downloadLocale,children})=>{
+   assert.equal(href,'/api/uptilldawn/export')
+   assert.equal(filename,'uptilldawn-uren.xlsx')
+   assert.equal(downloadLocale,locale)
+   return jsx('a',{href,children})
+  }},
+  '@/components/administration/payroll-download':{PayrollDownload:({event,children})=>jsx('a',{href:'/api/administration/payroll/export?event='+encodeURIComponent(event),children})},
   '@/lib/actions/auth':{getCurrentUser:async()=>user},
   '@/lib/server-locale':{requestUiLocale:async()=>locale},
   '@/lib/supabase/crew-server':{createClient:async()=>({from(table){
@@ -32,17 +46,22 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-
    return table==='events'?query:{
     select(fields){calls.push('select:'+fields);return this},
     order(col,options){calls.push('order:'+col+':'+options.ascending);return this},
-    limit(n){calls.push('limit:'+n);const response=Promise.resolve({data:[]});return Object.assign(response,{abortSignal(signal){assert.ok(signal instanceof AbortSignal);calls.push('abort-signal:'+table);return response}})},
+    limit(n){calls.push('limit:'+n);const response=Promise.resolve({data:Object.hasOwn(automation,table)?automation[table]:[]});return Object.assign(response,{retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);calls.push('abort-signal:'+table);return response}})},
    }
   }})},
   '@/lib/portal-access-server':{currentPortalAssignments:async()=>{calls.push('assignments');return {data:[],error:null}}},
   '@/lib/portal-access':{canOpenPortal:()=>canOpen},
   '@/lib/administration/modules':{administrationModules:['staff',...otherTools].map(slug=>({slug,title:titles}))},
   '@/lib/administration/workspace-copy':{administrationWorkspaceIntro:Object.fromEntries(['staff',...otherTools].map(slug=>[slug,titles]))},
+  '@/lib/administration/invoice-register-observation':{confirmInvoiceRegisterPage},
   '@/lib/administration/invoice-filter-validation':{invoiceDateRange:()=>{if(slug==='staff')throw Error('INVOICE_INITIALIZED_ON_STAFF_ROUTE');return {from:null,to:null}}},
   '@/lib/administration/inventory-discrepancy-summary':{readAdministrationInventorySummary:()=>null},
+  '@/lib/administration/inventory-material-page':{confirmInventoryEventLabels:()=>null,confirmInventoryMaterialPage:()=>null},
+  '@/lib/administration/payroll-event-page':{confirmedPayrollEventPage},
+  '@/lib/administration/artist-register-observation':{confirmedArtistRegister},
   '@/lib/list-query':{listPage},
   '@/lib/request-deadline':{withRequestDeadline},
+  '@/lib/administration/automation-observations':{readAutomationRuns,readAutomationTasks},
  }
  const exports={}
  runInNewContext(compiled,{exports,require:name=>modules[name]??{}})
@@ -54,10 +73,10 @@ test('authorized deputy renders exactly the usual localized payroll link with on
   const page=fixture({locale})
   const html=await page.render()
   assert.ok(html.includes('>'+headings[locale]+'</h2>'))
-  assert.ok(html.includes('href="/api/administration/payroll/export?event=sample-id"'))
+  assert.ok(html.includes('href="/api/administration/payroll/export?event='+eventId(0)+'"'))
   assert.ok(html.includes('href="/portals/administration"'))
   assert.match(html,/>QA event · CSV<\/a>/)
-  assert.deepEqual(page.calls,['assignments','table:events','select:id,name','order:start_at:false','order:id:true','range:0-100'])
+  assert.deepEqual(page.calls,['assignments','table:events','select:id,name','order:start_at:false','order:id:true','range:0-100','retry:false','abort-signal:events'])
  }
 })
 
@@ -89,11 +108,11 @@ test('the signed Admin payroll view renders the same downloads and stays in Admi
   const page=fixture({user:roles.head,adminTool:true,locale})
   const html=await page.render()
   assert.ok(html.includes('>'+headings[locale]+'</h2>'))
-  assert.ok(html.includes('href="/api/administration/payroll/export?event=sample-id"'))
+  assert.ok(html.includes('href="/api/administration/payroll/export?event='+eventId(0)+'"'))
   assert.ok(html.includes('href="/api/uptilldawn/export"'))
   assert.ok(html.includes('href="/admin"'))
   assert.ok(!html.includes('/portals/administration'))
-  assert.deepEqual(page.calls,['table:events','select:id,name','order:start_at:false','order:id:true','range:0-100'])
+  assert.deepEqual(page.calls,['table:events','select:id,name','order:start_at:false','order:id:true','range:0-100','retry:false','abort-signal:events'])
  }
  for(const user of [roles.right,roles.blocked,{...roles.head,role:'staff'}, {...roles.head,approved:false}]){
   const page=fixture({user,adminTool:true})
@@ -115,15 +134,36 @@ test('anonymous, blocked and unassigned users cannot query payroll events',async
 
 
 test('older payroll fixture remains one paged read, with a same-portal previous link',async()=>{
- const events=Array.from({length:101},(_,index)=>({id:'event-'+index,name:'Fixture event '+index}))
+ const events=Array.from({length:101},(_,index)=>({id:eventId(index),name:'Fixture event '+index}))
  for(const adminTool of [false,true]){
   const page=fixture({user:adminTool?roles.head:roles.right,adminTool,events,page:'2'})
   const html=await page.render()
-  assert.match(html,/href="\/api\/administration\/payroll\/export\?event=event-100"/)
-  assert.doesNotMatch(html,/payroll\/export\?event=event-0"/)
+  assert.ok(html.includes('href="/api/administration/payroll/export?event='+eventId(100)+'"'))
+  assert.ok(!html.includes('payroll/export?event='+eventId(0)+'"'))
   const base=adminTool?'/admin/management/payroll':'/portals/administration/modules/staff'
   assert.ok(html.includes('href="'+base+'?page=1"'))
   assert.ok(!html.includes('?page=3'))
   assert.deepEqual(page.calls.filter(call=>call.startsWith('range:')),['range:100-200'])
+ }
+})
+
+test('Admin and Administration keep confirmed automation tasks visible when history is unavailable',async()=>{
+ const tasks=[{id:'77aa86bc-306a-4f69-be21-2fcff741642d',title:'Synthetic follow-up task',status:'open'}]
+ for(const adminTool of [false,true]){
+  const page=fixture({user:roles.head,adminTool,slug:'automations',automation:{tasks,admin_automation_runs:null}})
+  const html=await page.render()
+  assert.match(html,/Synthetic follow-up task/)
+  assert.match(html,/role="alert"/)
+  assert.match(html,/href="">Opnieuw proberen/)
+  assert.doesNotMatch(html,/Nog geen uitvoeringen geregistreerd/)
+  const malformed=await fixture({user:roles.head,adminTool,slug:'automations',automation:{tasks,admin_automation_runs:[{
+   id:'77aa86bc-306a-4f69-be21-2fcff741642d',completed_at:'2026-02-30T12:15:00Z',delivered:3,error_code:null,
+  }]}}).render()
+  assert.match(malformed,/Synthetic follow-up task/)
+  assert.match(malformed,/role="alert"/)
+  assert.doesNotMatch(malformed,/Nog geen uitvoeringen geregistreerd/)
+  const empty=await fixture({user:roles.head,adminTool,slug:'automations'}).render()
+  assert.match(empty,/Nog geen uitvoeringen geregistreerd/)
+  assert.doesNotMatch(empty,/role="alert"/)
  }
 })

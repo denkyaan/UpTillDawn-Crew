@@ -18,3 +18,17 @@ export function olderChatHistoryFilter(point:HistoryPoint){
   throw Error('Invalid chat history cursor')
  return `created_at.lt.${time},and(created_at.eq.${time},id.lt.${id})`
 }
+
+type FocusedChatRow={
+ id:string;channel_id:string;body:string|null;content:string|null;sender_id:string|null;moderated_at:string|null
+}
+
+/** A missing row is conclusive only on a successful scoped read. */
+export function confirmedFocusedChatMessage(value:unknown,id:string,channel:string):FocusedChatRow|null{
+ if(value===null)return null
+ const row=value as FocusedChatRow|undefined
+ if(row?.id!==id||row.channel_id!==channel||
+    [row.body,row.content,row.sender_id,row.moderated_at].some(field=>field!==null&&typeof field!=='string'))
+  throw Error('CHAT_FOCUS_UNCONFIRMED')
+ return row
+}

@@ -19,11 +19,17 @@ const translations={
  en:['Your profile details were saved','It was not possible to confirm','Reload profile'],
  de:['Deine Profildaten wurden gespeichert','Es konnte nicht bestätigt werden','Profil neu laden'],
 }
+// Shard long deliberate deadlines across locales without dropping any
+// checks from the default run or overwriting another shard's receipts.
+const requestedLocale=process.env.UPT_PROFILE_LOCALE
+assert.ok(requestedLocale===undefined||Object.hasOwn(translations,requestedLocale),'UNKNOWN_PROFILE_FIXTURE_LOCALE')
+const testLocales=Object.entries(translations).filter(([locale])=>requestedLocale===undefined||locale===requestedLocale)
 const uploadUnconfirmed={nl:'De foto-upload is niet bevestigd',en:'The photo upload was not confirmed',fr:'L’envoi de la photo n’a pas été confirmé',de:'Das Hochladen des Fotos wurde nicht bestätigt'}
 const readRetry={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
 const stallBefore=process.env.UPT_PROFILE_STALL_BEFORE==='1'
 const stallOnly=stallBefore||process.env.UPT_PROFILE_STALL_ONLY==='1'
 const readOnly=process.env.UPT_PROFILE_READ_ONLY==='1'
+const completionOnly=process.env.UPT_PROFILE_COMPLETION_ONLY==='1'
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mMAAQAABQABDQottAAAAABJRU5ErkJggg==','base64')
 const original=actorId+'/old.png', concurrent=actorId+'/from-another-device.png'
 let origin
@@ -36,15 +42,15 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 const profilePaths=['/settings','/portals/promotion/profile','/portals/administration/profile']
-const profileEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?new Map(profilePaths.map((path,i)=>[path,builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'profile-routed-read-recovery-'+(i+1),
+const profileEvidence=['1','all'].includes(process.env.UPT_LOCAL_ROUTE_SOURCE_MAP)?new Map(profilePaths.map((path,i)=>[path,builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'profile-routed-read-recovery-'+(i+1)+(requestedLocale?'-'+requestedLocale:''),
  tracked:['app/(app)'+path+'/page.tsx'],
 })])):null
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const old=process.env.UPT_PROFILE_SAVE_BEFORE==='1'
- for(const [locale,[partial,uncertain,reload]] of Object.entries(translations)){
+ for(const [locale,[partial,uncertain,reload]] of testLocales){
   await Promise.all((old?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
@@ -52,7 +58,8 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let storedPhoto=original,mode='preference',storedName='Fixture Person',deleted=[],updates=[],uploaded=[],failedRead='',adminProfile=false
-    const media=new Set([original,concurrent]),signedReads=[]
+    const media=new Set([original,concurrent]),signedReads=[],workplaceReads=[]
+    let holdOptions=false
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,DELETE,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -60,6 +67,10 @@ try{
      if(loc.origin!==db)return r.fulfill({status:404,json:{}})
      const respond=(status,json)=>r.fulfill({status,json,headers})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(key==='upt_profile_workplace_options'){
+      workplaceReads.push(holdOptions)
+      if(holdOptions)return
+     }
      if(key===failedRead)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(loc.pathname.startsWith('/storage/v1/object/')){
       const storage=decodeURIComponent(loc.pathname)
@@ -109,7 +120,7 @@ try{
       key==='upt_own_profile_details'?[profile]:
       key==='upt_own_workplace_preference'?workplace:
       key==='upt_profile_workplace_options'?[{id:workplace,name:'Fixture post'}]:
-      key==='upt_current_profile_completion'?[{required:true,completed:true}]:
+      key==='upt_current_profile_completion'?(mode==='completion-invalid'?[{required:false,completed:false}]:[{required:true,completed:true}]):
       key==='upt_set_own_workplace_preference'?null:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return respond(200,json)
@@ -184,21 +195,41 @@ try{
      if(!stallBefore)await evidence?.finish(page)
      return
     }
+    if(completionOnly){
+     for(const path of profilePaths){
+      mode='completion-invalid'
+      const before=updates.length
+      await goto(path+'?source=profile')
+      await loadPhoto()
+      await touch(save)
+      await notice.getByRole('alert').filter({hasText:partial}).waitFor()
+      assert.equal(await notice.getAttribute('data-profile-save-recovery'),'partial')
+      assert.equal(await save.isDisabled(),true)
+      assert.equal(updates.length,before+1)
+      assert.ok(media.has(storedPhoto))
+      assert.deepEqual(deleted,[])
+      mode='success'
+      await touch(notice.getByRole('button',{name:reload,exact:true}))
+      await photo.waitFor()
+      assert.equal(updates.length,before+1)
+      assert.equal(page.url(),origin+path+'?source=profile')
+      console.log('PASS inconsistent profile completion requires recovery',path,locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
     if(!old){
      for(const path of profilePaths){
       const evidence=profileEvidence?.get(path)
       const url=path+'?source=profile'
+      await evidence?.start(page)
       for(const [key,reason] of [['upt_own_profile_details','profile'],['upt_own_workplace_preference','workplace'],['upt_profile_workplace_options','workplace']]){
        failedRead=key
-       await evidence?.start(page)
        await goto(url)
        const warning=page.locator('[data-profile-read-feedback="'+reason+'"]')
        await warning.getByRole('alert').waitFor()
        assert.equal(await form.count(),0)
        assert.doesNotMatch(await warning.textContent(),/PRIVATE diagnostic/)
        failedRead=''
-       await evidence?.finish(page)
-       await evidence?.start(page)
        await touch(warning.getByRole('link',{name:readRetry[locale],exact:true}))
        await photo.waitFor()
        assert.equal(await form.locator('select[name="preferred_workplace"]').inputValue(),workplace)
@@ -206,17 +237,40 @@ try{
        assert.deepEqual(updates,[])
        assert.deepEqual(uploaded,[])
        assert.deepEqual(deleted,[])
-       await evidence?.finish(page)
       }
+      holdOptions=true
+      const prior=workplaceReads.length
+      await goto(url)
+      const delayed=page.locator('[data-profile-read-feedback="workplace"]')
+      await delayed.getByRole('alert').waitFor({timeout:9_000})
+      const language=page.locator('main select').filter({has:page.locator('option[value="de"]')})
+      assert.equal(await language.isEnabled(),true)
+      assert.equal(await language.inputValue(),locale)
+      assert.equal(await form.count(),0)
+      assert.deepEqual(workplaceReads.slice(prior),[true])
+      holdOptions=false
+      await touch(delayed.getByRole('link',{name:readRetry[locale],exact:true}))
+      await photo.waitFor()
+      assert.equal(await form.locator('select[name="preferred_workplace"]').inputValue(),workplace)
+      assert.equal(page.url(),origin+url)
+      assert.deepEqual(workplaceReads.slice(prior),[true,false])
+      assert.deepEqual(updates,[])
+      assert.deepEqual(uploaded,[])
+      assert.deepEqual(deleted,[])
+      await evidence?.finish(page)
      }
      adminProfile=true
-     failedRead='upt_profile_workplace_options'
+     holdOptions=true
+     const prior=workplaceReads.length
+     failedRead=''
      await goto('/settings')
      await photo.waitFor()
      assert.equal(await form.locator('select[name="preferred_workplace"]').count(),0)
      assert.equal(await page.locator('[data-profile-read-feedback]').count(),0)
      assert.deepEqual(updates,[])
+     assert.equal(workplaceReads.length,prior)
      adminProfile=false
+     holdOptions=false
      failedRead=''
      console.log('PASS profile/workplace read recovery in all three profile routes',locale,mobile?'mobile':'desktop')
      if(readOnly)return
@@ -286,5 +340,5 @@ try{
   }))
   if(old)break
  }
- if(stallOnly){if(!stallBefore)profileEvidence?.get('/settings')?.write()}else for(const evidence of profileEvidence?.values()??[])evidence?.write()
+ if(stallOnly){if(!stallBefore)profileEvidence?.get('/settings')?.write()}else if(!completionOnly)for(const evidence of profileEvidence?.values()??[])evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

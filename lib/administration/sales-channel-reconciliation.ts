@@ -30,7 +30,10 @@ export function reconcileExternalSales(payments:readonly ExternalPayment[]):Sale
    || typeof p.transactionId!=='string'||!p.transactionId.trim()||typeof p.eventId!=='string'||!p.eventId.trim()||!categories.includes(p.category)||!Number.isSafeInteger(p.amountCents)||p.amountCents<0||(p.status==='refunded'&&p.amountCents===0)||p.currency!=='EUR'||!['paid','pending','refunded'].includes(p.status)){
    conflicts.push(id);continue
   }
-  const transactionKey=JSON.stringify([p.provider,p.transactionId])
+  // A refund and a charge may share a provider ID; duplicate refunds may not.
+  // Keep the paid/pending lifecycle separate from the refund movement.
+  const chargeKey=JSON.stringify([p.provider,p.transactionId,'charge'])
+  const transactionKey=p.status==='refunded'?JSON.stringify([p.provider,p.transactionId,'refund']):chargeKey
   const previous=ids.get(transactionKey)
   if(previous){
    if(JSON.stringify(previous)===JSON.stringify(p)||previous.status==='paid'&&p.status==='pending'&&previous.eventId===p.eventId&&previous.category===p.category&&previous.currency===p.currency&&previous.saleReference===p.saleReference&&previous.amountCents===p.amountCents){
@@ -45,6 +48,10 @@ export function reconcileExternalSales(payments:readonly ExternalPayment[]):Sale
   // Refunds are separate ledger movements, never duplicates of the original sale.
   // A refund must match a previously accepted paid sale, not an unrelated reference.
   if(p.status==='refunded'){
+   const charge=ids.get(chargeKey)
+   if(charge&&(charge.eventId!==p.eventId||charge.category!==p.category||charge.saleReference!==p.saleReference)){
+    conflicts.push(id);continue
+   }
    const original=sales.get(saleKey)
    const alreadyRefunded=refundedCents.get(saleKey)??0
    if(!original||original.status!=='paid'||p.amountCents>original.amountCents-alreadyRefunded){

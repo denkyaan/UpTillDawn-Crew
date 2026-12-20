@@ -933,8 +933,8 @@ for (const [nl, row] of Object.entries(ROWS)) {
 }
 
 export function translateCompleteUi(value: string, locale: CompleteUiLocale) {
-  const canonical = CANONICAL.get(value) || value
+  const canonical = CANONICAL.get(value)
+  if (!canonical) return value
   const row = ROWS[canonical]
-  if (!row) return value
   return locale === 'nl' ? canonical : row[locale]
 }

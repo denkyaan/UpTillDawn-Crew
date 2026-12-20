@@ -32,14 +32,15 @@ test("God diagnostics run only as signed verified owner; token never reaches bro
 test("Business integration metadata is accessible only after separate organization permissions",()=>{
  const worker=get("modern/src/api/worker.ts")
  assert.ok(worker.includes('app.get("/api/v1/integrations/status"'))
- assert.ok(worker.includes('db.rpc("upt_can_manage_integrations")'))
- assert.ok(worker.includes('actor.db.rpc("upt_integration_credentials",{p_action:"list"})'))
- assert.ok(worker.includes('if(allowed!==true)'))
  // Metadata status never reaches credential-read/save/disconnect operations.
  // The *separate*, explicit OAuth callback may save only provider-encrypted
  // ciphertext after live authorization and tamper-proof state verification.
  const metadata=worker.slice(worker.indexOf('app.get("/api/v1/integrations/status"'),
   worker.indexOf('async function boundedJson('))
+ const permission=metadata.indexOf('.rpc("upt_can_manage_integrations")')
+ const gate=metadata.indexOf('if(access.data!==true)')
+ const list=metadata.indexOf('.rpc("upt_integration_credentials",{p_action:"list"})')
+ assert.ok(permission>=0&&permission<gate&&gate<list)
  assert.ok(!metadata.includes('p_action:"read"'))
  assert.ok(!metadata.includes('p_action:"save"'))
  assert.ok(!metadata.includes('p_action:"disconnect"'))
@@ -47,11 +48,11 @@ test("Business integration metadata is accessible only after separate organizati
   worker.indexOf('app.post("/api/v1/integrations/oauth/complete"'))
  const callback=worker.slice(worker.indexOf('app.post("/api/v1/integrations/oauth/complete"'),
   worker.indexOf('app.get("/api/v1/god/diagnostics"'))
- assert.ok(start.includes("managedOauthActor(c)"))
+ assert.ok(start.includes("managedOauthActor(c,c.req.raw.signal)"))
  assert.ok(start.includes("oauthReady(c.env,provider,c.req.url)"))
  assert.ok(start.includes('c.req.header("Origin")!==origin'))
  assert.ok(!start.includes('p_action:"save"'))
- assert.ok(callback.includes("managedOauthActor(c)"))
+ assert.ok(callback.includes("managedOauthActor(c,c.req.raw.signal)"))
  assert.ok(callback.includes("verifyOAuthState(provider,actor.identity.id"))
  assert.ok(callback.includes("exchangeOAuthCode(c.env,provider"))
  assert.ok(callback.includes("sealOAuthToken(provider,tokenConfiguration"))
@@ -64,7 +65,8 @@ test("Business integration metadata is accessible only after separate organizati
  assert.ok(!worker.includes("SUMUP_OAUTH_ACCESS_TOKEN"))
  const status=get("modern/src/components/integration-status.tsx")
  assert.ok(status.includes('protectedCandidateGet<Status>("/api/v1/integrations/status")'))
- assert.ok(status.includes("Geen API-sleutels of tokens"))
+ assert.ok(status.includes("labels.privacy"))
+ assert.ok(get("modern/src/shared/oauth-i18n.ts").includes("Geen API-sleutels of tokens"))
  const admin=get("modern/src/screens/administration.tsx")
  for(const area of ["invoices","banking","ticketing","contracts"])
   assert.ok(admin.includes('area="'+area+'"'))
@@ -88,6 +90,7 @@ test("session refresh is generation-scoped and always revalidates live access on
 test("the candidate remains read-only and existing production workflows unchanged",()=>{
  assert.ok(get("modern/.env.example").includes("VITE_MIGRATION_ALLOW_WRITES=false"))
  assert.ok(get("modern/scripts/inventory.mjs").includes("productionCutoverAllowed:false"))
- assert.ok(get("modern/src/screens/maker-diagnostics.tsx").includes("Geen autonoom herstel"))
+ assert.ok(get("modern/src/screens/maker-diagnostics.tsx").includes("t.privacy"))
+ assert.ok(get("modern/src/shared/maker-copy.ts").includes("Geen autonoom herstel"))
  assert.ok(!get("modern/src/api/worker.ts").includes("SERVICE_ROLE"))
 })

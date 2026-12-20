@@ -36,3 +36,21 @@ test('verified candidate surface uses one signed RPC and the exact schedule for 
   {p_command:'confirm',...exact,p_request:id(4),p_fingerprint:'a'.repeat(64),p_opening:500,p_counted:2735,p_confirmed:true},
  ])
 })
+
+test('a stalled cashier scope read cannot hang the report or authorize the late scope',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let signal,finish
+ const rpc=()=>({abortSignal:seen=>{
+  signal=seen
+  return new Promise(resolve=>{finish=resolve})
+ }})
+ const input={enabled:true,approvedAdmin:true,eventId:scope.eventId,workplaceId:scope.workplaceId}
+ const stalled=discoverCashCloseoutCandidate(rpc,input)
+ await Promise.resolve()
+ assert.equal(signal.aborted,false)
+ t.mock.timers.tick(3_000)
+ assert.equal(await stalled,null)
+ assert.equal(signal.aborted,true)
+ finish({data:scope,error:null})
+ assert.deepEqual(await discoverCashCloseoutCandidate(()=>({abortSignal:async()=>({data:scope,error:null})}),input),scope)
+})

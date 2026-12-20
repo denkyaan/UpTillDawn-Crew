@@ -1,12 +1,15 @@
-import {godEvidenceReadCredential,godPersonalWriteStatus,godProposalReadCredential,godGitHubConnectionStatus} from '@/lib/god-managed-github-read'
+import {withRequestDeadline} from '@/lib/request-deadline'
+import {confirmedGodProposalPull,confirmedGodProposalRef,godProposalUnconfirmed,godPublicationBranch,godPublicationMainDistance,godPublicationReceipt,godPublicationUnconfirmed} from '@/lib/god-source-proposal-receipt'
+import {readGodProviderHistory} from '@/lib/god-studio-history'
+import {readGodSourceWorkflowChecks} from '@/lib/god-studio-workflow-checks'
+import {godEvidenceReadCredential,godPersonalWriteStatus,godOverviewSavedGitHubRead,godProposalReadCredential,godGitHubConnectionStatus} from '@/lib/god-managed-github-read'
 import { z } from 'zod'
-import { Buffer } from 'node:buffer'
+import {readGodSourceFile} from '@/lib/god-source-file'
 import { authorizeStudio, github, repositoryCredential, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
 import { changeSetSchema, editablePath, MAX_SOURCE_BYTES, shaSchema, sourcePath, STUDIO_REPOSITORY } from '@/lib/god-studio'
 
 type GitTree = {sha: string; truncated?: boolean; tree: {path: string; type: string; mode: string; sha: string; size?: number}[]}
 type GitCommit = {sha: string; tree: {sha: string}; message: string}
-type Pull = {number: number; html_url: string; state: string; merged: boolean; head: {sha: string; ref: string; repo: {full_name: string}}; base: {ref: string}}
 type Run = {id: number; name: string; path: string; head_sha: string; status: string; conclusion: string | null; html_url: string; run_attempt: number}
 
 async function currentHead(credential?: string) {
@@ -21,11 +24,9 @@ export async function GET(request: Request) {
     const action = params.get('action') || 'tree'
     const proposalRead=params.get('purpose')==='proposal'&&(action==='tree'||action==='file')
     const database=process.env.NEXT_PUBLIC_SUPABASE_URL
-    const readPersonal=()=>context.client.rpc('upt_god_repository_secret',{p_token:context.token})
-    const personalKey=async()=>{
-      const {data,error}=await readPersonal()
-      return !error&&typeof data==='string'&&data?data:undefined
-    }
+    const personalQuery=()=>context.client.rpc('upt_god_repository_secret',{p_token:context.token})
+    const readPersonal=()=>withRequestDeadline(3800,signal=>personalQuery().retry(false).abortSignal(signal),request.signal)
+    const personalKey=()=>godOverviewSavedGitHubRead(personalQuery,request.signal)
     if (action === 'connection-status') {
       return studioResponse(await godGitHubConnectionStatus(readPersonal,env,database))
     }
@@ -44,7 +45,7 @@ export async function GET(request: Request) {
       const write=await writeCheck
       const legacyKey=!managed&&!proposalRead&&Boolean(credential)
       return studioResponse({head,connected:write?write==='verified':legacyKey&&!reader.degraded,
-        credentialStored:write?write==='verified'||write==='denied':legacyKey,
+        credentialStored:write?write==='unavailable'?null:write!=='none':legacyKey,
         ...(write?{personalWriteStatus:write}:{}),managedReadConnected:managed&&!reader.degraded,
         repository:STUDIO_REPOSITORY,files:tree.tree.filter(item=>item.type==='blob'&&editablePath(item.path))})
     }
@@ -52,20 +53,27 @@ export async function GET(request: Request) {
       const path = sourcePath.parse(params.get('path'))
       const ref = shaSchema.parse(params.get('ref'))
       const {reader}=await sourceReader()
-      const data = await reader.read<{content: string; encoding: string; sha: string; size: number}>(`/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`)
-      if (data.size > MAX_SOURCE_BYTES || data.encoding !== 'base64') throw new StudioError('Dit bestand is te groot voor de ingebouwde teksteditor.', 413)
-      return studioResponse({path, sha: data.sha, content: Buffer.from(data.content, 'base64').toString('utf8')})
+      const data = await reader.read<unknown>(`/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`)
+      const file=readGodSourceFile(data,path,MAX_SOURCE_BYTES)
+      if(file.status==='unsupported')throw new StudioError('Dit bestand kan niet in de teksteditor worden geopend.',413)
+      if(file.status==='unconfirmed')throw new StudioError('Het bronbestand kon niet volledig worden gelezen. Probeer opnieuw.',503)
+      return studioResponse({path:file.path,sha:file.sha,content:file.content})
     }
     if (action === 'history') {
       const {reader}=await sourceReader()
-      const commits = await reader.read<{sha: string; html_url: string; commit: {message: string; author: {date: string}}}[]>('/commits?sha=main&per_page=30')
-      const pulls = await reader.read<Pull[]>('/pulls?state=open&per_page=100')
-      return studioResponse({commits, pulls: pulls.filter(p => p.head.repo?.full_name === STUDIO_REPOSITORY && p.head.ref.startsWith('god-mode/'))})
+      const [commits,pulls]=await Promise.all([
+        reader.read<unknown>('/commits?sha=main&per_page=30'),
+        reader.read<unknown>('/pulls?state=open&per_page=100'),
+      ])
+      const history=readGodProviderHistory(commits,pulls,STUDIO_REPOSITORY)
+      if(!history)throw new StudioError('De versiegeschiedenis kon niet worden geladen.',503)
+      return studioResponse(history)
     }
     if (action === 'checks') {
       const sha = shaSchema.parse(params.get('sha'))
       const {reader}=await sourceReader()
       const {workflow_runs: runs} = await reader.read<{workflow_runs: Run[]}>(`/actions/runs?head_sha=${sha}&per_page=100`)
+      if(!readGodSourceWorkflowChecks(runs,sha))throw new StudioError('De CI-resultaten konden niet worden geladen.',503)
       return studioResponse({runs: runs.map(({id,name,path,head_sha,status,conclusion,html_url,run_attempt}) => ({id,name,path,head_sha,status,conclusion,html_url,run_attempt}))})
     }
     throw new StudioError('Onbekende actie.')
@@ -76,11 +84,16 @@ export async function GET(request: Request) {
 }
 
 async function createProposal(key: string, base: string, tree: string, title: string) {
-  const commit = await github<{sha: string}>('/git/commits', key, 'POST', {message: title, tree, parents: [base]})
+  const commit = await github<{sha?:unknown}>('/git/commits', key, 'POST', {message: title, tree, parents: [base]})
+  const committed=shaSchema.safeParse(commit?.sha)
+  if(!committed.success)throw new StudioError(godProposalUnconfirmed,503)
   const branch = `god-mode/${Date.now()}-${crypto.randomUUID().slice(0,8)}`
-  await github('/git/refs', key, 'POST', {ref: `refs/heads/${branch}`, sha: commit.sha})
-  const pull = await github<Pull>('/pulls', key, 'POST', {title, head: branch, base: 'main', body: 'Gemaakt in God Mode. Controleer de gewijzigde code en de CI-resultaten vóór publicatie.'})
-  return {sha: commit.sha, branch, number: pull.number, url: pull.html_url}
+  const ref=await github('/git/refs', key, 'POST', {ref: `refs/heads/${branch}`, sha: committed.data})
+  if(!confirmedGodProposalRef(ref,branch,committed.data))throw new StudioError(godProposalUnconfirmed,503)
+  const pull = await github('/pulls', key, 'POST', {title, head: branch, base: 'main', body: 'Gemaakt in God Mode. Controleer de gewijzigde code en de CI-resultaten vóór publicatie.'})
+  const confirmed=confirmedGodProposalPull(pull,STUDIO_REPOSITORY,branch,committed.data)
+  if(!confirmed)throw new StudioError(godProposalUnconfirmed,503)
+  return {sha:committed.data,branch,...confirmed}
 }
 
 export async function POST(request: Request) {
@@ -104,28 +117,35 @@ export async function POST(request: Request) {
         return {path: change.path, mode: existing?.mode || '100644', type: 'blob', ...(change.content === null ? {sha: null} : {content: change.content})}
       })
       const tree = await github<{sha: string}>('/git/trees', key, 'POST', {base_tree: base.tree.sha, tree: entries})
-      const proposal = await createProposal(key, body.base, tree.sha, body.title)
+      const target=shaSchema.safeParse(tree?.sha)
+      if(!target.success)throw new StudioError(godProposalUnconfirmed,503)
+      const proposal = await createProposal(key, body.base, target.data, body.title)
       return studioResponse({ok: true, proposal})
     }
     if (action === 'restore') {
       const body = z.object({action: z.literal('restore'), target: shaSchema, base: shaSchema}).strict().parse(raw)
       if (await currentHead(key) !== body.base) throw new StudioError('Main is gewijzigd. Vernieuw eerst de versiegeschiedenis.', 409)
       const target = await github<GitCommit>(`/git/commits/${body.target}`, key)
-      const proposal = await createProposal(key, body.base, target.tree.sha, `Herstel broncode naar ${body.target.slice(0,8)}`)
+      const restoreTree=shaSchema.safeParse(target?.tree?.sha)
+      if(!restoreTree.success)throw new StudioError('Onbekende herstelversie.',409)
+      const proposal = await createProposal(key, body.base, restoreTree.data, `Herstel broncode naar ${body.target.slice(0,8)}`)
       return studioResponse({ok: true, proposal, notice: 'Herstelt broncode; bestaande databasegegevens worden niet teruggedraaid.'})
     }
     const body = z.object({action: z.literal('publish'), number: z.number().int().positive(), sha: shaSchema}).strict().parse(raw)
-    const pull = await github<Pull>(`/pulls/${body.number}`, key)
-    if (pull.head.repo?.full_name !== STUDIO_REPOSITORY || !pull.head.ref.startsWith('god-mode/') || pull.base.ref !== 'main' || pull.head.sha !== body.sha || pull.state !== 'open') throw new StudioError('Het voorstel is gewijzigd of al gesloten.', 409)
+    const pull = godPublicationBranch(await github<unknown>(`/pulls/${body.number}`, key), STUDIO_REPOSITORY, body.number, body.sha)
+    if (pull.status === 'unavailable') throw new StudioError('GitHub heeft het voorstelnummer niet bevestigd.', 503)
+    if (pull.status !== 'confirmed') throw new StudioError('Het voorstel is gewijzigd of al gesloten.', 409)
     const runs = await github<{workflow_runs: (Run & {event: string; head_branch: string})[]}>(`/actions/workflows/fast-change-validation.yml/runs?head_sha=${body.sha}&per_page=100`, key)
     const latest = runs.workflow_runs
-      .filter(run => run.head_sha === body.sha && run.head_branch === pull.head.ref && run.event === 'pull_request')
+      .filter(run => run.head_sha === body.sha && run.head_branch === pull.branch && run.event === 'pull_request')
       .sort((a,b) => b.id - a.id)[0]
     if (!latest || latest.status !== 'completed' || latest.conclusion !== 'success') throw new StudioError('Publiceren kan pas nadat CI main voor precies deze voorstelversie is geslaagd.', 409)
-    const comparison = await github<{behind_by: number}>(`/compare/main...${body.sha}`, key)
-    if (comparison.behind_by !== 0) throw new StudioError('Main is intussen gewijzigd. Werk het voorstel bij op GitHub en laat de tests opnieuw lopen.', 409)
-    const merge = await github<{merged: boolean; sha: string}>(`/pulls/${body.number}/merge`, key, 'PUT', {sha: body.sha, merge_method: 'squash'})
-    if (merge.merged !== true || !shaSchema.safeParse(merge.sha).success) throw new StudioError('GitHub heeft de wijziging niet samengevoegd.', 409)
+    const comparison = godPublicationMainDistance(await github<unknown>(`/compare/main...${body.sha}`, key))
+    if (comparison === null) throw new StudioError('GitHub heeft de vergelijking met Main niet bevestigd.', 503)
+    if (comparison !== 0) throw new StudioError('Main is intussen gewijzigd. Werk het voorstel bij op GitHub en laat de tests opnieuw lopen.', 409)
+    const merge = godPublicationReceipt(await github<unknown>(`/pulls/${body.number}/merge`, key, 'PUT', {sha: body.sha, merge_method: 'squash'}))
+    if (merge.status === 'refused') throw new StudioError('GitHub heeft de wijziging niet samengevoegd.', 409)
+    if (merge.status !== 'confirmed') throw new StudioError(godPublicationUnconfirmed, 503)
     return studioResponse({ok: true, sha: merge.sha, notice: 'Code is samengevoegd naar main-test. Eerst CI main en daarna Deploy main; productie blijft onaangeroerd.'})
   } catch (error) {
     if (error instanceof z.ZodError) return studioResponse({error: error.issues[0]?.message || 'Ongeldige wijziging.'}, 400)

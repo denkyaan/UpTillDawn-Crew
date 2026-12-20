@@ -1,0 +1,97 @@
+import {withRequestDeadline} from '../request-deadline.ts'
+
+type AssistantRead=PromiseSettledResult<{data?:unknown;count?:unknown;error:unknown}>
+
+const unavailable={available:false} as const
+const isRecord=(value:unknown):value is Record<string,unknown>=>Boolean(value&&typeof value==='object'&&!Array.isArray(value))
+const isRecordList=(value:unknown):value is Record<string,unknown>[]=>Array.isArray(value)&&value.every(isRecord)
+
+/** Keep an incomplete query distinct from an authoritative zero or empty list. */
+export function assistantSample(result:AssistantRead){
+ if(result.status!=='fulfilled'||result.value?.error!==null||!isRecordList(result.value.data))return unavailable
+ return result.value.data
+}
+
+export function assistantExactCount(result:AssistantRead,details:Record<string,unknown>={}){
+ if(result.status!=='fulfilled'||result.value?.error!==null)return unavailable
+ const {count}=result.value
+ if(typeof count!=='number'||!Number.isSafeInteger(count)||count<0)return unavailable
+ return {...details,count,complete:true}
+}
+
+// Each read has the same short deadline so one stalled source cannot discard
+// the results from the others. Never turn SDK retries into background reads.
+export function readAssistantDatabaseQuery<T>(
+ query:{retry(enabled:boolean):{abortSignal(signal:AbortSignal):PromiseLike<T>}},
+ signal:AbortSignal,
+){
+ return withRequestDeadline(4000,deadline=>query.retry(false).abortSignal(deadline),signal)
+}
+
+export function hasAssistantEvidence(results:readonly AssistantRead[]):boolean{
+ return results.some(result=>assistantSample(result)!==unavailable||
+  assistantExactCount(result)!==unavailable)
+}
+
+/** Operational AI gets only confirmed response shapes, without holding other reads open. */
+export async function readOperationalSource<T>(
+ query:{retry(enabled:boolean):{abortSignal(signal:AbortSignal):PromiseLike<{data:T;error:unknown}>}},
+ signal:AbortSignal,
+ kind:'list'|'object'='list',
+){
+ const unavailableResult={data:null,error:'unavailable'} as const
+ const result=await readAssistantDatabaseQuery(query,signal).catch(()=>null)
+ if(result?.error!==null)return unavailableResult
+ const data=result.data
+ const valid=kind==='list'?isRecordList(data):isRecord(data)
+ return valid?result:unavailableResult
+}
+
+/** A repeated event/row identity is not evidence that either observation is current. */
+export function withoutAmbiguousOperationalIdentities<T extends {event_id?:unknown}>(
+ rows:readonly T[],identity:(row:T)=>unknown,
+){
+ const keyOf=(row:T)=>{
+  const id=identity(row)
+  return typeof row.event_id==='string'&&row.event_id&&typeof id==='string'&&id
+   ?JSON.stringify([row.event_id,id]):null
+ }
+ const seen=new Set<string>(),duplicates=new Set<string>()
+ let missingIdentity=false
+ for(const row of rows){
+  const key=keyOf(row)
+  if(key===null){missingIdentity=true;continue}
+  if(seen.has(key))duplicates.add(key)
+  seen.add(key)
+ }
+ const incomplete=missingIdentity||duplicates.size>0
+ return {rows:incomplete?rows.filter(row=>{const key=keyOf(row);return key!==null&&!duplicates.has(key)}):rows,incomplete}
+}
+
+
+const artistSampleLimit=100
+type CandidateArtist={id?:unknown,event_id?:unknown,name?:unknown,entry_type?:unknown,spots_total?:unknown,spots_checked_in?:unknown}
+type CandidateBackstage={event_id?:unknown,guestlist_entry_id?:unknown,artist_received?:unknown}
+const wholeNumber=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)
+
+/** Only derive attendance from approved whole counts; unknown is not absent. */
+export function operationalArtistSample(artists:readonly CandidateArtist[]|null,backstage:readonly CandidateBackstage[],eventId?:string){
+ const items:Array<{eventId:string;name:string;present:boolean;checkedIn:number;totalSpots:number;backstage:boolean|null}>=[]
+ if(!artists)return {items,metadata:null}
+ const scoped=artists.filter(row=>!eventId||typeof row.event_id!=='string'||!row.event_id||row.event_id===eventId)
+ const candidates=withoutAmbiguousOperationalIdentities(scoped,row=>row.id)
+ let incomplete=candidates.incomplete
+ for(const {id,event_id,name,entry_type,spots_total,spots_checked_in} of candidates.rows){
+  if(typeof id!=='string'||!id||typeof event_id!=='string'||!event_id||
+    entry_type!=='artist'||typeof name!=='string'||!name.trim()||
+    !wholeNumber(spots_total)||spots_total<1||spots_total>100||
+    !wholeNumber(spots_checked_in)||spots_checked_in<0||spots_checked_in>spots_total){
+   incomplete=true;continue
+  }
+  if(items.length>=artistSampleLimit)continue
+  const received=backstage.find(row=>row.event_id===event_id&&row.guestlist_entry_id===id)?.artist_received
+  items.push({eventId:event_id,name,present:spots_checked_in>0,checkedIn:spots_checked_in,totalSpots:spots_total,
+   backstage:typeof received==='boolean'?received:null})
+ }
+ return {items,metadata:incomplete?null:{limit:artistSampleLimit,truncated:scoped.length>artistSampleLimit}}
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {EMPTY_ADMIN_SELECTION,mergeAdminSelection,restoreAdminSelection} from '../lib/admin-selection.ts'
+import {adminSelectionFromLocation,EMPTY_ADMIN_SELECTION,mergeAdminSelection,restoreAdminSelection} from '../lib/admin-selection.ts'
 
 const eventA='41c1d478-d738-4648-8824-f9ccf21ca701'
 const eventB='d4e22682-f91f-4d6e-85ea-677123ef9161'
@@ -35,4 +35,33 @@ test('legacy persisted cross-event associations are cleared, not adopted as trus
  assert.deepEqual(restoreAdminSelection({...saved,eventId:eventB},{eventId:eventB,workplaceId:workplaceB}),
   {...EMPTY_ADMIN_SELECTION,eventId:eventB,workplaceId:workplaceB})
  assert.deepEqual(restoreAdminSelection([saved],{}),EMPTY_ADMIN_SELECTION)
+})
+
+test('notification and page entry select the event in a command path over conflicting query details',()=>{
+ for(const root of ['/events','/portals/administration/modules/events']){
+  assert.deepEqual(adminSelectionFromLocation(new URL('https://fixture.invalid'+root+'/'+eventB+'/command?event='+eventA)),
+   {...EMPTY_ADMIN_SELECTION,eventId:eventB})
+ }
+ assert.deepEqual(adminSelectionFromLocation(new URL('https://fixture.invalid/events?event='+eventA+'&workplace='+workplaceA)),
+  {...EMPTY_ADMIN_SELECTION,eventId:eventA,workplaceId:workplaceA})
+})
+
+test('context href preserves the explicit destination event and its filters and anchor',async()=>{
+ const {adminSelectionHref}=await import('../lib/admin-selection.ts')
+ const route='/portals/administration/modules/banking'
+ const url=new URL(adminSelectionHref(route+'?mode=review&event='+eventB+'&workplace='+workplaceB+'#bank?details',saved),'https://fixture.invalid')
+ assert.equal(url.pathname,route)
+ assert.equal(url.searchParams.get('event'),eventB)
+ assert.equal(url.searchParams.get('workplace'),workplaceB)
+ assert.equal(url.searchParams.get('mode'),'review')
+ assert.equal(url.searchParams.has('user'),false)
+ assert.equal(url.searchParams.has('shift'),false)
+ assert.equal(url.hash,'#bank?details')
+})
+test('context href uses the command event in the path and respects deliberate clearing',async()=>{
+ const {adminSelectionHref}=await import('../lib/admin-selection.ts')
+ const command='/events/'+eventB+'/command'
+ assert.equal(adminSelectionHref(command+'?event='+eventA,saved),command+'?event='+eventB)
+ assert.equal(adminSelectionHref('/admin?event=&mode=review',saved),'/admin?mode=review')
+ assert.match(adminSelectionHref('/admin',saved),new RegExp('workplace='+workplaceA))
 })

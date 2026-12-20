@@ -1,4 +1,6 @@
 "use client"
+
+import {confirmOverviewEvents,confirmOverviewAutomations,confirmOverviewLabels} from "@/lib/administration/overview-list-observation"
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import Link from "next/link"
@@ -31,15 +33,15 @@ function overviewQueries(db:ReturnType<typeof createClient>,currentUserId:string
  const now=new Date().toISOString()
  const read=<T,>(query:PromiseLike<T>)=>boundedOverviewRead(query,signal,deadline)
  return {
-  hours:read(db.from("timesheets").select("id,event_id,user_id,submitted_at",{count:"exact"}).eq("status","submitted").order("submitted_at",{ascending:false}).limit(5).abortSignal(signal)),
-  inventory:read(db.from("inventory_items").select("id,name,missing_quantity,damaged_quantity",{count:"exact"}).or("missing_quantity.gt.0,damaged_quantity.gt.0").order("name").limit(5).abortSignal(signal)),
-  contracts:read(db.from("admin_artist_bookings").select("id,artist_name,status,follow_up_at",{count:"exact"}).in("status",["enquiry","negotiating"]).order("created_at",{ascending:false}).limit(5).abortSignal(signal)),
-  financial:read(db.from("admin_financial_documents").select("id,kind,status,document_number,gross_amount,currency",{count:"exact"}).in("status",["review","issued","approved"]).order("created_at",{ascending:false}).limit(5).abortSignal(signal)),
-  rosters:read(db.from("admin_roster_proposals").select("id,status",{count:"exact"}).eq("status","submitted").limit(1).abortSignal(signal)),
-  notifications:read(db.from("crew_notifications").select("id",{count:"exact",head:true}).eq("user_id",currentUserId??"00000000-0000-0000-0000-000000000000").is("read_at",null).abortSignal(signal)),
-  events:read(db.from("events").select("id,name,start_at,status").neq("status","archived").gte("end_at",now).order("start_at").limit(5).abortSignal(signal)),
-  draftDocuments:read(db.from("admin_financial_documents").select("id",{count:"exact",head:true}).eq("status","draft").abortSignal(signal)),
-  automationRuns:read((db as unknown as SupabaseClient).from("admin_automation_runs").select("completed_at,error_code,delivered").order("completed_at",{ascending:false}).limit(1).abortSignal(signal))
+  hours:read(db.from("timesheets").select("id,event_id,user_id,submitted_at",{count:"exact"}).eq("status","submitted").order("submitted_at",{ascending:false}).limit(5).retry(false).abortSignal(signal)),
+  inventory:read(db.from("inventory_items").select("id,name,missing_quantity,damaged_quantity",{count:"exact"}).or("missing_quantity.gt.0,damaged_quantity.gt.0").order("name").limit(5).retry(false).abortSignal(signal)),
+  contracts:read(db.from("admin_artist_bookings").select("id,artist_name,status,follow_up_at",{count:"exact"}).in("status",["enquiry","negotiating"]).order("created_at",{ascending:false}).limit(5).retry(false).abortSignal(signal)),
+  financial:read(db.from("admin_financial_documents").select("id,kind,status,document_number,gross_amount,currency",{count:"exact"}).in("status",["review","issued","approved"]).order("created_at",{ascending:false}).limit(5).retry(false).abortSignal(signal)),
+  rosters:read(db.from("admin_roster_proposals").select("id,status",{count:"exact"}).eq("status","submitted").limit(1).retry(false).abortSignal(signal)),
+  notifications:read(db.from("crew_notifications").select("id",{count:"exact",head:true}).eq("user_id",currentUserId??"00000000-0000-0000-0000-000000000000").is("read_at",null).retry(false).abortSignal(signal)),
+  events:read(db.from("events").select("id,name,start_at,status").neq("status","archived").gte("end_at",now).order("start_at").limit(5).retry(false).abortSignal(signal)),
+  draftDocuments:read(db.from("admin_financial_documents").select("id",{count:"exact",head:true}).eq("status","draft").retry(false).abortSignal(signal)),
+  automationRuns:read((db as unknown as SupabaseClient).from("admin_automation_runs").select("completed_at,error_code,delivered").order("completed_at",{ascending:false}).limit(1).retry(false).abortSignal(signal))
  }
 }
 type OverviewSnapshot={[K in keyof ReturnType<typeof overviewQueries>]:Awaited<ReturnType<typeof overviewQueries>[K]>}
@@ -49,18 +51,23 @@ const priorityReads={timesheets:"hours",finance:"financial",automations:"automat
  contracts:"contracts",inventory:"inventory",notifications:"notifications"} as const satisfies Record<string,OverviewKey>
 
 /** Each read remains scoped to the signed-in user's existing Administration rights. */
-async function loadOverviewData(db:ReturnType<typeof createClient>,currentUserId:string,publish:(progress:OverviewProgress)=>void){
- const signal=browserTimeoutSignal(12_000)
+async function loadOverviewData(db:ReturnType<typeof createClient>,currentUserId:string,publish:(progress:OverviewProgress)=>void,parent:AbortSignal){
+ const scope=new AbortController(),signal=scope.signal
+ const cancel=()=>scope.abort(parent.reason)
+ const timer=setTimeout(()=>scope.abort(new DOMException('Overview deadline expired','TimeoutError')),12_000)
+ if(parent.aborted)cancel()
+ else parent.addEventListener("abort",cancel,{once:true})
  let expire:()=>void=()=>{}
  const deadline=new Promise<typeof overviewUnavailable>(resolve=>{
   expire=()=>resolve(overviewUnavailable)
-  signal.addEventListener("abort",expire,{once:true})
+  if(signal.aborted)expire()
+  else signal.addEventListener("abort",expire,{once:true})
  })
  try{
   const snapshot=await readOverviewProgressively(overviewQueries(db,currentUserId,signal,deadline),3,(settled,pending)=>{
    // A slow count must not hide the cards that already have a result. Failed
    // and still-pending reads never contribute zero to a combined count.
-   if(!Object.values(settled).some(result=>!result.error))return
+   if(signal.aborted||!Object.values(settled).some(result=>!result.error))return
    publish({snapshot:{
     hours:settled.hours??overviewUnavailable,inventory:settled.inventory??overviewUnavailable,
     contracts:settled.contracts??overviewUnavailable,financial:settled.financial??overviewUnavailable,
@@ -70,11 +77,15 @@ async function loadOverviewData(db:ReturnType<typeof createClient>,currentUserId
    },pending})
   })
   return Object.values(snapshot).some(result=>!result.error)?snapshot:null
- }finally{signal.removeEventListener("abort",expire)}
+ }finally{
+  clearTimeout(timer)
+  parent.removeEventListener("abort",cancel)
+  signal.removeEventListener("abort",expire)
+ }
 }
 
 function readOverviewLabels(db:ReturnType<typeof createClient>,ids:string[],signal:AbortSignal){
- return db.rpc("upt_administration_timesheet_labels",{p_timesheet_ids:ids}).abortSignal(signal)
+ return db.rpc("upt_administration_timesheet_labels",{p_timesheet_ids:ids}).retry(false).abortSignal(signal)
 }
 type OverviewLabels=Awaited<ReturnType<typeof readOverviewLabels>>|typeof overviewUnavailable|null
 
@@ -101,7 +112,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
  const retryButton=<button type="button" className="rounded-lg border px-3 py-2 text-sm" disabled={refreshing} onClick={reload}>{retryLabel}</button>
  useEffect(()=>{
   let active=true,settled=false
-  const labelRequest=new AbortController()
+  const viewRequest=new AbortController()
   // The PostgREST abort signal alone is not a guaranteed UI deadline when
   // Supabase Auth or the network stalls. Settle into a truthful unavailable
   // state rather than displaying the skeleton forever.
@@ -109,7 +120,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
   const hardStop=new Promise<null>(resolve=>{
    stop.addEventListener("abort",()=>resolve(null),{once:true})
   })
-  void Promise.race([loadOverviewData(db,currentUserId,progress=>{if(active&&!settled)setPartial(progress)}).catch(()=>null),hardStop]).then(result=>{
+  void Promise.race([loadOverviewData(db,currentUserId,progress=>{if(active&&!settled)setPartial(progress)},viewRequest.signal).catch(()=>null),hardStop]).then(result=>{
    if(!active)return
    settled=true
    setPartial(null)
@@ -118,12 +129,12 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
     setSnapshot(result);setLoadFailed(false)
     // Current counts and links do not depend on these secondary display names.
     const ids=result.hours.error?[]:(result.hours.data??[]).map(row=>row.id)
-    if(ids.length)void withRequestDeadline(6000,signal=>readOverviewLabels(db,ids,signal),labelRequest.signal)
+    if(ids.length)void withRequestDeadline(6000,signal=>readOverviewLabels(db,ids,signal),viewRequest.signal)
      .then(labels=>{if(active)setLabels(labels)},()=>{if(active)setLabels(overviewUnavailable)})
    }else {setSnapshot(null);setLoadFailed(true)}
    setRefreshing(false)
   })
-  return()=>{active=false;labelRequest.abort()}
+  return()=>{active=false;viewRequest.abort()}
  },[db,currentUserId,attempt])
  // Even during a slow RLS read, give users their existing seven real workflow
  // destinations. Never invent zero counts or claim fresh data while loading.
@@ -155,8 +166,10 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
   </main>
  }
  const {hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns}=visibleSnapshot
- const staffNames=new Map(((pending?null:labels)?.data??[]).map(row=>[row.user_id,row.crew_name]))
- const eventNames=new Map(((pending?null:labels)?.data??[]).map(row=>[row.event_id,row.event_name]))
+ const currentLabels=pending?null:labels
+ const labelRows=currentLabels?confirmOverviewLabels(currentLabels.data,currentLabels.error):[]
+ const staffNames=new Map((labelRows??[]).map(row=>[row.user_id,row.crew_name]))
+ const eventNames=new Map((labelRows??[]).map(row=>[row.event_id,row.event_name]))
  const t=copy[locale]
  const dateLocale=({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale]
  const formatDate=(date:string)=>new Intl.DateTimeFormat(dateLocale,{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(date))
@@ -219,16 +232,18 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
    loadError:"Status nicht verfügbar",open:"Bereich öffnen",
   }
  }[locale]
- const automationRun=automationRuns.data?.[0]??null
+ const confirmedEvents=confirmOverviewEvents(events.data,events.error)
+ const confirmedAutomation=confirmOverviewAutomations(automationRuns.data,automationRuns.error)
+ const automationRun=confirmedAutomation?.[0]??null
  const automationError=Boolean(automationRuns.error||automationRun?.error_code)
  const financialUnverified=countUnavailable(financial)||countUnavailable(draftDocuments)
  const counts=[hours,rosters,contracts,inventory,notifications]
  const financialPending=financialUnverified||financial.count===null||draftDocuments.count===null
   ?null:financial.count+draftDocuments.count
  const pendingItems=[...counts.map(entry=>countUnavailable(entry)?null:entry.count),financialPending]
- const hasDataError=Boolean(hours.error||inventory.error||contracts.error||financial.error||draftDocuments.error||rosters.error||notifications.error||events.error||labels?.error||automationRuns.error||counts.some(countUnavailable)||financialUnverified)
+ const hasDataError=Boolean(hours.error||inventory.error||contracts.error||financial.error||draftDocuments.error||rosters.error||notifications.error||confirmedEvents===null||labelRows===null||confirmedAutomation===null||counts.some(countUnavailable)||financialUnverified)
  const needsAttention=pendingItems.some(value=>(value??0)>0)||Boolean(automationRun?.error_code)
- const upcomingEvents=events.error?[]:(events.data??[]).slice(0,3)
+ const upcomingEvents=confirmedEvents?.slice(0,3)??[]
  const priorityItems=[
   {id:"timesheets",group:"people",label:w.timesheets,href:"/portals/administration/timesheets",count:hours.count,error:countUnavailable(hours),
    detail:hours.data?.length?(hours.data.slice(0,2).map(row=>(staffNames.get(row.user_id)||t.staff)+" · "+(eventNames.get(row.event_id)||t.event)).join("; ")):w.hoursOkay},
@@ -242,7 +257,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
    detail:inventory.data?.length?inventory.data.slice(0,2).map(item=>item.name+" ("+t.missing+": "+(item.missing_quantity??0)+", "+t.damaged+": "+(item.damaged_quantity??0)+")").join("; "):w.stockOkay},
   {id:"notifications",group:"operations",label:w.notifications,href:"/portals/administration/modules/notifications",count:notifications.count,error:countUnavailable(notifications),detail:w.noticesOkay},
   {id:"automations",group:"operations",label:w.automation,href:"/portals/administration/modules/automations",
-   count:automationRun?.error_code?1:0,error:automationRuns.error,
+   count:automationRun?.error_code?1:0,error:confirmedAutomation===null,
    detail:!automationRun?w.noRun:(automationError?w.runFailed:w.runOkay)+" · "+formatDate(automationRun.completed_at)},
  ] as const
  const groups=[{key:"people",title:w.people},{key:"money",title:w.money},{key:"operations",title:w.operations}]
@@ -264,7 +279,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
      <span className="font-semibold">{event.name}</span>
      <span className="text-xs text-muted-foreground">{formatDate(event.start_at)} · {event.status}</span>
     </li>)}
-   </ul>:<p className="mt-3 text-sm text-muted-foreground">{pending?.has("events")?statusLoading:events.error?w.loadError:w.noEvents}</p>}
+   </ul>:<p className="mt-3 text-sm text-muted-foreground">{pending?.has("events")?statusLoading:confirmedEvents===null?w.loadError:w.noEvents}</p>}
   </section>
   <section aria-label={w.overview} className="space-y-3">
    <header className="space-y-1">

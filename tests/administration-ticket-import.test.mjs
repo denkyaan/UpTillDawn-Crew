@@ -61,3 +61,24 @@ test('rejects unterminated quoted CSV rows atomically',()=>{
  assert.equal(result.rows.length,0)
  assert.equal(result.quantity,0)
 })
+
+test('ticket import requires the exact number and names of separate header cells',()=>{
+ for(const bad of ['"external_id|event_id",quantity,gross_amount,currency,sold_at\n',
+  'external_id,event_id,quantity,gross_amount,currency,sold_at,notes\n',
+  'external_id,event_id,quantity,currency,gross_amount,sold_at\n']){
+  const result=validateTicketSalesCsv(bad+row,'evt-1')
+  assert.deepEqual(result.errors,[{line:1,message:'Invalid CSV header'}])
+  assert.deepEqual(result.rows,[])
+ }
+ const trimmed=header.replace('external_id','  EXTERNAL_ID ')
+ assert.equal(validateTicketSalesCsv(trimmed+row,'evt-1').rows.length,1)
+})
+
+test('ticket import stops at the configured number of nonempty transactions',()=>{
+ const next=row.replace('A1','B2')
+ assert.equal(validateTicketSalesCsv(header+'\n'+row+'\n'+next,'evt-1',2).rows.length,2)
+ const result=validateTicketSalesCsv(header+row+next+'"unfinished','evt-1',1)
+ assert.deepEqual(result.errors,[{line:1,message:'Import exceeds row limit'}])
+ assert.equal(result.grossCents,0)
+ assert.equal(result.quantity,0)
+})

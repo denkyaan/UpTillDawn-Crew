@@ -1,11 +1,20 @@
+import {checklistFormCheckbox,checklistFormText} from '../../../lib/crew/checklist-form-fields.ts'
+import {EventCreateFormError,parseEventDuplicate} from '../shared/event-create-form.ts'
 // Sixth disabled Main-QA action wave: original catalog maintenance, event
 // templates, event duplication/archive aliases and checklist creation.
 // The original Next UI and production remain unchanged; Hono writes stay OFF.
+import {ChecklistCreationUnconfirmed,ChecklistWorkplaceUnavailable,checklistCreationUnconfirmedResponse,readChecklistWorkplaceEvent,requireChecklistCreation} from "../../../lib/crew/checklist-creation-receipt.ts"
 import {z} from "zod"
+import {EventTemplateFormError,parseTemplateApply,parseTemplateCapture} from "../shared/event-template-form.ts"
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
+import {nativeCatalogSyncResponse} from "./native-workplace-catalog-sync.ts"
+import {confirmEventConfiguration,confirmEventLifecycle,eventConfigurationUnconfirmedResponse,EventConfigurationUnconfirmed} from "../../../lib/events/event-configuration-receipt.ts"
+import {confirmWorkplaceCatalogCreation,confirmWorkplaceCatalogUpdate,WorkplaceCatalogCreationUnconfirmed,workplaceCatalogCreationUnconfirmedResponse} from "../../../lib/events/workplace-catalog-creation-receipt.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
+import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from "../../../lib/request-deadline.ts"
+import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 
 export const nativeCatalogAdminActionIds=[
@@ -33,18 +42,38 @@ const uuid=z.string().uuid()
 const title=z.string().trim().min(1).max(200)
 const nonnegative=z.coerce.number().int().min(0).max(10000)
 const stock=z.coerce.number().int().min(0).max(100000)
-const date=z.string().datetime({offset:true})
-const sections=["workplaces","briefing","tasks","checklists","inventory"] as const
-type Command={rpc:string;args:Record<string,unknown>;post?:"sync-future"|"sync-created"|"read-workplace"}
+type CatalogWriteRpc="upt_create_workplace_catalog"|"upt_create_workplace_catalog_item"|
+ "upt_update_workplace_catalog"|"upt_update_workplace_catalog_item"
+type EventConfigurationRpc="upt_apply_event_template_v2"|"upt_capture_event_template"|"upt_duplicate_event"
+type Command={args:Record<string,unknown>}&(
+ {rpc:CatalogWriteRpc;post:"sync-future"}|
+ {rpc:EventConfigurationRpc;post?:"sync-created"}|
+ {rpc:"upt_create_operational_checklist";post:"read-workplace"}|
+ {rpc:"upt_archive_event";post?:never}
+)
 const noStore={"Cache-Control":"private, no-store"}
 const fail=(status:number,code:string)=>Response.json({
  error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code
 },{status,headers:noStore})
 
+
+const catalogAccessCopy={
+ nl:"Je toegang kon niet worden gecontroleerd. Er is niets opgeslagen. Probeer opnieuw.",
+ fr:"Impossible de vérifier votre accès. Rien n’a été enregistré. Réessayez.",
+ en:"Your access could not be checked. Nothing was saved. Try again.",
+ de:"Dein Zugang konnte nicht geprüft werden. Es wurde nichts gespeichert. Versuche es erneut.",
+} as const
+function catalogAccessUnavailable(request:Request){
+ const cookie=request.headers.get("cookie")?.split(";").map(value=>value.trim())
+  .find(value=>value.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
+ const locale=parseUiLocale(cookie)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
+ return Response.json({code:"catalog_access_unavailable",error:catalogAccessCopy[locale]},{status:503,headers:noStore})
+}
+
 function capacity(fd:FormData){
- const minimum=nonnegative.parse(fd.get("minimum_staff")||0)
- const target=nonnegative.parse(fd.get("target_staff")||0)
- const maxRaw=String(fd.get("maximum_staff")||"").trim()
+ const minimum=nonnegative.parse(checklistFormText(fd,"minimum_staff")||0)
+ const target=nonnegative.parse(checklistFormText(fd,"target_staff")||0)
+ const maxRaw=String(checklistFormText(fd,"maximum_staff")||"").trim()
  const maximum=maxRaw?nonnegative.parse(maxRaw):undefined
  if(minimum>target||(maximum!==undefined&&target>maximum))
   throw Error("Invalid workplace capacity")
@@ -52,70 +81,53 @@ function capacity(fd:FormData){
   p_minimum_staff:minimum,p_target_staff:target,p_maximum_staff:maximum
  }
 }
-function span(fd:FormData){
- const start=date.parse(fd.get("start_at"))
- const end=date.parse(fd.get("end_at"))
- if(Date.parse(end)<=Date.parse(start))throw Error("End must follow start")
- return {p_start:start,p_end:end}
-}
 const optional=(fd:FormData,key:string,max:number)=>
- String(fd.get(key)||"").trim().slice(0,max)||undefined
+ String(checklistFormText(fd,key)||"").trim().slice(0,max)||undefined
+function validateEventControls(fd:FormData,keys:readonly string[],error:()=>Error){
+ try{for(const key of keys)checklistFormText(fd,key)}
+ catch{throw error()}
+}
 export function originalCatalogCommand(id:NativeCatalogActionId,fd:FormData):Command{
  switch(id){
   case "lib/actions/workplace-catalog.ts#createCatalogWorkplace":
    return {rpc:"upt_create_workplace_catalog",post:"sync-future",args:{
-    p_name:title.parse(fd.get("name")),
+    p_name:title.parse(checklistFormText(fd,"name")),
     p_description:optional(fd,"description",1000),
-    p_sort_order:nonnegative.parse(fd.get("sort_order")||0),
+    p_sort_order:nonnegative.parse(checklistFormText(fd,"sort_order")||0),
     ...capacity(fd)
    }}
   case "lib/actions/workplace-catalog.ts#updateCatalogWorkplace":
    return {rpc:"upt_update_workplace_catalog",post:"sync-future",args:{
-    p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_name:title.parse(fd.get("name")),
+    p_workplace:uuid.parse(checklistFormText(fd,"workplace_id")),
+    p_name:title.parse(checklistFormText(fd,"name")),
     p_description:optional(fd,"description",1000),
-    p_sort_order:nonnegative.parse(fd.get("sort_order")||0),
+    p_sort_order:nonnegative.parse(checklistFormText(fd,"sort_order")||0),
     ...capacity(fd),
-    p_is_active:fd.get("is_active")==="on"
+    p_is_active:checklistFormCheckbox(fd,"is_active")
    }}
   case "lib/actions/workplace-catalog.ts#createCatalogItem":
    return {rpc:"upt_create_workplace_catalog_item",post:"sync-future",args:{
-    p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_name:title.parse(fd.get("name")),
+    p_workplace:uuid.parse(checklistFormText(fd,"workplace_id")),
+    p_name:title.parse(checklistFormText(fd,"name")),
     p_category:optional(fd,"category",120),
-    p_quantity:stock.parse(fd.get("quantity")||0)
+    p_quantity:stock.parse(checklistFormText(fd,"quantity")||0)
    }}
   case "lib/actions/workplace-catalog.ts#updateCatalogItem":
    return {rpc:"upt_update_workplace_catalog_item",post:"sync-future",args:{
-    p_item:uuid.parse(fd.get("item_id")),
-    p_name:title.parse(fd.get("name")),
+    p_item:uuid.parse(checklistFormText(fd,"item_id")),
+    p_name:title.parse(checklistFormText(fd,"name")),
     p_category:optional(fd,"category",120),
-    p_quantity:stock.parse(fd.get("quantity")||0),
-    p_is_active:fd.get("is_active")==="on"
+    p_quantity:stock.parse(checklistFormText(fd,"quantity")||0),
+    p_is_active:checklistFormCheckbox(fd,"is_active")
    }}
-  case "lib/actions/events.ts#captureEventTemplate":{
-   const selected=sections.filter(section=>fd.get("section_"+section)==="on")
-   if(!selected.length)throw Error("At least one template section is required")
-   return {rpc:"upt_capture_event_template",args:{
-    p_event:uuid.parse(fd.get("event_id")),
-    p_name:title.parse(fd.get("template_name")),
-    p_sections:selected
-   }}
-  }
+  case "lib/actions/events.ts#captureEventTemplate":
+   return {rpc:"upt_capture_event_template",args:parseTemplateCapture(fd)}
   case "lib/actions/events.ts#applyEventTemplate":
-   return {rpc:"upt_apply_event_template_v2",post:"sync-created",args:{
-    p_template:uuid.parse(fd.get("template_id")),
-    p_name:title.parse(fd.get("name")),
-    ...span(fd),
-    p_venue:optional(fd,"venue",200),
-    p_address:optional(fd,"address",500)
-   }}
+   return {rpc:"upt_apply_event_template_v2",post:"sync-created",args:parseTemplateApply(fd)}
   case "lib/actions/uptilldawn.ts#duplicateEvent":
-   return {rpc:"upt_duplicate_event",args:{
-    p_event:uuid.parse(fd.get("event_id")),
-    p_name:title.parse(fd.get("name")),
-    ...span(fd)
-   }}
+   validateEventControls(fd,["event_id","name"],()=>new EventCreateFormError("event_edit_invalid"))
+   validateEventControls(fd,["start_at","end_at"],()=>new EventCreateFormError("event_edit_dates"))
+   return {rpc:"upt_duplicate_event",args:parseEventDuplicate(fd)}
   case "lib/actions/uptilldawn.ts#archiveEvent":
   case "lib/actions/uptilldawn.ts#deleteEvent":
    return {rpc:"upt_archive_event",args:{p_event:uuid.parse(fd.get("event_id"))}}
@@ -124,41 +136,29 @@ export function originalCatalogCommand(id:NativeCatalogActionId,fd:FormData):Com
     // The original action resolves p_event from the workplace; NEVER accept
     // an untrusted browser-supplied event_id for this foreign key.
     p_event:undefined,
-    p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_kind:z.enum(["opening","closing","safety","custom"]).parse(fd.get("kind")),
-    p_title:title.parse(fd.get("title")),
-    p_description:String(fd.get("description")||"").trim().slice(0,2000)
+    p_workplace:uuid.parse(checklistFormText(fd,"workplace_id")),
+    p_kind:z.enum(["opening","closing","safety","custom"]).parse(checklistFormText(fd,"kind")),
+    p_title:title.parse(checklistFormText(fd,"title")),
+    p_description:String(checklistFormText(fd,"description")||"").trim().slice(0,2000)
    }}
  }
 }
-type DatabaseResult<T>={data:T|null;error:unknown}
-type FutureQuery={
- select:(columns:string)=>{neq:(field:string,value:string)=>{
-  gte:(field:string,value:string)=>Promise<DatabaseResult<Array<{id:string}>>>
+type WorkplaceRowRead={
+ retry?:(enabled:boolean)=>WorkplaceRowRead
+ abortSignal?:(signal:AbortSignal)=>WorkplaceRowRead
+ maybeSingle:()=>PromiseLike<{data:unknown;error:unknown}>
+}
+async function workplaceEvent(db:NativeAdminActionDb,workplaceId:string,parent:AbortSignal){
+ const source=db as unknown as {from:(table:string)=>{
+  select(columns:string):{eq(column:string,value:string):WorkplaceRowRead}
  }}
-}
-type WorkplaceQuery={
- select:(columns:string)=>{eq:(field:string,value:string)=>{
-  single:()=>Promise<DatabaseResult<{event_id:string}>>
- }}
-}
-// Use the same signed Supabase client passed by sourceReadSession; no
-// browser service-role secret, and no new SQL endpoints/tables.
-async function syncFutureEvents(db:NativeAdminActionDb){
- const source=db as unknown as {from:(table:string)=>FutureQuery}
- const {data}=await source.from("events").select("id").neq("status","archived")
-  .gte("end_at",new Date().toISOString())
- // Original source intentionally ignores errors in individual follow-up syncs.
- for(const event of data||[]){
-  await db.rpc("upt_sync_workplace_catalog_to_event",{p_event:event.id})
- }
-}
-async function workplaceEvent(db:NativeAdminActionDb,workplaceId:string){
- const source=db as unknown as {from:(table:string)=>WorkplaceQuery}
- const {data,error}=await source.from("workplaces").select("event_id")
-  .eq("id",workplaceId).single()
- if(error||!data)throw Error("Workplace not found")
- return uuid.parse(data.event_id)
+ const event=await readChecklistWorkplaceEvent(workplaceId,signal=>{
+  const query=source.from("workplaces").select("id,event_id").eq("id",workplaceId)
+  const once=query.retry?.(false)??query
+  return (once.abortSignal?.(signal)??once).maybeSingle()
+ },parent)
+ if(!event)throw Error("Workplace not found")
+ return event
 }
 export async function nativeCatalogActionResponse(
  request:Request,db:NativeAdminActionDb,selected:NativeCatalogActionId
@@ -180,37 +180,81 @@ export async function nativeCatalogActionResponse(
  catch{return fail(400,"invalid_arguments")}
  if(!Array.isArray(args)||args.length!==1||!(args[0] instanceof FormData))
   return fail(400,"invalid_arguments")
- try{
+ const access=await withRequestDeadline(3500,async signal=>{
   const {data:{user},error:authError}=await db.auth.getUser()
-  if(authError||!user)return fail(401,"authentication_required")
+  signal.throwIfAborted()
+  if(authError||!user)return "unauthenticated" as const
+  const read=(name:string,args?:Record<string,unknown>)=>
+   requestQueryOnce(db.rpc(name,args) as CancellableQuery<{data:unknown;error:unknown}>,signal)
   if(adminIds.has(selected)){
-   const {data:approved,error:approvedError}=await db.rpc("upt_is_approved")
-   if(approvedError||approved!==true)return fail(422,"action_failed")
-   const {data:isAdmin,error:adminError}=await db.rpc("upt_is_admin",{uid:user.id})
-   if(adminError||isAdmin!==true)return fail(422,"action_failed")
+   const {data:approved,error:approvedError}=await read("upt_is_approved")
+   signal.throwIfAborted()
+   if(approvedError||approved!==true)return "denied" as const
+   const {data:isAdmin,error:adminError}=await read("upt_is_admin",{uid:user.id})
+   if(adminError||isAdmin!==true)return "denied" as const
   }else{
-   const {data:rows,error:profileError}=await db.rpc("upt_current_profile")
+   const {data:rows,error:profileError}=await read("upt_current_profile")
+   signal.throwIfAborted()
    const profile=Array.isArray(rows)?rows[0]:null
    if(profileError||profile?.approved!==true||profile?.account_blocked===true)
-    return fail(422,"action_failed")
-   const {data:role,error:roleError}=await db.rpc("upt_current_effective_role")
+    return "denied" as const
+   const {data:role,error:roleError}=await read("upt_current_effective_role")
    if(roleError||!["admin","responsible_lead"].includes(
     typeof role==="string"&&role?role:String(profile.role||"")
-   ))return fail(422,"action_failed")
+   ))return "denied" as const
   }
+  signal.throwIfAborted()
+  return "ready" as const
+ },request.signal).catch(()=>"unavailable" as const)
+ if(access==="unavailable"||request.signal.aborted)return catalogAccessUnavailable(request)
+ if(access==="unauthenticated")return fail(401,"authentication_required")
+ if(access==="denied")return fail(422,"action_failed")
+ try{
   const command=originalCatalogCommand(selected,args[0])
   if(command.post==="read-workplace")
-   command.args.p_event=await workplaceEvent(db,command.args.p_workplace as string)
-  const {data,error}=await db.rpc(command.rpc,command.args)
-  if(error)return fail(422,"action_failed")
+   command.args.p_event=await workplaceEvent(db,command.args.p_workplace as string,request.signal)
+  const {rpc}=command
+  const newConfiguration=rpc==="upt_duplicate_event"||rpc==="upt_capture_event_template"||rpc==="upt_apply_event_template_v2"
+  const templateCommand=rpc==="upt_capture_event_template"||rpc==="upt_apply_event_template_v2"
+  const newCatalogEntry=rpc==="upt_create_workplace_catalog"||rpc==="upt_create_workplace_catalog_item"
+  const catalogUpdate=rpc==="upt_update_workplace_catalog"||rpc==="upt_update_workplace_catalog_item"
+  const writeOnce=(signal:AbortSignal)=>requestQueryOnce(db.rpc(rpc,command.args) as
+   CancellableQuery<{data:unknown;error:unknown}>,signal)
+  const write=async():Promise<{data:unknown;error:unknown}>=>{
+   if(rpc==="upt_archive_event"){
+    const {confirmed}=await confirmEventLifecycle(()=>db.rpc(rpc,command.args),{signal:request.signal})
+    return {data:null,error:!confirmed}
+   }
+   if(newCatalogEntry)return {data:await confirmWorkplaceCatalogCreation(writeOnce,{signal:request.signal}),error:null}
+   if(catalogUpdate)return {data:null,error:!(await confirmWorkplaceCatalogUpdate(writeOnce,{signal:request.signal}))}
+   if(newConfiguration){
+    const data=await confirmEventConfiguration(writeOnce,{
+     signal:request.signal,sourceId:rpc==="upt_duplicate_event"?String(command.args.p_event):undefined,
+    })
+    return {data,error:null}
+   }
+   const checklistRpc:"upt_create_operational_checklist"=rpc
+   const data=await requireChecklistCreation(signal=>requestQueryOnce(db.rpc(checklistRpc,command.args) as
+    CancellableQuery<{data:unknown;error:unknown}>,signal),request.signal)
+   return {data,error:null}
+  }
+  const {data,error}=await write()
+  if(newConfiguration&&!error&&!data)return Response.json({value:encode({code:templateCommand?"event_template_rejected":"event_create_rejected"},new FormData()),refresh:false},{headers:noStore})
+  if(error||((newConfiguration||newCatalogEntry||command.post==="read-workplace")&&!data))return fail(422,"action_failed")
   if(command.post==="sync-created"){
    if(!data)return fail(422,"action_failed")
    const eventId=uuid.parse(data)
-   const setupComplete=await tryEventWorkplaceSetup(()=>db.rpc("upt_sync_workplace_catalog_to_event",{p_event:eventId}))
+   const setupComplete=await tryEventWorkplaceSetup(()=>db.rpc("upt_sync_workplace_catalog_to_event",{p_event:eventId}),request.signal)
    if(!setupComplete)return Response.json({
     redirect:eventWorkplaceRecoveryPath(args[0].get("event_workspace"),eventId,true)
    },{headers:noStore})
-  }else if(command.post==="sync-future")await syncFutureEvents(db)
-  return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
- }catch{return fail(422,"action_failed")}
+  }else if(command.post==="sync-future")return nativeCatalogSyncResponse(db,false,request.signal)
+  return Response.json({value:encode(newConfiguration?{saved:true}:undefined,new FormData()),refresh:true},{headers:noStore})
+ }catch(error){
+  if(error instanceof EventTemplateFormError||error instanceof EventCreateFormError)return Response.json({value:encode({code:error.code},new FormData()),refresh:false},{headers:noStore})
+  if(error instanceof WorkplaceCatalogCreationUnconfirmed)return workplaceCatalogCreationUnconfirmedResponse(request)
+  if(error instanceof EventConfigurationUnconfirmed)return eventConfigurationUnconfirmedResponse(request)
+  if(error instanceof ChecklistWorkplaceUnavailable)return checklistCreationUnconfirmedResponse(request,true)
+  return error instanceof ChecklistCreationUnconfirmed?checklistCreationUnconfirmedResponse(request):fail(422,"action_failed")
+ }
 }

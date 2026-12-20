@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useRef,useState,type FormEvent} from "react"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {useLocale} from "../lib/use-locale"
 import {scanOwnWeeztixTicket,CANDIDATE_TICKET_SCANNING_ENABLED} from "../lib/weeztix-scan"
 import {scanCopy,scanNotice,validWeeztixBarcode,type ScanResult} from "../shared/weeztix-scan"
@@ -6,23 +7,25 @@ import {scanCopy,scanNotice,validWeeztixBarcode,type ScanResult} from "../shared
 type QrReader=(pixels:Uint8ClampedArray,width:number,height:number,
  options?:{inversionAttempts:string})=>{data:string}|null
 type QrWindow=Window&{jsQR?:QrReader}
-let decoderInFlight:Promise<QrReader>|null=null
-function loadDecoder():Promise<QrReader>{
+const cameraStartDeadline=30000
+function loadDecoder(signal:AbortSignal):Promise<QrReader>{
  const active=(window as QrWindow).jsQR
  if(active)return Promise.resolve(active)
- if(decoderInFlight)return decoderInFlight
- decoderInFlight=new Promise<QrReader>((resolve,reject)=>{
+ return new Promise<QrReader>((resolve,reject)=>{
   const script=document.createElement("script")
-  script.src="/vendor/jsqr-1.4.0.js";script.async=true
-  script.onload=()=>{
-   const decoder=(window as QrWindow).jsQR
-   if(decoder)resolve(decoder)
-   else reject(Error("local_decoder_unavailable"))
+  const finish=(reader?:QrReader)=>{
+   signal.removeEventListener("abort",cancel)
+   script.remove()
+   if(reader)resolve(reader)
+   else reject(signal.reason??Error("local_decoder_unavailable"))
   }
-  script.onerror=()=>reject(Error("local_decoder_failed"))
+  const cancel=()=>finish()
+  script.src="/vendor/jsqr-1.4.0.js";script.async=true
+  script.onload=()=>finish((window as QrWindow).jsQR)
+  script.onerror=cancel
+  signal.addEventListener("abort",cancel,{once:true})
   document.head.append(script)
- }).catch(error=>{decoderInFlight=null;throw error})
- return decoderInFlight
+ })
 }
 // This component is embedded ONLY in its existing entrance workplace card,
 // not a duplicate scanner page or navigation tab.
@@ -39,6 +42,7 @@ export default function WeeztixScanner({eventId,workplaceId}:{
  const video=useRef<HTMLVideoElement>(null)
  const canvas=useRef<HTMLCanvasElement>(null)
  const stream=useRef<MediaStream|null>(null)
+ const cameraAttempt=useRef<AbortController|null>(null)
  const animation=useRef<number|null>(null)
  const decoder=useRef<QrReader|null>(null)
  const mounted=useRef(false)
@@ -47,11 +51,12 @@ export default function WeeztixScanner({eventId,workplaceId}:{
  const frameMs=useRef(0)
  const previous=useRef<{barcode:string;time:number}>({barcode:"",time:0})
  const stopCamera=useCallback(()=>{
+  cameraAttempt.current?.abort();cameraAttempt.current=null
   if(animation.current!==null){cancelAnimationFrame(animation.current);animation.current=null}
   stream.current?.getTracks().forEach(track=>track.stop())
   stream.current=null
   if(video.current)video.current.srcObject=null
-  if(mounted.current)setCamera(false)
+  if(mounted.current){setCamera(false);setLoadingCamera(false)}
  },[])
  useEffect(()=>{
   mounted.current=true
@@ -95,37 +100,47 @@ export default function WeeztixScanner({eventId,workplaceId}:{
    c.width=width;c.height=height
    const context=c.getContext("2d",{willReadFrequently:true})
    if(!context)return
-   context.drawImage(v,0,0,width,height)
-   const pixels=context.getImageData(0,0,width,height)
-   const found=qr(pixels.data,width,height,{inversionAttempts:"attemptBoth"})
-   if(found?.data)void send(found.data)
+   try{
+    context.drawImage(v,0,0,width,height)
+    const pixels=context.getImageData(0,0,width,height)
+    const found=qr(pixels.data,width,height,{inversionAttempts:"attemptBoth"})
+    if(found?.data)void send(found.data)
+   }catch{
+    if((window as QrWindow).jsQR===qr)delete (window as QrWindow).jsQR
+    stopCamera();setCameraError(true)
+   }
   }
   loop()
- },[send])
+ },[send,stopCamera])
  async function startCamera(){
-  if(loadingCamera||camera||!CANDIDATE_TICKET_SCANNING_ENABLED)return
+  if(cameraAttempt.current||camera||!CANDIDATE_TICKET_SCANNING_ENABLED)return
+  const attempt=new AbortController()
+  cameraAttempt.current=attempt
   setLoadingCamera(true);setCameraError(false);setResult(null)
   try{
-   decoder.current=await loadDecoder()
-   if(!mounted.current)return
-   const media=await navigator.mediaDevices.getUserMedia({
-    audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280}}
-   })
-   if(!mounted.current){media.getTracks().forEach(track=>track.stop());return}
-   stream.current=media
-   if(!video.current)throw Error("video_missing")
-   video.current.srcObject=media
-   await video.current.play()
-   if(!mounted.current)return
+   await withRequestDeadline(cameraStartDeadline,async signal=>{
+    decoder.current=await loadDecoder(signal)
+    if(signal.aborted)return
+    const media=await navigator.mediaDevices.getUserMedia({
+     audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280}}
+    })
+    if(signal.aborted){media.getTracks().forEach(track=>track.stop());return}
+    stream.current=media
+    if(!video.current)throw Error("video_missing")
+    video.current.srcObject=media
+    await video.current.play()
+   },attempt.signal)
+   if(cameraAttempt.current!==attempt)return
    setCamera(true)
    scanFrame()
-  }catch{stopCamera();if(mounted.current)setCameraError(true)}
-  finally{if(mounted.current)setLoadingCamera(false)}
+  }catch{if(cameraAttempt.current===attempt){stopCamera();setCameraError(true)}}
+  finally{if(cameraAttempt.current===attempt){cameraAttempt.current=null;setLoadingCamera(false)}}
+
  }
  function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();void send(input)}
  return <section className="card" aria-label={t.title}>
   <div className="row"><h3>{t.title}</h3>
-   {camera&&<button type="button" onClick={stopCamera}>{t.stop}</button>}</div>
+   {(camera||loadingCamera)&&<button type="button" onClick={stopCamera}>{t.stop}</button>}</div>
   <p className="muted">{t.note}</p>
   {!CANDIDATE_TICKET_SCANNING_ENABLED?<p className="notice" role="status">{t.inactive}</p>:
    <button type="button" disabled={loadingCamera||busy||camera}

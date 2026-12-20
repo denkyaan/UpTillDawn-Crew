@@ -37,7 +37,7 @@ test("Provider cursor never becomes an attacker-controlled URL",()=>{
  assert.equal(result.nextCursor,txid)
  const client=read("lib/administration/ponto-readonly.ts")
  assert.match(client,/page%5Bafter%5D=/)
- assert.match(client,/url\.origin!==host/)
+ assert.match(read("lib/administration/ponto-transport.ts"),/url\.origin!==host/)
  assert.match(client,/new URL\(path,host\)/)
  assert.doesNotMatch(client,/fetch\(.*links\.next/)
  assert.doesNotMatch(client,/synchronizations/)
@@ -72,9 +72,9 @@ test("API enforces approved Admin/Administration credentials and exact account a
  const sql=read("supabase/migrations/20261109070000_administration_bank_statement_invoice_matching.sql")
  assert.match(route,/integrationManagementAccess\(\)/)
  assert.match(route,/requestHasSameOrigin\(request\)/)
- assert.match(route,/getManagedIntegrationConfig\(access\.db,"banking"\)/)
+ assert.match(route,/getManagedIntegrationConfig\(access\.db,"banking",parent\)/)
  assert.match(route,/allowed\.includes\(data\.accountId\)/)
- assert.match(route,/n>256/)
+ assert.match(route,/readStrictJson\(request,256,\{signal:request\.signal,timeoutMs:4000\}\)/)
  assert.match(route,/upt_admin_import_bank_statement_transactions/)
  assert.match(route,/inserted\+skipped!==page\.rows\.length/)
  assert.doesNotMatch(route,/upt_admin_post_bank_statement_payment|upt_admin_link_existing_bank_statement_payment|createPayment|initiateTransfer/)
@@ -95,6 +95,21 @@ test("Batch continuation and final accounting remain deliberate operator actions
  assert.match(route,/const page=await pontoBookedPage/)
  assert.match(route,/page\.nextCursor/)
  const dbRoute=read("app/api/administration/bank-statements/route.ts")
- assert.match(dbRoute,/upt_is_admin/)
- assert.match(dbRoute,/upt_admin_post_bank_statement_payment/)
+ assert.match(dbRoute,/reviewBankStatement\(client\(access.db\),request\)/)
+ const handler=read("modern/src/api/native-bank-settlement-writes.ts")
+ assert.match(handler,/upt_is_admin/)
+ assert.match(handler,/upt_admin_post_bank_statement_payment/)
+})
+
+test('Ponto validates the actual instant and preserves the local booking day rather than the UTC day',()=>{
+ const attributes=movement().attributes
+ for(const valueDate of ['2026-11-13T24:00:00Z','2026-11-13T09:00:00','2026-11-13T09:00:00+15:00',
+  '2026-11-13T09:00:00\nZ','0000-11-13T09:00:00Z']){
+  assert.throws(()=>normalizePontoTransactions(body([movement({attributes:{...attributes,valueDate}})]),account),
+   {message:'invalid_ponto_booking_date'},valueDate)
+ }
+ for(const valueDate of ['2026-11-13T00:03:00.123456+01:00','2026-11-13T23:59:59-05:00']){
+  const result=normalizePontoTransactions(body([movement({attributes:{...attributes,valueDate}})]),account)
+  assert.equal(result.rows[0].bookedOn,'2026-11-13')
+ }
 })

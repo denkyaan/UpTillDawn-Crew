@@ -5,7 +5,10 @@
  */
 import {recognizeLocally,type LocalOcrLang} from "./administration/local-document-ocr.ts"
 
-export type BriefingImportResult={title:string;instructions:string;images:File[]}
+import {withRequestDeadline} from "./request-deadline.ts"
+import {normalizeSpreadsheetElementNames} from "./spreadsheet-element-names.ts"
+
+export type BriefingImportResult={title:string;instructions:string;images:File[];normalizedAttachment?:File}
 const MAX_FILE=20*1024*1024
 const MAX_OFFICE_ENTRY=8*1024*1024
 const MAX_OFFICE_TOTAL=24*1024*1024
@@ -22,31 +25,50 @@ const langs:Record<"nl"|"fr"|"en"|"de",LocalOcrLang>={nl:"nld",fr:"fra",en:"eng"
 
 function validUtf8(bytes:Uint8Array){return new TextDecoder("utf-8",{fatal:true}).decode(bytes)}
 function decodedXml(value:string){
- return value.replace(/&#(x[0-9a-f]+|\d+);/gi,(_,code:string)=>{
-  const number=code[0]?.toLowerCase()==="x"?parseInt(code.slice(1),16):parseInt(code,10)
+ const named:Record<string,string>={"&amp;":"&","&lt;":"<","&gt;":">","&quot;":'"',"&apos;":"'"}
+ // Replacements are text, not additional XML references to interpret.
+ return value.replace(/&#([xX][0-9a-fA-F]+|\d+);|&(?:amp|lt|gt|quot|apos);/g,(reference,code:string|undefined)=>{
+  if(code===undefined)return named[reference]
+  const number=code[0].toLowerCase()==="x"?parseInt(code.slice(1),16):parseInt(code,10)
+  if(number===9||number===10||number===13)return String.fromCodePoint(number)
   return number>=32&&number<=0x10ffff&&!(number>=0xd800&&number<=0xdfff)?String.fromCodePoint(number):""
- }).replace(/&(?:amp|lt|gt|quot|apos);/g,value=>({"&amp;":"&","&lt;":"<","&gt;":">","&quot;":'"',"&apos;":"'"}[value]||value))
+ })
 }
 function textNodes(xml:string){
  const result:string[]=[]
- const pattern=/<(?:w:t|a:t|t)\b[^>]*>([\s\S]*?)<\/(?:w:t|a:t|t)>/g
- for(const match of xml.matchAll(pattern))result.push(decodedXml(match[1]))
+ // Word stores visual breaks as run elements, not as characters in w:t.
+ // A tab stop definition has attributes, unlike a tab in the text itself.
+ const pattern=/<(w:t|a:t|t)\b[^>]*?(?:\/>|>([\s\S]*?)<\/\1>)|<w:(br|cr)(?=[\s/>])[^>]*?(?:\/>|>\s*<\/w:\3>)|<(w:tab)\s*(?:\/>|>\s*<\/\4>)/g
+ for(const match of xml.matchAll(pattern)){
+  if(match[2]!==undefined)result.push(decodedXml(match[2]))
+  else if(match[3])result.push("\n")
+  else if(match[4])result.push("\t")
+ }
  return result.join("")
 }
 function documentLines(xml:string){
- const paragraphs=xml.match(/<(?:w:p|a:p)\b[^>]*>[\s\S]*?<\/(?:w:p|a:p)>/g)
- return (paragraphs||[xml]).map(textNodes).filter(value=>value.trim()).join("\n")
+ const paragraphs=[...xml.matchAll(/<(w:p|a:p)\b[^>]*?(?:\/>|>([\s\S]*?)<\/\1>)/g)]
+ const content=paragraphs.length?paragraphs.map(match=>match[2]??""):[xml]
+ return content.map(textNodes).filter(value=>value.trim()).join("\n")
 }
 function spreadsheetLines(xml:string,strings:string[]){
- const rows=xml.match(/<row\b[^>]*>[\s\S]*?<\/row>/g)||[]
+ const rows=xml.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)
  const output:string[]=[]
- for(const row of rows){
+ for(const [,row] of rows){
+  if(row===undefined)continue
   const cells:string[]=[]
-  const cellPattern=/<c\b([^>]*)>([\s\S]*?)<\/c>/g
+  // Spreadsheet editors emit styled empty cells as <c .../>. Consume those
+  // separately so their attributes cannot swallow the next populated cell.
+  const cellPattern=/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g
   for(const match of row.matchAll(cellPattern)){
-   const type=/\bt="([^"]+)"/.exec(match[1])?.[1]
-   const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(match[2])?.[1]
-   const text=type==="s"&&value!==undefined?strings[Number(value)]||"":type==="inlineStr"?textNodes(match[2]):value?decodedXml(value):""
+   const content=match[2]
+   if(content===undefined)continue
+   const type=/\s+t\s*=\s*(["'])(.*?)\1/.exec(match[1])?.[2]
+   const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(content)?.[1]
+   const index=value?.trim()??""
+   const text=type==="s"
+    ?(/^[0-9]+$/.test(index)?strings[Number(index)]??"":"")
+    :type==="inlineStr"?textNodes(content):value?decodedXml(value):""
    if(text.trim())cells.push(text.trim())
   }
   if(cells.length)output.push(cells.join(" | "))
@@ -76,7 +98,8 @@ function readDirectory(bytes:Uint8Array):Entry[]{
  }
  return entries
 }
-async function unpack(bytes:Uint8Array,entry:Entry,maxBytes:number){
+async function unpack(bytes:Uint8Array,entry:Entry,maxBytes:number,signal:AbortSignal){
+ signal.throwIfAborted()
  if(entry.uncompressed>maxBytes||entry.compressed>MAX_FILE)throw Error("Office entry too large")
  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
  const p=entry.offset
@@ -91,15 +114,22 @@ async function unpack(bytes:Uint8Array,entry:Entry,maxBytes:number){
  const reader=new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader()
  const chunks:Uint8Array[]=[]
  let total=0
+ const cancel=()=>{void reader.cancel().catch(()=>{})}
+ signal.addEventListener("abort",cancel,{once:true})
  try{
   for(;;){
    const {done,value}=await reader.read()
+   signal.throwIfAborted()
    if(done)break
    total+=value.byteLength
    if(total>maxBytes||total>entry.uncompressed)throw Error("Office decompression limit")
    chunks.push(value)
   }
- }finally{await reader.cancel().catch(()=>{})}
+ }finally{
+  signal.removeEventListener("abort",cancel)
+  if(!signal.aborted)cancel()
+  reader.releaseLock()
+ }
  if(total!==entry.uncompressed)throw Error("Office entry size mismatch")
  const out=new Uint8Array(total)
  let offset=0
@@ -107,16 +137,17 @@ async function unpack(bytes:Uint8Array,entry:Entry,maxBytes:number){
  return out
 }
 function imageType(name:string,bytes:Uint8Array){
- const ext=name.split(".").pop()?.toLowerCase()
+ const ext=/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase()
  if((ext==="jpg"||ext==="jpeg")&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255)return "image/jpeg"
  if(ext==="png"&&bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71)return "image/png"
  if(ext==="webp"&&validUtf8(bytes.subarray(0,4))==="RIFF"&&validUtf8(bytes.subarray(8,12))==="WEBP")return "image/webp"
  return null
 }
-async function officeTextAndImages(file:File):Promise<{text:string;images:File[]}>{
+async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:string;images:File[]}>{
  const format=officeTypes[file.type]
  if(!format||!file.name.toLowerCase().endsWith("."+format.extension))throw Error("Unsupported Office file")
  const bytes=new Uint8Array(await file.arrayBuffer())
+ signal.throwIfAborted()
  if(bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4)throw Error("Invalid Office signature")
  const entries=readDirectory(bytes)
  const xmlEntries=entries.filter(e=>(
@@ -131,9 +162,11 @@ async function officeTextAndImages(file:File):Promise<{text:string;images:File[]
  for(const entry of xmlEntries){
   total+=entry.uncompressed
   if(total>MAX_OFFICE_TOTAL)throw Error("Office text too large")
-  xmls.set(entry.name,validUtf8(await unpack(bytes,entry,MAX_OFFICE_ENTRY)))
+  const xml=validUtf8(await unpack(bytes,entry,MAX_OFFICE_ENTRY,signal))
+  xmls.set(entry.name,format.extension==="xlsx"?normalizeSpreadsheetElementNames(xml):xml)
  }
- const strings=Array.from((xmls.get("xl/sharedStrings.xml")||"").matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g),match=>textNodes(match[1]))
+ // Every shared-string entry occupies one index, even when it is empty.
+ const strings=Array.from((xmls.get("xl/sharedStrings.xml")||"").matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g),match=>textNodes(match[1]??""))
  let text=""
  for(const [name,xml] of xmls){
   if(name==="xl/sharedStrings.xml")continue
@@ -146,26 +179,24 @@ async function officeTextAndImages(file:File):Promise<{text:string;images:File[]
  for(const entry of imageEntries){
   if(images.length>=MAX_IMAGES||mediaTotal+entry.uncompressed>20*1024*1024)break
   try{
-   const data=await unpack(bytes,entry,MAX_MEDIA_BYTES)
+   const data=await unpack(bytes,entry,MAX_MEDIA_BYTES,signal)
    const mime=imageType(entry.name,data)
    if(!mime)continue
    const name=(entry.name.split("/").pop()||"image").replace(/[^a-zA-Z0-9._-]/g,"_").slice(-120)
    images.push(new File([data],name,{type:mime}))
    mediaTotal+=data.length
-  }catch{ /* A damaged Office image must not discard readable text. */ }
+  }catch{signal.throwIfAborted() /* A damaged Office image must not discard readable text. */}
  }
  return {text,images}
 }
-async function imageAsBoundedPng(file:File){
+function imageAsBoundedPng(file:File,parent?:AbortSignal){return withRequestDeadline(15_000,signal=>convertBriefingImage(file,signal),parent)}
+async function convertBriefingImage(file:File,signal:AbortSignal){
  const head=new Uint8Array(await file.slice(0,12).arrayBuffer())
- const ext=file.name.toLowerCase().split(".").pop()
- const valid=file.type==="image/webp"?imageType(file.name,head)==="image/webp":
-  file.type==="image/png"?ext==="png"&&head[0]===137&&head[1]===80&&head[2]===78&&head[3]===71:
-  file.type==="image/jpeg"?(ext==="jpg"||ext==="jpeg")&&head[0]===255&&head[1]===216&&head[2]===255:
-  false
- if(!valid)throw Error("Invalid image signature")
+ if(imageType(file.name,head)!==file.type)throw Error("Invalid image signature")
+ signal.throwIfAborted()
  const bitmap=await createImageBitmap(file)
  try{
+  signal.throwIfAborted()
   if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>32_000_000)throw Error("Image dimensions too large")
   const scale=Math.min(1,2200/Math.max(bitmap.width,bitmap.height))
   const canvas=document.createElement("canvas")
@@ -175,40 +206,68 @@ async function imageAsBoundedPng(file:File){
    const context=canvas.getContext("2d")
    if(!context)throw Error("Canvas unavailable")
    context.drawImage(bitmap,0,0,canvas.width,canvas.height)
-   const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"))
-   if(!blob||blob.size>MAX_FILE)throw Error("WebP conversion too large")
-   return new File([blob],file.name.replace(/\.(?:jpe?g|webp)$/i,".png"),{type:"image/png"})
+   let cancel=()=>{}
+   try{
+    const blob=await new Promise<Blob|null>(resolve=>{
+     cancel=()=>resolve(null)
+     signal.addEventListener("abort",cancel,{once:true})
+     canvas.toBlob(resolve,"image/png")
+    })
+    signal.throwIfAborted()
+    if(!blob||blob.size>MAX_FILE)throw Error("Image conversion too large")
+    return new File([blob],file.name.replace(/\.(?:jpe?g|webp)$/i,".png"),{type:"image/png"})
+   }finally{signal.removeEventListener("abort",cancel)}
   }finally{canvas.width=0;canvas.height=0}
  }finally{bitmap.close()}
 }
+// Keep the existing UI code-unit limits, without returning half a character.
+function boundedText(value:string,limit:number){
+ return value.slice(0,limit).replace(/[\uD800-\uDBFF]$/u,"")
+}
 export function briefingDraftFromText(raw:string,filename:string):Pick<BriefingImportResult,"title"|"instructions">{
- const text=raw.replace(/\u0000/g,"").replace(/\r\n?/g,"\n").replace(/[\u0001-\u0008\u000b-\u001f\u007f]/g,"").trim().slice(0,MAX_TEXT)
+ const text=boundedText(raw.replace(/\u0000/g,"").replace(/\r\n?/g,"\n").replace(/[\u0001-\u0008\u000b-\u001f\u007f]/g,"").trim(),MAX_TEXT)
  if(!text)return {title:"",instructions:""}
  const lines=text.split("\n").map(line=>line.trim()).filter(Boolean)
- const fallback=filename.replace(/\.[^.]+$/,"").replace(/[_-]+/g," ").replace(/[\u0000-\u001f]/g," ").trim().slice(0,120)
+ const fallback=boundedText(filename.replace(/\.[^.]+$/,"").replace(/[_-]+/g," ").replace(/[\u0000-\u001f]/g," ").trim(),120)
  const first=lines[0]||""
  const title=first.length>3&&first.length<=120?first:(fallback||"Crewbriefing")
  return {title,instructions:text}
 }
-export async function importBriefingLocally(file:File,locale:"nl"|"fr"|"en"|"de"):Promise<BriefingImportResult>{
+const localTypesByExtension:Record<string,string>=Object.assign(
+ Object.fromEntries(Object.entries(officeTypes).map(([type,{extension}])=>[extension,type])),
+ {txt:"text/plain",csv:"text/csv",pdf:"application/pdf",png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp"},
+)
+export async function importBriefingLocally(file:File,locale:"nl"|"fr"|"en"|"de",signal?:AbortSignal):Promise<BriefingImportResult>{
+ signal?.throwIfAborted()
  if(!file||file.size<1||file.size>MAX_FILE)throw Error("Briefing must be 20 MB or smaller")
+ const original=file
+ // Mobile pickers may not know the MIME type. Keep bytes unchanged and still
+ // require the existing signature, format and size checks for the chosen reader.
+ if(!file.type||file.type==="application/octet-stream"){
+  const extension=/\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase()??""
+  if(Object.hasOwn(localTypesByExtension,extension))file=new File([file],file.name,{type:localTypesByExtension[extension],lastModified:file.lastModified})
+ }
  let text=""
  let images:File[]=[]
  if(officeTypes[file.type]){
-  const result=await officeTextAndImages(file)
+  const result=await withRequestDeadline(15_000,deadline=>officeTextAndImages(file,deadline),signal)
   text=result.text;images=result.images
  }else if(file.type==="text/plain"||file.type==="text/csv"){
   if(!/\.(txt|csv)$/i.test(file.name))throw Error("Invalid text extension")
-  const bytes=new Uint8Array(await file.arrayBuffer())
-  if(bytes.subarray(0,512).includes(0))throw Error("Invalid text file")
-  text=validUtf8(bytes)
+  text=await withRequestDeadline(15_000,async deadline=>{
+   const bytes=new Uint8Array(await file.arrayBuffer())
+   deadline.throwIfAborted()
+   if(bytes.subarray(0,512).includes(0))throw Error("Invalid text file")
+   return validUtf8(bytes)
+  },signal)
  }else if(["application/pdf","image/png","image/jpeg","image/webp"].includes(file.type)){
   // Cap decoded image memory on mobile for JPEG/PNG/WebP, not just upload bytes.
-  const source=file.type==="application/pdf"?file:await imageAsBoundedPng(file)
-  const result=await recognizeLocally(source,langs[locale],undefined,undefined,{maxBytes:MAX_FILE})
+  const source=file.type==="application/pdf"?file:await imageAsBoundedPng(file,signal)
+  const result=await recognizeLocally(source,langs[locale],undefined,undefined,{maxBytes:MAX_FILE,signal})
   text=result.text
  }else throw Error("Unsupported briefing document")
+ signal?.throwIfAborted()
  const draft=briefingDraftFromText(text,file.name)
- if(!draft.instructions)throw Error("No readable briefing text found")
- return {...draft,images}
+ if(!draft.instructions&&!images.length)throw Error("No readable briefing text found")
+ return {...draft,images,...(file===original?{}:{normalizedAttachment:file})}
 }

@@ -58,38 +58,87 @@ test('address lookup refuses invalid or duplicate suggestions instead of showing
  }
 })
 test('a replaced address field does not query again after cancellation or use a late decoded response',async t=>{
- let finish,requestSignal
+ let requestSignal,bodyCanceled=false
  const stub=fetchStub(t,(_path,options)=>{
   requestSignal=options.signal
-  return {ok:true,status:200,json:()=>new Promise(resolve=>{finish=resolve})}
+  return new Response(new ReadableStream({cancel(){bodyCanceled=true}}))
  })
  const ctrl=new AbortController()
  const lookup=fetchAddressSuggestions('Fixture','de',ctrl.signal)
- await Promise.resolve()
+ await new Promise(setImmediate)
  ctrl.abort()
  assert.equal(requestSignal.aborted,true)
- finish({results:[base]})
+ assert.equal(bodyCanceled,true)
  assert.deepEqual(await lookup,{kind:'unavailable'})
  assert.deepEqual(await fetchAddressSuggestions('Fixture','de',ctrl.signal),{kind:'unavailable'})
  assert.equal(stub.mock.callCount(),1)
 })
 test('a stalled address response body cancels by the deadline without a second request',async t=>{
  clock(t)
- let requestSignal
+ let requestSignal,bodyCanceled=false
  const stub=fetchStub(t,(_path,options)=>{
   requestSignal=options.signal
-  return {ok:true,status:200,json:()=>new Promise((_,reject)=>{
-   requestSignal.addEventListener('abort',()=>reject(requestSignal.reason),{once:true})
-  })}
+  return new Response(new ReadableStream({
+   start(controller){controller.enqueue(new TextEncoder().encode('{"results":['))},
+   cancel(){bodyCanceled=true},
+  }))
  })
  const ctrl=new AbortController()
  const lookup=fetchAddressSuggestions('Fixture','en',ctrl.signal)
- await Promise.resolve()
+ await new Promise(setImmediate)
  t.mock.timers.tick(9999)
  assert.equal(requestSignal.aborted,false)
  t.mock.timers.tick(1)
  assert.equal(requestSignal.aborted,true)
  assert.equal(ctrl.signal.aborted,false)
+ assert.equal(bodyCanceled,true)
  assert.deepEqual(await lookup,{kind:'unavailable'})
  assert.equal(stub.mock.callCount(),1)
+})
+test('a stalled underlying stream cancel cannot keep optional address lookup pending',async t=>{
+ clock(t)
+ let cancelAttempted=false
+ const stub=fetchStub(t,()=>new Response(new ReadableStream({
+  cancel(){cancelAttempted=true;return new Promise(()=>{})},
+ })))
+ const lookup=fetchAddressSuggestions('Fixture','en',new AbortController().signal)
+ await new Promise(setImmediate)
+ t.mock.timers.tick(10_000)
+ assert.equal(cancelAttempted,true)
+ assert.deepEqual(await lookup,{kind:'unavailable'})
+ assert.equal(stub.mock.callCount(),1)
+})
+test('a canceled transport that replies late never starts body decoding',async t=>{
+ let respond,decodeCount=0
+ const stub=fetchStub(t,()=>new Promise(resolve=>{respond=resolve}))
+ const ctrl=new AbortController()
+ const lookup=fetchAddressSuggestions('Fixture','nl',ctrl.signal)
+ await new Promise(setImmediate)
+ ctrl.abort()
+ assert.deepEqual(await lookup,{kind:'unavailable'})
+ respond({ok:true,status:200,get body(){decodeCount++;return body({results:[base]}).body},headers:new Headers()})
+ await new Promise(setImmediate)
+ assert.equal(decodeCount,0)
+ assert.equal(stub.mock.callCount(),1)
+})
+test('an oversized address response stops reading immediately even if the body stays open',async t=>{
+ clock(t)
+ let canceled=false
+ const response=new Response(new ReadableStream({
+  start(controller){controller.enqueue(new Uint8Array(64*1024+1))},
+  cancel(){canceled=true},
+ }))
+ const stub=fetchStub(t,()=>response)
+ const ctrl=new AbortController()
+ const lookup=fetchAddressSuggestions('Fixture','nl',ctrl.signal)
+ try{
+  await new Promise(setImmediate)
+  assert.equal(canceled,true)
+  assert.deepEqual(await lookup,{kind:'unavailable'})
+  assert.equal(stub.mock.callCount(),1)
+ }finally{
+  ctrl.abort()
+  if(!response.body.locked)await response.body.cancel()
+  await lookup
+ }
 })

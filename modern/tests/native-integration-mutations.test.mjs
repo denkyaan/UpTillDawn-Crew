@@ -173,3 +173,113 @@ test("invalid master key never stores plaintext, and vault SQL failure never cla
  assert.equal(response.status,503)
  assert.deepEqual(await response.json(),{error:"integration_storage_unavailable"})
 })
+
+test('cancelled provider settings do not disconnect after a late permission result',async()=>{
+ const actions=[]
+ let allow
+ const permission=new Promise(resolve=>{allow=resolve})
+ const db={rpc(name,args){
+  if(name==='upt_can_manage_integrations')return permission
+  actions.push(args?.p_action)
+  return Promise.resolve({data:{configured:false},error:null})
+ }}
+ const stop=new AbortController()
+ const request=new Request(req({provider:'documenso'},'DELETE'),{signal:stop.signal})
+ const pending=nativeIntegrationMutation(db,request,{},'DELETE')
+ // The role check may outlive transport cancellation; no write may follow.
+ await Promise.resolve()
+ stop.abort()
+ allow({data:true,error:null})
+ assert.equal((await pending).status,503)
+ assert.deepEqual(actions,[])
+})
+
+for(const stage of ['read','save','disconnect']){
+ test('a stalled '+stage+' receipt is bounded without a second vault request',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const f=fixture(),original=f.db.rpc
+  let enter
+  const started=new Promise(resolve=>{enter=resolve})
+  f.db.rpc=(name,args)=>{
+   if(args?.p_action!==stage)return original(name,args)
+   f.calls.push({name,args})
+   const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(signal){
+    enter(signal)
+    return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
+   }}
+   return query
+  }
+  const pending=call(f,stage==='disconnect'?{provider:'documenso'}:
+   {provider:'weeztix',credentials:weeztix},stage==='disconnect'?'DELETE':'POST')
+  const signal=await Promise.race([started,pending.then(()=>assert.fail('Expected vault request'))])
+  t.mock.timers.tick(stage==='read'?6500:8000)
+  const response=await pending
+  assert.equal(signal.aborted,true)
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{error:'integration_storage_unavailable'})
+  assert.deepEqual(f.calls.map(x=>x.args?.p_action??'permission'),stage==='save'?['permission','read','save']:['permission',stage])
+ })
+}
+
+test('signed Worker route only confirms provider settings with an exact response from the existing vault',async t=>{
+ const {default:app}=await import('../src/api/worker.ts')
+ const routeOrigin='https://uptilldawn-main.uptilldawn.workers.dev'
+ const database='https://npbjrtiolqperdgljnhi.supabase.co'
+ const id='22222222-2222-4222-8222-222222222222'
+ const expires_at=Math.floor(Date.now()/1000)+3600
+ const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url')
+ const auth=encode({alg:'HS256'})+'.'+encode({sub:id,exp:expires_at})+'.fixture'
+ const cookie='sb-npbjrtiolqperdgljnhi-auth-token=base64-'+encode({
+  access_token:auth,refresh_token:'fixture-refresh',expires_at,user:{id,app_metadata:{},user_metadata:{}},
+ })
+ const old=globalThis.fetch
+ t.after(()=>{globalThis.fetch=old})
+ for(const method of ['POST','DELETE']){
+  for(const [roleState,receipt,want,stages] of [
+   [false,null,403,['session','role']],
+   [null,null,503,['session','role']],
+   [true,{configured:method==='DELETE'},503,['session','role','vault']],
+   [true,{configured:method==='POST'},200,['session','role','vault']],
+  ]){
+   const observed=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init)
+    const url=new URL(req.url)
+    assert.equal(url.origin,database)
+    assert.equal(req.headers.get('authorization'),'Bearer '+auth)
+    const action=url.pathname.split('/').at(-1)
+    if(action==='upt_current_session_context'){
+     observed.push('session')
+     return Response.json([{id,role:'admin',approved:true,account_blocked:false,is_owner:false}])
+    }
+    if(action==='upt_can_manage_integrations'){
+     observed.push('role')
+     return Response.json(roleState)
+    }
+    assert.equal(action,'upt_integration_credentials')
+    observed.push('vault')
+    const body=await req.json()
+    assert.equal(body.p_provider,'banking')
+    assert.equal(body.p_action,method==='POST'?'save':'disconnect')
+    if(method==='POST')assert.match(body.p_ciphertext,/^v1:/)
+    else assert.equal(body.p_ciphertext,null)
+    return Response.json(receipt)
+   }
+   const response=await app.request(routeOrigin+'/api/administration/integrations',{
+    method,headers:{Origin:routeOrigin,Cookie:cookie,'Content-Type':'application/json'},
+    body:JSON.stringify({provider:'banking',...(method==='POST'?{credentials:{
+     PONTO_CLIENT_ID:'synthetic-fixture',PONTO_CLIENT_SECRET:'never-sent-to-provider',
+    }}:{})}),
+   },{
+    SUPABASE_URL:database,SUPABASE_ANON_KEY:'sb_publishable_route_fixture',UPT_INTEGRATION_ENCRYPTION_KEY:master,
+    UPT_MIGRATION_NATIVE_AUTH_ENABLED:'true',UPT_MIGRATION_RUNTIME_TARGET:'main-standalone',
+    UPT_MIGRATION_ALLOW_WRITES:'true',
+   })
+   assert.equal(response.status,want,method+' '+JSON.stringify(receipt))
+   assert.match(response.headers.get('cache-control'),/no-store/)
+   assert.deepEqual(observed,stages)
+   if(want===200)assert.deepEqual(await response.json(),{ok:true,configured:method==='POST'})
+   else assert.equal((await response.json()).ok,undefined)
+  }
+ }
+})

@@ -1,9 +1,11 @@
+import {confirmPlatformInsert,confirmPlatformRow} from "@/lib/administration/platform-operation-receipts"
 import type {SupabaseClient} from '@supabase/supabase-js'
 import Link from 'next/link'
 import {redirect} from 'next/navigation'
 import {revalidatePath} from 'next/cache'
 import {administrationAccess} from '@/lib/administration/access'
 import {administrationDeadline} from '@/lib/administration/deadline'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {workQueueAvailability} from '@/lib/administration/operational-work-queue-availability'
 import {EventChoiceReadFailure} from '@/components/administration/event-choice-read-failure'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
@@ -34,14 +36,16 @@ async function saveCase(form:FormData){
   const title=String(form.get('title')??'').trim(),details=String(form.get('details')??'').trim(),event=String(form.get('event')??'')
   if(title.length<3||title.length>180||details.length>4000||event&&!/^[0-9a-f-]{36}$/i.test(event))throw Error('Invalid case')
   const due=administrationDeadline(String(form.get('deadline')??''))
-  const {error}=await db.from('admin_operational_obligations').insert({kind,title,details,event_id:event||null,due_at:due,created_by:access.user.id})
-  if(error)throw Error('Case could not be saved')
+  await confirmPlatformInsert((newId,signal)=>db.from('admin_operational_obligations')
+   .insert({id:newId,kind,title,details,event_id:event||null,due_at:due,created_by:access.user.id})
+   .select('id').retry(false).abortSignal(signal).maybeSingle())
  }else if(action==='edit'){
   const title=String(form.get('title')??'').trim(),details=String(form.get('details')??'').trim(),status=String(form.get('status')??'')
   if(!/^[0-9a-f-]{36}$/i.test(id)||!['open','rejected'].includes(status)||title.length<3||title.length>180||details.length>4000)throw Error('Invalid case edit')
   const due=administrationDeadline(String(form.get('deadline')??''))
-  const {data,error}=await db.from('admin_operational_obligations').update({title,details,due_at:due}).eq('id',id).eq('kind',kind).eq('status',status).eq('updated_at',String(form.get('updated_at')??'')).select('id')
-  if(error||data?.length!==1)throw Error('Case changed; reload before retrying')
+  await confirmPlatformRow(id.toLowerCase(),(rowId,signal)=>db.from('admin_operational_obligations')
+   .update({title,details,due_at:due}).eq('id',rowId).eq('kind',kind).eq('status',status)
+   .eq('updated_at',String(form.get('updated_at')??'')).select('id').retry(false).abortSignal(signal).maybeSingle())
  }else{
   if(!/^[0-9a-f-]{36}$/i.test(id)||!['submitted','approved','rejected','completed'].includes(action))throw Error('Invalid case transition')
   if(['approved','rejected'].includes(action)&&!access.user.realIsAdmin)throw Error('Admin required')
@@ -53,8 +57,10 @@ async function saveCase(form:FormData){
   }
   const status=String(form.get('status')??''),note=String(form.get('note')??'').trim()
   if(note.length>2000||(action==='rejected'&&note.length<3))throw Error('Rejection reason required')
-  const {data,error}=await db.from('admin_operational_obligations').update(action==='rejected'?{status:action,review_note:note}:{status:action}).eq('id',id).eq('kind',kind).eq('status',status).eq('updated_at',String(form.get('updated_at')??'')).select('id')
-  if(error||data?.length!==1)throw Error('Case changed; reload before retrying')
+  await confirmPlatformRow(id.toLowerCase(),(rowId,signal)=>db.from('admin_operational_obligations')
+   .update(action==='rejected'?{status:action,review_note:note}:{status:action}).eq('id',rowId)
+   .eq('kind',kind).eq('status',status).eq('updated_at',String(form.get('updated_at')??''))
+   .select('id').retry(false).abortSignal(signal).maybeSingle())
  }
  revalidatePath('/portals/administration/modules/'+kind)
  if(kind!=='tasks')revalidatePath('/admin/management/'+kind)
@@ -83,8 +89,13 @@ export default async function OperationalWorkQueue({kind,locale,events,page=1,st
   .select('id,title,details,due_at,status,review_note,created_by,updated_at',{count:'exact'}).eq('kind',kind)
  if(focus)query=query.eq('id',focus)
  else if(status!=='all')query=query.eq('status',status)
- const {data,error,count}=await query.order('due_at',{ascending:true})
-  .order('id',{ascending:true}).range(offset,offset+pageSize-1)
+ const result=await withRequestDeadline(3700,signal=>query.order('due_at',{ascending:true})
+  .order('id',{ascending:true}).range(offset,offset+pageSize-1).retry(false).abortSignal(signal)).catch(()=>null)
+ const data=result&&!result.error&&Array.isArray(result.data)&&result.data.every(row=>
+  row&&typeof row.id==='string'&&typeof row.title==='string'&&typeof row.due_at==='string'&&Number.isFinite(Date.parse(row.due_at))
+  &&(!focus||row.id.toLowerCase()===focus.toLowerCase()))?result.data:null
+ const error=data===null
+ const count=data&&typeof result?.count==='number'?result.count:null
  const pageHref=(target:number,filter=status)=>(adminTool?'/admin/management/':'/portals/administration/modules/')+kind+'?'+new URLSearchParams({page:String(target),...(filter==='all'?{}:{status:filter})}).toString()
  return <section id="administration-work-queue" tabIndex={-1} aria-labelledby="administration-work-queue-title" className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-5"><h2 id="administration-work-queue-title" className="text-lg font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{t.intro}</p>
   {events===null?<EventChoiceReadFailure locale={locale}/>:<form action={saveCase} className="grid gap-3 sm:grid-cols-2"><input type="hidden" name="kind" value={kind}/>

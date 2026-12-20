@@ -1,3 +1,5 @@
+import {withRequestDeadline} from './request-deadline.ts'
+
 /** An allow-listed local metadata check, not an arbitrary SQL execution path. */
 export const GOD_SQL_CHECKS=['connection','schema','migrations'] as const
 export type GodSqlCheck=typeof GOD_SQL_CHECKS[number]
@@ -39,4 +41,36 @@ export function godSqlDiagnosticResult(value:unknown,check:GodSqlCheck){
   previous=version
  }
  return {versions}
+}
+
+/** A failed metadata read must be distinguishable from an absent connection. */
+export async function godSqlMetadataRead(
+ read:(signal:AbortSignal)=>PromiseLike<{data?:unknown;error?:unknown}>,
+ parent?:AbortSignal,timeout=4500,
+){
+ try{
+  const result=await withRequestDeadline(timeout,read,parent)
+  if(result?.error===null&&Object.hasOwn(result,'data'))return {confirmed:true,data:result.data} as const
+ }catch{/* Interrupted metadata reads have no confirmed result. */}
+ return {confirmed:false} as const
+}
+
+export function godSqlConnectionState(value:unknown){
+ if(value===null||value==='')return 'not-connected'
+ if(typeof value==='string'&&/^[!-~]{20,500}$/.test(value))return 'connected'
+ return 'unknown'
+}
+
+
+export const GOD_SQL_CREDENTIAL_UNCONFIRMED='sql_credential_unconfirmed'
+
+export function confirmedGodSqlCredentialReply(value:unknown,environment:'main'|'production'){
+ return isRow(value)&&value.ok===true&&value.environment===environment
+}
+
+/** The fixed, read-only probe selects exactly one named database row. */
+export function confirmedGodSqlCredentialProbe(value:unknown){
+ if(!Array.isArray(value)||value.length!==1)return false
+ const row:unknown=value[0]
+ return isRow(row)&&typeof row.database==='string'&&row.database.trim().length>0&&row.database.length<=128
 }

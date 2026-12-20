@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {operationalClock} from '../lib/events/operational-clock.ts'
+import {belgianCalendarDay,operationalClock} from '../lib/events/operational-clock.ts'
 
 test('operational schedule displays venue time in all supported languages for winter and summer',()=>{
  for(const locale of ['nl','fr','en','de']){
@@ -10,4 +10,12 @@ test('operational schedule displays venue time in all supported languages for wi
   assert.equal(operationalClock('invalid',locale),'—')
   assert.equal(operationalClock(NaN,locale),'—')
  }
+})
+
+test('the operational day follows Belgian midnight, including summer and year rollover',()=>{
+ for(const [instant,day] of [
+  ['2026-03-29T21:59:59Z','2026-03-29'],['2026-03-29T22:00:00Z','2026-03-30'],
+  ['2026-10-25T22:59:59Z','2026-10-25'],['2026-10-25T23:00:00Z','2026-10-26'],
+  ['2026-12-31T22:59:59Z','2026-12-31'],['2026-12-31T23:00:00Z','2027-01-01'],
+ ])assert.equal(belgianCalendarDay(new Date(instant)),day)
 })

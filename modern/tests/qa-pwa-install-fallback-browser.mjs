@@ -7,7 +7,7 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 const root=resolve(import.meta.dirname,'../..')
 const url='http://127.0.0.1:39591'
 const evidencePlan=browserEvidencePlan({root,fixture:'pwa-install-fallback',
- tracked:['components/first-use-install-prompt.tsx','lib/pwa-install-prompt.ts'],bundleUrl:url+'/bundle.js'})
+ tracked:['components/first-use-install-prompt.tsx','components/first-use-install-dialog.tsx','lib/pwa-install-prompt.ts'],bundleUrl:url+'/bundle.js'})
 const stubs={
  '@/lib/supabase/crew-client':'export const createClient=()=>({auth:{updateUser:async x=>{window.proof.updates.push(x);return {error:null}}}})',
  '@/lib/providers':'export const useAuth=()=>({loading:false,user:{user_metadata:{}}})',
@@ -40,7 +40,7 @@ const copy={
  de:['ALS APP HINZUFÜGEN',/Öffnen Sie das Browsermenü/,/verlangt Apple eine manuelle Bestätigung/,'VERSTANDEN'],
 }
 async function run(lang,mode){
- const ios=mode==='choice-error'
+ const ios=mode==='choice-error'||mode==='choice-stall'
  const ctx=await browser.newContext({locale:lang,viewport:ios?{width:390,height:844}:{width:1280,height:800},
   ...(ios?{isMobile:true,hasTouch:true,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'}:{})})
  try{
@@ -53,15 +53,54 @@ async function run(lang,mode){
     ?{contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)}
     :{contentType:'text/html; charset=utf-8',body:'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script>'})
   })
-  await page.addInitScript(()=>localStorage.setItem('upt-pwa-install-prompt-pending','1'))
+  await page.addInitScript(mode=>{
+   if(mode!=='storage-resume'||!sessionStorage.getItem('seeded-install')){
+    localStorage.setItem('upt-pwa-install-prompt-pending','1')
+    sessionStorage.setItem('seeded-install','1')
+   }
+   const schedule=window.setTimeout.bind(window)
+   window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===30_000?700:ms,...args)
+  },mode)
   await page.goto(url)
   const dialog=page.getByRole('dialog')
   await dialog.waitFor()
+  if(mode==='storage-resume'){
+   await page.evaluate(()=>{
+    const original={set:Storage.prototype.setItem,remove:Storage.prototype.removeItem}
+    const unavailable=key=>typeof key==='string'&&key.startsWith('upt-pwa-install-')
+    Storage.prototype.setItem=function(key,value){if(unavailable(key))throw new DOMException('Storage suspended','SecurityError');return original.set.call(this,key,value)}
+    Storage.prototype.removeItem=function(key){if(unavailable(key))throw new DOMException('Storage suspended','SecurityError');return original.remove.call(this,key)}
+    window.proof.recover=()=>{
+     Storage.prototype.setItem=original.set
+     Storage.prototype.removeItem=original.remove
+     window.dispatchEvent(new Event('focus'))
+    }
+   })
+   await dialog.locator('button.absolute').click()
+   await dialog.waitFor({state:'hidden',timeout:3000})
+   assert.equal(await page.evaluate(()=>localStorage.getItem('upt-pwa-install-prompt-pending')),'1')
+   assert.equal(await page.evaluate(()=>window.proof.updates.length),1)
+   await page.evaluate(()=>window.proof.recover())
+   assert.equal(await page.evaluate(()=>localStorage.getItem('upt-pwa-install-prompt-pending')),null)
+   assert.ok(await page.evaluate(()=>Number(localStorage.getItem('upt-pwa-install-dismissed'))>0))
+   assert.deepEqual(await page.evaluate(()=>window.proof.errors),[])
+   await evidence?.finish(page)
+   await page.reload()
+   await page.waitForFunction(()=>window.proof?.updates?.length===0)
+   assert.equal(await dialog.count(),0)
+   assert.equal(await page.evaluate(()=>localStorage.getItem('upt-pwa-install-prompt-pending')),null)
+   return
+  }
   await page.evaluate(({lang,mode})=>{
    window.dispatchEvent(new CustomEvent('fixture-language',{detail:lang}))
    const e=new Event('beforeinstallprompt',{cancelable:true})
-   e.prompt=async()=>{window.proof.calls++;if(mode==='prompt-error')throw new Error('fixture refusal')}
+   e.prompt=async()=>{
+    window.proof.calls++
+    if(mode==='prompt-error')throw new Error('fixture refusal')
+    if(mode==='prompt-stall')await new Promise(resolve=>window.proof.finishNative=resolve)
+   }
    Object.defineProperty(e,'userChoice',{get(){
+    if(mode==='choice-stall'||mode==='dismiss-while-pending')return new Promise(resolve=>window.proof.finishNative=()=>resolve({outcome:'accepted',platform:'fixture'}))
     return mode==='choice-error'?Promise.reject(new Error('fixture unavailable')):
      Promise.resolve({outcome:mode==='accept'?'accepted':'dismissed',platform:'fixture'})
    }})
@@ -69,8 +108,20 @@ async function run(lang,mode){
   },{lang,mode})
   const [confirm,manual,iosNotice,done]=copy[lang]
   await dialog.getByRole('button',{name:confirm,exact:true}).click()
-  if(mode==='prompt-error'||mode==='choice-error'){
+  if(mode==='dismiss-while-pending'){
+   await page.waitForFunction(()=>typeof window.proof.finishNative==='function')
+   await dialog.locator('button.absolute').click()
+   await dialog.waitFor({state:'hidden',timeout:3000})
+   await page.evaluate(()=>window.proof.finishNative())
+   assert.equal(await page.evaluate(()=>window.proof.updates.length),1)
+   assert.equal(await dialog.count(),0)
+  }else if(mode.endsWith('-error')||mode.endsWith('-stall')){
    await dialog.getByRole('status').filter({hasText:ios?iosNotice:manual}).waitFor({timeout:3000})
+   if(mode.endsWith('-stall')){
+    await page.evaluate(()=>window.proof.finishNative())
+    assert.equal(await page.evaluate(()=>window.proof.updates.length),0)
+    await dialog.getByRole('status').filter({hasText:ios?iosNotice:manual}).waitFor()
+   }
    await dialog.getByRole('button',{name:ios?done:confirm,exact:true}).click()
    if(ios){
     await dialog.waitFor({state:'hidden',timeout:3000})
@@ -93,9 +144,13 @@ try{
  for(const lang of Object.keys(copy)){
   await run(lang,'prompt-error')
   await run(lang,'choice-error')
+  await run(lang,'prompt-stall')
+  await run(lang,'choice-stall')
  }
  await run('en','accept')
  await run('en','dismiss')
+ await run('en','dismiss-while-pending')
+ await run('en','storage-resume')
  evidence?.write()
- console.log('PASS: 10 local install scenarios; rejected native prompts recover in NL/EN/FR/DE')
+ console.log('PASS: 20 local install scenarios; rejected and stalled native prompts recover in NL/EN/FR/DE')
 }finally{await browser.close()}

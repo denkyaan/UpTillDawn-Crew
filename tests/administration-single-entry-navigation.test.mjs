@@ -38,7 +38,7 @@ test('rosters, workstates, personnel directory and payroll export use distinguis
  assert.match(nav,/slug==="timesheets"\?\(\{nl:"Werkstaten"/)
  assert.match(nav,/slug==="personnel"\?\(\{nl:"Personeelslijst"/)
  assert.match(modules,/\{"slug":"staff","title":\{"nl":"Loonexport"/)
- assert.match(detail,/if\(slug==="staff"\)\{[\s\S]*?payrollSection\(locale,payrollEvents\.error\?null:payrollEvents\.data,page,route\)/)
+ assert.match(detail,/if\(slug==="staff"\)\{[\s\S]*?payrollSection\(locale,confirmedPayrollEventPage\(payrollEvents,payrollPageSize\+1\),page,route\)/)
  assert.match(detail,/function payrollSection[^\n]*\n return <section className="space-y-3 rounded-2xl border bg-card p-5"/)
  assert.doesNotMatch(detail,/\(slug==="staff"\|\|slug==="reports"\)/)
 })
@@ -77,7 +77,7 @@ test('Contracts tab can start a new agreement in the existing DJ workflow',()=>{
  const create=read('app/(app)/portals/administration/modules/artists/new/page.tsx')
  assert.match(detail,/adminArtistRegisterPath:"\/portals\/administration\/modules\/artists"\)\+"\/new\?contract=1"/)
  assert.match(create,/contract_context/)
- assert.match(create,/booking\.id\+"\/agreement"/)
+ assert.match(create,/booking=await confirmPlatformInsert\([\s\S]*?redirect\(path\+"\/"\+booking\+"\/agreement"\)/)
 })
 
 test('administration workstate display names remain scoped by authenticated portal authorization',()=>{

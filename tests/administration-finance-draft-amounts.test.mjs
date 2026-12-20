@@ -9,7 +9,7 @@ const action=source.slice(start,source.indexOf('\nasync function ',start+1))
 test('draft creation validates amounts server-side before numeric conversion',()=>{
  assert.ok(action.includes("String(formData.get('net_amount')??'').trim()"))
  assert.ok(action.includes("String(formData.get('tax_amount')??'').trim()"))
- assert.ok(action.includes('if(!validAmount(netRaw)||!validAmount(taxRaw))redirect('))
+ assert.ok(action.includes('if(!validAmount(netRaw)||!validAmount(taxRaw))return invalid()'))
  assert.ok(action.indexOf('if(!validAmount(netRaw)')<action.indexOf('const net=Number(netRaw)'))
 })
 
@@ -25,8 +25,9 @@ test('payment recording rejects fractional cents before reconciliation or databa
  assert.ok(start>=0&&end>start)
  const action=source.slice(start,end)
  assert.ok(action.includes("String(formData.get('amount')??'').trim()"))
- assert.ok(action.includes('if(!/^(?:0|[1-9]\\d{0,8})(?:\\.\\d{1,2})?$/.test(amountRaw))redirect('))
- assert.ok(action.indexOf('.test(amountRaw)')<action.indexOf('const amount=Number(amountRaw)'))
+ const parsed=action.indexOf('financialPaymentCents(amountRaw)')
+ assert.ok(parsed>0&&parsed<action.indexOf('const amount=amountCents/100'))
+ assert.ok(parsed<action.indexOf('financePaymentReceipt('))
  assert.ok(action.includes('amountCents>settlement.outstandingCents'))
 })
 
@@ -36,7 +37,8 @@ test('financial attachment uploads require canonical UUIDs and editable document
  assert.ok(start>=0&&end>start)
  const action=source.slice(start,end)
  assert.ok(action.includes("if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(documentId)"))
- assert.ok(action.includes("!['draft','review'].includes(document.status)"))
+ assert.ok(action.includes("target.data?.id!==documentId"))
+ assert.ok(action.includes("!['draft','review'].includes(target.data.status)"))
  assert.ok(action.includes("validateUploadSecurity(file)"))
  assert.ok(action.includes("upsert:false"))
 })
@@ -46,7 +48,8 @@ test('finance cleans its new private object only after a definite duplicate reje
  const end=source.indexOf('\nexport const dynamic',start)
  const action=source.slice(start,end)
  const duplicate=action.indexOf("if(outcome==='duplicate')")
- const cleanup=action.indexOf(".from('admin-financial-attachments').remove([path])")
+ assert.ok(action.includes("const storage=supabase.storage.from('admin-financial-attachments')"))
+ const cleanup=action.indexOf('withRequestDeadline(3500,()=>storage.remove([path]))')
  const unconfirmed=action.indexOf("if(outcome==='unconfirmed')")
  assert.ok(action.indexOf('confirmFinancialAttachment(')<duplicate)
  assert.ok(duplicate>=0&&cleanup>duplicate&&unconfirmed>cleanup)
@@ -61,7 +64,7 @@ test('adding invoice lines validates the complete canonical document UUID',()=>{
  const action=source.slice(start,end)
  assert.match(action,/const uuid=.*\{12\}\$\/i/)
  assert.match(action,/if\(!uuid\.test\(documentId\)/)
- assert.ok(action.includes("document.status!=='draft'"))
+ assert.match(action,/readFinanceStatus\(documentId,signal=>requestQueryOnce\([\s\S]*?\.eq\('id',documentId\)[\s\S]*?,signal\)\)\s+if\(draft!=='draft'\)/)
 })
 
 test('invoice line create and update reject empty and over-precise numeric inputs',()=>{
@@ -80,9 +83,9 @@ test('counterparty payment terms validate stored issue dates before arithmetic',
  const end=source.indexOf('async function updateDraftNotes(',start)
  assert.ok(start>=0&&end>start)
  const action=source.slice(start,end)
- assert.ok(action.includes('Number.isNaN(Date.parse(issueDate))'))
- assert.ok(action.includes('new Date(issueDate).toISOString().slice(0,10)!==issueDate'))
- assert.ok(action.indexOf('new Date(issueDate).toISOString().slice(0,10)!==issueDate')<action.indexOf('due.setUTCDate('))
+ assert.ok(action.includes('!isFinanceCalendarDate(document.issue_date)'))
+ assert.ok(action.indexOf('!isFinanceCalendarDate(document.issue_date)')<action.indexOf('financeDueDate(document.issue_date,party.payment_terms_days)'))
+ assert.ok(action.includes("if(calculatedDueDate===null)redirect(location+'?error=1')"))
 })
 
 test('payment reminders reuse exact-cent settlement and reject overpayment',()=>{

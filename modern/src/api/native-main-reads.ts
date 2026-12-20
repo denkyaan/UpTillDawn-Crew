@@ -3,6 +3,8 @@
 // upt_current_session_context check. A cookie alone is NOT authorization.
 import {createServerClient,parseCookieHeader,serializeCookieHeader} from "@supabase/ssr"
 import {isActive,parseIdentity,type VerifiedIdentity} from "../shared/identity.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {confirmedPushConfig} from "../../../lib/push-config-read.ts"
 
 import {runtimeForRequest,type RuntimeEnvironment} from "./runtime-scope.ts"
 type Environment=RuntimeEnvironment&{SUPABASE_ANON_KEY:string}
@@ -41,9 +43,14 @@ export async function sourceReadSession(request:Request,env:Environment):Promise
   })
   // Server-signed identity and user-scoped RLS, identical to getCurrentUser()
   // on the original Main. No service-role key or client-supplied identity.
-  const {data,error}=await db.rpc("upt_current_session_context")
-  const identity=parseIdentity(Array.isArray(data)?data[0]:null)
-  if(error||!identity||!isActive(identity))return {ok:false,status:401}
+  const {data,error,status}=await withRequestDeadline(4500,signal=>
+   db.rpc("upt_current_session_context").retry(false).abortSignal(signal),request.signal)
+  if(error)return {ok:false,status:status===401||status===403?401:503}
+  if(!Array.isArray(data)||data.length>1)return {ok:false,status:503}
+  if(!data.length)return {ok:false,status:401}
+  const identity=parseIdentity(data[0])
+  if(!identity)return {ok:false,status:503}
+  if(!isActive(identity))return {ok:false,status:401}
   return {ok:true,db,identity,cookieHeader,setCookies}
  }catch{return {ok:false,status:503}}
 }
@@ -53,18 +60,8 @@ export function attachSourceCookies(response:Response,session:Authorized):Respon
  return response
 }
 
-export async function pushConfigResponse(db:Db):Promise<Response>{
- try{
-  // Preserve the exact source response fields and its existing partial-error
-  // behavior: unread badge failures do not break configured push.
-  const [{data:publicKey,error:keyError},{data:unreadCount}]=await Promise.all([
-   db.rpc("upt_push_public_key"),
-   db.rpc("upt_notification_badge_count")
-  ])
-  if(keyError||!publicKey)
-   return Response.json({error:"Push is nog niet geconfigureerd."},{status:503})
-  return Response.json({publicKey,unreadCount:unreadCount??0},{headers:{"Cache-Control":"no-store"}})
- }catch{return Response.json({error:"Push is nog niet geconfigureerd."},{status:503})}
+export function pushConfigResponse(db:Db,signal?:AbortSignal):Promise<Response>{
+ return confirmedPushConfig(()=>db.rpc("upt_push_public_key"),()=>db.rpc("upt_notification_badge_count"),signal)
 }
 
 export function portalPreferenceResponse(cookieHeader:string):Response{

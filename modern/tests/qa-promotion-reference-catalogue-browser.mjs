@@ -30,6 +30,7 @@ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?await builtBrowserCh
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'promotion-reference-catalogue-routed',
  tracked:['app/(app)/portals/administration/promotion-discipline/page.tsx','lib/complete-row-pages.ts'],
 }):null
+const catalogueBefore=process.env.UPT_PROMOTION_REFERENCE_BEFORE==='1'
 const labels={
  nl:['Opnieuw proberen','Er zijn geen taken om een referentie aan te koppelen.'],
  fr:['Réessayer','Aucune tâche à laquelle associer une référence.'],
@@ -39,7 +40,9 @@ const labels={
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,[retry,noTask]] of Object.entries(labels))for(const mobile of [false,true]){
+ const profiles=Object.entries(labels).filter(([locale])=>!catalogueBefore||locale==='nl')
+  .flatMap(([locale,[retry,noTask]])=>(catalogueBefore?[false]:[false,true]).map(mobile=>({locale,retry,noTask,mobile})))
+ const runProfile=async({locale,retry,noTask,mobile})=>{
   const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await ctx.newPage()
   try{
@@ -53,9 +56,11 @@ try{
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(key==='promotion_evidence'&&mode==='hold-evidence')return
     if(key==='tasks'){
      const items=Array.from({length:501},(_,n)=>({id:'c9b9e8c1-398d-41c6-81c4-3c33d9305'+String(n).padStart(3,'0'),title:'Fictional promotion task '+(n+1)}))
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||500)
+     if(mode==='hold'&&offset>=500)return
      if(mode==='partial'&&offset>=500)return r.fulfill({status:503,json:{message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0'}})
      assert.equal(loc.searchParams.get('order'),'created_at.desc,id.asc')
      const visible=mode==='empty'?[]:items
@@ -73,7 +78,7 @@ try{
 
    const tap=target=>mobile?target.tap({timeout:15000}):target.click({timeout:15000})
    for(const path of [adminAdministrationHref('admin-promotion-discipline'),'/portals/administration/promotion-discipline']){
-    const url=origin+path+'?fixture=reference'
+    const url=origin+path+'?reviewPage=2'
     mode='ready'
     await evidence?.start(page)
     await page.goto(url,{waitUntil:'domcontentloaded'})
@@ -99,9 +104,24 @@ try{
     assert.equal(await file.isDisabled(),true)
     assert.equal(await submit.isDisabled(),true)
     mode='ready'
-    await tap(form.getByRole('link',{name:retry,exact:true}))
+    await tap(page.getByRole('link',{name:retry,exact:true}))
     await verifyOld()
     assert.equal(page.url(),url)
+    mode='hold'
+    await page.reload({waitUntil:'domcontentloaded'})
+    await form.getByRole('alert').waitFor({timeout:7500})
+    assert.equal(await selector.isDisabled(),true)
+    assert.equal(await file.isDisabled(),true)
+    assert.equal(await submit.isDisabled(),true)
+    mode='ready'
+    await tap(page.getByRole('link',{name:retry,exact:true}))
+    await verifyOld()
+    assert.equal(page.url(),url)
+    mode='hold-evidence'
+    await page.reload({waitUntil:'domcontentloaded'})
+    await page.getByRole('link',{name:retry,exact:true}).waitFor({timeout:7500})
+    await verifyOld()
+    assert.equal(await form.getByRole('alert').count(),0,'failed evidence must not disable verified reference choices')
     mode='empty'
     await page.reload({waitUntil:'domcontentloaded'})
     await form.getByRole('status').filter({hasText:noTask}).waitFor({timeout:15000})
@@ -113,5 +133,10 @@ try{
    }
   }finally{await ctx.close()}
  }
+ // Each profile owns its browser context and synthetic REST interception.
+ // Keep at most two contexts active; every assertion still runs before evidence is written.
+ const width=process.env.UPT_SERIAL_PROMOTION_PROFILES==='1'?1:2
+ for(let from=0;from<profiles.length;from+=width)
+  await Promise.all(profiles.slice(from,from+width).map(runProfile))
  evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -19,6 +19,15 @@ const allowedRoles: Readonly<Record<Portal, readonly PortalRole[]>> = {
   administration: ["administrative_staff", "admin"],
 }
 
+/** A missing or malformed signed record is not an authoritative empty grant list. */
+export function isPortalAssignment(value:unknown):value is PortalAssignment {
+  if(!value||typeof value!=="object"||Array.isArray(value))return false
+  const row=value as Partial<PortalAssignment>
+  return PORTALS.some(portal=>portal===row.portal)&&
+    Object.values(allowedRoles).some(roles=>roles.some(role=>role===row.role))&&
+    typeof row.approved==="boolean"&&(row.revoked_at===null||typeof row.revoked_at==="string")
+}
+
 export function accessiblePortals(
   assignments: readonly PortalAssignment[],
   account: { approved: boolean; blocked: boolean },
@@ -57,6 +66,22 @@ export function safeNotificationPath(value: unknown): string {
   const normalizedPath = rawPath.replace(/\/\.\//g, "/").replace(/\/\.$/, "/")
   if (normalizedPath !== url.pathname) return "/notifications"
   return url.pathname + url.search + url.hash
+}
+
+const promotionRoot = "/portals/promotion"
+const promotionNotificationRoutes = new Set([
+  promotionRoot,
+  ...["chats", "help", "notifications", "profile", "staff", "sync", "tasks"]
+    .map(page => `${promotionRoot}/${page}`),
+])
+
+/** A promotion notification can only open an existing page in its own portal. */
+export function promotionNotificationHref(value: unknown): string | null {
+  const safe = safeNotificationPath(value)
+  if (safe === "/notifications" && value !== safe) return null
+  const path = safe.split(/[?#]/, 1)[0]
+  if (path === "/notifications") return promotionRoot + safe
+  return promotionNotificationRoutes.has(path) ? safe : null
 }
 
 /** Resolve the same visible portal set for the chooser, switch controls and

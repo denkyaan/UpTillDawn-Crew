@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getCurrentUser } from "@/lib/actions/auth"
-import { createClient } from "@/lib/supabase/crew-server"
-import { resolveVisiblePortals, type Portal } from "@/lib/portal-access"
+import { readCurrentPortalAssignments } from "@/lib/portal-access-server"
+import { resolveVisiblePortals, userVisiblePortals, type Portal } from "@/lib/portal-access"
+
+import { portalSwitchUnavailable } from "@/lib/portal-switch-recovery"
 
 const destinations: Record<Portal, string> = {
   events: "/",
@@ -18,7 +20,7 @@ const destinations: Record<Portal, string> = {
  * All paths here are fixed application paths, never supplied by a client.
  */
 function redirectOnCurrentOrigin(path: string) {
-  return new NextResponse(null, { status: 307, headers: { Location: path } })
+  return new NextResponse(null, { status: 307, headers: { Location: path, "Cache-Control": "private, no-store" } })
 }
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ portal: string }> }) {
@@ -27,14 +29,22 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (!user) return redirectOnCurrentOrigin("/login")
   if (!Object.hasOwn(destinations, portal)) return redirectOnCurrentOrigin("/portals")
 
-  const allowed = await resolveVisiblePortals(async () =>
-    (await createClient()).rpc("upt_my_portal_assignments"), {
+  const identity = {
     approved: user.approved,
     blocked: user.account_blocked === true,
     isOwner: user.isOwner,
     realIsAdmin: user.realIsAdmin,
     role: user.realRole,
-  })
+  }
+  const permanent = userVisiblePortals([], identity)
+  let unavailable = false
+  const allowed = permanent.includes(portal as Portal) ? permanent : await resolveVisiblePortals(async()=>{
+    const result = await readCurrentPortalAssignments(request.signal)
+    unavailable = result.error === true
+    return result
+  }, identity)
+  if (request.signal.aborted) return redirectOnCurrentOrigin("/portals")
+  if (unavailable) return portalSwitchUnavailable(request, portal)
 
   if (allowed.includes(portal as Portal)) {
     const response = redirectOnCurrentOrigin(destinations[portal as Portal])

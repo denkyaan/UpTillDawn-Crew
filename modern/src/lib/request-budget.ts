@@ -37,21 +37,21 @@ export function withReadBudget<T>(signal:AbortSignal,execute:()=>Promise<T>):Pro
    reject(aborted())
   }
   const onAbort=()=>{
-   if(started)return // in-flight PostgREST uses the SAME AbortSignal.
-   const index=pending.indexOf(item)
-   if(index>=0)pending.splice(index,1)
+   if(!started){
+    const index=pending.indexOf(item)
+    if(index>=0)pending.splice(index,1)
+   }
+   // Stop waiting immediately, but retain an in-flight slot until transport settles.
    cancel()
   }
   const item:Waiter={
    signal,cancel,run:()=>{
-    if(signal.aborted){
-     active--
-     cancel()
-     drain()
-     return
-    }
+    // drain checks the signal immediately before reserving this slot.
     started=true
-    void Promise.resolve().then(execute).then(
+    void Promise.resolve().then(()=>{
+     if(signal.aborted)throw aborted()
+     return execute()
+    }).then(
      value=>{if(!settled){settled=true;resolve(value)}},
      reason=>{if(!settled){settled=true;reject(reason)}},
     ).finally(()=>{

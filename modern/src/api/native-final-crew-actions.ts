@@ -1,8 +1,14 @@
-import {confirmWorkAttachment,editWorkWithAttachments,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
+
+import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from "../../../lib/request-deadline.ts"
+import {priceListDocumentTitle,eventDocumentDescriptionPreview} from '../../../lib/crew/price-list-document-title.ts'
+import {confirmAssignedTaskCreation,confirmedTaskCleanup,saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
+import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
+import {confirmedDriverTripShift} from "../../../lib/operations/driver-trip-shift-observation.ts"
+import {parseDriverRouteEstimate,parseDriverRoutePoint} from "../../../lib/operations/driver-route-estimate.ts"
+import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentCountUnavailable,workAttachmentCountUnavailableResponse,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
-import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
-import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
+import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed,uploadEventDocumentOnce} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Final native action bundle — original crew briefings, personal instructions,
 // assigned tasks, event documents and driver trips. The deployed Main QA Worker
 // still blocks all writes; every entrypoint additionally verifies signed identity.
@@ -10,8 +16,8 @@ import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocum
 import {z} from "zod"
 import {readBoundedUpstreamJson} from "./native-bounded-upstream.ts"
 import {safeUploadName,validateUploadSecurity} from "../../../lib/upload-security.ts"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
-import {parseMegaRequest,approvedAdmin,uuid,done,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
+import {parseBoundedMegaRequest,approvedAdmin,uuid,done,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
 export const finalCrewActionIds=[
  "lib/actions/uptilldawn.ts#createBriefing",
@@ -44,28 +50,50 @@ function manager(a:AuthContext){
  if(role!=="admin"&&role!=="responsible_lead")throw Error("Manager required")
  return role
 }
-async function eventManager(db:MegaDb,a:AuthContext,eventId:string){
+// Eligibility reads must finish before the first write. Do not retry a stale
+// request or let a late read start a mutation after the user has left the form.
+class CrewPreflightUnavailable extends Error{}
+type CrewRead<T>={data:T|null;error:unknown}
+async function scopedRead<T>(signal:AbortSignal,build:()=>CancellableQuery<CrewRead<T>>){
+ signal.throwIfAborted()
+ const result=await requestQueryOnce(build(),signal)
+ signal.throwIfAborted()
+ return result
+}
+async function crewPreflight<T>(signal:AbortSignal,load:(active:AbortSignal)=>Promise<T>){
+ try{
+  return await withRequestDeadline(6500,load,signal)
+ }catch(error){
+  if(signal.aborted||(error instanceof DOMException&&error.name==="TimeoutError"))throw new CrewPreflightUnavailable()
+  throw error
+ }
+}
+async function eventManager(db:MegaDb,a:AuthContext,eventId:string,signal:AbortSignal){
  const role=manager(a)
  if(role==="admin")return
- const {data,error}=await db.from("event_members").select("event_id")
+ const {data,error}=await scopedRead<{event_id:string}>(signal,()=>db.from("event_members").select("event_id")
   .eq("event_id",eventId).eq("user_id",a.id)
-  .in("event_role",["responsible_lead","admin"]).maybeSingle()
+  .in("event_role",["responsible_lead","admin"]).maybeSingle())
  if(error||!data)throw Error("Manager not assigned to event")
 }
-async function feature(db:MegaDb,a:AuthContext,name:string,event:string,workplace:string|null){
+async function feature(db:MegaDb,a:AuthContext,name:string,event:string,workplace:string|null,signal:AbortSignal){
  if(manager(a)==="admin")return
- const {data,error}=await db.rpc("upt_feature_allowed",{
+ const {data,error}=await scopedRead<unknown>(signal,()=>db.rpc("upt_feature_allowed",{
   p_feature:name,p_event:event,p_workplace:workplace||undefined
- })
+ }))
  if(error||data!==true)throw Error("Feature unavailable")
 }
-async function workplaceEvent(fd:FormData,db:MegaDb,checkActive=false){
+async function workplaceEvent(fd:FormData,db:MegaDb,signal:AbortSignal,checkActive=false){
  const raw=String(fd.get("workplace_id")||"").trim()
  const workplace=raw?uuid(raw):null
  if(!workplace)return {event:uuid(fd.get("event_id")),workplace}
- const {data,error}=await db.from("workplaces").select("event_id,is_active").eq("id",workplace).single()
+ const {data,error}=await scopedRead<{event_id:string;is_active:boolean}>(signal,()=>db.from("workplaces")
+  .select("event_id,is_active").eq("id",workplace).single())
  if(error||!data||checkActive&&!data.is_active)throw Error("Workplace unavailable")
- return {event:uuid(data.event_id),workplace}
+ const event=uuid(data.event_id)
+ const selected=String(fd.get("event_id")??"").trim()
+ if(selected&&uuid(selected)!==event)throw Error("Selected event no longer matches the workplace")
+ return {event,workplace}
 }
 async function attachments(fd:FormData){
  const files=[...fd.getAll("photos"),fd.get("briefing_document")]
@@ -86,20 +114,27 @@ async function cleanup(db:MegaDb,paths:string[]){
   if(removed.length)await db.storage.from("work-media").remove(removed)
  }catch{/* Preserve files unless metadata deletion was confirmed. */}
 }
-async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:File[]){
+async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:File[],parent:AbortSignal){
  if(!files.length)return [] as string[]
  const key=target.type==="briefing"?"briefing_id":target.type==="instruction"?"personal_instruction_id":"task_id"
- const {count,error}=await db.from("work_attachments").select("id",{count:"exact",head:true}).eq(key,target.id)
- if(error||(count??0)+files.length>10)throw Error("Attachment capacity exceeded")
  const uploaded:string[]=[]
  try{
+  await requireWorkAttachmentCapacity(files.length,signal=>db.from("work_attachments")
+   .select("id",{count:"exact",head:true}).eq(key,target.id).retry(false).abortSignal(signal),parent)
   for(const file of files){
    const path=user+"/"+target.type+"/"+target.id+"/"+crypto.randomUUID()+"."+fileExtension[file.type]
-   check(await db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}))
+   // The storage client cannot abort upload itself. Do not register an attachment after
+   // an abandoned or timed-out transfer, and do not delete an ambiguously uploaded object.
+   const receipt=await withRequestDeadline(30_000,()=>db.storage.from("work-media")
+    .upload(path,file,{contentType:file.type,upsert:false}),parent).catch(()=>{throw new WorkAttachmentUnconfirmed()})
+   if(receipt?.error===undefined)throw new WorkAttachmentUnconfirmed()
+   check(receipt)
+   if(receipt.error!==null||receipt.data?.path!==path||receipt.data.fullPath!=="work-media/"+path||
+     typeof receipt.data.id!=="string"||!receipt.data.id.trim())throw new WorkAttachmentUnconfirmed()
    const proof={scope:key,parent:target.id,path,actor:user,mime:file.type} as const
-   const status=await confirmWorkAttachment(db,proof,()=>db.from("work_attachments").insert({
+   const status=await confirmWorkAttachment(db,proof,signal=>db.from("work_attachments").insert({
     [key]:target.id,storage_path:path,mime_type:file.type,uploaded_by:user
-   }))
+   }).retry(false).abortSignal(signal),parent)
    if(status==="rejected"){
     try{await db.storage.from("work-media").remove([path])}catch{/* Fresh unlinked object only. */}
     throw Error("Attachment metadata rejected")
@@ -107,93 +142,112 @@ async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:Fil
    uploaded.push(path)
   }
   return uploaded
- }catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await cleanup(db,uploaded);throw e}
+ }catch(e){
+  if(parent.aborted)throw new WorkAttachmentUnconfirmed()
+  if(!(e instanceof WorkAttachmentUnconfirmed))await cleanup(db,uploaded)
+  throw e
+ }
 }
-async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string){
+async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string,signal:AbortSignal){
  const personal=action.includes("PersonalInstruction")
  const create=action.startsWith("create")
  const table=personal?"personal_instructions":"briefings"
  const files=await attachments(fd)
- let event:string,workplace:string|null,id:string|undefined
- if(create){
-  const scope=await workplaceEvent(fd,db)
-  event=scope.event;workplace=scope.workplace
- }else{
-  id=uuid(fd.get("id"))
-  const {data,error}=await db.from(table).select("event_id,workplace_id").eq("id",id).single()
-  if(error||!data)throw Error("Instruction not found")
-  event=uuid(data.event_id);workplace=data.workplace_id?uuid(data.workplace_id):null
- }
- await eventManager(db,a,event)
- await feature(db,a,"briefings",event,workplace)
- let target:string|undefined
- if(create&&personal){
-  target=uuid(fd.get("user_id"))
-  const {data,error}=await db.from("event_members").select("user_id")
-   .eq("event_id",event).eq("user_id",target).maybeSingle()
-  if(error||!data)throw Error("Instruction recipient is not an event member")
- }
+ const {event,workplace,id,target}=await crewPreflight(signal,async active=>{
+  let event:string,workplace:string|null,id:string|undefined
+  if(create){
+   const scope=await workplaceEvent(fd,db,active)
+   event=scope.event;workplace=scope.workplace
+  }else{
+   id=uuid(fd.get("id"))
+   const {data,error}=await scopedRead<{event_id:string;workplace_id:string|null}>(active,()=>db.from(table)
+    .select("event_id,workplace_id").eq("id",id).single())
+   if(error||!data)throw Error("Instruction not found")
+   event=uuid(data.event_id);workplace=data.workplace_id?uuid(data.workplace_id):null
+  }
+  await eventManager(db,a,event,active)
+  await feature(db,a,"briefings",event,workplace,active)
+  let target:string|undefined
+  if(create&&personal){
+   target=uuid(fd.get("user_id"))
+   const {data,error}=await scopedRead<{user_id:string}>(active,()=>db.from("event_members").select("user_id")
+    .eq("event_id",event).eq("user_id",target).maybeSingle())
+   if(error||!data)throw Error("Instruction recipient is not an event member")
+  }
+  return {event,workplace,id,target}
+ })
+ signal.throwIfAborted()
  const changes={title:title.parse(fd.get("title")),body:longText.parse(fd.get("body"))}
  if(create){
-  const {data,error}=await db.from(table).insert({
-   event_id:event,workplace_id:workplace,...changes,created_by:a.id,
+  const parentId=crypto.randomUUID()
+  await confirmWorkInstructionCreation(parentId,signal=>db.from(table).insert({
+   id:parentId,event_id:event,workplace_id:workplace,...changes,created_by:a.id,
    ...(personal?{user_id:target}:{})
-  }).select("id").single()
-  if(error||!data)throw Error("Instruction insertion failed")
-  id=uuid(data.id)
-  try{await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id},files)}
-  catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await db.from(table).delete().eq("id",id);throw e}
+  }).select("id").retry(false).abortSignal(signal).single(),signal)
+  try{await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:parentId},files,signal)}
+  catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await db.from(table).delete().eq("id",parentId);throw e}
  }else{
-  const paths=await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:id!},files)
-  await editWorkWithAttachments(paths,()=>db.from(table).update(changes).eq("id",id),()=>cleanup(db,paths))
+  const paths=await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:id!},files,signal)
+  await editWorkWithAttachments(paths,{id:id!,...changes},signal=>db.from(table).update(changes)
+   .eq("id",id).select("id,title,body").retry(false).abortSignal(signal).maybeSingle(),()=>cleanup(db,paths),signal)
  }
 }
-async function task(fd:FormData,db:MegaDb,a:AuthContext){
+type TaskRecipientList={user_id:string}[]
+function observedTaskRecipients(reply:CrewRead<TaskRecipientList>){
+ if(reply.error!==null||!Array.isArray(reply.data)||reply.data.some(row=>typeof row?.user_id!=="string"||!row.user_id))
+  throw new CrewPreflightUnavailable()
+ return new Set(reply.data.map(row=>row.user_id))
+}
+async function task(fd:FormData,db:MegaDb,a:AuthContext,signal:AbortSignal){
  const files=await attachments(fd)
- const {event,workplace}=await workplaceEvent(fd,db,true)
- if(manager(a)==="responsible_lead"){
-  if(!workplace)throw Error("Responsible workplace required")
-  const {data,error}=await db.from("responsible_assignments").select("workplace_id")
-   .eq("event_id",event).eq("workplace_id",workplace).eq("user_id",a.id).maybeSingle()
-  if(error||!data)throw Error("Responsible assignment required")
- }else await eventManager(db,a,event)
- await feature(db,a,"tasks",event,workplace)
- const users=[...new Set(fd.getAll("user_id").map(uuid))]
- if(!users.length||users.length>100)throw Error("Invalid task recipients")
- const [members,available]=await Promise.all([
-  db.from("event_members").select("user_id").eq("event_id",event).in("user_id",users),
-  db.from("event_availability").select("user_id").eq("event_id",event).eq("response","can").in("user_id",users)
- ])
- if(members.error||available.error)throw Error("Membership lookup failed")
- const memberIds=new Set((members.data||[]).map((r:{user_id:string})=>r.user_id))
- const availableIds=new Set((available.data||[]).map((r:{user_id:string})=>r.user_id))
- if(users.some(id=>!memberIds.has(id)||!availableIds.has(id)))throw Error("Unavailable task recipient")
- if(manager(a)==="responsible_lead"){
-  const {data,error}=await db.from("shifts").select("user_id").eq("event_id",event)
-   .eq("workplace_id",workplace).neq("status","cancelled").in("user_id",users)
-  const shiftIds=new Set((data||[]).map((r:{user_id:string})=>r.user_id))
-  if(error||users.some(id=>!shiftIds.has(id)))throw Error("Recipient outside workplace")
- }
- const [first,...others]=users
- const {data:taskId,error}=await db.rpc("upt_create_assigned_task",{
-  p_event:event,p_workplace:workplace,p_user:first,
-  p_title:title.parse(fd.get("title")),
-  p_description:String(fd.get("description")||"").slice(0,4000)
+ const {event,workplace,users}=await crewPreflight(signal,async active=>{
+  const {event,workplace}=await workplaceEvent(fd,db,active,true)
+  const role=manager(a)
+  if(role==="responsible_lead"){
+   if(!workplace)throw Error("Responsible workplace required")
+   const {data,error}=await scopedRead<{workplace_id:string}>(active,()=>db.from("responsible_assignments")
+    .select("workplace_id").eq("event_id",event).eq("workplace_id",workplace).eq("user_id",a.id).maybeSingle())
+   if(error||!data)throw Error("Responsible assignment required")
+  }else await eventManager(db,a,event,active)
+  await feature(db,a,"tasks",event,workplace,active)
+  const users=[...new Set(fd.getAll("user_id").map(uuid))]
+  if(!users.length||users.length>100)throw Error("Invalid task recipients")
+  const [members,available]=await Promise.all([
+   scopedRead<TaskRecipientList>(active,()=>db.from("event_members").select("user_id").eq("event_id",event).in("user_id",users)),
+   scopedRead<TaskRecipientList>(active,()=>db.from("event_availability").select("user_id").eq("event_id",event).eq("response","can").in("user_id",users))
+  ])
+  const memberIds=observedTaskRecipients(members),availableIds=observedTaskRecipients(available)
+  if(users.some(id=>!memberIds.has(id)||!availableIds.has(id)))throw Error("Unavailable task recipient")
+  if(role==="responsible_lead"){
+   const membership=await scopedRead<TaskRecipientList>(active,()=>db.from("shifts").select("user_id").eq("event_id",event)
+    .eq("workplace_id",workplace).neq("status","cancelled").in("user_id",users))
+   const shiftIds=observedTaskRecipients(membership)
+   if(users.some(id=>!shiftIds.has(id)))throw Error("Recipient outside workplace")
+  }
+  return {event,workplace,users}
  })
- if(error||!taskId)throw Error("Task creation failed")
- const id=uuid(taskId)
- try{
-  for(const user of others)check(await db.rpc("upt_assign_task",{p_task:id,p_user:user}))
-  await uploadWorkFiles(db,a.id,{type:"task",id},files)
- }catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await db.from("tasks").delete().eq("id",id);throw e}
+ signal.throwIfAborted()
+ const [first,...others]=users
+ const name=title.parse(fd.get("title"))
+ const description=String(fd.get("description")||"").slice(0,4000)
+ await saveTaskAssignments(others,{
+  create:active=>platformRpcOnce(db,"upt_create_assigned_task",{p_event:event,p_workplace:workplace,p_user:first,p_title:name,p_description:description},active),
+  assign:(task,recipient,active)=>platformRpcOnce(db,"upt_assign_task",{p_task:task,p_user:recipient},active),
+  read:(task,recipient,signal)=>db.from("task_assignments").select("id,task_id,user_id")
+   .eq("task_id",task).eq("user_id",recipient).retry(false).abortSignal(signal).maybeSingle(),
+  attach:async task=>{await uploadWorkFiles(db,a.id,{type:"task",id:task},files,signal)},
+  remove:(task,signal)=>db.from("tasks").delete().eq("id",task).select("id")
+   .retry(false).abortSignal(signal).maybeSingle(),
+  retainOnAttachmentError:error=>error instanceof WorkAttachmentUnconfirmed,
+ },undefined,undefined,signal)
 }
-async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean){
+async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean,signal:AbortSignal){
  manager(a)
  if(priceList){
   const name=title.parse(fd.get("workplace_name"))
   fd.set("kind","technical")
   fd.set("audience","employee")
-  fd.set("title","Prijslijst · "+name)
+  fd.set("title",priceListDocumentTitle(name))
   fd.set("description","Actuele prijslijst voor "+name+".")
   fd.set("offline_critical","on")
  }
@@ -213,57 +267,51 @@ async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean){
    p_kind:z.enum(["briefing","safety","map","procedure","permit","technical","crew"]).parse(fd.get("kind")),
    p_audience:z.enum(["employee","responsible","admin"]).parse(fd.get("audience")),
    p_title:title.parse(fd.get("title")),
-   p_description:String(fd.get("description")||"").trim().slice(0,2000),
+   p_description:eventDocumentDescriptionPreview(String(fd.get("description")||"").trim()),
    p_storage_path:path,p_file_name:safeUploadName(file.name),
    p_mime_type:file.type,p_file_size_bytes:file.size,
    p_offline_critical:fd.get("offline_critical")==="on"
  }
- check(await db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}))
- await confirmUploadedEventDocument(db,a.id,args,()=>db.rpc("upt_create_event_document",args))
+ await uploadEventDocumentOnce(path,()=>db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}),signal)
+ await confirmUploadedEventDocument(db,a.id,args,active=>platformRpcOnce(db,"upt_create_event_document",args,active),signal)
 }
-async function geoapify(key:string,path:string,params:URLSearchParams){
+async function geoapify(key:string,path:string,params:URLSearchParams,signal:AbortSignal){
+ signal.throwIfAborted()
  if(!key)throw Error("Geoapify unavailable")
+ const boundary=AbortSignal.any([signal,AbortSignal.timeout(8000)])
  params.set("apiKey",key)
  const response=await fetch("https://api.geoapify.com/v1/"+path+"?"+params,{
-  headers:{Accept:"application/json"},cache:"no-store",signal:AbortSignal.timeout(8000)
+  headers:{Accept:"application/json"},cache:"no-store",redirect:"manual",signal:boundary
  })
  if(!response.ok)throw Error("Online route unavailable")
- const data=await readBoundedUpstreamJson(response,path==="routing"?1024*1024:256*1024)
+ const data=await readBoundedUpstreamJson(response,path==="routing"?1024*1024:256*1024,boundary)
  if(!data||typeof data!=="object")throw Error("Online route unavailable")
  return data as any
 }
-async function geoPoint(key:string,address:string){
+async function geoPoint(key:string,address:string,signal:AbortSignal){
  const query=new URLSearchParams({text:address,format:"json",limit:"1",lang:"nl"})
- const data=await geoapify(key,"geocode/search",query)
+ const data=await geoapify(key,"geocode/search",query,signal)
  const row=data.results?.[0]
- if(!Number.isFinite(row?.lat)||!Number.isFinite(row?.lon))throw Error("Invalid online location")
- return {latitude:row.lat as number,longitude:row.lon as number}
+ const point=parseDriverRoutePoint(row?.lat,row?.lon)
+ if(!point)throw Error("Invalid online location")
+ return point
 }
-async function routeEstimate(key:string,from:{latitude:number;longitude:number},to:{latitude:number;longitude:number}){
+async function routeEstimate(key:string,from:{latitude:number;longitude:number},to:{latitude:number;longitude:number},signal:AbortSignal){
  const query=new URLSearchParams({waypoints:from.latitude+","+from.longitude+"|"+to.latitude+","+to.longitude,mode:"drive"})
- const data=await geoapify(key,"routing",query)
- const props=data.features?.[0]?.properties
- if(!Number.isFinite(props?.time)||props.time<0||props.time>1440*60||
-    !Number.isFinite(props.distance)||props.distance<0||props.distance>2000*1000)
-  throw Error("No valid route estimate")
- return {minutes:Math.max(1,Math.ceil(props.time/60)),kilometers:Math.round(props.distance/10)/100}
+ const data=await geoapify(key,"routing",query,signal)
+ const estimate=parseDriverRouteEstimate(data.features?.[0]?.properties)
+ if(!estimate)throw Error("No valid route estimate")
+ return estimate
+}
+type DriverShiftReply={
+ data:{id:string;event_id:string;workplace_id:string;user_id:string;status?:string;
+  workplaces?:{name?:string};events?:{address?:unknown;latitude?:unknown;longitude?:unknown}}|null
+ error:unknown
 }
 class DriverTripUnconfirmed extends Error{}
-const driverTripCopy={
- nl:"Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.",
- fr:"Enregistrement non confirmé. Vérifiez les tâches avant de réessayer.",
- en:"Save unconfirmed. Check Tasks before retrying.",
- de:"Speichern nicht bestätigt. Prüfe die Aufgaben vor einem neuen Versuch.",
-} as const
-function driverTripUnconfirmed(request:Request){
- const language=request.headers.get("cookie")?.split(";").map(x=>x.trim())
-  .find(x=>x.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
- const locale=parseUiLocale(language)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
- return Response.json({code:"driver_trip_unconfirmed",error:driverTripCopy[locale]},
-  {status:409,headers:{"Cache-Control":"private, no-store"}})
-}
-async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|(()=>Promise<string>)){
- if(!await approvedAdmin(db,a))throw Error("Admin privilege required")
+class DriverShiftUnavailable extends Error{}
+async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|(()=>Promise<string>),signal:AbortSignal){
+ if(!await withRequestDeadline(3500,()=>approvedAdmin(db,a),signal))throw Error("Admin privilege required")
  const shiftId=uuid(fd.get("shift_id"))
  const direction=z.enum(["pickup","dropoff"]).parse(fd.get("direction"))
  const passenger=title.parse(fd.get("passenger_name"))
@@ -273,23 +321,26 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  const guestId=guest?uuid(guest):null
  const localTime=String(fd.get("scheduled_at")||"")
  const scheduled=parseBrusselsRosterTime(localTime)
- const {data:shift,error}=await db.from("shifts")
+ const selectedShift=await withRequestDeadline(3500,deadline=>requestQueryOnce<DriverShiftReply>(db.from("shifts")
   .select("id,event_id,workplace_id,user_id,status,workplaces(name),events(address,latitude,longitude)")
-  .eq("id",shiftId).single()
- if(error||!shift||shift.status==="cancelled"||!/driver/i.test(shift.workplaces?.name||"")||!shift.events)
+  .eq("id",shiftId).maybeSingle(),deadline),signal).catch(()=>null)
+ if(selectedShift?.error!==null)throw new DriverShiftUnavailable()
+ const {data:shift}=selectedShift
+ if(!shift||!confirmedDriverTripShift(shift,shiftId)||shift.status==="cancelled"||!/driver/i.test(shift.workplaces?.name||"")||!shift.events)
   throw Error("Valid Driver shift required")
  let minutes:number,kilometers:number
  if(fd.get("use_online_route")==="on"){
-  const ev=shift.events
-  const eventAddress=String(ev.address||"").trim()
-  if((ev.latitude==null||ev.longitude==null)&&!eventAddress)throw Error("Event address or coordinates required; enter a manual route instead")
-  const geoKey=typeof geoKeySource==="string"?geoKeySource:await geoKeySource()
-  const start=ev.latitude!=null&&ev.longitude!=null
-   ?{latitude:Number(ev.latitude),longitude:Number(ev.longitude)}
-   :await geoPoint(geoKey,eventAddress)
-  const end=await geoPoint(geoKey,address)
-  const route=await routeEstimate(geoKey,start,end)
-  minutes=route.minutes;kilometers=route.kilometers
+  try{
+   const ev=shift.events
+   const eventAddress=String(ev.address||"").trim()
+   const eventPoint=parseDriverRoutePoint(ev.latitude,ev.longitude,true)
+   if(!eventPoint&&!eventAddress)return {code:"driver_route_unavailable" as const}
+   const geoKey=typeof geoKeySource==="string"?geoKeySource:await withRequestDeadline(3500,()=>geoKeySource(),signal)
+   const start=eventPoint??await geoPoint(geoKey,eventAddress,signal)
+   const end=await geoPoint(geoKey,address,signal)
+   const route=await routeEstimate(geoKey,start,end,signal)
+   minutes=route.minutes;kilometers=route.kilometers
+  }catch{return {code:"driver_route_unavailable" as const}}
  }else{
   const m=String(fd.get("manual_travel_minutes")??"").trim()
   const k=String(fd.get("manual_route_km")??"").trim()
@@ -301,43 +352,29 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  const notify=new Date(scheduled.getTime()-(minutes+15)*60000).toISOString()
  const taskTitle=(direction==="pickup"?"Ophalen · ":"Afzetten · ")+passenger
  const description=phone+" · "+address+" · "+scheduled.toLocaleString("nl-BE",{timeZone:"Europe/Brussels"})
- const {data:created,error:insertError}=await db.rpc("upt_create_assigned_task",{
-  p_event:shift.event_id,p_workplace:shift.workplace_id,p_user:shift.user_id,
-  p_title:taskTitle,p_description:description
- })
- if(insertError||!created)throw Error("Driver task creation failed")
- const id=uuid(created)
- let timer:ReturnType<typeof setTimeout>|undefined
- let rejected=false
- try{
-  const result=await Promise.race([
-   db.rpc("upt_set_driver_task_details",{
-    p_task:id,p_direction:direction,p_passenger_name:passenger,p_passenger_phone:phone,
-    p_address:address,p_scheduled_at:scheduled.toISOString(),
-    p_estimated_drive_minutes:minutes,p_notify_at:notify,p_expected_km:kilometers,
-    p_guestlist_entry:guestId
-   }),
-   new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),8000)}),
-  ])
-  if(result&&!result.error)return
-  const error=result?.error
-  // Only an explicit database rejection proves the details did not commit.
-  rejected=!!error&&"code" in error&&
-   ["P0001","22023","23503","23514","42501"].includes(String(error.code))
- }catch{/* An interrupted response says nothing about commit status. */}
- finally{clearTimeout(timer)}
- if(rejected){
-  check(await db.from("tasks").delete().eq("id",id))
+ const id=await confirmAssignedTaskCreation(active=>
+  platformRpcOnce(db,"upt_create_assigned_task",{
+   p_event:shift.event_id,p_workplace:shift.workplace_id,p_user:shift.user_id,
+   p_title:taskTitle,p_description:description
+  },active),undefined,signal)
+ if(id===null)throw new DriverTripUnconfirmed()
+ if(id===false)throw Error("Driver task creation rejected")
+ const scheduledIso=scheduled.toISOString()
+ const proof={task_id:id,direction,guestlist_entry_id:guestId,scheduled_at:scheduledIso,
+  notify_at:notify,estimated_drive_minutes:minutes,expected_km:kilometers}
+ const outcome=await confirmDriverTripSave(proof,active=>platformRpcOnce(db,"upt_set_driver_task_details",{
+  p_task:id,p_direction:direction,p_passenger_name:passenger,p_passenger_phone:phone,
+  p_address:address,p_scheduled_at:scheduledIso,p_estimated_drive_minutes:minutes,p_notify_at:notify,
+  p_expected_km:kilometers,p_guestlist_entry:guestId
+ },active),signal=>db.from("driver_task_details")
+  .select("task_id,direction,guestlist_entry_id,scheduled_at,notify_at,estimated_drive_minutes,expected_km")
+  .eq("task_id",id).retry(false).abortSignal(signal).maybeSingle(),undefined,undefined,signal)
+ if(outcome==="saved")return
+ if(outcome==="rejected"){
+  if(!await confirmedTaskCleanup(id,signal=>db.from("tasks").delete().eq("id",id).select("id")
+   .retry(false).abortSignal(signal).maybeSingle(),undefined,signal))throw new DriverTripUnconfirmed()
   throw Error("Driver trip rejected")
  }
- try{
-  const {data:row,error}=await db.from("driver_task_details")
-   .select("task_id,direction,guestlist_entry_id,scheduled_at,notify_at,estimated_drive_minutes,expected_km")
-   .eq("task_id",id).retry(false).abortSignal(AbortSignal.timeout(6000)).maybeSingle()
-  if(!error&&row?.task_id===id&&row.direction===direction&&row.guestlist_entry_id===guestId&&
-     Date.parse(row.scheduled_at)===scheduled.getTime()&&Date.parse(row.notify_at)===Date.parse(notify)&&
-     row.estimated_drive_minutes===minutes&&row.expected_km!=null&&Number(row.expected_km)===kilometers)return
- }catch{/* No deletion or retry when the saved result cannot be established. */}
  throw new DriverTripUnconfirmed()
 }
 export async function finalCrewActionResponse(
@@ -348,25 +385,32 @@ export async function finalCrewActionResponse(
  const upload=name==="createEventDocument"||name==="createPriceListDocument"
  const photos=name.includes("Briefing")||name.includes("PersonalInstruction")||name==="createTask"
  const size=photos?64*1024*1024:upload?22*1024*1024:64*1024
- const parsed=await parseMegaRequest(req,db,selected,0,size)
+ const parsed=await parseBoundedMegaRequest(req,db,selected,0,size)
  if(!parsed.ok)return parsed.response
  const {fd,actor,db:client}=parsed
  try{
   switch(name){
    case "createBriefing":case "createPersonalInstruction":
    case "updateBriefing":case "updatePersonalInstruction":
-    await briefing(fd,client,actor,name);break
-   case "createTask":await task(fd,client,actor);break
-   case "createEventDocument":await document(fd,client,actor,false);break
-   case "createPriceListDocument":await document(fd,client,actor,true);break
-   case "createDriverTransportTask":await driver(fd,client,actor,geoKey);break
+    await briefing(fd,client,actor,name,req.signal);break
+   case "createTask":await task(fd,client,actor,req.signal);return done({saved:true})
+   case "createEventDocument":await document(fd,client,actor,false,req.signal);break
+   case "createPriceListDocument":await document(fd,client,actor,true,req.signal);break
+   case "createDriverTransportTask":{
+    const result=await driver(fd,client,actor,geoKey,req.signal)
+    return result?done(result,false):done()
+   }
    default:return failure(404,"unknown_action")
   }
   return done()
  }catch(error){
+  if(error instanceof CrewPreflightUnavailable)return failure(503,"action_failed")
+  if(error instanceof WorkAttachmentCountUnavailable)return workAttachmentCountUnavailableResponse(req)
   if(error instanceof WorkAttachmentUnconfirmed)return workAttachmentUnconfirmedResponse(req)
   if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(req)
-  if(error instanceof DriverTripUnconfirmed)return driverTripUnconfirmed(req)
+  if(error instanceof DriverShiftUnavailable)return failure(503,"action_unavailable")
+  if(error instanceof DriverTripUnconfirmed)return taskWriteUnconfirmed(req,"driver_trip_unconfirmed")
+  if(error instanceof TaskSaveUnconfirmed)return taskWriteUnconfirmed(req)
   return failure(422,"action_failed")
  }
 }

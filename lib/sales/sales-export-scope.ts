@@ -10,7 +10,7 @@ export async function confirmedSalesExportDesk(eventId:string,workplaceId:string
  data:{id:unknown;event_id:unknown;name:unknown}|null;error:unknown
 }>){
  const {data,error}=await read()
- if(error)throw Error('Sales workplace unavailable')
+ if(error!==null)throw Error('Sales workplace unavailable')
  if(!data)return null
  if(data.id!==workplaceId||data.event_id!==eventId||typeof data.name!=='string')throw Error('Mismatched sales workplace')
  return {id:workplaceId,name:data.name}

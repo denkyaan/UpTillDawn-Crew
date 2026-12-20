@@ -12,10 +12,22 @@ const templateLabels={
  de:{button:'Crewbriefing-Vorlage verwenden',confirm:'Vorhandenen Titel und Text durch die Crewbriefing-Vorlage ersetzen?',success:'Vorlage eingefügt. Ersetzen Sie vor der Veröffentlichung alle Felder in [ ] durch die korrekten Eventinformationen.',review:'Zu prüfende Felder',ready:'Briefing bereit zur Prüfung',titleMissing:'Titel fehlt',bodyMissing:'Anweisungen fehlen',importTitle:'Titel',importBody:'Anweisungen',importJoin:' und ',importDone:'importiert. Prüfen Sie das Briefing vor dem Speichern.',importImages:'eingebettete Bilder werden automatisch als Anhänge gespeichert. Prüfen Sie alles vor dem Speichern.',importEmpty:'Kein lesbarer Briefingtext gefunden. Prüfen Sie die Datei oder füllen Sie das Briefing manuell aus.',importReading:'Datei wird gelesen…',importFailed:'Analyse fehlgeschlagen.',importHeading:'Briefing importieren',importDescription:'Auf diesem Gerät offline und ohne externe KI-API importieren. Titel und Anweisungen vor dem Speichern prüfen.',importFormats:'PDF, DOCX, PPTX, XLSX, TXT, CSV, JPG, PNG oder WEBP · maximal 20 MB. Bilder aus DOCX-, PPTX- und XLSX-Dateien werden nach Möglichkeit automatisch angehängt.',titlePlaceholder:'Titel'}
 } as const
 const recoveryCopy={
- nl:{remove:'Importbijlagen losmaken (tekst behouden)',retry:'Dit bestand opnieuw lezen',tooLong:'Tekst te lang. Kort de instructies in tot maximaal {limit} tekens om op te slaan. De tekst is niet automatisch ingekort tot die limiet.'},
- fr:{remove:'Retirer les pièces jointes importées (garder le texte)',retry:'Relire ce fichier',tooLong:'Texte trop long. Réduisez les instructions à {limit} caractères maximum pour enregistrer. Le texte n’a pas été raccourci automatiquement à cette limite.'},
- en:{remove:'Remove imported attachments (keep text)',retry:'Read this file again',tooLong:'Text too long. Shorten the instructions to {limit} characters or fewer to save. The text was not automatically shortened to that limit.'},
- de:{remove:'Importierte Anhänge entfernen (Text behalten)',retry:'Diese Datei erneut lesen',tooLong:'Text zu lang. Kürze die Anweisungen zum Speichern auf höchstens {limit} Zeichen. Der Text wurde nicht automatisch auf diese Länge gekürzt.'},
+ nl:{cancel:'Import annuleren',timeout:'Het lezen duurt te lang. Probeer opnieuw of vul de briefing handmatig in.',remove:'Importbijlagen losmaken (tekst behouden)',retry:'Dit bestand opnieuw lezen',tooLong:'Tekst te lang. Kort de instructies in tot maximaal {limit} tekens om op te slaan. De tekst is niet automatisch ingekort tot die limiet.'},
+ fr:{cancel:'Annuler l’importation',timeout:'La lecture prend trop de temps. Réessayez ou remplissez le briefing manuellement.',remove:'Retirer les pièces jointes importées (garder le texte)',retry:'Relire ce fichier',tooLong:'Texte trop long. Réduisez les instructions à {limit} caractères maximum pour enregistrer. Le texte n’a pas été raccourci automatiquement à cette limite.'},
+ en:{cancel:'Cancel import',timeout:'Reading is taking too long. Retry or fill in the briefing manually.',remove:'Remove imported attachments (keep text)',retry:'Read this file again',tooLong:'Text too long. Shorten the instructions to {limit} characters or fewer to save. The text was not automatically shortened to that limit.'},
+ de:{cancel:'Import abbrechen',timeout:'Das Lesen dauert zu lange. Versuche es erneut oder fülle das Briefing manuell aus.',remove:'Importierte Anhänge entfernen (Text behalten)',retry:'Diese Datei erneut lesen',tooLong:'Text zu lang. Kürze die Anweisungen zum Speichern auf höchstens {limit} Zeichen. Der Text wurde nicht automatisch auf diese Länge gekürzt.'},
+} as const
+const attachmentOnly={
+ nl:'Afbeeldingen toegevoegd als bijlage. Er is geen tekst geïmporteerd.',
+ fr:'Images ajoutées en pièces jointes. Aucun texte n’a été importé.',
+ en:'Images attached. No text was imported.',
+ de:'Bilder hinzugefügt. Es wurde kein Text importiert.',
+} as const
+const preservedEdit={
+ nl:'Je wijzigingen zijn behouden. Lees het bestand opnieuw om de tekst te importeren.',
+ fr:'Vos modifications ont été conservées. Relisez le fichier pour importer le texte.',
+ en:'Your edits were kept. Read the file again to import its text.',
+ de:'Deine Änderungen wurden beibehalten. Lies die Datei erneut, um den Text zu importieren.',
 } as const
 const fieldLabels={
  nl:{file:'Briefingbestand',body:'Instructies',bodyHelp:'Beschrijf wat de crew moet weten vóór en tijdens de shift.'},
@@ -31,12 +43,17 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
  const [title,setTitle]=useState(defaultTitle),[body,setBody]=useState(defaultBody),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),extractedRef=useRef<HTMLInputElement>(null)
  const [importFailed,setImportFailed]=useState(false),[hasSource,setHasSource]=useState(false)
  const fileRef=useRef<HTMLInputElement>(null),bodyRef=useRef<HTMLTextAreaElement>(null)
+ const editRevision=useRef(0),activeImport=useRef<AbortController|null>(null)
+ useEffect(()=>()=>{activeImport.current?.abort();activeImport.current=null},[])
  const issueId=useId(),formatId=useId(),bodyHelpId=useId()
  const fields=fieldLabels[locale]
  const recovery=recoveryCopy[locale]
  const lengthError=body.trim().length>CREW_BRIEFING_BODY_LIMIT?
   recovery.tooLong.replace('{limit}',new Intl.NumberFormat(locale).format(CREW_BRIEFING_BODY_LIMIT)):''
- useEffect(()=>{bodyRef.current?.setCustomValidity(lengthError)},[lengthError])
+ // A disabled file picker is omitted from FormData. Prevent native submission
+ // until the import settles, so a save cannot silently use the previous draft.
+ const submissionError=busy?t.importReading:lengthError
+ useEffect(()=>{bodyRef.current?.setCustomValidity(submissionError)},[submissionError])
  const review=crewBriefingReview(title,body)
  const unresolved=review.missing
  function updateExtracted(files?:FileList){
@@ -47,19 +64,34 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
   field.dispatchEvent(new Event('change',{bubbles:true}))
  }
  function removeImport(){
+  const previous=activeImport.current;activeImport.current=null;previous?.abort();setBusy(false)
   if(fileRef.current)fileRef.current.value=''
   setHasSource(false);setImportFailed(false);setMessage('')
   updateExtracted()
  }
  async function analyze(file:File){
-  setBusy(true);setImportFailed(false);setMessage(t.importReading);updateExtracted()
+  activeImport.current?.abort()
+  const current=new AbortController();activeImport.current=current
+  const initialRevision=editRevision.current
+  setBusy(true);setImportFailed(false);setMessage('');updateExtracted()
   try{
    // Every supported format is processed locally, including Office media.
    // No upload or paid AI service is needed for this import.
-   const result=await importBriefingLocally(file,locale)
-   if(!result.title?.trim()&&!result.instructions?.trim())throw new Error(t.importEmpty)
-   if(result.title?.trim())setTitle(result.title)
-   if(result.instructions?.trim())setBody(result.instructions)
+   const result=await importBriefingLocally(file,locale,current.signal)
+   if(activeImport.current!==current)return
+   if(editRevision.current!==initialRevision){
+    setMessage(preservedEdit[locale]);setImportFailed(true)
+    return
+   }
+   if(!result.title?.trim()&&!result.instructions?.trim()&&!result.images.length)throw new Error(t.importEmpty)
+   // Keep the original bytes and use the validated type for the attachment too.
+   // The server still performs its normal upload checks.
+   const input=fileRef.current
+   if(result.normalizedAttachment&&input?.files?.[0]===file){
+    const attachment=new DataTransfer()
+    attachment.items.add(result.normalizedAttachment)
+    input.files=attachment.files
+   }
    let extracted=0
    if(extractedRef.current&&result.images.length){
     const transfer=new DataTransfer()
@@ -67,13 +99,16 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
     extracted=transfer.files.length
     updateExtracted(transfer.files)
    }
+   if(result.title?.trim())setTitle(result.title)
+   if(result.instructions?.trim())setBody(result.instructions)
    const importedParts=[result.title?.trim()?t.importTitle:null,result.instructions?.trim()?t.importBody:null].filter(Boolean).join(t.importJoin)
-   setMessage(extracted?importedParts+" "+t.importDone+" "+extracted+" "+t.importImages:importedParts+" "+t.importDone)
+   setMessage(!importedParts&&extracted?attachmentOnly[locale]:extracted?importedParts+" "+t.importDone+" "+extracted+" "+t.importImages:importedParts+" "+t.importDone)
   }catch(error){
+   if(activeImport.current!==current)return
    const result={error:error instanceof Error?error.message:null}
-   setMessage(humanizeAppError(result.error||t.importFailed,locale))
+   setMessage(error instanceof DOMException&&error.name==='TimeoutError'?recovery.timeout:humanizeAppError(result.error||t.importFailed,locale))
    setImportFailed(true)
-  }finally{setBusy(false)}
+  }finally{if(activeImport.current===current){activeImport.current=null;setBusy(false)}}
  }
  return <>
   <div className="grid gap-2 rounded-xl border border-dashed p-4">
@@ -85,14 +120,14 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
    <input ref={extractedRef} name="photos" type="file" multiple className="hidden" tabIndex={-1} aria-hidden="true"/>
    <span id={formatId} className="text-xs text-muted-foreground">{t.importFormats}</span>
    <OfflineOcrPrepButton locale={locale}/>
-   {message&&<span role="status" className="text-xs">{message}</span>}
-   {hasSource&&<button type="button" className="justify-self-start rounded-lg border px-3 py-2 text-sm" disabled={busy} onClick={removeImport}>{recovery.remove}</button>}
+   {(busy||message)&&<span role="status" className="text-xs">{busy?t.importReading:message}</span>}
+   {hasSource&&<button type="button" className="justify-self-start rounded-lg border px-3 py-2 text-sm" onClick={removeImport}>{busy?recovery.cancel:recovery.remove}</button>}
    {importFailed&&<button type="button" className="justify-self-start rounded-lg border px-3 py-2 text-sm" disabled={busy}
     onClick={()=>{const file=fileRef.current?.files?.[0];if(file)void analyze(file)}}>{recovery.retry}</button>}
   </div>
-  <button type="button" className="rounded-lg border px-3 py-2 text-sm font-semibold" onClick={event=>{if((title.trim()||body.trim())&&!window.confirm(t.confirm))return;const form=event.currentTarget.closest('form');const data=form?new FormData(form):null;const workplaceId=String(data?.get('workplace_id')||'');const selectedEventId=String(data?.get('event_id')||'');const workplace=workplaceContexts.find(item=>item.id===workplaceId&&(!selectedEventId||item.event_id===selectedEventId));const eventId=selectedEventId||workplace?.event_id||'';const context=eventContexts.find(item=>item.id===eventId);const draft=generateCrewBriefingDraft({...context,name:context?.name||(!selectedEventId?eventName:undefined),workplace:workplace?.name});setTitle(draft.title);setBody(draft.body);setMessage(t.success)}}>{t.button}</button>
-  <label className="grid gap-1 text-sm font-semibold"><span>{t.titlePlaceholder}</span><input name="title" required className="border bg-background p-3 font-normal" value={title} onChange={event=>setTitle(event.target.value)}/></label>
-  <label className="grid gap-1 text-sm font-semibold"><span>{fields.body}</span><textarea ref={bodyRef} name="body" required aria-invalid={Boolean(lengthError)} aria-describedby={lengthError?bodyHelpId+' '+issueId:bodyHelpId} placeholder={bodyPlaceholder} className="min-h-28 border bg-background p-3 font-normal" value={body} onChange={event=>setBody(event.target.value)}/></label>
+  <button type="button" className="rounded-lg border px-3 py-2 text-sm font-semibold" onClick={event=>{if((title.trim()||body.trim())&&!window.confirm(t.confirm))return;const form=event.currentTarget.closest('form');const data=form?new FormData(form):null;const workplaceId=String(data?.get('workplace_id')||'');const selectedEventId=String(data?.get('event_id')||'');const workplace=workplaceContexts.find(item=>item.id===workplaceId&&(!selectedEventId||item.event_id===selectedEventId));const eventId=selectedEventId||workplace?.event_id||'';const context=eventContexts.find(item=>item.id===eventId);const draft=generateCrewBriefingDraft({...context,name:context?.name||(!selectedEventId?eventName:undefined),workplace:workplace?.name});editRevision.current++;setTitle(draft.title);setBody(draft.body);setMessage(t.success)}}>{t.button}</button>
+  <label className="grid gap-1 text-sm font-semibold"><span>{t.titlePlaceholder}</span><input name="title" required className="border bg-background p-3 font-normal" value={title} onChange={event=>{editRevision.current++;setTitle(event.target.value)}}/></label>
+  <label className="grid gap-1 text-sm font-semibold"><span>{fields.body}</span><textarea ref={bodyRef} name="body" required aria-invalid={Boolean(lengthError)} aria-describedby={lengthError?bodyHelpId+' '+issueId:bodyHelpId} placeholder={bodyPlaceholder} className="min-h-28 border bg-background p-3 font-normal" value={body} onChange={event=>{editRevision.current++;setBody(event.target.value)}}/></label>
   <p id={bodyHelpId} className="text-xs text-muted-foreground">{fields.bodyHelp}</p>
   {lengthError&&<p id={issueId} role="alert" className="text-sm text-red-400" data-no-translate>{lengthError}</p>}
   {(title.trim()||body.trim())&&<div role="status" aria-live="polite" className={`rounded-lg border p-3 text-sm ${review.ready?'border-emerald-500/40 bg-emerald-500/10':'border-amber-500/40 bg-amber-500/10'}`}> <strong>{review.ready?t.ready:t.review}</strong>{!review.ready&&<ul className="mt-2 list-disc pl-5">{review.issues.includes('title')&&<li>{t.titleMissing}</li>}{review.issues.includes('body')&&<li>{t.bodyMissing}</li>}{unresolved.map(item=><li key={item}>{item}</li>)}</ul>}</div>}

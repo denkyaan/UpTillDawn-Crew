@@ -28,8 +28,11 @@ test("all 12 portable admin actions retain original registry and have real SQL a
   assert.ok(deniedCalls.includes(name),"Non-admin rollback deny test missing "+name)
   assert.ok(successCalls.includes(name),"Authorized positive rollback test missing "+name)
  }
- assert.ok(source.includes('db.rpc("upt_is_admin",{uid:user.id})'))
- assert.ok(source.includes('db.rpc("upt_is_approved")'))
+ assert.ok(source.includes('platformRpcOnce(db,"upt_is_admin",{uid:user.id},signal)'))
+ assert.ok(source.includes('platformRpcOnce(db,"upt_is_approved",undefined,signal)'))
+ assert.ok(source.includes('const pending=db.rpc(name,args)'))
+ assert.ok(source.includes('approved!==true||isAdmin!==true'))
+ assert.ok(source.indexOf('if(access!=="ready")')<source.indexOf('const command=originalAdminCommand(selected,args[0])'))
  assert.ok(source.includes("originalAdminCommand(selected,args[0])"))
 })
 

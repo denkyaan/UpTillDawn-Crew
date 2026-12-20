@@ -1,3 +1,4 @@
+import {addressRpc} from './fixtures/address-rpc.mjs'
 import test from "node:test"
 import assert from "node:assert/strict"
 import {readBoundedFormData} from "../../lib/bounded-form-data.ts"
@@ -11,7 +12,7 @@ const makeAdmin=(body,extra={})=>new Request(origin+"/api/auth/admin-login",{
  method:"POST",body,headers:{Origin:origin,"Sec-Fetch-Site":"same-origin",...extra}})
 const adminEnv={SUPABASE_URL:qa,SUPABASE_ANON_KEY:"sb_publishable_fixture",
  MAIN_AUTH_RUNTIME:{runtimeConfiguration:async()=>({protocol:"main-auth-native-v1",projectUrl:qa,values:{}})}}
-const signedDb={rpc:async name=>({data:name==="upt_is_approved"?true:{allowed:true},error:null})}
+const signedDb={rpc:addressRpc(async name=>({data:name==="upt_is_approved"?true:{allowed:true},error:null}))}
 const addressUrl=language=>origin+"/api/geocode/autocomplete?q=Kerkstraat&lang="+language
 test("Admin no-JS URL-encoded form remains bounded and is compiled from original source",async()=>{
  const body=new URLSearchParams({email:"",password:"a+b& z é"})
@@ -114,4 +115,20 @@ test("all original HTTP routes are native or explicitly denied; seven private co
  assert.equal(report.configurationDependentMethodPairs,7)
  assert.equal(report.allOriginalPairsAccountedFor,true)
  assert.equal(report.fullCutoverAllowed,false)
+})
+
+test("returning a provider error does not wait for response cleanup",async()=>{
+ let clean
+ let cancellationRequested=false
+ const cleanup=new Promise(resolve=>{clean=resolve})
+ const stream=new ReadableStream({
+  start(controller){controller.enqueue(new Uint8Array(120))},
+  cancel(){cancellationRequested=true;return cleanup},
+ })
+ let timer
+ try{
+  const timeBox=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("provider cleanup held the UI response")),500)})
+  assert.equal(await Promise.race([readBoundedUpstreamJson(new Response(stream),100),timeBox]),null)
+  assert.equal(cancellationRequested,true)
+ }finally{clearTimeout(timer);clean()}
 })

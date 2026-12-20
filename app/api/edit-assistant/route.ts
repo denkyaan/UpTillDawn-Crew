@@ -1,8 +1,11 @@
+import {awaitMakerProposal,MakerProposalWaitError} from "@/lib/maker-proposal-wait"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { z } from "zod"
 import { readStrictJson } from "@/lib/strict-json-body"
 import { cookies } from "next/headers"
 import { createClient } from "@/lib/supabase/crew-server"
+import {signedReadAccess,SIGNED_ACCESS_UNAVAILABLE} from "@/lib/god-session-check"
+import {withRequestDeadline} from "@/lib/request-deadline"
 
 export const runtime = "nodejs"
 
@@ -103,23 +106,28 @@ export async function POST(request:Request){
   if(crossSite(request))return Response.json({error:"Ongeldige oorsprong."},{status:403})
 
   const supabase=await createClient()
-  const {data:{user}}=await supabase.auth.getUser()
+  const unavailable=()=>Response.json({error:SIGNED_ACCESS_UNAVAILABLE},{status:503,headers:{"Cache-Control":"no-store"}})
+  let user:Awaited<ReturnType<typeof supabase.auth.getUser>>["data"]["user"]
+  try{({data:{user}}=await withRequestDeadline(4500,()=>supabase.auth.getUser(),request.signal))}
+  catch{return unavailable()}
   let authorized=false
   if(user){
-    const {data:isOwner}=await supabase.rpc("upt_current_is_owner")
-    authorized=isOwner===true
+    const owner=await signedReadAccess(()=>supabase.rpc("upt_current_is_owner"),request.signal)
+    if(owner==="unavailable")return unavailable()
+    authorized=owner==="active"
   }
   if(!authorized){
     const token=(await cookies()).get("uptilldawn-god-session")?.value
     if(token){
-      const {data:valid}=await supabase.rpc("upt_god_session_valid",{p_token:token})
-      authorized=valid===true
+      const session=await signedReadAccess(()=>supabase.rpc("upt_god_session_valid",{p_token:token}),request.signal)
+      if(session==="unavailable")return unavailable()
+      authorized=session==="active"
     }
   }
   if(!authorized)return Response.json({error:"God Mode sessie vereist."},{status:403})
 
   let body:unknown
-  try{body=await readStrictJson(request,128_000)}
+  try{body=await readStrictJson(request,128_000,{signal:request.signal,timeoutMs:3500})}
   catch(error){return Response.json({error:"Ongeldige AI-aanvraag."},{
     status:error instanceof Error&&error.message==='too_large'?413:400,
   })}
@@ -130,10 +138,8 @@ export async function POST(request:Request){
   try{
     const {env}=getCloudflareContext()
     ai=(env as {AI?:WorkersAiBinding}).AI
-  }catch(error){
-    console.error("[Edit assistant] Cloudflare context unavailable",{
-      message:error instanceof Error?error.message:"unknown",
-    })
+  }catch{
+    console.error("[Edit assistant] Cloudflare context unavailable")
   }
 
   if(!ai){
@@ -157,7 +163,8 @@ export async function POST(request:Request){
   ].join("\n")
 
   try{
-    const raw=await ai.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{
+    const model=ai
+    const raw=await awaitMakerProposal(request,()=>model.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{
       messages:[
         {role:"system",content:system},
         {role:"user",content:JSON.stringify({
@@ -173,7 +180,7 @@ export async function POST(request:Request){
       },
       max_tokens:700,
       temperature:0.1,
-    })
+    }))
 
     const result=normalizeAiResult(raw)
     if(!result){
@@ -189,9 +196,11 @@ export async function POST(request:Request){
       provider:"cloudflare-workers-ai",
     })
   }catch(error){
+    if(error instanceof MakerProposalWaitError)return Response.json({error:error.message},{status:error.status,headers:{"Cache-Control":"no-store"}})
     const message=error instanceof Error?error.message:"unknown"
-    console.error("[Edit assistant] Workers AI request failed",{message})
     const quota=/neuron|quota|limit|capacity|429|3040/i.test(message)
+    // Provider errors can echo the proposal or upstream configuration.
+    console.error("[Edit assistant] Workers AI request failed",{reason:quota?"capacity":"unavailable"})
     return Response.json({
       error:quota
         ?"De gratis AI-daglimiet of capaciteit is tijdelijk bereikt. Probeer later opnieuw; de gratis limiet wordt dagelijks vernieuwd."

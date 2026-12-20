@@ -4,6 +4,7 @@
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {isIntegrationProvider,parseIntegrationConfiguration}
  from "../../../lib/administration/integration-credentials.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {openOAuthToken,validMasterKey} from "./provider-oauth.ts"
 
 export type NativeIntegrationReadEnv={
@@ -12,6 +13,11 @@ export type NativeIntegrationReadEnv={
  UPT_MIGRATION_OAUTH_ENABLED?:string
 }
 type Db=Pick<SupabaseClient,"rpc">
+export function singleIntegrationRead(query:ReturnType<Db["rpc"]>,signal?:AbortSignal){
+ const once=query.retry?.(false)??query
+ return signal?(once.abortSignal?.(signal)??once):once
+}
+const integrationReadDeadlineMs=7000
 const noStore={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"} as const
 const json=(payload:unknown,status=200)=>Response.json(payload,{status,headers:noStore})
 function weeztixCallback(request:Request,env:NativeIntegrationReadEnv):string|null{
@@ -29,14 +35,17 @@ function weeztixCallback(request:Request,env:NativeIntegrationReadEnv):string|nu
 export async function nativeIntegrationsSummary(
  db:Db,request:Request,env:NativeIntegrationReadEnv
 ):Promise<Response>{
- try{
-  const {data:allowed,error:accessError}=await db.rpc("upt_can_manage_integrations")
+ let checkingAccess=true
+ try{return await withRequestDeadline(integrationReadDeadlineMs,async signal=>{
+  const {data:allowed,error:accessError}=await singleIntegrationRead(db.rpc("upt_can_manage_integrations"),signal)
   if(accessError)return json({error:"forbidden"},503)
   if(allowed!==true)return json({error:"forbidden"},403)
+  signal.throwIfAborted()
+  checkingAccess=false
   const [listResult,auditResult,weeztixResult]=await Promise.all([
-   db.rpc("upt_integration_credentials",{p_action:"list",p_provider:null,p_ciphertext:null}),
-   db.rpc("upt_integration_audit_recent",{p_limit:15}),
-   db.rpc("upt_integration_credentials",{p_action:"read",p_provider:"weeztix",p_ciphertext:null})
+   singleIntegrationRead(db.rpc("upt_integration_credentials",{p_action:"list",p_provider:null,p_ciphertext:null}),signal),
+   singleIntegrationRead(db.rpc("upt_integration_audit_recent",{p_limit:15}),signal),
+   singleIntegrationRead(db.rpc("upt_integration_credentials",{p_action:"read",p_provider:"weeztix",p_ciphertext:null}),signal)
   ])
   if(listResult.error||!Array.isArray(listResult.data)||listResult.data.length>100||
    auditResult.error||!Array.isArray(auditResult.data)||auditResult.data.length>15||
@@ -75,5 +84,5 @@ export async function nativeIntegrationsSummary(
    weeztixOauthCallbackUrl:weeztixCallback(request,env),
    secureStoreAvailable:validMasterKey(env.UPT_INTEGRATION_ENCRYPTION_KEY)
   })
- }catch{return json({error:"integration_storage_unavailable"},503)}
+ },request.signal)}catch{return json({error:checkingAccess?"forbidden":"integration_storage_unavailable"},503)}
 }

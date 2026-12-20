@@ -42,7 +42,7 @@ export async function searchBelgianAddresses(query:string,signal:AbortSignal){
  const response=await fetch(url,{headers:{Accept:'application/json'},cache:'no-store',redirect:'manual',
   signal:AbortSignal.any([signal,AbortSignal.timeout(7000)])})
  if(!response.ok)throw Error('belgian_lookup_failed')
- const data=await readBoundedUpstreamJson(response,64*1024)
+ const data=await readBoundedUpstreamJson(response,64*1024,signal)
  if(!Array.isArray(data)||data.length>6)throw Error('invalid_belgian_lookup_response')
  const found=new Map<string,AddressSuggestion>()
  for(const raw of data){

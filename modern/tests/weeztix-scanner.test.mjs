@@ -106,7 +106,9 @@ test("scoped AES credentials + vendor 204 admit; provider reject/404/429 fail cl
  }}
  const original=globalThis.fetch
  const statuses=[[204,200,"admitted",true],[400,409,"provider_rejected",false],
-  [404,404,"ticket_not_found",false],[429,503,"provider_busy",false]]
+  [403,403,"provider_denied",false],[404,404,"ticket_not_found",false],
+  [401,503,"provider_auth_expired",false],[429,503,"provider_busy",false],
+  [502,503,"provider_unavailable",false]]
  try{
   for(const [vendorStatus,status,code,ok] of statuses){
    globalThis.fetch=async(url,init)=>{
@@ -138,7 +140,7 @@ test("missing, wrong event and denied scoped secret cannot reach vendor",async()
   assert.equal(fetched,0)
  }finally{globalThis.fetch=orig}
 })
-test("refresh lease deduplicates rotation and never exposes provider token",async()=>{
+test("refresh lease deduplicates rotation and never exposes provider token, even with a stalled release",async t=>{
  const soon=String(Math.floor(Date.now()/1000)+500)
  const ciphertext=await sealOAuthToken("weeztix",{
   WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",
@@ -147,11 +149,12 @@ test("refresh lease deduplicates rotation and never exposes provider token",asyn
   WEEZTIX_TOKEN_EXPIRES_AT:soon
  },key)
  let claims=0,commits=0,releases=0,providerRequests=0
+ const releaseStarted=Promise.withResolvers(),pendingRelease=Promise.withResolvers()
  const db={rpc:async(name,params)=>{
   if(name==="upt_weeztix_scan_secrets")return {data:{configured:true,ciphertext},error:null}
   if(name==="upt_weeztix_claim_refresh"){claims++;return {data:"33333333-3333-4333-8333-333333333333",error:null}}
   if(name==="upt_weeztix_commit_refresh"){commits++;assert.equal(params.p_previous_ciphertext,ciphertext);return {data:true,error:null}}
-  if(name==="upt_weeztix_release_refresh"){releases++;return {data:true,error:null}}
+  if(name==="upt_weeztix_release_refresh"){releases++;releaseStarted.resolve();return pendingRelease.promise}
   throw Error("unexpected_rpc "+name)
  }}
  const original=globalThis.fetch
@@ -167,10 +170,13 @@ test("refresh lease deduplicates rotation and never exposes provider token",asyn
    assert.equal(init.headers.Authorization,"Bearer new_token_abcdefghijkl")
    return new Response(null,{status:204})
   }
-  const answer=await scanWeeztix(db,env,input)
-  assert.deepEqual(answer,{status:200,body:{ok:true,code:"admitted"}})
+  t.mock.timers.enable({apis:["setTimeout"]})
+  const answer=scanWeeztix(db,env,input)
+  await releaseStarted.promise
+  t.mock.timers.tick(1250)
+  assert.deepEqual(await answer,{status:200,body:{ok:true,code:"admitted"}})
   assert.deepEqual([claims,commits,releases,providerRequests],[1,1,1,1])
- }finally{globalThis.fetch=original}
+ }finally{pendingRelease.resolve({data:true,error:null});t.mock.timers.reset();globalThis.fetch=original}
 })
 test("candidate scanner is scoped to one operational tab and local-only QR decoding",()=>{
  const scanner=src("components/weeztix-scanner.tsx"),ops=src("screens/operations.tsx")
@@ -186,7 +192,7 @@ test("candidate scanner is scoped to one operational tab and local-only QR decod
  const route=src("api/worker.ts")
  assert.ok(route.includes('app.post("/api/v1/tickets/weeztix/scan"'))
  assert.ok(route.includes("Origin"))
- assert.ok(route.includes("scopedActor(c)"))
+ assert.match(route,/withRequestDeadline\(3500,signal=>scopedActor\(c,signal\),c\.req\.raw\.signal\)/)
  const server=src("api/weeztix-scan.ts")
  assert.ok(server.includes('rpc("upt_weeztix_scan_secrets"'))
  assert.ok(server.includes('rpc("upt_weeztix_claim_refresh"'))
@@ -194,4 +200,280 @@ test("candidate scanner is scoped to one operational tab and local-only QR decod
  assert.ok(server.includes('rpc("upt_weeztix_release_refresh"'))
  assert.ok(server.includes('response.status===204'))
  assert.ok(!server.includes("service_role"))
+})
+
+test('native managed scanner refuses an unreadable declared expiry, not a legacy manual connection',async t=>{
+ const config={WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",WEEZTIX_ACCESS_TOKEN:"fixture-access-token",
+  WEEZTIX_TOKEN_EXPIRES_AT:"unknown"}
+ const ciphertext=await sealOAuthToken("weeztix",config,key)
+ const calls=[]
+ const db={rpc:async name=>{calls.push(name);return {data:{configured:true,ciphertext},error:null}}}
+ t.mock.method(globalThis,"fetch",async()=>new Response(null,{status:204}))
+ assert.deepEqual(await scanWeeztix(db,env,input),{status:503,body:{ok:false,code:"provider_auth_expired"}})
+ assert.deepEqual(calls,["upt_weeztix_scan_secrets"])
+ assert.equal(fetch.mock.callCount(),0)
+})
+
+test('native managed scanner never submits a scan using a replacement with an unreadable expiry',async t=>{
+ const now=Math.floor(Date.now()/1000)
+ const base={WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",WEEZTIX_ACCESS_TOKEN:"fixture-access-token",
+  WEEZTIX_REFRESH_TOKEN:"fixture-refresh-token",WEEZTIX_CLIENT_ID:"fixture-client",WEEZTIX_CLIENT_SECRET:"fixture-client-secret"}
+ const initial=await sealOAuthToken("weeztix",{...base,WEEZTIX_TOKEN_EXPIRES_AT:String(now+500)},key)
+ const expired=await sealOAuthToken("weeztix",{...base,WEEZTIX_TOKEN_EXPIRES_AT:"invalid-expiry"},key)
+ let reads=0
+ const calls=[]
+ const db={rpc:async name=>{
+  calls.push(name)
+  if(name==="upt_weeztix_scan_secrets")return {data:{configured:true,ciphertext:++reads===1?initial:expired},error:null}
+  if(name==="upt_weeztix_claim_refresh")return {data:"33333333-3333-4333-8333-333333333333",error:null}
+  if(name==="upt_weeztix_commit_refresh")return {data:false,error:null}
+  if(name==="upt_weeztix_release_refresh")return {data:true,error:null}
+  assert.fail("unexpected fixture RPC")
+ }}
+ const provider=[]
+ t.mock.method(globalThis,"fetch",async url=>{
+  provider.push(url)
+  if(provider.length>1)return new Response(null,{status:204})
+  return Response.json({token_type:"Bearer",access_token:"fixture-next-access",refresh_token:"fixture-next-renewal",expires_in:3600})
+ })
+ assert.deepEqual(await scanWeeztix(db,env,input),{status:503,body:{ok:false,code:"provider_auth_refreshing"}})
+ assert.deepEqual(calls,["upt_weeztix_scan_secrets","upt_weeztix_claim_refresh","upt_weeztix_commit_refresh","upt_weeztix_scan_secrets","upt_weeztix_release_refresh"])
+ assert.deepEqual(provider,["https://auth.weeztix.com/tokens"])
+})
+
+test("native managed scanner checks replacement expiry at the time it is read back",async t=>{
+ let clock=1780000000000
+ t.mock.method(Date,"now",()=>clock)
+ const base={WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",WEEZTIX_ACCESS_TOKEN:"fixture-access-token",
+  WEEZTIX_REFRESH_TOKEN:"fixture-refresh-token",WEEZTIX_CLIENT_ID:"fixture-client",WEEZTIX_CLIENT_SECRET:"fixture-client-secret"}
+ const initial=await sealOAuthToken("weeztix",{...base,WEEZTIX_TOKEN_EXPIRES_AT:"1780000300"},key)
+ const replacement=await sealOAuthToken("weeztix",{...base,WEEZTIX_TOKEN_EXPIRES_AT:"1780000062"},key)
+ let reads=0,releases=0
+ const db={rpc:async name=>{
+  if(name==="upt_weeztix_scan_secrets")return {data:{configured:true,ciphertext:++reads===1?initial:replacement},error:null}
+  if(name==="upt_weeztix_claim_refresh")return {data:"33333333-3333-4333-8333-333333333333",error:null}
+  if(name==="upt_weeztix_commit_refresh")return {data:false,error:null}
+  if(name==="upt_weeztix_release_refresh"){releases++;return {data:true,error:null}}
+  assert.fail("unexpected fixture RPC")
+ }}
+ const provider=[]
+ t.mock.method(globalThis,"fetch",async url=>{
+  provider.push(url)
+  if(provider.length>1)return new Response(null,{status:204})
+  clock+=4000
+  return Response.json({token_type:"Bearer",access_token:"fixture-next-access",refresh_token:"fixture-next-renewal",expires_in:3600})
+ })
+ assert.deepEqual(await scanWeeztix(db,env,input),{status:503,body:{ok:false,code:"provider_auth_refreshing"}})
+ assert.deepEqual(provider,["https://auth.weeztix.com/tokens"])
+ assert.deepEqual([reads,releases],[2,1])
+})
+
+test("Worker entrance uses the confirmed absence status even when cancelling the unused provider body stalls",async t=>{
+ const ciphertext=await sealOAuthToken("weeztix",{
+  WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",WEEZTIX_ACCESS_TOKEN:"t".repeat(35)
+ },key)
+ const db={rpc:async()=>({data:{configured:true,ciphertext},error:null})}
+ const settled=Promise.withResolvers()
+ let cancelled=0
+ const mock=t.mock.method(globalThis,"fetch",async()=>new Response(new ReadableStream({
+  cancel(){cancelled++;return settled.promise},
+ }),{status:404}))
+ try{
+  const outcome=await scanWeeztix(db,env,input)
+  assert.deepEqual(outcome,{status:404,body:{ok:false,code:"ticket_not_found"}})
+  assert.equal(cancelled,1)
+  assert.equal(mock.mock.callCount(),1)
+ }finally{settled.resolve()}
+})
+
+test("Worker entrance abandons a stalled provider response on operator cancellation without resubmitting",async t=>{
+ const ciphertext=await sealOAuthToken("weeztix",{
+  WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",WEEZTIX_ACCESS_TOKEN:"t".repeat(35)
+ },key)
+ const db={rpc:async()=>({data:{configured:true,ciphertext},error:null})}
+ const controller=new AbortController(),started=Promise.withResolvers(),late=Promise.withResolvers()
+ const mock=t.mock.method(globalThis,"fetch",async(_url,{signal})=>{started.resolve(signal);return late.promise})
+ try{
+  const answer=scanWeeztix(db,env,input,controller.signal)
+  const transport=await started.promise
+  controller.abort()
+  assert.deepEqual(await answer,{status:503,body:{ok:false,code:"provider_unavailable"}})
+  assert.equal(transport.aborted,true)
+  late.resolve(new Response(null,{status:204}))
+  assert.equal(mock.mock.callCount(),1)
+ }finally{late.resolve(new Response(null,{status:204}))}
+})
+
+test("leaving the entrance screen before refresh is secured cannot start provider work",async t=>{
+ const config={WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",
+  WEEZTIX_ACCESS_TOKEN:"fixture-access-token",WEEZTIX_REFRESH_TOKEN:"fixture-refresh-token",
+  WEEZTIX_CLIENT_ID:"fixture-client",WEEZTIX_CLIENT_SECRET:"fixture-client-secret",
+  WEEZTIX_TOKEN_EXPIRES_AT:String(Math.floor(Date.now()/1000)+500)}
+ const ciphertext=await sealOAuthToken("weeztix",config,key)
+ const waiting=Promise.withResolvers(),reply=Promise.withResolvers(),parent=new AbortController(),calls=[]
+ const lease="33333333-3333-4333-8333-333333333333"
+ const db={rpc(name){
+  calls.push(name)
+  if(name==="upt_weeztix_scan_secrets")return Promise.resolve({data:{configured:true,ciphertext},error:null})
+  if(name==="upt_weeztix_release_refresh")return Promise.resolve({data:true,error:null})
+  assert.equal(name,"upt_weeztix_claim_refresh")
+  return {
+   then(ok,fail){waiting.resolve(undefined);return reply.promise.then(ok,fail)},
+   retry(enabled){assert.equal(enabled,false);return this},
+   abortSignal(signal){waiting.resolve(signal);return reply.promise},
+  }
+ }}
+ const vendor=t.mock.method(globalThis,"fetch",async()=>new Response(null,{status:503}))
+ let returned=false
+ const answer=scanWeeztix(db,env,input,parent.signal).then(result=>{returned=true;return result})
+ const signal=await waiting.promise
+ parent.abort()
+ await new Promise(setImmediate)
+ const returnedBeforeLateReply=returned
+ reply.resolve({data:lease,error:null})
+ assert.deepEqual(await answer,{status:503,body:{ok:false,code:"provider_unavailable"}})
+ assert.equal(returnedBeforeLateReply,true)
+ assert.equal(signal?.aborted,true)
+ assert.equal(vendor.mock.callCount(),0)
+ assert.deepEqual(calls,["upt_weeztix_scan_secrets","upt_weeztix_claim_refresh"])
+})
+
+test("an already-started token rotation finishes once after closing scan without using the ticket",async t=>{
+ const cwd=Math.floor(Date.now()/1000)
+ const base={WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",
+  WEEZTIX_ACCESS_TOKEN:"fixture-access-token",WEEZTIX_REFRESH_TOKEN:"fixture-refresh-token",
+  WEEZTIX_CLIENT_ID:"fixture-client",WEEZTIX_CLIENT_SECRET:"fixture-client-secret",
+  WEEZTIX_TOKEN_EXPIRES_AT:String(cwd+500)}
+ const ciphertext=await sealOAuthToken("weeztix",base,key),lease="33333333-3333-4333-8333-333333333333"
+ const parent=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers(),calls=[]
+ const db={async rpc(name,args){
+  calls.push(name)
+  if(name==="upt_weeztix_scan_secrets")return {data:{configured:true,ciphertext},error:null}
+  if(name==="upt_weeztix_claim_refresh")return {data:lease,error:null}
+  assert.equal(args.p_claim_id,lease)
+  assert.equal(args.p_event_id,uid)
+  assert.equal(args.p_workplace_id,post)
+  if(name==="upt_weeztix_commit_refresh"){
+   assert.equal(args.p_previous_ciphertext,ciphertext)
+   assert.notEqual(args.p_new_ciphertext,ciphertext)
+  }else assert.equal(name,"upt_weeztix_release_refresh")
+  return {data:true,error:null}
+ }}
+ const vendor=t.mock.method(globalThis,"fetch",async url=>{
+  assert.equal(url,"https://auth.weeztix.com/tokens")
+  started.resolve()
+  return reply.promise
+ })
+ const result=scanWeeztix(db,env,input,parent.signal)
+ try{
+  await started.promise
+  parent.abort()
+  reply.resolve(Response.json({token_type:"Bearer",access_token:"fixture-next-access",refresh_token:"fixture-next-refresh",expires_in:3600}))
+  assert.deepEqual(await result,{status:503,body:{ok:false,code:"provider_unavailable"}})
+  assert.equal(vendor.mock.callCount(),1)
+  assert.deepEqual(calls,["upt_weeztix_scan_secrets","upt_weeztix_claim_refresh","upt_weeztix_commit_refresh","upt_weeztix_release_refresh"])
+ }finally{reply.resolve(new Response(null,{status:503}));await result}
+})
+
+test("expired entrance credentials, busy rotation and unconfirmed provider renewal are distinct",async t=>{
+ const now=Math.floor(Date.now()/1000),lease="33333333-3333-4333-8333-333333333333"
+ const base={WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",
+  WEEZTIX_ACCESS_TOKEN:"fixture-access-token",WEEZTIX_CLIENT_ID:"fixture-client",
+  WEEZTIX_CLIENT_SECRET:"fixture-client-secret",WEEZTIX_TOKEN_EXPIRES_AT:String(now-5)}
+ for(const [mode,code,expected] of [
+  ["missing","provider_auth_expired",[]],["busy","provider_auth_refreshing",["upt_weeztix_claim_refresh"]],
+  ["renewal-failed","provider_auth_expired",["upt_weeztix_claim_refresh","upt_weeztix_release_refresh"]],
+ ]){
+  const ciphertext=await sealOAuthToken("weeztix",mode==="missing"?base:{...base,WEEZTIX_REFRESH_TOKEN:"fixture-refresh-token"},key),calls=[]
+  const db={async rpc(name){
+   calls.push(name)
+   if(name==="upt_weeztix_scan_secrets")return {data:{configured:true,ciphertext},error:null}
+   if(name==="upt_weeztix_claim_refresh")return {data:mode==="busy"?null:lease,error:null}
+   assert.equal(name,"upt_weeztix_release_refresh")
+   return {data:true,error:null}
+  }}
+  const vendor=t.mock.method(globalThis,"fetch",async url=>{
+   assert.equal(url,"https://auth.weeztix.com/tokens")
+   return new Response(null,{status:503})
+  })
+  try{
+   assert.deepEqual(await scanWeeztix(db,env,input),{status:503,body:{ok:false,code}})
+   assert.deepEqual(calls,["upt_weeztix_scan_secrets",...expected])
+   assert.equal(vendor.mock.callCount(),+(mode==="renewal-failed"))
+  }finally{vendor.mock.restore()}
+ }
+})
+
+test('entrance does not admit after the provider returns a generic success page or an accepted-but-pending scan',async t=>{
+ const ciphertext=await sealOAuthToken('weeztix',{
+  WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:'true',WEEZTIX_ACCESS_TOKEN:'fixture-access-token',
+  WEEZTIX_TOKEN_EXPIRES_AT:String(Math.floor(Date.now()/1000)+7200),
+ },key)
+ const scopes=[]
+ const db={rpc:async(name,scope)=>{
+  assert.equal(name,'upt_weeztix_scan_secrets')
+  scopes.push(scope)
+  return {data:{configured:true,ciphertext},error:null}
+ }}
+ const transport=t.mock.method(globalThis,'fetch',async(url,settings)=>{
+  assert.equal(url,'https://api.weeztix.com/order/scanbarcode/'+barcode)
+  assert.equal(settings.method,'POST')
+  assert.equal(settings.cache,'no-store')
+  return new Response('fixture provider page',{status})
+ })
+ let status=200
+ for(const result of [200,201,202]){
+  status=result
+  assert.deepEqual(await scanWeeztix(db,env,input),{status:503,body:{ok:false,code:'provider_unavailable'}})
+ }
+ assert.equal(transport.mock.callCount(),3)
+ assert.deepEqual(scopes,Array.from({length:3},()=>({p_event_id:uid,p_workplace_id:post})))
+})
+
+test('normal ticket flow continues on the still-current credential when account renewal gives an unreadable reply',async t=>{
+ const lease='33333333-3333-4333-8333-333333333333'
+ const now=Math.floor(Date.now()/1000)
+ const base={
+  WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:'true',WEEZTIX_ACCESS_TOKEN:'fixture-current-access',
+  WEEZTIX_REFRESH_TOKEN:'fixture-refresh-token',WEEZTIX_CLIENT_ID:'fixture-client',
+  WEEZTIX_CLIENT_SECRET:'fixture-client-secret',
+ }
+ const properGrant={token_type:'Bearer',access_token:'fixture-replacement-access',refresh_token:'fixture-next-refresh',expires_in:3600}
+ const cases=[
+  ['empty renewal response',()=>new Response(null,{status:204})],
+  ['truncated JSON reply',()=>new Response('{"token_type":"Bearer"',{headers:{'Content-Type':'application/json'}})],
+  ['body exceeding the upstream byte limit',()=>Response.json({...properGrant,irrelevant:' '.repeat(16_001)})],
+  ['provider HTTP failure',()=>new Response(null,{status:502})],
+ ]
+ let renewal
+ const requests=[]
+ t.mock.method(globalThis,'fetch',async(url,settings)=>{
+  requests.push(url)
+  if(url==='https://auth.weeztix.com/tokens')return renewal()
+  assert.equal(url,'https://api.weeztix.com/order/scanbarcode/'+barcode)
+  assert.equal(settings.headers.Authorization,'Bearer fixture-current-access')
+  return new Response(null,{status:404})
+ })
+ for(const [caption,createResponse] of cases){
+  renewal=createResponse
+  for(const [offset,expected] of [[600,{status:404,body:{ok:false,code:'ticket_not_found'}}],[-1,{status:503,body:{ok:false,code:'provider_auth_expired'}}]]){
+   const ciphertext=await sealOAuthToken('weeztix',{...base,WEEZTIX_TOKEN_EXPIRES_AT:String(now+offset)},key)
+   const calls=[]
+   const db={rpc:async(name,args)=>{
+    calls.push(name)
+    assert.equal(args.p_event_id,uid)
+    assert.equal(args.p_workplace_id,post)
+    if(name==='upt_weeztix_scan_secrets')return {data:{configured:true,ciphertext},error:null}
+    if(name==='upt_weeztix_claim_refresh')return {data:lease,error:null}
+    assert.equal(name,'upt_weeztix_release_refresh')
+    assert.equal(args.p_claim_id,lease)
+    return {data:true,error:null}
+   }}
+   requests.length=0
+   assert.deepEqual(await scanWeeztix(db,env,input),expected,caption)
+   assert.deepEqual(calls,['upt_weeztix_scan_secrets','upt_weeztix_claim_refresh','upt_weeztix_release_refresh'])
+   assert.deepEqual(requests,['https://auth.weeztix.com/tokens',
+    ...(offset>0?['https://api.weeztix.com/order/scanbarcode/'+barcode]:[])],caption)
+  }
+ }
 })

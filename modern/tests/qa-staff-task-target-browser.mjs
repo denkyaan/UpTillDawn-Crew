@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -20,6 +21,8 @@ const translations={
  de:'Diese Meldung ist in deinem aktuellen Arbeitskontext nicht verfügbar. Unten findest du die verfügbaren Einträge.',
 }
 const managerOnly=process.env.UPT_MANAGER_TASK_TARGET_ONLY==='1'
+const managerShiftOnly=process.env.UPT_MANAGER_TASK_SHIFT_ONLY==='1'
+const shiftUnavailable={nl:'Je shift kon niet worden gecontroleerd. Probeer opnieuw.',en:'Your shift could not be checked. Try again.',fr:'Votre service n’a pas pu être vérifié. Réessayez.',de:'Deine Schicht konnte nicht überprüft werden. Versuche es erneut.'}
 const reproduceTaskForm=process.env.UPT_MANAGER_TASK_FORM_BEFORE==='1'
 const taskFormCopy={
  nl:['Taaknaam','Gebruik een korte, herkenbare naam.','Omschrijving (optioneel)','Beschrijf wat er moet gebeuren en tegen wanneer.'],
@@ -47,6 +50,10 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
+const shiftEvidence=managerShiftOnly&&process.env.UPT_TASK_SHIFT_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'manager-task-shift-retry',
+ tracked:['app/(app)/tasks/manager-page.tsx']
+}):null
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -70,6 +77,8 @@ try{
      if(['task_assignments','operational_checklists','work_attachments','checklist_items'].includes(key))reads.push([key,loc.search])
      if(method==='POST'&&/upt_(confirm_task_assignment|update_task_status)/.test(key))actions.push(key)
      const shift=(event_id)=>({event_id,workplace_id:post,scheduled_start:locTime(-1800000),scheduled_end:locTime(1800000)})
+     if(shiftMode==='unavailable'&&key==='shifts'&&loc.searchParams.get('select')==='event_id,workplace_id'&&loc.searchParams.has('scheduled_end'))
+      return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(key==='task_assignments'&&assignmentOutage)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
       headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(managerCase&&key==='task_assignments'&&loc.searchParams.get('select')?.includes('tasks!inner')){
@@ -151,6 +160,24 @@ try{
       console.log(locale,mobile?'mobile':'desktop','manager task link and retry remain scoped',role)
      }
     }
+    if(managerShiftOnly){
+     role='responsible_lead'
+     shiftMode='unavailable'
+     await shiftEvidence?.start(page)
+     await goto(path())
+     const fallback=page.locator('[data-manager-task-shift-retry]')
+     await fallback.getByRole('alert').getByText(shiftUnavailable[locale],{exact:true}).waitFor({timeout:5000})
+     assert.equal(await taskArticle.count(),0)
+     assert.equal(page.url(),origin+path())
+     shiftMode='both'
+     await touch(fallback.getByRole('link',{name:managerRetry[locale],exact:true}))
+     await taskArticle.waitFor()
+     assert.equal(page.url().split('#')[0],(origin+path()).split('#')[0])
+     assert.deepEqual(actions,[])
+     await shiftEvidence?.finish(page)
+     console.log('PASS manager task shift outage recovers without changing portal',locale,mobile?'mobile':'desktop')
+     return
+    }
     if(managerOnly){await checkManager();return}
     await goto('/notifications')
     const notification=page.getByRole('article').filter({hasText:'Fixture inbox task'}).locator('a[href^="/tasks?"]')
@@ -223,4 +250,5 @@ try{
   }))
   if(old)break
  }
+ shiftEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -94,7 +94,7 @@ test('offline operational snapshots refresh after reconnect and foreground resum
   assert.match(sync, /document\.addEventListener\('visibilitychange',onVisible\)/)
   assert.match(sync, /syncOfflineContent\(\{force:true\}\)/)
   assert.match(sync, /now-lastSyncedAt<15\*60_000/)
-  assert.match(sync, /snapshotResults\.some\(\(result,index\)=>index!==4&&Boolean\(result\.error\)\)/)
+  assert.match(sync, /snapshotResults\.some\(\(result,index\)=>index!==4&&\(result\.error\|\|!Array\.isArray\(result\.data\)/)
   assert.match(sync, /15\*60\*1000/)
   assert.match(sync, /if\(!active\(\)\|\|syncing\|\|!navigator\.onLine\)return/)
   assert.match(sync, /window\.removeEventListener\('online',onOnline\)/)

@@ -1,7 +1,7 @@
-import {boundedErrorAiCall,boundedErrorAiStore,errorAiClaimedReport,errorAiDiagnosticContext,validErrorAiId,type ErrorAiReport} from '../../../lib/error-ai-diagnostic-context.ts'
+import {boundedErrorAiCall,boundedErrorAiStore,errorAiClaimedReport,errorAiDiagnosticContext,normalizeErrorAiPayload,validErrorAiId,type ErrorAiReport} from '../../../lib/error-ai-diagnostic-context.ts'
 // Exact source error-AI diagnosis/calibration engine, independently bundled.
 import { z } from 'zod'
-import {calibrateErrorDecision} from '../../../lib/error-ai-calibration.ts'
+import {calibrateErrorDecision,knownErrorAiCategory} from '../../../lib/error-ai-calibration.ts'
 import type {SupabaseClient} from '@supabase/supabase-js'
 
 export type ErrorAiBinding={
@@ -23,44 +23,13 @@ const aiResultSchema=z.object({
 
 type AiResult=z.infer<typeof aiResultSchema>
 
-function parseJsonLike(value:string){
-  const trimmed=value.trim()
-  try{return JSON.parse(trimmed)}catch{}
-  const fenced=trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]
-  if(fenced){
-    try{return JSON.parse(fenced.trim())}catch{}
-  }
-  const start=trimmed.indexOf('{')
-  const end=trimmed.lastIndexOf('}')
-  if(start>=0&&end>start){
-    try{return JSON.parse(trimmed.slice(start,end+1))}catch{}
-  }
-  return null
-}
-
-function normalizeAiPayload(raw:unknown){
-  const response=(raw as {response?:unknown})?.response
-  let payload=response??raw
-  if(typeof payload==='string')payload=parseJsonLike(payload)
-  if(payload&&typeof payload==='object'&&!Array.isArray(payload)){
-    const object=payload as Record<string,unknown>
-    if(object.result&&typeof object.result==='object'&&!Array.isArray(object.result))payload=object.result
-    else if(object.output&&typeof object.output==='object'&&!Array.isArray(object.output))payload=object.output
-  }
-  return payload
-}
-
 function parseAiResult(raw:unknown):AiResult|null{
-  const parsed=aiResultSchema.safeParse(normalizeAiPayload(raw))
+  const parsed=aiResultSchema.safeParse(normalizeErrorAiPayload(raw))
   return parsed.success?parsed.data:null
 }
 
-function deterministicFallback(report:{error_message:string;error_name:string|null;route:string}):AiResult{
-  const message=(report.error_message||'').toLowerCase()
-  const hydration=message.includes('react error #418')||message.includes('hydration')
-  const network=message.includes('network')||message.includes('fetch failed')||message.includes('failed to fetch')
-  const permission=message.includes('permission denied')||message.includes('not authorized')||message.includes('geen toegang')
-  if(hydration){
+function deterministicFallback(report:Pick<ErrorAiReport,'error_message'>,known=knownErrorAiCategory(report.error_message)):AiResult{
+  if(known==='client_state'){
     return {
       category:'client_state',
       severity:'medium',
@@ -72,7 +41,7 @@ function deterministicFallback(report:{error_message:string;error_name:string|nu
       godPrompt:null,
     }
   }
-  if(network){
+  if(known==='network'){
     return {
       category:'network',
       severity:'low',
@@ -84,7 +53,7 @@ function deterministicFallback(report:{error_message:string;error_name:string|nu
       godPrompt:null,
     }
   }
-  if(permission){
+  if(known==='permission'){
     return {
       category:'permission',
       severity:'high',
@@ -93,7 +62,7 @@ function deterministicFallback(report:{error_message:string;error_name:string|nu
       autoAction:'none',
       makerActionRequired:false,
       makerAction:null,
-      godPrompt:`Onderzoek en herstel autonoom het autorisatieprobleem op ${report.route}: ${report.error_message}`,
+      godPrompt:null,
     }
   }
   return {
@@ -104,7 +73,7 @@ function deterministicFallback(report:{error_message:string;error_name:string|nu
     autoAction:'none',
     makerActionRequired:false,
     makerAction:null,
-    godPrompt:`Onderzoek en herstel autonoom deze productiefout op ${report.route}: ${report.error_message}`,
+    godPrompt:null,
   }
 }
 
@@ -122,19 +91,14 @@ async function finalizeFailure(client:CrewClient,reportId:string,attempt:string)
     p_maker_action_required:false,
     p_maker_action:undefined,
     p_god_prompt:undefined,
-  }).abortSignal(signal))
-  if(error||(data!==true&&data!==false))throw new Error('ERROR_REPORT_FINALIZE_UNCONFIRMED')
+  }).retry(false).abortSignal(signal))
+  if(error!==null||(data!==true&&data!==false))throw new Error('ERROR_REPORT_FINALIZE_UNCONFIRMED')
 }
 
 // Classify known transient failures immediately; no model roundtrip is needed.
-function fastClassification(report:{error_message:string;error_name:string|null;route:string}):AiResult|null{
-  const message=(report.error_message||'').toLowerCase()
-  if(message.includes('react error #418')||message.includes('hydration')||
-     message.includes('network')||message.includes('fetch failed')||message.includes('failed to fetch')||
-     message.includes('permission denied')||message.includes('not authorized')||message.includes('geen toegang')){
-    return deterministicFallback(report)
-  }
-  return null
+function fastClassification(report:Pick<ErrorAiReport,'error_message'>):AiResult|null{
+  const known=knownErrorAiCategory(report.error_message)
+  return known?deterministicFallback(report,known):null
 }
 
 async function analyzeWithRetry(ai:ErrorAiBinding,report:ErrorAiReport):Promise<AiResult|null>{
@@ -188,8 +152,8 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
   if(!validErrorAiId(reportId))return
   let attempt:string
   try{
-    const {data,error}=await boundedErrorAiStore(signal=>client.rpc('upt_claim_error_report_ai',{p_report:reportId}).abortSignal(signal))
-    if(error)throw error
+    const {data,error}=await boundedErrorAiStore(signal=>client.rpc('upt_claim_error_report_ai',{p_report:reportId}).retry(false).abortSignal(signal))
+    if(error!==null)throw new Error('ERROR_REPORT_CLAIM_UNCONFIRMED')
     if(!validErrorAiId(data))return
     attempt=data
   }catch{
@@ -203,8 +167,8 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
     const {data,error}=await boundedErrorAiStore(signal=>client
       .from('user_error_reports')
       .select('id,route,error_name,error_message,source,reported_count')
-      .eq('id',reportId).abortSignal(signal).single())
-    if(!error)report=errorAiClaimedReport(data,reportId)
+      .eq('id',reportId).retry(false).abortSignal(signal).single())
+    if(error===null)report=errorAiClaimedReport(data,reportId)
   }catch{/* The acquired attempt still gets one explicit unresolved outcome. */}
 
   if(!report){
@@ -240,8 +204,8 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
       p_maker_action_required:false,
       p_maker_action:undefined,
       p_god_prompt:undefined,
-    }).abortSignal(signal))
-    if(error||(finalized!==true&&finalized!==false))throw new Error('ERROR_REPORT_FINALIZE_UNCONFIRMED')
+    }).retry(false).abortSignal(signal))
+    if(error!==null||(finalized!==true&&finalized!==false))throw new Error('ERROR_REPORT_FINALIZE_UNCONFIRMED')
     if(finalized===false)return // The watchdog or a newer attempt owns this report now.
     console.info('[error-ai] diagnose geregistreerd, herstel nog niet bevestigd',{reportId,category:decision.category,severity:decision.severity})
   }catch{

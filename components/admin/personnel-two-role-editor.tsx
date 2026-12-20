@@ -47,7 +47,7 @@ export function PersonnelTwoRoleEditor({userId,roleOne,roleTwo,revision,locale,o
     </label>
     {one==='head'&&roleOne!=='head'&&<label className="flex items-start gap-2 text-xs"><input type="checkbox" name="confirm_head" value="yes" required/>{t.confirm}</label>}
     <PendingSubmitButton pendingLabel="…" disabled={firstPending||firstState.reload||secondState.reload||conflict(one,roleTwo)} className="rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">{t.save}</PendingSubmitButton>
-    {firstState.reload?<div data-no-translate className="space-y-1 text-xs"><p role="alert">{copy.stale}</p><a href="" className="underline">{copy.reload}</a></div>:firstState.error&&<p role="alert" className="text-xs text-red-500">{firstState.error}</p>}
+    {firstState.reload?<div data-no-translate className="space-y-1 text-xs"><p role="alert">{firstState.unconfirmed?copy.unconfirmed:copy.stale}</p><a href="" className="underline">{copy.reload}</a></div>:firstState.error&&<p role="alert" className="text-xs text-red-500">{firstState.error}</p>}
    </form>
    <form action={secondAction} className="grid content-start gap-2 rounded-lg border p-3">
     <input type="hidden" name="user_id" value={userId}/>
@@ -63,7 +63,7 @@ export function PersonnelTwoRoleEditor({userId,roleOne,roleTwo,revision,locale,o
     </label>
     {two==='head'&&roleTwo!=='head'&&<label className="flex items-start gap-2 text-xs"><input type="checkbox" name="confirm_head" value="yes" required/>{t.confirm}</label>}
     <PendingSubmitButton pendingLabel="…" disabled={secondPending||firstState.reload||secondState.reload||conflict(roleOne,two==='none'?null:two)} className="rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">{t.save}</PendingSubmitButton>
-    {secondState.reload?<div data-no-translate className="space-y-1 text-xs"><p role="alert">{copy.stale}</p><a href="" className="underline">{copy.reload}</a></div>:secondState.error&&<p role="alert" className="text-xs text-red-500">{secondState.error}</p>}
+    {secondState.reload?<div data-no-translate className="space-y-1 text-xs"><p role="alert">{secondState.unconfirmed?copy.unconfirmed:copy.stale}</p><a href="" className="underline">{copy.reload}</a></div>:secondState.error&&<p role="alert" className="text-xs text-red-500">{secondState.error}</p>}
    </form>
   </div>
  </section>

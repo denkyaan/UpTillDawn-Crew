@@ -4,12 +4,14 @@ import { useEffect } from 'react'
 import { toast } from 'sonner'
 
 const COOKIE='upt-save-success'
-type MessageKey='saved'|'event_archived'|'event_restored'|'event_closed'|'event_duplicated'
+type MessageKey='saved'|'event_archived'|'event_restored'|'event_closed'|'event_duplicated'|'catalog_sync_incomplete'|'catalog_synced'
 const MESSAGES:Record<MessageKey,{nl:string;fr:string;en:string;de:string}>={
   saved:{nl:'Succesvol opgeslagen.',fr:'Enregistré avec succès.',en:'Saved successfully.',de:'Erfolgreich gespeichert.'},
   event_archived:{nl:'Evenement gearchiveerd.',fr:'Événement archivé.',en:'Event archived.',de:'Veranstaltung archiviert.'},
   event_restored:{nl:'Evenement hersteld.',fr:'Événement restauré.',en:'Event restored.',de:'Veranstaltung wiederhergestellt.'},
   event_closed:{nl:'Evenement afgesloten.',fr:'Événement clôturé.',en:'Event closed.',de:'Veranstaltung abgeschlossen.'},
+  catalog_sync_incomplete:{nl:'Catalogus bewaard. Synchronisatie niet volledig bevestigd.',fr:'Catalogue enregistré. Synchronisation non entièrement confirmée.',en:'Catalog saved. Sync not fully confirmed.',de:'Katalog gespeichert. Sync nicht vollständig bestätigt.'},
+  catalog_synced:{nl:'Catalogus gesynchroniseerd.',fr:'Catalogue synchronisé.',en:'Catalog synced.',de:'Katalog synchronisiert.'},
   event_duplicated:{nl:'Evenement gedupliceerd.',fr:'Événement dupliqué.',en:'Event duplicated.',de:'Veranstaltung dupliziert.'},
 }
 function localeKey(){
@@ -19,12 +21,14 @@ function localeKey(){
   if(locale.startsWith('en'))return 'en' as const
   return 'nl' as const
 }
-function message(key:string){
-  const normalized=(key in MESSAGES?key:'saved') as MessageKey
-  return MESSAGES[normalized][localeKey()]
+function parseNotice(raw:string):MessageKey|null{
+  try{
+    const key=decodeURIComponent(raw)
+    return Object.hasOwn(MESSAGES,key)?key as MessageKey:null
+  }catch{return null}
 }
 function pendingSaveNotice(){
-  return document.cookie.split('; ').find(item=>item.startsWith(COOKIE+'='))
+  return document.cookie.split(';').map(item=>item.trimStart()).find(item=>item.startsWith(COOKIE+'='))
 }
 function VisibleSaveNotice({value,acknowledge}:{value:string;acknowledge:()=>void}){
   useEffect(acknowledge,[acknowledge])
@@ -36,14 +40,15 @@ export function SaveSuccessToaster(){
       const entry=pendingSaveNotice()
       if(!entry)return
       const raw=entry.slice(COOKIE.length+1)
-      let key='saved'
-      try{key=decodeURIComponent(raw||'saved')}catch{}
+      const key=parseNotice(raw)
       // A lazy toaster can miss its first notification. Acknowledge only
       // when the message mounts, never while it is still queued.
       const acknowledge=()=>{
         if(pendingSaveNotice()===entry)document.cookie=`${COOKIE}=; Max-Age=0; Path=/; SameSite=Lax`
       }
-      toast.success(<VisibleSaveNotice value={message(key)} acknowledge={acknowledge}/>,{id:COOKIE})
+      if(!key){acknowledge();return}
+      const notify=key==='catalog_sync_incomplete'?toast.warning:toast.success
+      notify(<VisibleSaveNotice value={MESSAGES[key][localeKey()]} acknowledge={acknowledge}/>,{id:COOKIE})
     }
     check()
     const timer=window.setInterval(check,350)

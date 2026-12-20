@@ -9,17 +9,29 @@ export function bookingPerformanceTime(raw:string):string|null|undefined{
  return instant.toISOString()
 }
 
+/** An optional fee must be a decimal amount in whole cents, not a number syntax. */
+export function bookingCreationFee(raw:FormDataEntryValue|null):number|null|undefined{
+ if(raw===null)return null
+ if(typeof raw!=='string')return undefined
+ const amount=raw.trim()
+ if(!amount)return null
+ if(!/^\d{1,9}(?:\.\d{1,2})?$/.test(amount))return undefined
+ const value=Number(amount)
+ return value<=999999999?value:undefined
+}
+
 /** Details can be supplied only as one complete draft edit. Omission preserves old action clients. */
 export function bookingDraftDetails(form:FormData){
  const names=['agency_contact_id','performance_at','fee_amount','booking_revision'] as const
  if(names.every(name=>!form.has(name)))return null
+ if(names.some(name=>form.getAll(name).length!==1))return undefined
  const [agency,performance,fee,revision]=names.map(name=>form.get(name))
- if(typeof agency!=='string'||typeof performance!=='string'||typeof fee!=='string'||typeof revision!=='string')return undefined
+ if(typeof agency!=='string'||typeof performance!=='string'||typeof revision!=='string')return undefined
  const performanceAt=bookingPerformanceTime(performance)
- const amount=fee.trim()
+ const amount=bookingCreationFee(fee)
  if(agency&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(agency)||
-    performanceAt===undefined||amount&&!/^\d{1,9}(?:\.\d{1,2})?$/.test(amount)||!bookingPerformanceTime(revision))return undefined
- return {revision,values:{agency_contact_id:agency||null,performance_at:performanceAt,fee_amount:amount?Number(amount):null}}
+    performanceAt===undefined||amount===undefined||!bookingPerformanceTime(revision))return undefined
+ return {revision,values:{agency_contact_id:agency.toLowerCase()||null,performance_at:performanceAt,fee_amount:amount}}
 }
 
 /** The existing follow-up field displays UTC to the minute. Do not rewrite an unchanged timestamp. */
@@ -34,4 +46,18 @@ export function bookingFollowUpUpdate(raw:FormDataEntryValue|null,current:string
  if(!parsed)return undefined
  if(existing?.slice(0,16)===value)return {}
  return Date.parse(parsed)<now-60000?undefined:{follow_up_at:parsed}
+}
+
+/** Blank text clears a note; an omitted field leaves the saved note untouched. */
+export function bookingNoteFields(form:FormData){
+ const out:{rider_notes?:string|null;internal_notes?:string|null}={}
+ for(const field of ['rider_notes','internal_notes'] as const){
+  const values=form.getAll(field)
+  if(values.length===0)continue
+  if(values.length!==1||typeof values[0]!=='string')return null
+  const value=values[0].trim()
+  if(value.length>5000)return null
+  out[field]=value||null
+ }
+ return out
 }

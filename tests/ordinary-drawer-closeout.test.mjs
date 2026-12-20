@@ -55,3 +55,63 @@ test('drawer changes confirm only the requested window and exact occurrence of t
  assert.equal(match(cancelled,replacement),false)
  assert.equal(match(corrected,null),false)
 })
+
+test('drawer periods reject impossible calendar dates and keep valid sub-millisecond intervals',()=>{
+ const micro={...window,startsAt:'2026-02-28T01:00:00.000001Z',endsAt:'2026-02-28T01:00:00.000002Z'}
+ assert.deepEqual(parseDrawerListing({...listed,windows:[micro]},scope)?.windows,[micro])
+ const invalid={...micro,startsAt:'2026-02-29T01:00:00Z',endsAt:'2026-03-02T01:00:00Z'}
+ assert.equal(parseDrawerListing({...listed,windows:[invalid]},scope),null)
+ const wrongOrder={...micro,startsAt:micro.endsAt,endsAt:micro.startsAt}
+ assert.equal(parseDrawerListing({...listed,windows:[wrongOrder]},scope),null)
+ assert.equal(parseDrawerResult({...saved,confirmedAt:'2026-02-29T01:00:00Z'},scope.eventId,window),null)
+})
+
+test('drawer plan and change receipts do not accept a different database microsecond',()=>{
+ const expected={...window,startsAt:'2026-10-25T02:05:00.000001+02:00'}
+ const scopeReply={...expected,eventId:scope.eventId,status:'planned'}
+ const right='2026-10-25T00:05:00.000001Z'
+ const wrong='2026-10-25T00:05:00.000002Z'
+ assert.equal(exactPlannedDrawer({...scopeReply,startsAt:right},scope.eventId,expected),true)
+ assert.equal(exactPlannedDrawer({...scopeReply,startsAt:wrong},scope.eventId,expected),false)
+ const requestId=id(20)
+ const correction={...scopeReply,status:'corrected',originalId:window.id,changeId:requestId}
+ assert.equal(exactDrawerChange({...correction,startsAt:right},scope.eventId,{original:window,requestId,replacement:expected}),true)
+ assert.equal(exactDrawerChange({...correction,startsAt:wrong},scope.eventId,{original:window,requestId,replacement:expected}),false)
+})
+
+test('drawer discovery distinguishes an inactive station, a restricted list and a genuinely empty event',()=>{
+ for(const status of ['inactive','limit-exceeded']){
+  assert.deepEqual(parseDrawerListing({...scope,status},scope),{status})
+ }
+ const eventScope={...scope,workplaceId:null}
+ const tokenDesk=listed.desks[0]
+ const merchDesk={workplaceId:id(21),station:'merch'}
+ const editable={...window,canChange:true}
+ const locked={...window,id:id(22),...merchDesk,canChange:false}
+ const all={...eventScope,status:'listed',windows:[editable,locked],hasOrphans:false,desks:[tokenDesk,merchDesk]}
+ const expectedLocked={...window,id:id(22),...merchDesk}
+ assert.deepEqual(parseDrawerListing(all,eventScope),{status:'listed',windows:[editable,expectedLocked],hasOrphans:false,desks:[tokenDesk,merchDesk]})
+ assert.deepEqual(parseDrawerListing({...all,windows:[],desks:[]},eventScope),{status:'listed',windows:[],hasOrphans:false,desks:[]})
+ for(const patch of [
+  {status:'pending'},{windows:null},{hasOrphans:null},{desks:null},{desks:[tokenDesk,tokenDesk]},
+  {desks:[null]},{desks:[{...tokenDesk,station:'bar'}]},{desks:[{...tokenDesk,workplaceId:'missing'}]},
+  {windows:[{...editable,canChange:'yes'}]},{windows:[{...editable,startsAt:null}]},
+  {windows:[{...editable,endsAt:42}]},{windows:Array(501).fill(editable)},{desks:Array(501).fill(tokenDesk)},
+ ]){
+  assert.equal(parseDrawerListing({...all,...patch},eventScope),null)
+ }
+ assert.equal(parseDrawerListing({...listed,desks:[merchDesk]},scope),null)
+})
+
+test('drawer closeout preserves zero amounts, rejects negative counts, and does not infer a result from no response',()=>{
+ for(const countedCents of [0,500,700]){
+  const receipt={...saved,receiptCount:0,bookedCents:0,openingCents:500,countedCents,differenceCents:countedCents-500}
+  assert.deepEqual(parseDrawerResult(receipt,scope.eventId,window),{
+   status:'confirmed',requestId:saved.requestId,confirmedAt:saved.confirmedAt,
+   receiptCount:0,bookedCents:0,openingCents:500,countedCents,differenceCents:countedCents-500
+  })
+ }
+ for(const receipt of [null,[],{...saved,receiptCount:-1},{...saved,countedCents:-1},{...saved,status:'unconfirmed'}]){
+  assert.equal(parseDrawerResult(receipt,scope.eventId,window),null)
+ }
+})

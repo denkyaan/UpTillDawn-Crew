@@ -1,3 +1,5 @@
+import {RetryPlatformAssetPage} from '@/components/admin/retry-platform-asset-page'
+import {PayrollDownload} from '@/components/administration/payroll-download'
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from 'next/link'
 import {redirect} from 'next/navigation'
@@ -14,6 +16,7 @@ import {
  parseAdministrationTimesheetFilters,
  type AdministrationTimesheetStatus,
 } from '@/lib/administration/timesheet-filters'
+import {confirmTimesheetList,confirmTimesheetTotal} from '@/lib/administration/timesheet-list-observation'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
 import {nlStatus} from '@/lib/ui-nl'
@@ -77,24 +80,32 @@ export default async function AdministrationTimesheets({searchParams,workspace="
  if(userFilter)query=query.eq('user_id',userFilter)
  if(statusFilter)query=query.eq('status',statusFilter)
  const {data,error,count}=await query.range((page-1)*ADMINISTRATION_TIMESHEET_PAGE_SIZE,page*ADMINISTRATION_TIMESHEET_PAGE_SIZE-1)
+ const rows=confirmTimesheetList(data,error)
+ const total=rows?confirmTimesheetTotal(count,page,ADMINISTRATION_TIMESHEET_PAGE_SIZE,rows.length):null
+ const partial=({
+  nl:'Niet alle werkstaatgegevens konden worden gecontroleerd.',
+  fr:'Certaines données des feuilles de temps n’ont pas pu être vérifiées.',
+  en:'Some timesheet details could not be verified.',
+  de:'Einige Stundenzetteldaten konnten nicht überprüft werden.',
+ } as const)[locale]
+ const retry=translateRuntimeUi('Opnieuw proberen',locale)
  // Handle deleted/filtered records and empty sets without leaving users on an invalid page.
- if(!error&&count!==null&&page>1&&(page-1)*ADMINISTRATION_TIMESHEET_PAGE_SIZE>=count)
-  redirect(href(statusFilter,Math.max(1,Math.ceil(count/ADMINISTRATION_TIMESHEET_PAGE_SIZE))))
+ if(total!==null&&page>1&&(page-1)*ADMINISTRATION_TIMESHEET_PAGE_SIZE>=total)
+  redirect(href(statusFilter,Math.max(1,Math.ceil(total/ADMINISTRATION_TIMESHEET_PAGE_SIZE))))
 
  const [labelResult,payrollResult]=await Promise.all([
-  !error&&data?.length
-   ?access.db.rpc('upt_administration_timesheet_labels',{p_timesheet_ids:data.map(row=>row.id)})
+  rows?.length
+   ?access.db.rpc('upt_administration_timesheet_labels',{p_timesheet_ids:rows.map(row=>row.id)})
    :Promise.resolve(null),
-  !error&&eventFilter
+  eventFilter
    ?access.db.rpc('upt_administration_payroll_export_readiness',{p_event:eventFilter})
    :Promise.resolve(null),
  ])
- const labels=labelResult?.data??[]
- const labelsError=labelResult?.error
- const eventNames=new Map(labels.map(row=>[row.event_id,row.event_name]))
- const profileNames=new Map(labels.map(row=>[row.user_id,row.crew_name]))
- const statusCounts=(data??[]).reduce<Record<string,number>>((acc,row)=>{acc[row.status]=(acc[row.status]??0)+1;return acc},{})
- const total=count??0
+ const labels=labelResult?confirmTimesheetList(labelResult.data,labelResult.error):[]
+ const labelsError=labels===null
+ const eventNames=new Map((labels??[]).map(row=>[row.event_id,row.event_name]))
+ const profileNames=new Map((labels??[]).map(row=>[row.user_id,row.crew_name]))
+ const statusCounts=(rows??[]).reduce<Record<string,number>>((acc,row)=>{acc[row.status]=(acc[row.status]??0)+1;return acc},{})
  const readiness=payrollResult&&!payrollResult.error?parsePayrollReadiness(payrollResult.data):null
  const hasPayrollReviewAction=canReview&&readiness!==null&&readiness.state!=='too_large'&&(readiness.state!=='ready'||readiness.submitted>0)
  const dateLocale=({nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'} as const)[locale]
@@ -114,13 +125,13 @@ export default async function AdministrationTimesheets({searchParams,workspace="
    {userFilter&&<Link href={href(statusFilter,1,eventFilter,null)} className="rounded-lg border px-3 py-2 text-sm">{t.clearStaff}: {profileNames.get(userFilter)||userFilter}</Link>}
    <Link href={href(null,1,null,null)} className="rounded-lg border px-3 py-2 text-sm">{t.clearAll}</Link>
   </nav>}
-  {eventFilter&&!error&&<section aria-labelledby="payroll-export-heading" data-payroll-status={readiness?.state??'unavailable'} className="space-y-2 rounded-xl border p-3">
+  {eventFilter&&<section aria-labelledby="payroll-export-heading" data-payroll-status={readiness?.state??'unavailable'} className="space-y-2 rounded-xl border p-3">
    <h2 id="payroll-export-heading" className="font-semibold">{translateRuntimeUi('Loonexport voor dit evenement',locale)}</h2>
    <p className="text-sm text-muted-foreground">{payroll.scope}</p>
    {!readiness?<p role="alert" className="text-sm">{payroll.unavailable}</p>:<>
     {readiness.state==='ready'
      ?<div className="flex flex-wrap items-center gap-2">
-      <a href={'/api/administration/payroll/export?event='+encodeURIComponent(eventFilter)} className="inline-block rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white">{payroll.download}</a>
+      <PayrollDownload key={eventFilter} event={eventFilter} locale={locale} className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white">{payroll.download}</PayrollDownload>
       <span className="text-sm text-muted-foreground">{payroll.sessions}: {formatCount(readiness.sessions)}</span>
      </div>
      :<p className="text-sm">{payroll[readiness.state]}</p>}
@@ -131,9 +142,13 @@ export default async function AdministrationTimesheets({searchParams,workspace="
     {hasPayrollReviewAction&&<Link href={modeHref("review",eventFilter)} className="inline-block rounded-lg border px-3 py-2 text-sm font-semibold">{t.review}</Link>}
    </>}
   </section>}
-  {!error&&!labelsError&&<><p className="text-sm text-muted-foreground">{t.total}: {total} · {t.page}: {page}</p>
+  {rows&&<><p className="text-sm text-muted-foreground">{total!==null&&<>{t.total}: {total} · </>}{t.page}: {page}</p>
    <div className="flex flex-wrap gap-2" aria-label={t.summary}>{Object.entries(statusCounts).map(([status,value])=><span key={status} className="rounded-lg border px-3 py-2 text-sm">{translateRuntimeUi(nlStatus(status),locale)}: {value}</span>)}</div></>}
-  {error||labelsError?<p role="alert">{t.error}</p>:!data?.length?<p>{t.empty}</p>:data.map(row=><article key={row.id} className="space-y-2 rounded-xl border p-4">
+  {(!rows||labelsError||total===null)&&<div className="space-y-2">
+   <p role="alert">{rows?partial:t.error}</p>
+   <RetryPlatformAssetPage label={retry}/>
+  </div>}
+  {rows&&(rows.length===0?(total!==null?<p>{t.empty}</p>:null):rows.map(row=><article key={row.id} className="space-y-2 rounded-xl border p-4">
    <h2 className="font-semibold"><Link href={href(statusFilter,1,eventFilter,row.user_id)} className="underline underline-offset-2">{profileNames.get(row.user_id)||row.user_id}</Link></h2>
    <Link href={href(statusFilter,1,row.event_id,userFilter)} className="text-sm underline underline-offset-2">{t.event}: {eventNames.get(row.event_id)||row.event_id}</Link>
    <p>{translateRuntimeUi(nlStatus(row.status),locale)}</p>
@@ -141,8 +156,8 @@ export default async function AdministrationTimesheets({searchParams,workspace="
    {row.reviewed_at&&<p className="text-xs text-muted-foreground">{t.reviewed}: {formatDate(row.reviewed_at)}</p>}
    {row.rejection_reason&&<p className="text-sm">{row.rejection_reason}</p>}
    {canReview&&!hasPayrollReviewAction&&<Link href={modeHref("review",row.event_id)} className="inline-block rounded-lg border px-3 py-2 text-sm font-semibold">{t.review}</Link>}
-  </article>)}
-  {!error&&!labelsError&&total>ADMINISTRATION_TIMESHEET_PAGE_SIZE&&<nav className="flex items-center justify-between gap-3" aria-label={t.page}>
+  </article>))}
+  {total!==null&&total>ADMINISTRATION_TIMESHEET_PAGE_SIZE&&<nav className="flex items-center justify-between gap-3" aria-label={t.page}>
    {page>1?<Link href={href(statusFilter,page-1)} className="rounded-lg border px-4 py-2">{t.previous}</Link>:<span/>}
    {page*ADMINISTRATION_TIMESHEET_PAGE_SIZE<total?<Link href={href(statusFilter,page+1)} className="rounded-lg border px-4 py-2">{t.next}</Link>:<span/>}
   </nav>}

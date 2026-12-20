@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {builtBrowserChunkEvidence,exactMappedLocations,executedMappingPoint,markExecutedLocations} from '../tooling/chromium-source-evidence.mjs'
+import {browserEvidencePlan,builtBrowserChunkEvidence,exactMappedLocations,executedMappingPoint,markExecutedLocations} from '../tooling/chromium-source-evidence.mjs'
 
 test('inner zero-count ranges mask executed outer ranges using half-open offsets',()=>{
  const ranges=[{startOffset:0,endOffset:100,count:1},{startOffset:10,endOffset:20,count:0},
@@ -94,6 +94,17 @@ test('esbuild route-group paths map to exact original source, not a lookalike or
  assert.throws(()=>exactMappedLocations({...opts,tracked:['app/(auth)/operations/operations-client.tsx']}),/MISSING_SOURCE/)
 })
 
+test('esbuild dynamic route paths map to exact original source, not a lookalike or stale file',()=>{
+ const source='app/(app)/login/[portal]/page.tsx'
+ const relative='../app/%28app%29/login/%5Bportal%5D/page.tsx'
+ const opts={root:'/project',bundleText:'xy',mapFile:'/project/local/bundle.js.map',tracked:[source],
+  mapText:JSON.stringify({version:3,sources:[relative],sourcesContent:['ab'],names:[],mappings:'AAAA,CAAC'}),
+  loadSource:path=>{assert.equal(path,source);return 'ab'}}
+ assert.deepEqual(exactMappedLocations(opts).locations.map(row=>row.file),[source,source])
+ assert.throws(()=>exactMappedLocations({...opts,loadSource:()=> 'different'}),/STALE_MAP/)
+ assert.throws(()=>exactMappedLocations({...opts,tracked:['app/(app)/login/portal/page.tsx']}),/MISSING_SOURCE/)
+})
+
 test('the exact captured bundle can explicitly record a mapped file with zero hits',async()=>{
  const root=mkdtempSync(join(tmpdir(),'upt-browser-zero-'))
  try{
@@ -120,7 +131,13 @@ test('the exact captured bundle can explicitly record a mapped file with zero hi
   assert.throws(()=>permitted.write(),/NO_EXECUTION/)
   entries=[{...script,functions:[]}]
   await assert.rejects(permitted.finish(page),/INVALID_CAPTURE/)
-  entries=[script]
+  const withoutSource={url:script.url,functions:[{ranges:[{startOffset:0,endOffset:3,count:7}]}]}
+  entries=[withoutSource]
+  await assert.rejects(permitted.finish(page),/WRONG_BUNDLE/)
+  entries=[withoutSource,script,{...script,source:'abd'}]
+  await assert.rejects(permitted.finish(page),/WRONG_BUNDLE/)
+  entries=[withoutSource,script]
+  // The byte-matched entry hits nothing; the unverified entry must not add hits.
   await strict.finish(page)
   assert.throws(()=>strict.write(),/NO_EXECUTION/)
   await permitted.finish(page)
@@ -157,4 +174,39 @@ test('batched browser marking matches the exact narrowest-interval rule',()=>{
   markExecutedLocations(points,ranges)
   assert.deepEqual(points.map(point=>point.hit),wanted)
  }
+})
+
+test('a shared chunk preserves segment counts and groups original line hits across samples',()=>{
+ const root=mkdtempSync(join(tmpdir(),'upt-browser-shared-chunk-'))
+ try{
+  const tracked=['app/first.ts','app/second.ts']
+  mkdirSync(join(root,'app'))
+  for(const path of tracked)writeFileSync(join(root,path),'one\ntwo')
+  const git=(...args)=>execFileSync('git',args,{cwd:root,stdio:'ignore'})
+  git('init','-q')
+  git('add','app')
+  git('-c','user.name=Coverage Test','-c','user.email=coverage@example.invalid','commit','-qm','Fixture')
+  const outputDirectory=join(root,'out'),bundlePath=join(root,'shared.js')
+  const bundleUrl='http://127.0.0.1:7777/shared.js'
+  const bundle='abcd',map=JSON.stringify({
+   version:3,sources:tracked,sourcesContent:['one\ntwo','one\ntwo'],names:[],mappings:'AAAA,CAAC,CCAD,CACA',
+  })
+  const plan=browserEvidencePlan({root,fixture:'unit-shared-chunk',tracked,bundleUrl,bundlePath,outputDirectory}).track([
+   {path:bundlePath,text:bundle},{path:bundlePath+'.map',text:map},
+  ])
+  const submit=ranges=>plan.prepare([{url:bundleUrl,source:bundle,functions:[{ranges}]}])()
+  submit([{startOffset:0,endOffset:4,count:0},{startOffset:1,endOffset:2,count:1}])
+  assert.throws(()=>plan.write(),/NO_EXECUTION/)
+  submit([{startOffset:0,endOffset:4,count:0},{startOffset:3,endOffset:4,count:1}])
+  plan.write()
+  const receipt=JSON.parse(readFileSync(join(outputDirectory,'unit-shared-chunk.json'),'utf8'))
+  assert.equal(receipt.browserSamplesRecorded,2)
+  assert.equal(receipt.sourceTreeMatchesCommit,true)
+  const {files}=receipt
+  assert.deepEqual(files.map(({path,mappedSegments,executedSegments,originalLinesWithExecution,mappedLinesWithoutExecution})=>
+   [path,mappedSegments,executedSegments,originalLinesWithExecution,mappedLinesWithoutExecution]),[
+    [tracked[0],2,1,[1],[]],
+    [tracked[1],2,1,[2],[1]],
+   ])
+ }finally{rmSync(root,{recursive:true,force:true})}
 })

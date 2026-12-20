@@ -15,6 +15,23 @@ export type FinancialAttachmentDb={from(relation:'admin_financial_attachments'):
 const fields=['document_id','storage_path','original_name','mime_type','size_bytes','uploaded_by','sha256'] as const
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
+/** Only an exact matching row or an authoritative empty read permits a
+ * duplicate result or a new upload. An unavailable check permits neither. */
+export async function inspectFinancialAttachmentDuplicate(
+ db:FinancialAttachmentDb,documentId:string,sha256:string,parent?:AbortSignal,
+):Promise<'duplicate'|'absent'|'unconfirmed'>{
+ try{
+  const result=await withRequestDeadline(6000,signal=>db.from('admin_financial_attachments')
+   .select('id,document_id,sha256').eq('document_id',documentId).eq('sha256',sha256)
+   .retry(false).abortSignal(signal).maybeSingle(),parent)
+  if(result.error!==null)return 'unconfirmed'
+  if(result.data===null)return 'absent'
+  const row=typeof result.data==='object'&&result.data!==null?result.data as Partial<Attachment>&{id?:unknown}:null
+  if(row&&typeof row.id==='string'&&uuid.test(row.id)&&row.document_id===documentId&&row.sha256===sha256)return 'duplicate'
+ }catch{/* A failed read is not proof of an existing attachment. */}
+ return 'unconfirmed'
+}
+
 /** An uncertain response is not a storage rollback. Verify exact metadata
  * with the same signed scope before telling the user the file is attached. */
 export async function confirmFinancialAttachment(
@@ -22,10 +39,10 @@ export async function confirmFinancialAttachment(
 ):Promise<'saved'|'duplicate'|'unconfirmed'>{
  try{
   const result=await withRequestDeadline(8000,insert)
-  if(!result.error)return 'saved'
+  if(result?.error===null)return 'saved'
   // Only the explicit database uniqueness rejection permits deleting the
   // new object. Its upload used a fresh random path and upsert was disabled.
-  if(typeof result.error==='object'&&'code' in result.error&&result.error.code==='23505')return 'duplicate'
+  if(result?.error&&typeof result.error==='object'&&'code' in result.error&&result.error.code==='23505')return 'duplicate'
  }catch{/* The metadata statement may have committed. */}
  try{
   const result=await withRequestDeadline(6000,signal=>db.from('admin_financial_attachments')
@@ -34,7 +51,7 @@ export async function confirmFinancialAttachment(
    .eq('storage_path',attachment.storage_path).eq('uploaded_by',attachment.uploaded_by)
    .retry(false).abortSignal(signal).maybeSingle())
   const row=typeof result.data==='object'&&result.data!==null?result.data as Partial<Attachment>&{id?:unknown}:null
-  if(!result.error&&row&&typeof row.id==='string'&&uuid.test(row.id)&&
+  if(result.error===null&&row&&typeof row.id==='string'&&uuid.test(row.id)&&
    fields.every(field=>row[field]===attachment[field]))return 'saved'
  }catch{/* Keep the object intact rather than claiming success or deleting it. */}
  return 'unconfirmed'

@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs'
 const migration=readFileSync('supabase/migrations/20261109085826_financial_attachment_malware_quarantine.sql','utf8')
 const worker=readFileSync('supabase/functions/malware-scan/index.ts','utf8')
 const api=readFileSync('app/api/administration/finance/attachments/[id]/route.ts','utf8')
+const download=readFileSync('components/administration/financial-attachment-download.tsx','utf8')
 const ui=readFileSync('app/(app)/portals/administration/finance/page.tsx','utf8')
 
 test('financial originals are queued in trusted storage triggers as documents',()=>{
@@ -42,11 +43,11 @@ test('scanner accepts the finance bucket but still requires secret and scanner p
 })
 test('finance UI does not expose links for pending scans and displays four localized statuses',()=>{
  assert.match(ui,/\.from\('upload_security_scans'\)/)
- assert.match(ui,/href=\{'\/api\/administration\/finance\/attachments\/\'/)
+ assert.match(download,/const href="\/api\/administration\/finance\/attachments\/"/)
  assert.match(ui,/attachmentScanLabel\(a\.storage_path\)/)
  assert.match(ui,/scanLabel\?<span/)
- assert.match(ui,/scanLabel\?<span[\s\S]*?:<a href=\{'\/api\/administration\/finance\/attachments\/'/)
- assert.doesNotMatch(ui,/<a href=\{'\/api\/administration\/finance\/attachments\/'[\s\S]*?scanLabel\?<span/)
+ assert.match(ui,/scanLabel\?<span[^\n]*?:<FinancialAttachmentDownload id=\{a.id\}/)
+ assert.doesNotMatch(ui,/<FinancialAttachmentDownload[^\n]*?scanLabel\?<span/)
  assert.match(ui,/verdict==='clean'/)
  assert.match(ui,/verdict==='scan_failed'/)
  assert.match(ui,/verdict==='infected'\|\|verdict==='suspicious'/)
@@ -57,7 +58,7 @@ test('finance UI does not expose links for pending scans and displays four local
 })
 test('finance download API enforces status before requesting signed URL',()=>{
  assert.match(api,/\.from\('upload_security_scans'\)/)
- assert.match(api,/if\(scanError\)return respond\('scan_status_unavailable',503\)/)
+ assert.match(api,/if\(scanError\|\|signal\.aborted\)return respond\('scan_status_unavailable',503\)/)
  assert.match(api,/if\(scan\?\.status!=='clean'\)return respond\('attachment_awaiting_security_scan',423\)/)
  assert.match(api,/if\(scan\?\.status==='infected'\|\|scan\?\.status==='suspicious'\)/)
  assert.ok(api.indexOf("if(scan?.status!=='clean')")<api.indexOf('createSignedUrl('))

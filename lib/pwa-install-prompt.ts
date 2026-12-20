@@ -1,14 +1,58 @@
 export const PWA_INSTALL_PROMPT_PENDING_KEY='upt-pwa-install-prompt-pending'
 export const PWA_INSTALL_PROMPT_EVENT='uptilldawn-pwa-install-prompt-requested'
 
+const dismissedKey='upt-pwa-install-dismissed'
+const fallback:Record<string,string|null>={}
+
+function storage(key:string,value?:string|null){
+  if(typeof window==='undefined')return null
+  try{
+    if(value===undefined){
+      if(!(key in fallback))return window.localStorage.getItem(key)
+      // Keep the user's choice while storage is blocked, then persist it as
+      // soon as storage recovers so reloading cannot resurrect the old prompt.
+      const buffered=fallback[key]
+      storage(key,buffered)
+      return buffered
+    }
+    if(value===null)window.localStorage.removeItem(key)
+    else window.localStorage.setItem(key,value)
+    delete fallback[key]
+  }catch{
+    if(value!==undefined)fallback[key]=value
+  }
+  return null
+}
+
+export function readPwaInstallPrompt(){
+  const pending=storage(PWA_INSTALL_PROMPT_PENDING_KEY)==='1'
+  const remembered=Number(storage(dismissedKey))
+  // Invalid values and dismissals from a previously fast device clock must
+  // not hide a pending invitation indefinitely.
+  const dismissedAt=Number.isSafeInteger(remembered)&&remembered>0&&remembered<=Date.now()?remembered:0
+  return {pending,dismissedAt}
+}
+
 export function queuePwaInstallPrompt(){
   if(typeof window==='undefined')return
-  window.localStorage.setItem(PWA_INSTALL_PROMPT_PENDING_KEY,'1')
-  window.localStorage.removeItem('upt-pwa-install-dismissed')
+  storage(PWA_INSTALL_PROMPT_PENDING_KEY,'1')
+  storage(dismissedKey,null)
   window.dispatchEvent(new Event(PWA_INSTALL_PROMPT_EVENT))
 }
 
-export function clearQueuedPwaInstallPrompt(){
-  if(typeof window==='undefined')return
-  window.localStorage.removeItem(PWA_INSTALL_PROMPT_PENDING_KEY)
+export function clearQueuedPwaInstallPrompt(installed=false){
+  storage(PWA_INSTALL_PROMPT_PENDING_KEY,null)
+  if(installed)storage(dismissedKey,null)
+}
+
+export function dismissPwaInstallPrompt(now=Date.now()){
+  storage(dismissedKey,String(now))
+  clearQueuedPwaInstallPrompt()
+}
+
+export function isInstalledPwa(){
+  if(typeof window==="undefined")return false
+  const standalone=window.matchMedia?.("(display-mode: standalone)")?.matches===true
+  const iosStandalone=(window.navigator as Navigator&{standalone?:boolean}).standalone===true
+  return standalone||iosStandalone
 }

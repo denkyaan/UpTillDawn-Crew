@@ -34,5 +34,5 @@ test('opening the purchase panel is independent of permission to post a receipt'
  assert.match(receipt,/items\.every\(row=>events\.includes\(row\.event_id\)/)
  assert.match(receipt,/catalogue\.set\(item\.event_id,options\)/)
  assert.match(receipt,/catalogue\.get\(invoice\.event_id\)\?\?\[\]/)
- assert.match(receipt,/<form action=\{receive\}/)
+ assert.match(receipt,/<InventoryPurchaseReceiptForm [^>]+receiveAction=\{receive\}/)
 })

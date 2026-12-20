@@ -1,23 +1,31 @@
-import {godSqlDiagnosticRequest,godSqlDiagnosticResult} from '@/lib/god-managed-sql'
+import {confirmGodCredentialWrite} from '@/lib/god-credential-write'
+import {withRequestDeadline} from '@/lib/request-deadline'
+import {readStrictJson} from '@/lib/strict-json-body'
+import {GOD_SQL_CREDENTIAL_UNCONFIRMED,confirmedGodSqlCredentialProbe,godSqlConnectionState,godSqlDiagnosticRequest,godSqlDiagnosticResult,godSqlMetadataRead} from '@/lib/god-managed-sql'
 import {z} from 'zod'
 import {authorizeStudio,studioBody,studioFailure,studioResponse,StudioError} from '@/lib/god-studio-server'
 import {GOD_ENVIRONMENTS,requiredGodEnvironment} from '@/lib/god-mode-environments'
 
 const environment=z.enum(['main','production'])
 type Target=z.infer<typeof environment>
-async function queryDatabase(credential:string,query:string,readOnly:boolean,target:Target){
+const unconfirmedCredential=()=>studioResponse({
+ error:'De SQL-sleutelwijziging is niet bevestigd. Vernieuw eerst de status.',
+ code:GOD_SQL_CREDENTIAL_UNCONFIRMED,
+},503)
+async function queryDatabase(credential:string,query:string,readOnly:boolean,target:Target,probeSignal?:AbortSignal){
  const project=GOD_ENVIRONMENTS[target].supabaseProject
  const response=await fetch(`https://api.supabase.com/v1/projects/${project}/database/query`,{
   method:'POST',headers:{Authorization:`Bearer ${credential}`,'Content-Type':'application/json'},
-  body:JSON.stringify({query,read_only:readOnly}),cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(30000),
+  body:JSON.stringify({query,read_only:readOnly}),cache:'no-store',redirect:'manual',signal:probeSignal??AbortSignal.timeout(30000),
  })
  if(!response.ok){
+  if(probeSignal)throw new StudioError('De databasecontrole met deze sleutel kon niet worden bevestigd.',response.status===401||response.status===403?400:503)
   const data=await response.json().catch(()=>null)
   throw new StudioError(response.status===401||response.status===403
    ?'De Supabase-beheersleutel heeft geen databasebevoegdheid in deze omgeving.'
    :`SQL mislukt: ${String(data?.message||data?.error||response.status).slice(0,1200)}`,400)
  }
- try{return await response.json() as unknown}
+ try{return probeSignal?await readStrictJson(response,4096,{signal:probeSignal,timeoutMs:18_000}):await response.json() as unknown}
  catch{throw new StudioError('SQL-resultaat kon niet worden bevestigd.',502)}
 }
 export async function GET(request:Request){
@@ -28,14 +36,15 @@ export async function GET(request:Request){
   if(selection.kind==='invalid')throw new StudioError('Ongeldige databasecontrole.',400)
   if(selection.kind==='other-environment')throw new StudioError('Meld aan in de gekozen omgeving.',403)
   if(selection.kind==='diagnostic'){
-   const {data,error}=await client.rpc('upt_god_sql_diagnostics',{p_token:token,p_check:selection.check})
-   const diagnostic=error?null:godSqlDiagnosticResult(data,selection.check)
+   const received=await godSqlMetadataRead(signal=>client.rpc('upt_god_sql_diagnostics',{p_token:token,p_check:selection.check}).retry(false).abortSignal(signal),request.signal)
+   const diagnostic=received.confirmed?godSqlDiagnosticResult(received.data,selection.check):null
    if(!diagnostic)throw new StudioError('Databasecontrole tijdelijk niet beschikbaar.',503)
    return studioResponse({environment:project.id,diagnostic:{...diagnostic,mode:'managed-diagnostics',readOnly:true}})
   }
-  const {data,error}=await client.rpc('upt_god_database_secret',{p_token:token})
-  if(error)throw new StudioError('Databasekoppeling niet beschikbaar.',503)
-  return studioResponse({connected:Boolean(data),environment:project.id,environments:['main','production']})
+  const received=await godSqlMetadataRead(signal=>client.rpc('upt_god_database_secret',{p_token:token}).retry(false).abortSignal(signal),request.signal)
+  const status=received.confirmed?godSqlConnectionState(received.data):'unknown'
+  if(status==='unknown')throw new StudioError('Databasekoppeling niet beschikbaar.',503)
+  return studioResponse({connected:status==='connected',environment:project.id,environments:['main','production']})
  }catch(error){return studioFailure(error)}
 }
 export async function POST(request:Request){
@@ -49,15 +58,22 @@ export async function POST(request:Request){
    z.object({action:z.literal('disconnect')}).strict(),
   ]).parse(await studioBody(request))
   if(body.action==='connect'){
-   await queryDatabase(body.credential,'select current_database() as database',true,project.id)
-   const {error}=await client.rpc('upt_god_database_connect',{p_token:token,p_secret:body.credential})
-   if(error)throw new StudioError('Koppeling opslaan mislukt.',503)
+   const probed=await withRequestDeadline(18_000,signal=>queryDatabase(
+    body.credential,'select current_database() as database',true,project.id,signal,
+   ),request.signal)
+   if(!confirmedGodSqlCredentialProbe(probed))throw new StudioError('Databasecontrole niet bevestigd.',503)
+   const saved=await confirmGodCredentialWrite(request.signal,signal=>client.rpc('upt_god_database_connect',{
+    p_token:token,p_secret:body.credential,
+   }).retry(false).abortSignal(signal))
+   if(!saved)return unconfirmedCredential()
    return studioResponse({ok:true,environment:project.id})
   }
   if(body.action==='disconnect'){
-   const {error}=await client.rpc('upt_god_database_disconnect',{p_token:token})
-   if(error)throw new StudioError('Ontkoppelen mislukt.',503)
-   return studioResponse({ok:true})
+   const removed=await confirmGodCredentialWrite(request.signal,signal=>client.rpc('upt_god_database_disconnect',{
+    p_token:token,
+   }).retry(false).abortSignal(signal))
+   if(!removed)return unconfirmedCredential()
+   return studioResponse({ok:true,environment:project.id})
   }
   const target=body.environment||project.id
   if(body.write&&target!==project.id)

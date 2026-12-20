@@ -2,6 +2,7 @@
 
 import {useEffect,useId,useMemo,useRef,useState} from 'react'
 import {ecoCupVoucherUnits} from '@/lib/venue/eco-cup-credit'
+import type {TokenSettingsWithCup} from '@/lib/venue/paper-token-register'
 import {EcoCupRatePreview} from './eco-cup-rate-preview'
 import {maxTokenTiles,inspectTokenSettings,standardTokenAmounts,standardTokenMinimum,tokenEurosToCents,type TokenSettings} from '../../lib/venue/paper-token-register'
 
@@ -26,6 +27,12 @@ const fieldHints={
  fr:{strip:'Par exemple, saisissez 5 si une bande de papier contient 5 tickets. Cela ne change pas le prix par ticket.',minimum:'Montant minimum pour un achat. Par exemple, avec un minimum de 10 €, une commande de 5 € ne peut pas être payée.'},
  de:{strip:'Gib z. B. 5 ein, wenn ein Papierstreifen 5 Bons enthält. Der Preis pro Bon ändert sich dadurch nicht.',minimum:'Niedrigster Betrag pro Einkauf. Bei einem Mindestbetrag von 10 € kann z. B. eine Bestellung über 5 € nicht bezahlt werden.'},
 } as const
+const amountHints={
+ nl:{price:'De prijs van één papieren bonnetje. Typ bijvoorbeeld 2,50 voor twee euro en vijftig cent.',tiles:'Dit bedrag telt op bij het totaal aan de tokenkassa. Geef elke tegel een ander bedrag.'},
+ en:{price:'The price of one paper voucher. For example, enter 2.50 for two euros and fifty cents.',tiles:'This amount is added to the total at the token desk. Give every tile a different amount.'},
+ fr:{price:'Le prix d’un ticket papier. Par exemple, saisissez 2,50 pour deux euros et cinquante centimes.',tiles:'Ce montant s’ajoute au total à la caisse des jetons. Donnez un montant différent à chaque tuile.'},
+ de:{price:'Der Preis für einen Papierbon. Gib zum Beispiel 2,50 für zwei Euro und fünfzig Cent ein.',tiles:'Dieser Betrag wird an der Token-Kasse zum Gesamtbetrag addiert. Verwende für jede Kachel einen anderen Betrag.'},
+} as const
 const halfLabels={
  nl:['Halve bonnetjes toestaan bij Drank','Tokens verkoopt alleen hele bonnetjes.'],
  en:['Allow half vouchers at the bar','The token desk still sells only whole vouchers.'],
@@ -38,7 +45,7 @@ const tileWords={
  fr:['Ajouter une tuile','Retirer la tuile','Avancer','Reculer','L’aperçu change au fil des modifications. Enregistrez pour conserver la disposition.'],
  de:['Betragskachel hinzufügen','Kachel entfernen','Nach vorne','Nach hinten','Die Vorschau aktualisiert sich beim Bearbeiten. Speichere das Layout.'],
 } as const
-export type TokenSettingsWithCup=TokenSettings & {ecoCupCents?:number}
+export type {TokenSettingsWithCup}
 type SaveState='idle'|'pending'|'saved'|'invalid'|'failed'
 
 export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=false,saveSettings,onDraft}:{
@@ -85,7 +92,8 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=fa
  return <form className="space-y-3 rounded-xl border p-4" onSubmit={event=>{event.preventDefault();void submit()}} data-token-settings>
   <h2 className="font-bold">{title}</h2>
   <fieldset disabled={locked||result==='pending'} className="space-y-2">
-   <label className="block">{priceLabel}<input inputMode="decimal" required maxLength={7} value={voucher} onChange={event=>change(setVoucher,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
+   <label className="block">{priceLabel}<input inputMode="decimal" required maxLength={7} value={voucher} aria-describedby={hintId+'-voucher'} onChange={event=>change(setVoucher,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
+   <p id={hintId+'-voucher'} className="text-sm text-muted-foreground">{amountHints[locale].price}</p>
    <label className="block">{stripLabels[locale]}<input inputMode="numeric" required maxLength={4} value={strip} aria-describedby={hintId+'-strip'} onChange={event=>change(setStrip,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
    <p id={hintId+'-strip'} className="text-sm text-muted-foreground">{fieldHints[locale].strip}</p>
    <div className="space-y-1">
@@ -96,8 +104,9 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=fa
    <label className="block">{minLabel}<input inputMode="decimal" required maxLength={7} value={minimum} aria-describedby={hintId+'-minimum'} onChange={event=>change(setMinimum,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
    <p id={hintId+'-minimum'} className="text-sm text-muted-foreground">{fieldHints[locale].minimum}</p>
    <fieldset className="grid grid-cols-1 gap-2 sm:grid-cols-2"><legend>{tileGroup}</legend>
+    <p id={hintId+'-tiles'} className="text-sm text-muted-foreground sm:col-span-2">{amountHints[locale].tiles}</p>
     {amounts.map((amount,index)=><div key={index} className="rounded border p-2">
-     <label className="block">{tileLabel} {index+1}<input required maxLength={7} inputMode="decimal" value={amount} className="mt-1 block w-full rounded border p-2"
+     <label className="block">{tileLabel} {index+1}<input required maxLength={7} inputMode="decimal" value={amount} aria-describedby={hintId+'-tiles'} className="mt-1 block w-full rounded border p-2"
       onChange={event=>{const value=event.currentTarget.value;changeAmounts(previous=>previous.map((n,i)=>i===index?value:n))}}/></label>
      <div className="mt-1 flex flex-wrap gap-1">
       <button type="button" className="min-h-11 rounded border px-2 disabled:opacity-40" aria-label={earlier+' · '+tileLabel+' '+(index+1)} disabled={index===0} onClick={()=>move(index,-1)}>↑</button>

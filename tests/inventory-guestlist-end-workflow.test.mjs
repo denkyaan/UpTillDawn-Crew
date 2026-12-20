@@ -22,19 +22,24 @@ test('inventory end workflow remains pre-event capable and workplace scoped',asy
 })
 
 test('guestlist end workflow supports manual entry document import search artist guest spots and realtime checkin',async()=>{
- const [page,client,importer]=await Promise.all([
+ const [page,client,importer,creator]=await Promise.all([
   read('app/(app)/guestlist/page.tsx'),
   read('components/crew/guestlist-entrance-client.tsx'),
   read('components/crew/guestlist-import-form.tsx'),
+  read('components/crew/guestlist-create-form.tsx'),
  ])
- assert.match(page,/addGuestlistEntry/)
+ assert.match(page,/<GuestlistCreateForm[^>]+eventId=\{selected\.id\}/)
+ assert.match(creator,/await withRequestDeadline\(GUESTLIST_CREATE_FORM_MS,\(\)=>addGuestlistEntry\(payload\)\)/)
+ assert.match(creator,/GUESTLIST_CREATE_UNCONFIRMED\[locale\]/)
  assert.match(page,/GuestlistImportForm/)
  assert.match(client,/Zoek naam, artiest, guest of notitie/)
  assert.match(client,/spots_total/)
  assert.match(client,/spots_checked_in/)
  assert.match(client,/upt_guestlist_checkin/)
  assert.match(client,/entry_type==='artist'/)
- assert.match(importer,/humanizeAppError\(error\)/)
+ assert.match(importer,/humanizeAppError\(payload\?\.error/)
+ assert.match(importer,/const confirmed=guestlistImportCounts\(payload\)/)
+ assert.match(importer,/if\(!confirmed\|\|confirmed.inserted\+confirmed.duplicates===0\)\{release=false;requireCheck\(\);return\}/)
 })
 
 test('inventory and guestlist user-facing static text stays under four-language release gate',async()=>{

@@ -7,6 +7,7 @@ export type EventSalesReport={
  paidCents:Record<SaleCategory,number>;
  refundedCents:Record<SaleCategory,number>;
  acceptedTransactions:number;
+ acceptedTransactionsByCategory:Record<SaleCategory,number>;
 }
 export type SalesReconciliationReport={
  events:EventSalesReport[];
@@ -24,7 +25,7 @@ export function buildSalesReconciliationReport(payments:readonly ExternalPayment
  for(const payment of reconciled.accepted){
   let event=events.get(payment.eventId)
   if(!event){
-   event={eventId:payment.eventId,netCents:zero(),paidCents:zero(),refundedCents:zero(),acceptedTransactions:0}
+   event={eventId:payment.eventId,netCents:zero(),paidCents:zero(),refundedCents:zero(),acceptedTransactions:0,acceptedTransactionsByCategory:zero()}
    events.set(payment.eventId,event)
   }
   const sign=payment.status==='refunded'?-1:1
@@ -41,6 +42,7 @@ export function buildSalesReconciliationReport(payments:readonly ExternalPayment
    event.paidCents[payment.category]=nextPaid
   }
   event.acceptedTransactions++
+  event.acceptedTransactionsByCategory[payment.category]++
  }
  // Verify event-level accounting balances before exposing or exporting a report.
  const summed=zero()
@@ -73,7 +75,7 @@ export function salesReconciliationCsv(report:SalesReconciliationReport):string{
  const rows:(string|number)[][]=[['event_id','category','paid_cents','refunded_cents','net_cents','accepted_transactions','accounting_classification']]
  for(const event of report.events){
   for(const category of ['tickets','merch','tokens','bar','topups'] as const){
-   rows.push([event.eventId,category,event.paidCents[category],event.refundedCents[category],event.netCents[category],event.acceptedTransactions,category==='topups'?'prepaid-liability':'sale'])
+   rows.push([event.eventId,category,event.paidCents[category],event.refundedCents[category],event.netCents[category],event.acceptedTransactionsByCategory[category],category==='topups'?'prepaid-liability':'sale'])
   }
  }
  return financeCsv(rows)

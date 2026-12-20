@@ -49,20 +49,14 @@ test('backstage artist checklist carries drinks and preserves completed checks a
   assert.match(client,/Artiest ontvangen/)
 })
 
-test('merch and token sales are transactional inventory movements with payment method',async()=>{
+test('legacy merch and token SQL still records transactional inventory movements with payment method',async()=>{
   const migration=await read('supabase/migrations/20260928101805_inventory_sales_cash_register.sql')
-  const client=await read('components/crew/sales-register-client.tsx')
   assert.match(migration,/sale_category in\('merch','token'\)/)
   assert.match(migration,/p_payment_method not in\('cash','card'\)/)
   assert.match(migration,/available_quantity=available_quantity-p_quantity/)
   assert.match(migration,/total_quantity=total_quantity-p_quantity/)
   assert.match(migration,/insert into public\.sales_transactions/)
   assert.match(migration,/movement_type.*'sold'/s)
-  assert.match(client,/Merch/)
-  assert.match(client,/Tokens \/ Kassa/)
-  assert.match(client,/CASH/)
-  assert.match(client,/KAART/)
-  assert.match(client,/✓ VERKOCHT/)
 })
 
 test('sales page is income-only per event with merch and token totals',async()=>{
@@ -105,9 +99,12 @@ test('navigation exposes guestlist while Sales remains admin-only',async()=>{
   assert.match(roles,/navRule\("admin","sales","Sales"/)
   assert.equal(featureForShellPath('/guestlist'), 'guestlist')
   assert.equal(featureForShellPath('/sales'), 'sales')
-  assert.match(layout,/guestlist:showGuestlist/)
-  assert.match(layout,/const showSales=Boolean\(isAdmin\)&&feature\("sales",true\)/)
-  assert.match(layout,/sales:showSales/)
+  assert.match(layout,/guestlist:feature\("guestlist",Boolean\(isAdmin\)\|\|context\.assignedEvent\)/)
+  assert.match(layout,/sales:Boolean\(isAdmin\)&&feature\("sales",true\)/)
+  for(const component of ["MobileBottomNav","AppSidebar"]){
+    assert.ok(layout.includes("<"+component+" {...navProps}"))
+  }
+  assert.match(layout,/featureLabels:labels,featureVisibility/)
 })
 
 

@@ -34,6 +34,8 @@ try{
     Object.defineProperty(AbortSignal,'timeout',{configurable:true,value:undefined})
    })
    let reads=0,writes=0,isEnabled=true,added=false
+   const initialMapping={nl:null,fr:{...row,enabled:'false'},en:{...row,external_event_id:null},de:{...row,event_id:'invalid'}}[locale]
+   const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message))
    const pending=[]
    await page.clock.install()
    try{
@@ -62,12 +64,12 @@ try{
       return route.fulfill({status:503}).catch(()=>{})
      }
      reads++
-     if(reads===1)return route.fulfill({status:503,json:{error:'mapping_read_failed'}})
+     if(reads===1)return mobile?route.fulfill({status:503,json:{error:'mapping_read_failed'}}):route.fulfill({json:{mappings:[initialMapping],canActivate:true}})
      return route.fulfill({json:{mappings:[{...row,enabled:isEnabled},...(added?[{...row,id:'aaaabbbb-cccc-dddd-eeee-000000000003',provider:'eventix',external_event_id:'RAVE-NEW',enabled:false}]:[])],canActivate:true}})
     })
     await page.goto(origin+'/?locale='+locale)
     const alert=page.getByRole('alert')
-    await alert.waitFor()
+    await alert.waitFor({timeout:4000})
     assert.equal(await alert.textContent(),failed)
     assert.equal(await page.getByText(empty,{exact:true}).count(),0)
     assert.equal(await page.getByRole('button',{name:add,exact:true}).isDisabled(),true)
@@ -114,7 +116,7 @@ try{
     assert.equal(await original.count(),0,'only a new read may confirm the previously stored status')
     if(mobile)await again.tap();else await again.click()
     await original.getByRole('button',{name:disable,exact:true}).waitFor()
-    assert.equal(reads,5);assert.equal(writes,3)
+    assert.equal(reads,5);assert.equal(writes,3);assert.deepEqual(pageErrors,[])
    }finally{for(const release of pending)release();await page.close()}
   }
  }

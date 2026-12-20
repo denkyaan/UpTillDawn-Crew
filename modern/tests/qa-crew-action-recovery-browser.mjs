@@ -6,6 +6,7 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39603',bundleUrl=origin+'/crew.js'
+const assignment='481eb92d-b2e3-4248-8cd5-5f009e89e5d9'
 const plan=browserEvidencePlan({root,fixture:'crew-action-recovery',bundleUrl,tracked:[
  'components/crew/task-controls.tsx','components/crew/incident-controls.tsx','lib/crew-task-copy.ts',
 ]})
@@ -18,15 +19,16 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,jsx:'au
  import {IncidentControls} from './components/crew/incident-controls'
  function App() {
   const locale=new URL(location.href).searchParams.get('locale')
-  const [confirmed,confirm]=useState(false)
+  const [confirmed,confirm]=useState(new URL(location.href).searchParams.has('confirmed'))
   const [status,setStatus]=useState('open')
   const [resolved,setResolved]=useState(false)
   window.refresh=()=>{
    window.refreshCount++
+   if(window.holdIncidentRefresh)return
    if(window.last==='upt_acknowledge_incident')setStatus('acknowledged')
    if(window.last==='upt_resolve_incident')setResolved(true)
   }
-  return <><section data-task><output>{taskStatusLabel(locale,'IN PROGRESS')}</output><TaskControls id="task-fixture" userId="actor-fixture"
+  return <><section data-task><output>{taskStatusLabel(locale,'IN PROGRESS')}</output><TaskControls id="${assignment}" userId="actor-fixture"
    locale={locale} confirmed={confirmed} onSaved={()=>confirm(true)}/></section>
    <section data-incident><IncidentControls id="incident-fixture" status={status} resolved={resolved} locale={locale}/></section></>
  }
@@ -41,11 +43,13 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,jsx:'au
      window.calls.push({name,args})
      if(window.behavior==='reject')throw Error('fixture transport stopped')
      if(window.behavior==='hold')await new Promise(r=>{window.release=r})
-     if(window.behavior==='error')return {status:403,error:{message:'fixture denied'}}
+     if(window.behavior==='error')return {status:403,error:{code:'42501',message:'fixture denied'}}
      if(window.behavior==='unknown')return {status:503,error:{message:'fixture unconfirmed'}}
-     window.last=name;return {error:null}
+     if(window.behavior==='malformed')return {status:200,error:null,data:{id:'unrelated-fixture'}}
+     window.last=name;return name==='upt_confirm_task_assignment'||name==='upt_update_task_status'?
+      {status:200,error:null,data:args.p_assignment}:{status:204,error:null,data:null}
     }
-    const request={then(resolve,reject){return run().then(resolve,reject)},abortSignal(signal){window.lastSignal=signal;return request}}
+    const request={then(resolve,reject){return run().then(resolve,reject)},abortSignal(signal){window.lastSignal=signal;return request},retry(enabled){if(enabled!==false)throw Error('Fixture write must not retry');return request}}
     return request
    }})
    `}))
@@ -57,6 +61,9 @@ const labels={
  fr:['CONFIRMER LA TÂCHE','Impossible de confirmer la tâche.','EN COURS','TERMINÉE','Impossible d’enregistrer la modification.','ACCUSER RÉCEPTION','MARQUER COMME RÉSOLU','Réception de l’incident confirmée.','Résolu','Impossible de confirmer l’action.'],
  de:['AUFGABE BESTÄTIGEN','Die Aufgabe konnte nicht bestätigt werden.','IN ARBEIT','ABGESCHLOSSEN','Änderung konnte nicht gespeichert werden.','BESTÄTIGEN','ALS GELÖST MARKIEREN','Vorfall bestätigt.','Gelöst','Die Aktion konnte nicht bestätigt werden.'],
 }
+const taskReceiptOnly=process.env.UPT_TASK_RECEIPT_ONLY==='1'
+const incidentStaleOnly=process.env.UPT_INCIDENT_STALE_REFRESH_ONLY==='1'
+const receiptOnly=process.env.UPT_INCIDENT_RECEIPT_ONLY==='1'
 const priorIncidentDeadline=process.env.UPT_INCIDENT_DEADLINE_BEFORE==='1',onlyIncidentDeadline=process.env.UPT_INCIDENT_DEADLINE_ONLY==='1'||priorIncidentDeadline
 const incidentDeadlineCopy={
  nl:['Actie niet bevestigd. Controleer eerst de status.','Status controleren'],
@@ -73,7 +80,7 @@ try{
     await page.route('**/*',r=>{
      const url=r.request().url()
      if(url===bundleUrl)return r.fulfill({contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)})
-     if(url===origin+'/fixture?locale='+locale)return r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/crew.js"></script>'})
+     if(url===origin+'/fixture?locale='+locale||url===origin+'/fixture?locale='+locale+'&confirmed=1')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/crew.js"></script>'})
      return r.abort()
     })
     await page.addInitScript(()=>{
@@ -139,10 +146,88 @@ try{
      assert.equal((await calls()).length,0)
      console.log('PASS incident deadline offers read-only recheck',locale,mobile?'mobile':'desktop')
     }
+    const checkIncidentReceipt=async()=>{
+     const [message,checkLabel]=incidentDeadlineCopy[locale]
+     const currentUrl=page.url()
+     for(const behavior of ['malformed','reject']){
+      await stage(behavior)
+      await tap(incidentButton)
+      await alert(incident,message).waitFor({timeout:2000})
+      assert.equal(await incidentButton.isDisabled(),true)
+      assert.equal(await resolveButton.isDisabled(),true)
+      assert.equal((await calls()).length,1)
+      assert.equal(await page.evaluate(()=>window.refreshCount),0)
+      await tap(incident.getByRole('link',{name:checkLabel,exact:true}))
+      await incidentButton.waitFor()
+      assert.equal((await calls()).length,0)
+      assert.equal(page.url(),currentUrl)
+     }
+    }
+    const checkTaskReceipt=async()=>{
+     const [message,checkLabel]=({
+      nl:['Taakwijziging niet bevestigd. Controleer eerst de status.','Status controleren'],
+      en:['Task change unconfirmed. Check its status first.','Check status'],
+      fr:['Modification de la tâche non confirmée. Vérifiez d’abord son statut.','Vérifier le statut'],
+      de:['Aufgabenänderung nicht bestätigt. Prüfe zuerst den Status.','Status prüfen'],
+     })[locale]
+     for(const confirmed of [false,true]){
+      const currentUrl=origin+'/fixture?locale='+locale+(confirmed?'&confirmed=1':'')
+      await page.goto(currentUrl)
+      for(const behavior of ['malformed','reject',...(confirmed?['hold']:[])]){
+       if(behavior==='hold')await page.clock.install()
+       await stage(behavior)
+       const target=confirmed?completedButton:taskButton
+       await tap(target)
+       if(behavior==='hold'){
+        await page.waitForFunction(()=>typeof window.release==='function')
+        await page.clock.fastForward(11_000)
+       }
+       await alert(task,message).waitFor({timeout:2000})
+       assert.equal(await target.isDisabled(),true)
+       if(behavior==='hold')await page.evaluate(()=>window.release())
+       assert.equal((await calls()).length,1)
+       assert.equal(await page.evaluate(()=>window.refreshCount),0)
+       await tap(task.getByRole('link',{name:checkLabel,exact:true}))
+       await target.waitFor()
+       assert.equal((await calls()).length,0)
+       assert.equal(page.url(),currentUrl)
+      }
+     }
+    }
+    if(taskReceiptOnly){await checkTaskReceipt();continue}
+    const checkIncidentStaleRefresh=async()=>{
+     await page.goto(origin+'/fixture?locale='+locale)
+     await page.evaluate(()=>{window.holdIncidentRefresh=true})
+     await incidentButton.waitFor()
+     await stage('ok')
+     await tap(incidentButton)
+     await incident.getByRole('status').getByText(acknowledged,{exact:true}).waitFor()
+     assert.equal(await incidentButton.count(),0,'a confirmed acknowledgement stays applied even when refresh is delayed')
+     assert.equal(await resolveButton.isEnabled(),true)
+     await stage('error')
+     await tap(resolveButton)
+     await alert(incident,incidentError).waitFor()
+     assert.equal(await incidentButton.count(),0,'a rejected resolution must not restore acknowledgement')
+     await stage('ok')
+     await tap(resolveButton)
+     await incident.getByText(resolved,{exact:true}).waitFor()
+     assert.equal(await resolveButton.count(),0)
+     assert.deepEqual((await calls()).map(x=>x.name),[
+      'upt_acknowledge_incident','upt_resolve_incident','upt_resolve_incident',
+     ])
+     assert.equal(await page.evaluate(()=>window.refreshCount),2)
+     console.log('PASS incident confirmation is not replayable during stale refresh',locale,mobile?'mobile':'desktop')
+    }
+    if(incidentStaleOnly){
+     await checkIncidentStaleRefresh()
+     await evidence?.finish(page)
+     continue
+    }
+    if(receiptOnly){await checkIncidentReceipt();continue}
     if(onlyIncidentDeadline){await checkIncidentDeadline();continue}
     await taskButton.waitFor()
     assert.equal(await task.locator('output').textContent(),inProgress)
-    await stage('reject')
+    await stage('error')
     await tap(taskButton)
     await alert(task,confirmError).waitFor()
     assert.equal(await taskButton.isEnabled(),true)
@@ -161,13 +246,13 @@ try{
     await page.evaluate(()=>{window.online=false})
     await tap(completedButton)
     await page.waitForFunction(()=>window.refreshCount===3)
-    assert.deepEqual(await page.evaluate(()=>window.queued),[['actor-fixture','task',{assignment_id:'task-fixture',status:'COMPLETED'}]])
+    assert.deepEqual(await page.evaluate(()=>window.queued),[['actor-fixture','task',{assignment_id:assignment,status:'COMPLETED'}]])
     assert.deepEqual(await calls(),[
-     ...Array.from({length:2},()=>({name:'upt_confirm_task_assignment',args:{p_assignment:'task-fixture'}})),
-     ...Array.from({length:2},()=>({name:'upt_update_task_status',args:{p_assignment:'task-fixture',p_status:'IN PROGRESS'}})),
+     ...Array.from({length:2},()=>({name:'upt_confirm_task_assignment',args:{p_assignment:assignment}})),
+     ...Array.from({length:2},()=>({name:'upt_update_task_status',args:{p_assignment:assignment,p_status:'IN PROGRESS'}})),
     ])
 
-    await stage('reject')
+    await stage('error')
     await tap(incidentButton)
     await alert(incident,incidentError).waitFor()
     assert.equal(await incidentButton.isEnabled(),true)
@@ -190,6 +275,9 @@ try{
     await page.reload({waitUntil:'domcontentloaded'})
     await incidentButton.waitFor()
     await checkIncidentDeadline()
+    await checkIncidentReceipt()
+    await checkTaskReceipt()
+    await checkIncidentStaleRefresh()
     await evidence?.finish(page)
     console.log('PASS local task and incident action recovery',locale,mobile?'mobile':'desktop')
    }finally{await page.close()}

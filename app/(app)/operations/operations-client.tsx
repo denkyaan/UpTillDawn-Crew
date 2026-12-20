@@ -7,12 +7,13 @@ import { enqueue } from '@/lib/crew-queue'
 import { saveOperationsSnapshot } from '@/lib/crew-offline-snapshot'
 import { nlStatus } from '@/lib/ui-nl'
 import type { Tables,Database } from '@/types/crew-database'
-import {driverMayStart,driverRecoveryStatus,type DriverRide,type DriverRecovery} from '@/lib/operations/driver-trip-recovery'
+import {driverMayStart,driverRecoveryStatus,driverRidePhase,type DriverRide,type DriverRecovery} from '@/lib/operations/driver-trip-recovery'
 import {addDriverFix,driverDistanceKm,measuredDriverKm,startDriverMileage,type DriverMileage} from '@/lib/operations/driver-mileage'
 import { lateMinutes, noShowGraceMinutes } from '@/lib/no-show-policy'
 import {findOperationalAlertApproval,operationalAlertFollowup,operationalAlertPhase} from '@/lib/operations-alert-followup'
 import {operationsAlertHref,type OperationsWorkspaceKind} from '@/lib/operations/workspace-navigation'
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from '@/lib/locale-preferences'
+import {operationalWriteOutcome} from '@/lib/crew-operational-write-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {operationalClock} from '@/lib/events/operational-clock'
 import {parseBrusselsRosterTime,RosterTimeError,type BrusselsClockOccurrence} from '@/lib/administration/roster-local-time'
@@ -31,6 +32,15 @@ const approvalReasonCopy={
  de:['Ablehnungsgrund','Nur erforderlich, wenn du den Antrag ablehnst.'],
 } satisfies Record<SupportedUiLocale,readonly [string,string]>
 
+const attendanceCopy={
+ nl:{unknown:'Beslissing niet bevestigd. Controleer eerst de status.',check:'Status controleren',failed:'De server heeft deze beslissing geweigerd.',pending:'De aanvraag staat nog open. Je kunt opnieuw beslissen.',approved:'Goedgekeurd.',rejected:'Afgewezen.'},
+ en:{unknown:'Decision not confirmed. Check its status first.',check:'Check status',failed:'The server rejected this decision.',pending:'The request is still pending. You can decide again.',approved:'Approved.',rejected:'Rejected.'},
+ fr:{unknown:'Décision non confirmée. Vérifiez d’abord son statut.',check:'Vérifier le statut',failed:'Le serveur a refusé cette décision.',pending:'La demande est toujours en attente. Vous pouvez statuer à nouveau.',approved:'Approuvée.',rejected:'Refusée.'},
+ de:{unknown:'Entscheidung nicht bestätigt. Prüfe zuerst den Status.',check:'Status prüfen',failed:'Der Server hat diese Entscheidung abgelehnt.',pending:'Der Antrag ist noch offen. Du kannst erneut entscheiden.',approved:'Genehmigt.',rejected:'Abgelehnt.'},
+} as const
+type AttendanceFeedback=Exclude<keyof typeof attendanceCopy.nl,'check'>
+type AttendanceRequest=Pick<Tables<'check_ins'>,'id'|'user_id'|'event_id'>&{kind:'in'|'out';workplace_id:string|null}
+
 type Summary=Database['public']['Functions']['upt_work_session_time_summary']['Returns'][number]
 type CrewMember={id:string;full_name:string|null;phone_number:string|null;profile_photo_url:string|null}
 type OperationalAlert=Database['public']['Functions']['upt_operational_alerts']['Returns'][number]
@@ -38,11 +48,15 @@ type ManagerLiveSession=Database['public']['Functions']['upt_manager_live_sessio
 type DriverTask={task_id:string;direction:string;passenger_name:string;passenger_phone:string;address:string;scheduled_at:string;estimated_drive_minutes:number|null;expected_km:number|null;status:string;eta_at:string|null;guestlist_entry_id:string|null}
 type DriverSummary={event_seconds:number;driving_seconds:number;total_km:number}
 type DriverDashboard=Database['public']['Functions']['upt_driver_dashboard']['Returns'][number]
-type Props={workspace?:OperationsWorkspaceKind;userId:string;shifts:Tables<'shifts'>[];events:Tables<'events'>[];workplaces:Tables<'workplaces'>[];activeSession:Tables<'work_sessions'>|null;activeBreak:Tables<'break_sessions'>|null;checkins:Tables<'check_ins'>[];checkouts:Tables<'check_outs'>[];manager:boolean;isAdmin:boolean;personalWork:boolean;summary:Summary|null;summaryAsOf:number;liveSessions:ManagerLiveSession[];liveBreaks:Tables<'break_sessions'>[];crewDirectory:CrewMember[];timeReviews:Tables<'time_review_requests'>[]|null;operationalAlerts:OperationalAlert[];focusUserId?:string|null;focusWorkplaceId?:string|null;focusKind?:string|null;isDriverSession?:boolean;activeDriverSession?:DriverRide|null;endedDriverRides?:DriverRide[];driverLoadFailed?:boolean;driverSummary?:DriverSummary|null;driverTasks?:DriverTask[];driverDashboard?:DriverDashboard[];driverEventPoint?:{latitude:number;longitude:number}|null}
+type Props={workspace?:OperationsWorkspaceKind;userId:string;shifts:Tables<'shifts'>[];events:Tables<'events'>[];workplaces:Tables<'workplaces'>[];activeSession:Tables<'work_sessions'>|null;activeBreak:Tables<'break_sessions'>|null;checkins:Tables<'check_ins'>[];checkouts:Tables<'check_outs'>[];manager:boolean;pendingApprovalsUnavailable?:boolean;isAdmin:boolean;personalWork:boolean;summary:Summary|null;summaryAsOf:number;liveSessions:ManagerLiveSession[]|null;liveBreaks:Tables<'break_sessions'>[]|null;crewDirectory:CrewMember[];crewDirectoryUnavailable?:boolean;timeReviews:Tables<'time_review_requests'>[]|null;operationalAlerts:OperationalAlert[];focusUserId?:string|null;focusWorkplaceId?:string|null;focusKind?:string|null;isDriverSession?:boolean;activeDriverSession?:DriverRide|null;endedDriverRides?:DriverRide[];driverLoadFailed?:boolean;driverSummary?:DriverSummary|null;driverTasks?:DriverTask[];driverDashboard?:DriverDashboard[];driverEventPoint?:{latitude:number;longitude:number}|null}
 export default function OperationsClient(p:Props){
  const router=useRouter();const [busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejectionReasons,setRejectionReasons]=useState<Record<string,string>>({}),[alertNow,setAlertNow]=useState(0)
  const s=useMemo(()=>createClient(),[])
  const driverWriteBusy=useRef(false)
+ const attendanceBusy=useRef(false)
+ const attendanceHold=useRef(new Set<string>())
+ const [attendance,setAttendance]=useState<Record<string,AttendanceFeedback>>({})
+ const markAttendance=(key:string,feedback:AttendanceFeedback)=>setAttendance(old=>({...old,[key]:feedback}))
  const [followupLocale,setFollowupLocale]=useState<SupportedUiLocale>('nl')
  useEffect(()=>{const apply=()=>setFollowupLocale(activeUiLocale());apply();window.addEventListener(LANGUAGE_APPLIED_EVENT,apply);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,apply)},[])
  useEffect(()=>{const first=window.setTimeout(()=>setAlertNow(Date.now()),0);return()=>window.clearTimeout(first)},[])
@@ -93,15 +107,40 @@ export default function OperationsClient(p:Props){
   }finally{driverWriteBusy.current=false;setBusy(false);if(refresh)router.refresh()}
  }
  async function work(type:string,payload:Record<string,string>){await enqueue(p.userId,type,payload);setMsg('Actie bewaard. Alleen de bevestigde serverstatus geldt.')}
- async function decide(kind:'in'|'out',id:string,approve:boolean){
-  const notes=(rejectionReasons[id]||'').trim()
-  if(!approve&&!notes){setMsg('Vul eerst een reden voor de afwijzing in.');return}
-  const result=kind==='in'
-   ?await s.rpc('upt_decide_check_in',{p_check_in:id,p_approve:approve,p_notes:notes||undefined})
-   :await s.rpc('upt_decide_check_out',{p_check_out:id,p_approve:approve,p_notes:notes||undefined})
-  if(result.error)throw result.error
-  if(!approve)setRejectionReasons(current=>({...current,[id]:''}))
-  setMsg(approve?'Goedgekeurd. De effectieve tijd is automatisch toegepast.':'Afgewezen. Het personeelslid ontvangt de reden en moet opnieuw aanvragen.')
+ async function decide({kind,id}:AttendanceRequest,approve:boolean){
+  const key=kind+':'+id,notes=(rejectionReasons[id]||'').trim()
+  if(busy||attendanceBusy.current||attendanceHold.current.has(key)||(!approve&&!notes))return
+  attendanceBusy.current=true;setBusy(true);setMsg('')
+  try{
+   const response=await withRequestDeadline(10_000,signal=>(kind==='in'
+    ?s.rpc('upt_decide_check_in',{p_check_in:id,p_approve:approve,p_notes:notes||undefined})
+    :s.rpc('upt_decide_check_out',{p_check_out:id,p_approve:approve,p_notes:notes||undefined})).retry(false).abortSignal(signal)).catch(()=>null)
+   const outcome=operationalWriteOutcome(response,id)
+   if(outcome==='rejected'){markAttendance(key,'failed');return}
+   attendanceHold.current.add(key)
+   if(outcome==='unconfirmed'){markAttendance(key,'unknown');return}
+   const status=approve?'approved':'rejected'
+   markAttendance(key,status);setMsg(attendanceCopy[followupLocale][status])
+   if(!approve)setRejectionReasons(current=>({...current,[id]:''}))
+   router.refresh()
+  }finally{attendanceBusy.current=false;setBusy(false)}
+ }
+ async function recheckAttendance({kind,id,user_id,event_id,workplace_id}:AttendanceRequest){
+  const key=kind+':'+id
+  if(busy||attendanceBusy.current||!attendanceHold.current.has(key)||attendance[key]!=='unknown')return
+  attendanceBusy.current=true;setBusy(true)
+  try{
+   const query=s.from(kind==='in'?'check_ins':'check_outs').select('id,user_id,event_id,workplace_id,status')
+    .eq('id',id).eq('user_id',user_id).eq('event_id',event_id)
+   const {data,error}=await withRequestDeadline(8_000,signal=>(workplace_id?query.eq('workplace_id',workplace_id):query.is('workplace_id',null))
+    .retry(false).abortSignal(signal).maybeSingle())
+   if(error||data?.id!==id||data.user_id!==user_id||data.event_id!==event_id||data.workplace_id!==workplace_id)return
+   if(data.status==='pending'){attendanceHold.current.delete(key);markAttendance(key,'pending')}
+   if(data.status==='approved'||data.status==='rejected'){
+    markAttendance(key,data.status);setMsg(attendanceCopy[followupLocale][data.status]);router.refresh()
+   }
+  }catch{/* Keep the draft and the status check available after a failed read. */}
+  finally{attendanceBusy.current=false;setBusy(false)}
  }
  const pendingStop=p.activeSession?p.checkouts.find(row=>row.user_id===p.userId&&row.status==='pending'&&(row.work_session_id===p.activeSession?.id||row.event_id===p.activeSession?.event_id)):null
  const approvals=(p.manager?[
@@ -135,14 +174,14 @@ export default function OperationsClient(p:Props){
  {checkin?.status==='approved'&&!p.activeSession&&<p className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">Goedgekeurd. De werkregistratie wordt automatisch gestart.</p>}
  {p.activeSession?.event_id===shift.event_id&&p.activeSession.shift_id!==shift.id&&<button disabled={busy} className="w-full rounded-xl border p-4" onClick={()=>run(()=>work('transition',{session_id:p.activeSession!.id,workplace_id:shift.workplace_id}))}>NIEUWE WERKPLEK — OVERGANG BEVESTIGEN</button>}
  </article>})}</section>}
- {p.manager&&sortedAlerts.length>0&&<section className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4" role="alert">
+ {p.manager&&sortedAlerts.length>0&&<section data-operations-alerts className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4" role="alert">
   <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-xl font-bold">Operationele waarschuwingen</h2><p className="text-sm text-muted-foreground">Live bezetting · start/stop-controle · pauzecontrole · no-show vanaf {noShowGraceMinutes()} min</p></div><span className="rounded-full border px-3 py-1 text-xs font-bold">{sortedAlerts.length} OPEN</span></div>
   {sortedAlerts.map(alert=><OperationalAlertCard key={alert.id} workspace={p.workspace??'crew'} alert={alert} workplaces={p.workplaces} crewDirectory={p.crewDirectory} alertNow={alertNow} locale={followupLocale} approvalId={findOperationalAlertApproval(alert,approvals)?.id??null} focused={alert.user_id===p.focusUserId||alert.workplace_id===p.focusWorkplaceId||alert.kind===p.focusKind}/>)}
  </section>}
  {p.manager&&Boolean(p.driverDashboard?.length)&&<DriverBackstageDashboard rows={p.driverDashboard||[]}/>} 
- {p.manager&&<section className="space-y-3 rounded-2xl border p-4"><div className="flex items-center justify-between gap-3"><h2 className="text-xl font-bold">Actuele personeelstatus</h2><span className="text-sm text-muted-foreground">{p.liveSessions.length} actief</span></div>{!p.liveSessions.length&&<p className="text-muted-foreground">Momenteel is er geen zichtbaar personeel aan het werk.</p>}{p.liveSessions.map(ws=>{const crew=p.crewDirectory.find(m=>m.id===ws.user_id);const onBreak=p.liveBreaks.some(b=>b.work_session_id===ws.session_id&&!b.ended_at);return <article key={ws.session_id} className="rounded-xl border p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-bold">{crew?.full_name||'Personeelslid'}</p><p className="text-sm text-muted-foreground">{ws.workplace_name||'Werkplek'} · gestart <time dateTime={ws.started_at}>{operationalClock(ws.started_at,followupLocale)}</time></p>{crew?.phone_number&&<a className="text-sm underline" href={`tel:${crew.phone_number}`}>{crew.phone_number}</a>}</div><span className={`rounded-full px-3 py-1 text-xs font-bold ${onBreak?'bg-amber-500/20 text-amber-300':'bg-emerald-500/20 text-emerald-300'}`}>{onBreak?'PAUZE':'AAN HET WERK'}</span></div></article>})}</section>}
- {p.manager&&<section id="operations-approvals" className="space-y-3"><h2 className="text-xl font-bold">Goedkeuringen</h2>{!approvals.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen openstaande aanvragen.</p>}{approvals.map(request=>{const crew=p.crewDirectory.find(member=>member.id===request.user_id);const focused=request.user_id===p.focusUserId||request.workplace_id===p.focusWorkplaceId;return <article id={'operations-approval-'+request.id} data-focus-match={focused?'true':'false'} key={request.id} className={'space-y-3 rounded-xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}><div><p className="font-bold">{request.kind==='in'?'Starturen':'Stopuren'} · {crew?.full_name||'Personeelslid'}</p><p className="text-sm text-muted-foreground">{p.workplaces.find(w=>w.id===request.workplace_id)?.name||'Werkplek'} · aangevraagd <time dateTime={request.requested_at}>{operationalClock(request.requested_at,followupLocale)}</time></p>{request.remote&&<span className="mt-2 inline-block rounded-full border px-2 py-1 text-xs font-bold">REMOTE</span>}{request.kind==='in'&&request.early_reason&&<p className="mt-2 rounded-lg border border-amber-500/40 p-3 text-sm">Reden vroegstart: {request.early_reason}</p>}</div><div data-no-translate className="grid gap-1 text-sm"><label className="grid gap-1"><span>{approvalReasonCopy[followupLocale][0]}</span><input aria-describedby={'operations-rejection-help-'+request.id} value={rejectionReasons[request.id]||''} onChange={event=>setRejectionReasons(current=>({...current,[request.id]:event.target.value}))} maxLength={500} className="w-full rounded-lg border bg-background p-3"/></label><span id={'operations-rejection-help-'+request.id} className="text-xs text-muted-foreground">{approvalReasonCopy[followupLocale][1]}</span></div><div className="flex flex-wrap gap-3"><button data-action={`${request.kind}-approve`} disabled={busy} className="rounded-lg bg-violet-600 p-3 font-bold text-white" onClick={()=>run(()=>decide(request.kind,request.id,true))}>GOEDKEUREN</button><button disabled={busy||!(rejectionReasons[request.id]||'').trim()} className="rounded-lg border p-3 font-bold disabled:opacity-50" onClick={()=>run(()=>decide(request.kind,request.id,false))}>AFWIJZEN</button></div></article>})}</section>}
- {p.isAdmin&&p.timeReviews!==null&&<section className="space-y-3"><h2 className="text-xl font-bold">Tijdcorrectie — vroegstartcontrole</h2>{!p.timeReviews.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen vroegstarts te controleren.</p>}{p.timeReviews.map(review=><EarlyReviewControls key={review.id} review={review} locale={followupLocale} name={p.crewDirectory.find(member=>member.id===review.user_id)?.full_name||'Personeelslid'}/>)}</section>}
+ {p.manager&&p.liveSessions!==null&&<section data-operations-live-crew className="space-y-3 rounded-2xl border p-4"><div className="flex items-center justify-between gap-3"><h2 className="text-xl font-bold">Actuele personeelstatus</h2><span data-live-count className="text-sm text-muted-foreground">{p.liveSessions.length} actief</span></div>{!p.liveSessions.length&&<p data-live-empty className="text-muted-foreground">Momenteel is er geen zichtbaar personeel aan het werk.</p>}{p.liveSessions.map(ws=>{const crew=p.crewDirectory.find(m=>m.id===ws.user_id);const onBreak=p.liveBreaks?.some(b=>b.work_session_id===ws.session_id&&!b.ended_at);return <article key={ws.session_id} className="rounded-xl border p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-bold">{crew?.full_name||'Personeelslid'}</p><p className="text-sm text-muted-foreground">{ws.workplace_name||'Werkplek'} · gestart <time dateTime={ws.started_at}>{operationalClock(ws.started_at,followupLocale)}</time></p>{crew?.phone_number&&<a className="text-sm underline" href={`tel:${crew.phone_number}`}>{crew.phone_number}</a>}</div>{onBreak!==undefined&&<span data-live-activity={onBreak?'break':'work'} className={`rounded-full px-3 py-1 text-xs font-bold ${onBreak?'bg-amber-500/20 text-amber-300':'bg-emerald-500/20 text-emerald-300'}`}>{onBreak?'PAUZE':'AAN HET WERK'}</span>}</div></article>})}</section>}
+ {p.manager&&!p.pendingApprovalsUnavailable&&<section id="operations-approvals" className="space-y-3"><h2 className="text-xl font-bold">Goedkeuringen</h2>{!approvals.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen openstaande aanvragen.</p>}{approvals.map(request=>{const crew=p.crewDirectory.find(member=>member.id===request.user_id);const held=p.crewDirectoryUnavailable&&!crew?.full_name;const key=request.kind+':'+request.id;const feedback=attendance[key];const blocked=feedback==='unknown'||feedback==='approved'||feedback==='rejected';const copy=attendanceCopy[followupLocale];const focused=request.user_id===p.focusUserId||request.workplace_id===p.focusWorkplaceId;return <article id={'operations-approval-'+request.id} data-focus-match={focused?'true':'false'} key={request.id} className={'space-y-3 rounded-xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}><div><p className="font-bold">{request.kind==='in'?'Starturen':'Stopuren'} · {crew?.full_name||'Personeelslid'}</p><p className="text-sm text-muted-foreground">{p.workplaces.find(w=>w.id===request.workplace_id)?.name||'Werkplek'} · aangevraagd <time dateTime={request.requested_at}>{operationalClock(request.requested_at,followupLocale)}</time></p>{request.remote&&<span className="mt-2 inline-block rounded-full border px-2 py-1 text-xs font-bold">REMOTE</span>}{request.kind==='in'&&request.early_reason&&<p className="mt-2 rounded-lg border border-amber-500/40 p-3 text-sm">Reden vroegstart: {request.early_reason}</p>}</div><div data-no-translate className="grid gap-1 text-sm"><label className="grid gap-1"><span>{approvalReasonCopy[followupLocale][0]}</span><input aria-describedby={'operations-rejection-help-'+request.id} value={rejectionReasons[request.id]||''} onChange={event=>setRejectionReasons(current=>({...current,[request.id]:event.target.value}))} maxLength={500} className="w-full rounded-lg border bg-background p-3"/></label><span id={'operations-rejection-help-'+request.id} className="text-xs text-muted-foreground">{approvalReasonCopy[followupLocale][1]}</span></div><div className="flex flex-wrap gap-3"><button data-action={`${request.kind}-approve`} disabled={busy||held||blocked} className="rounded-lg bg-violet-600 p-3 font-bold text-white" onClick={()=>void decide(request,true)}>GOEDKEUREN</button><button data-action={`${request.kind}-reject`} disabled={busy||held||blocked||!(rejectionReasons[request.id]||'').trim()} className="rounded-lg border p-3 font-bold disabled:opacity-50" onClick={()=>void decide(request,false)}>AFWIJZEN</button></div>{feedback&&<div data-no-translate className="space-y-2"><p role="status" data-attendance-feedback={feedback}>{copy[feedback]}</p>{feedback==='unknown'&&<button type="button" disabled={busy} data-action="attendance-recheck" className="rounded-lg border p-3" onClick={()=>void recheckAttendance(request)}>{copy.check}</button>}</div>}</article>})}</section>}
+ {p.isAdmin&&p.timeReviews!==null&&<section data-early-start-reviews className="space-y-3"><h2 className="text-xl font-bold">Tijdcorrectie — vroegstartcontrole</h2>{!p.timeReviews.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen vroegstarts te controleren.</p>}{p.timeReviews.map(review=>{const name=p.crewDirectory.find(member=>member.id===review.user_id)?.full_name;return <EarlyReviewControls key={review.id} review={review} locale={followupLocale} name={name||'Personeelslid'} held={p.crewDirectoryUnavailable&&!name}/>})}</section>}
  </main>
 }
 
@@ -198,7 +237,7 @@ const earlyReviewFeedback={
  fr:{check:'Vérifier le statut',pending:'Toujours en attente. Vous pouvez décider à nouveau.',processed:'Ce début anticipé est enregistré comme traité.',unavailable:'Statut indisponible. Réessayez de le vérifier.',saved:'Début anticipé traité.',approve:'APPROUVER',adjust:'AJUSTER L’HEURE',invalidRange:'Choisissez une heure valide, au plus tard à la fin du travail.',uncertain:'Non confirmé. Vérifiez d’abord si le début anticipé est encore en attente.',start:'Heure de début ajustée',requested:'Demandé',planned:'Planifié',hint:'Saisissez l’heure belge, même si votre appareil utilise un autre fuseau horaire.',invalid:'Choisissez une heure de début valide.',missing:'Cette heure n’existe pas lors du passage à l’heure d’été. Choisissez une autre heure.',ambiguous:'Cette heure existe deux fois. Indiquez laquelle vous souhaitez.',occurrence:'Choisir la bonne occurrence',earlier:'Première occurrence (heure d’été, UTC+2)',later:'Deuxième occurrence (heure d’hiver, UTC+1)',pick:'Choisir une occurrence'},
  de:{check:'Status prüfen',pending:'Noch offen. Du kannst erneut entscheiden.',processed:'Dieser Frühstart ist als bearbeitet erfasst.',unavailable:'Status nicht verfügbar. Prüfe ihn erneut.',saved:'Frühstart bearbeitet.',approve:'GENEHMIGEN',adjust:'ZEIT ANPASSEN',invalidRange:'Wähle eine gültige Uhrzeit, die nicht nach dem Arbeitsende liegt.',uncertain:'Nicht bestätigt. Prüfe zuerst, ob der Frühstart noch offen ist.',start:'Angepasste Startzeit',requested:'Beantragt',planned:'Geplant',hint:'Gib die belgische Uhrzeit ein, auch wenn dein Gerät eine andere Zeitzone verwendet.',invalid:'Wähle eine gültige Startzeit.',missing:'Diese Uhrzeit gibt es bei der Umstellung auf Sommerzeit nicht. Wähle eine andere Uhrzeit.',ambiguous:'Diese Uhrzeit kommt zweimal vor. Wähle, welche du meinst.',occurrence:'Richtige Uhrzeit wählen',earlier:'Erstes Mal (Sommerzeit, UTC+2)',later:'Zweites Mal (Winterzeit, UTC+1)',pick:'Eine Uhrzeit wählen'},
 } as const
-function EarlyReviewControls({review,name,locale}:{review:Tables<'time_review_requests'>;name:string;locale:SupportedUiLocale}){
+function EarlyReviewControls({review,name,locale,held}:{review:Tables<'time_review_requests'>;name:string;locale:SupportedUiLocale;held?:boolean}){
  const router=useRouter()
  const s=useMemo(()=>createClient(),[])
  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[adjusted,setAdjusted]=useState('')
@@ -228,7 +267,7 @@ function EarlyReviewControls({review,name,locale}:{review:Tables<'time_review_re
   finally{submitting.current=false;setBusy(false)}
  }
  async function submit(value?:string){
-  if(submitting.current||outcome!=='ready')return
+  if(held||submitting.current||outcome!=='ready')return
   let parsed:Date|undefined
   if(value){
    try{parsed=parseBrusselsRosterTime(value,occurrence||undefined)}
@@ -264,12 +303,12 @@ function EarlyReviewControls({review,name,locale}:{review:Tables<'time_review_re
   </div>
   <div className="grid gap-2 md:grid-cols-[1fr_auto_auto]">
    <div className="space-y-1">
-    <input type="datetime-local" aria-label={t.start} aria-describedby={hintId} disabled={busy||outcome!=='ready'} value={adjusted} onChange={event=>{
+    <input type="datetime-local" aria-label={t.start} aria-describedby={hintId} disabled={held||busy||outcome!=='ready'} value={adjusted} onChange={event=>{
      setAdjusted(event.target.value);setOccurrence('');setNeedsOccurrence(false);setMessage('')
     }} className="rounded-lg border bg-background p-3"/>
     <p id={hintId} className="text-xs text-muted-foreground">{t.hint}</p>
     {needsOccurrence&&<label className="grid gap-1 text-sm">{t.occurrence}
-     <select disabled={busy||outcome!=='ready'} value={occurrence} onChange={event=>{
+     <select disabled={held||busy||outcome!=='ready'} value={occurrence} onChange={event=>{
       const choice=event.target.value
       setOccurrence(choice==='earlier'||choice==='later'?choice:'')
      }} className="rounded-lg border bg-background p-3">
@@ -279,8 +318,8 @@ function EarlyReviewControls({review,name,locale}:{review:Tables<'time_review_re
      </select>
     </label>}
    </div>
-   <button disabled={busy||outcome!=='ready'} className="rounded-lg border p-3 font-bold" onClick={()=>submit()}>{t.approve}</button>
-   <button disabled={busy||outcome!=='ready'||!adjusted||(needsOccurrence&&!occurrence)} className="rounded-lg bg-violet-600 p-3 font-bold text-white disabled:opacity-50" onClick={()=>submit(adjusted)}>{t.adjust}</button>
+   <button disabled={held||busy||outcome!=='ready'} className="rounded-lg border p-3 font-bold" onClick={()=>submit()}>{t.approve}</button>
+   <button disabled={held||busy||outcome!=='ready'||!adjusted||(needsOccurrence&&!occurrence)} className="rounded-lg bg-violet-600 p-3 font-bold text-white disabled:opacity-50" onClick={()=>submit(adjusted)}>{t.adjust}</button>
   </div>
   {outcome==='unknown'&&<button disabled={busy} className="rounded-lg border p-3 font-bold" onClick={checkStatus}>{t.check}</button>}
   {message&&<p role="status" className="text-sm">{message}</p>}
@@ -326,7 +365,7 @@ function DriverBackstageDashboard({rows}:{rows:DriverDashboard[]}){
  const [l,setL]=useState<SupportedUiLocale>("nl")
  useEffect(()=>{const fn=()=>setL(activeUiLocale());fn();addEventListener(LANGUAGE_APPLIED_EVENT,fn);return()=>removeEventListener(LANGUAGE_APPLIED_EVENT,fn)},[])
  const tx=(nl:string,en:string,fr:string,de:string)=>({nl,en,fr,de}[l])
- return <section className="space-y-3 rounded-2xl border border-violet-500/40 p-4"><div><h2 className="text-xl font-bold">{tx("Driver-overzicht","Driver overview","Aperçu chauffeurs","Fahrerübersicht")}</h2><p className="text-sm text-muted-foreground">{tx("Backstage volgt hier de actieve transporten en ETA.","Backstage tracks active transport and ETA here.","Backstage suit ici les transports actifs et les ETA.","Backstage verfolgt hier aktive Fahrten und ETA.")}</p></div>{rows.map((row,i)=><article key={row.user_id+":"+i} className="rounded-xl border p-3"><div className="flex items-start justify-between gap-3"><div><p className="font-bold">{row.driver_name||tx("Driver","Driver","Chauffeur","Fahrer")}</p><p className="text-sm">{row.passenger_name||"—"}{row.address?" · "+row.address:""}</p>{row.eta_at&&<p className="text-sm font-semibold">ETA <time dateTime={row.eta_at}>{operationalClock(row.eta_at,l)}</time></p>}</div><span className="rounded-full border px-2 py-1 text-xs font-bold">{row.driving?tx("ONDERWEG","DRIVING","EN ROUTE","UNTERWEGS"):tx("OP EVENT","AT EVENT","SUR ÉVÉNEMENT","AM EVENT")}</span></div></article>)}</section>
+ return <section data-operations-driver-dashboard className="space-y-3 rounded-2xl border border-violet-500/40 p-4"><div><h2 className="text-xl font-bold">{tx("Driver-overzicht","Driver overview","Aperçu chauffeurs","Fahrerübersicht")}</h2><p className="text-sm text-muted-foreground">{tx("Backstage volgt hier de actieve transporten en ETA.","Backstage tracks active transport and ETA here.","Backstage suit ici les transports actifs et les ETA.","Backstage verfolgt hier aktive Fahrten und ETA.")}</p></div>{rows.map((row,i)=><article key={row.user_id+":"+i} className="rounded-xl border p-3"><div className="flex items-start justify-between gap-3"><div><p className="font-bold">{row.driver_name||tx("Driver","Driver","Chauffeur","Fahrer")}</p><p className="text-sm">{row.passenger_name||"—"}{row.address?" · "+row.address:""}</p>{row.eta_at&&<p className="text-sm font-semibold">ETA <time dateTime={row.eta_at}>{operationalClock(row.eta_at,l)}</time></p>}</div><span className="rounded-full border px-2 py-1 text-xs font-bold">{row.driving?tx("ONDERWEG","DRIVING","EN ROUTE","UNTERWEGS"):tx("OP EVENT","AT EVENT","SUR ÉVÉNEMENT","AM EVENT")}</span></div></article>)}</section>
 }
 
 function DriverControls({s,busy,run,activeSessionId,eventId,userId,activeDriving,endedRides,unavailable,summary,tasks,eventPoint}:{
@@ -342,7 +381,16 @@ function DriverControls({s,busy,run,activeSessionId,eventId,userId,activeDriving
  const latitude=eventPoint?.latitude,longitude=eventPoint?.longitude
  const selected=tasks.find(task=>task.task_id===(activeDriving?.task_id??taskId))
  const startable=tasks.filter(task=>driverMayStart(task.status))
- const completedDuringThisMount=useRef(new Set<string>())
+ const startFix=useRef<{id:string;point:{latitude:number;longitude:number;accuracy:number;timestamp:number}}|null>(null)
+ const [startFeedback,setStartFeedback]=useState<{task:string;id:string|null;phase:'unknown'|'available'|'active'|'complete'}|null>(null)
+ const attemptedTask=tasks.find(task=>task.task_id===startFeedback?.task)
+ const startPending=Boolean(startFeedback&&startFeedback.phase!=='available'&&
+  (startFeedback.phase!=='complete'||(!endedRides.some(ride=>ride.id===startFeedback.id)&&attemptedTask?.status!=='completed')))
+ const showStartFeedback=!activeDriving&&startFeedback&&selected?.task_id===startFeedback.task
+ const [stopFeedback,setStopFeedback]=useState<{id:string;phase:'unknown'|'active'|'closed'|'complete'}|null>(null)
+ const stopPhase=stopFeedback?.id===rideId?stopFeedback?.phase:undefined
+ const stopHeld=stopPhase==='unknown'||stopPhase==='closed'||stopPhase==='complete'
+ const drivingConfirmedClosed=stopPhase==='closed'||stopPhase==='complete'
  const scopeFor=(task:string)=>({userId,eventId,workSessionId:activeSessionId,taskId:task})
  const activeRecovery=selected&&driverRecoveryStatus(scopeFor(selected.task_id),activeDriving,selected.status)==='driving'
  const closedRecoveries=new Map<string,DriverRide>()
@@ -392,67 +440,159 @@ function DriverControls({s,busy,run,activeSessionId,eventId,userId,activeDriving
  })
  const rideColumns='id,task_id,user_id,work_session_id,event_id,ended_at,started_at' as const
  async function writeStatus(task:string,status:string,eta?:string){
-  const {error}=await s.rpc("upt_driver_set_trip_status",{p_task:task,p_status:status,p_eta:eta})
+  const {error}=await withRequestDeadline(10_000,signal=>s.rpc("upt_driver_set_trip_status",{
+   p_task:task,p_status:status,p_eta:eta,
+  }).retry(false).abortSignal(signal))
   if(error)throw error
  }
  async function setStatus(status:string,eta?:string){
   if(unavailable||!selected||activeDriving?.task_id!==selected.task_id)return
   await writeStatus(selected.task_id,status,eta)
  }
- async function recoverTrip(rideId:string,task:string,transition:DriverRecovery){
+ const readStatus=(task:string,signal:AbortSignal)=>s.from('driver_task_details').select('task_id,status').eq('task_id',task)
+  .retry(false).abortSignal(signal).maybeSingle()
+ async function readTripState(rideId:string|null,task:string){
   if(unavailable)throw Error('Driver context unavailable')
-  // Re-read with the existing signed client. Neither the stale server props
-  // nor a selected row from another session authorizes a recovery write.
-  const [identity,assignment,work,ride,details]=await Promise.all([
+  // A stale selected task or displayed ride never authorizes recovery.
+  const query=s.from('driver_sessions').select(rideColumns).eq('user_id',userId).eq('work_session_id',activeSessionId).eq('event_id',eventId)
+  const [identity,assignment,work,ride,details]=await withRequestDeadline(8_000,signal=>Promise.all([
    s.auth.getUser(),
-   s.from('task_assignments').select('task_id,tasks!inner(event_id)').eq('task_id',task).eq('user_id',userId).eq('tasks.event_id',eventId).maybeSingle(),
-   s.from('work_sessions').select('id').eq('id',activeSessionId).eq('user_id',userId).eq('event_id',eventId).is('ended_at',null).maybeSingle(),
-   s.from('driver_sessions').select(rideColumns).eq('id',rideId).eq('user_id',userId).eq('work_session_id',activeSessionId).eq('event_id',eventId).eq('task_id',task).maybeSingle(),
-   s.from('driver_task_details').select('status').eq('task_id',task).maybeSingle(),
-  ])
+   s.from('task_assignments').select('task_id,tasks!inner(event_id)').eq('task_id',task).eq('user_id',userId).eq('tasks.event_id',eventId).retry(false).abortSignal(signal).maybeSingle(),
+   s.from('work_sessions').select('id').eq('id',activeSessionId).eq('user_id',userId).eq('event_id',eventId).is('ended_at',null).retry(false).abortSignal(signal).maybeSingle(),
+   (rideId?query.eq('id',rideId).eq('task_id',task):query.is('ended_at',null)).retry(false).abortSignal(signal).maybeSingle(),
+   readStatus(task,signal),
+  ]))
   if(identity.error||identity.data.user?.id!==userId||assignment.error||assignment.data?.task_id!==task||
-   work.error||work.data?.id!==activeSessionId||ride.error||ride.data?.id!==rideId||details.error||!details.data)
-   throw Error('Driver recovery context denied')
-  // Already-converged state is a harmless no-op, not another status write.
-  if(details.data.status===transition)return
-  if(driverRecoveryStatus(scopeFor(task),ride.data,details.data.status)!==transition)
-   throw Error('Driver recovery moved on')
+   work.error||work.data?.id!==activeSessionId||ride.error||details.error||details.data?.task_id!==task||
+   typeof details.data.status!=='string')throw Error('Driver recovery context denied')
+  if(ride.data===null)return {kind:'absent' as const,status:details.data.status}
+  if(!ride.data||typeof ride.data.id!=='string'||!ride.data.id||(rideId&&ride.data.id!==rideId))throw Error('Driver ride not confirmed')
+  const phase=driverRidePhase(scopeFor(task),ride.data)
+  if(!phase)throw Error('Driver ride phase unavailable')
+  return {kind:'ride' as const,ride:ride.data,status:details.data.status,phase}
+ }
+ async function readTrip(rideId:string,task:string){
+  const trip=await readTripState(rideId,task)
+  if(trip.kind!=='ride')throw Error('Driver ride missing')
+  return trip
+ }
+ async function finishRecovery(task:string,transition:DriverRecovery,trip:Awaited<ReturnType<typeof readTrip>>){
+  if(trip.phase!==(transition==='driving'?'active':'closed'))throw Error('Driver ride not in expected phase')
+  if(trip.status===transition)return
+  if(driverRecoveryStatus(scopeFor(task),trip.ride,trip.status)!==transition)throw Error('Driver recovery moved on')
   await writeStatus(task,transition)
+  if(transition==='completed'){
+   const {data,error}=await withRequestDeadline(8_000,signal=>readStatus(task,signal))
+   if(error||data?.task_id!==task||data.status!==transition)throw Error('Driver completion not confirmed')
+  }
+ }
+ async function recoverTrip(rideId:string,task:string,transition:DriverRecovery){
+  await finishRecovery(task,transition,await readTrip(rideId,task))
+ }
+ async function verifyStart(id:string|null,task:string,allowStatusWrite:boolean){
+  let trip
+  try{
+   trip=await readTripState(id,task)
+   if(trip.kind==='absent'&&id&&!allowStatusWrite){
+    // No readable receipt for that ID is not proof this work session has no ride.
+    trip=await readTripState(null,task)
+    if(trip.kind==='ride'&&trip.ride.id!==id)return
+   }
+  }catch{return}
+  if(trip.kind==='absent'){
+   if(!allowStatusWrite&&driverMayStart(trip.status))setStartFeedback({task,id:null,phase:'available'})
+   return
+  }
+  if(trip.phase!=='active')return
+  const exactId=trip.ride.id,initial=startFix.current
+  if(initial&&initial.id===exactId){
+   tracking.current=startDriverMileage(exactId,initial.point)
+   startFix.current=null
+  }
+  if(trip.status==='driving'||trip.status==='at_passenger'||trip.status==='returning'){
+   setStartFeedback({task,id:exactId,phase:'complete'})
+   return
+  }
+  setStartFeedback({task,id:exactId,phase:'active'})
+  if(!allowStatusWrite)return
+  try{
+   await finishRecovery(task,'driving',trip)
+   const {data,error}=await withRequestDeadline(8_000,signal=>readStatus(task,signal))
+   if(!error&&data?.task_id===task&&data.status==='driving')setStartFeedback({task,id:exactId,phase:'complete'})
+  }catch{/* The confirmed active ride is never started again. */}
  }
  async function startDriving(){
-  if(unavailable||activeDriving||!selected||!driverMayStart(selected.status)||completedDuringThisMount.current.has(selected.task_id))return
+  if(unavailable||activeDriving||!selected||!driverMayStart(selected.status)||startPending)return
   const task=selected.task_id
   const pos=await locate()
-  const {data:startedRideId,error}=await s.rpc("upt_start_driving",{p_work_session:activeSessionId,p_task:task,p_latitude:pos.coords.latitude,p_longitude:pos.coords.longitude,p_expected_km:selected.expected_km??undefined})
-  if(error||!startedRideId)throw error??Error('Driver start not confirmed')
-  // A stale render must not let a second tap repeat the time operation while
-  // the server refresh is fetching that committed ride.
-  completedDuringThisMount.current.add(task)
-  tracking.current=startDriverMileage(startedRideId,fix(pos))
-  await recoverTrip(startedRideId,task,'driving')
+  startFix.current=null
+  setStartFeedback({task,id:null,phase:'unknown'})
+  const result=await withRequestDeadline(10_000,signal=>s.rpc("upt_start_driving",{
+   p_work_session:activeSessionId,p_task:task,p_latitude:pos.coords.latitude,p_longitude:pos.coords.longitude,p_expected_km:selected.expected_km??undefined,
+  }).retry(false).abortSignal(signal)).catch(()=>null)
+  if(result?.error||typeof result?.data!=='string'||!result.data)return
+  const id=result.data
+  setStartFeedback({task,id,phase:'unknown'})
+  startFix.current={id,point:fix(pos)}
+  await verifyStart(id,task,true)
+ }
+ async function verifyStop(id:string,task:string,manual:boolean){
+  let trip
+  try{trip=await readTrip(id,task)}catch{return}
+  if(trip.phase==='active'){
+   if(manual&&trip.status==='returning'&&stopPhase!=='closed')setStopFeedback({id,phase:'active'})
+   return
+  }
+  tracking.current=null
+  if(startFeedback?.id===id)setStartFeedback(null)
+  if(trip.status==='completed'){setStopFeedback({id,phase:'complete'});return}
+  setStopFeedback({id,phase:'closed'})
+  if(manual&&stopPhase!=='closed')return
+  try{
+   await finishRecovery(task,'completed',trip)
+   setStopFeedback({id,phase:'complete'})
+  }catch{/* The ride is closed; only the task status may be retried. */}
  }
  async function stopDriving(){
-  if(unavailable||!activeDriving||!selected||activeDriving.task_id!==selected.task_id||completedDuringThisMount.current.has(activeDriving.id))return
+  if(unavailable||stopHeld||!activeDriving||!selected||selected.status!=='returning'||activeDriving.task_id!==selected.task_id)return
+  const {id}=activeDriving
   const pos=await locate()
   const current=tracking.current
-  const actual=current?.rideId===activeDriving.id?measuredDriverKm(addDriverFix(current,fix(pos)),activeDriving.id):undefined
-  const {error}=await s.rpc("upt_stop_driving",{p_driver_session:activeDriving.id,p_latitude:pos.coords.latitude,p_longitude:pos.coords.longitude,p_actual_km:actual})
-  if(error)throw error
-  completedDuringThisMount.current.add(activeDriving.id)
-  tracking.current=null
-  await recoverTrip(activeDriving.id,selected.task_id,'completed')
+  const actual=current?.rideId===id?measuredDriverKm(addDriverFix(current,fix(pos)),id):undefined
+  setStopFeedback({id,phase:'unknown'})
+  const result=await withRequestDeadline(10_000,signal=>s.rpc("upt_stop_driving",{
+   p_driver_session:id,p_latitude:pos.coords.latitude,p_longitude:pos.coords.longitude,p_actual_km:actual,
+  }).retry(false).abortSignal(signal)).catch(()=>null)
+  // The endpoint returns void. Only the exact ride read can prove closure.
+  if(result&&!result.error)await verifyStop(id,selected.task_id,false)
  }
  async function returning(){if(selected)await setStatus("returning")}
  return <div className="space-y-3 rounded-xl border border-violet-500/50 bg-violet-500/5 p-4">
-  <div><p className="font-black">DRIVER</p><p className="text-sm text-muted-foreground">{activeDriving?tx("Rijtijd actief · eventtijd staat automatisch stil.","Driving time active · event time is automatically paused.","Temps de conduite actif · le temps événement est automatiquement suspendu.","Fahrzeit aktiv · Eventzeit wird automatisch pausiert."):tx("Eventtijd actief.","Event time active.","Temps événement actif.","Eventzeit aktiv.")}</p></div>
+  <div><p className="font-black">DRIVER</p><p className="text-sm text-muted-foreground">{activeDriving&&!drivingConfirmedClosed?tx("Rijtijd actief · eventtijd staat automatisch stil.","Driving time active · event time is automatically paused.","Temps de conduite actif · le temps événement est automatiquement suspendu.","Fahrzeit aktiv · Eventzeit wird automatisch pausiert."):tx("Eventtijd actief.","Event time active.","Temps événement actif.","Eventzeit aktiv.")}</p></div>
   {summary&&<div className="grid grid-cols-3 gap-2 text-center text-sm"><div className="rounded-lg border p-2"><b>{formatDigital(summary.event_seconds)}</b><br/>{tx("Event","Event","Événement","Event")}</div><div className="rounded-lg border p-2"><b>{formatDigital(summary.driving_seconds)}</b><br/>{tx("Rijtijd","Driving time","Temps de conduite","Fahrzeit")}</div><div className="rounded-lg border p-2"><b>{Number(summary.total_km||0).toFixed(1)} km</b><br/>{tx("Geregistreerde km","Recorded km","Km enregistrés","Erfasste km")}</div></div>}
   {unavailable&&<p role="alert">{tx("Ritstatus kon niet worden gecontroleerd. Vernieuw zodra je weer verbinding hebt.","Trip status could not be verified. Reload once connected.","Impossible de vérifier le trajet. Rechargez la page quand vous êtes connecté.","Fahrtstatus konnte nicht geprüft werden. Lade die Seite bei Verbindung neu.")}</p>}
   {!unavailable&&activeDriving&&!selected&&<p role="alert">{tx("Actieve rit zonder beschikbare toewijzing. Vraag je verantwoordelijke om je rit te controleren.","The active trip assignment is unavailable. Ask your lead to verify the trip.","L’affectation du trajet actif est indisponible. Demandez à votre responsable de vérifier le trajet.","Die Zuweisung der aktiven Fahrt ist nicht verfügbar. Bitte deine Leitung, die Fahrt zu prüfen.")}</p>}
-  {!unavailable&&activeRecovery&&activeDriving&&selected&&<button type="button" disabled={busy} data-action="driver-recover-start"
+  {!unavailable&&!stopHeld&&activeRecovery&&activeDriving&&selected&&<button type="button" disabled={busy} data-action="driver-recover-start"
    onClick={()=>run(()=>recoverTrip(activeDriving.id,selected.task_id,'driving'))} className="w-full rounded-xl border p-3 font-bold">{tx("Rit hervatten","Resume trip","Reprendre le trajet","Fahrt fortsetzen")}</button>}
   {!unavailable&&[...closedRecoveries].map(([task,ride])=><button type="button" key={ride.id} disabled={busy} data-action="driver-recover-stop"
    onClick={()=>run(()=>recoverTrip(ride.id,task,'completed'))} className="w-full rounded-xl border p-3 font-bold">{tx("Afgesloten rit bevestigen","Confirm closed trip","Confirmer le trajet clôturé","Beendete Fahrt bestätigen")} · {tasks.find(item=>item.task_id===task)?.passenger_name}</button>)}
-  {!unavailable&&!activeDriving&&startable.length>0&&<><select aria-label={tripLabel} value={taskId} onChange={e=>setTaskId(e.target.value)} className="w-full rounded-lg border bg-background p-3"><option value="">{tripLabel}</option>{startable.map(task=><option key={task.task_id} value={task.task_id}>{task.direction==="pickup"?tx("Ophalen","Pick up","Prendre en charge","Abholen"):tx("Afzetten","Drop off","Déposer","Absetzen")} · {task.passenger_name} · {tripTime(task.scheduled_at)}</option>)}</select>{selected&&<div className="rounded-lg border p-3 text-sm"><p className="font-bold">{selected.passenger_name}</p><a href={`tel:${selected.passenger_phone}`} className="underline">{selected.passenger_phone}</a><p>{selected.address}</p><p>{tx("Geschatte rijtijd","Estimated drive","Trajet estimé","Geschätzte Fahrzeit")}: {selected.estimated_drive_minutes??"—"} min · {selected.expected_km?.toFixed(1)??"—"} km</p><a target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(selected.address)}`} className="mt-2 inline-block rounded-lg border px-3 py-2 font-bold">{tx("NAVIGEREN","NAVIGATE","NAVIGUER","NAVIGIEREN")}</a></div>}<button disabled={busy||!selected||!driverMayStart(selected.status)} onClick={()=>run(startDriving)} className="w-full rounded-xl bg-violet-600 p-4 font-black text-white disabled:opacity-50">{tx("RIT STARTEN","START DRIVING","DÉMARRER LE TRAJET","FAHRT STARTEN")}</button></>}
-  {!unavailable&&activeDriving&&selected&&<div className="grid gap-2">{nearEvent?.rideId===rideId&&nearEvent?.value&&selected.status==="returning"&&<p role="alert" className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 font-semibold">{tx("Je bent terug binnen de eventzone. Stop Driving wanneer je effectief bent aangekomen.","You are back inside the event zone. Stop Driving once you have actually arrived.","Vous êtes de retour dans la zone de l’événement. Arrêtez Driving lorsque vous êtes réellement arrivé.","Du bist wieder in der Eventzone. Stoppe Driving, sobald du tatsächlich angekommen bist.")}</p>}<p className="text-sm font-semibold">{tx("GPS-kilometers deze rit","GPS kilometres this trip","Kilomètres GPS de ce trajet","GPS-Kilometer dieser Fahrt")}: {measured?.rideId===rideId&&measured?.km!==undefined?measured.km.toFixed(2)+" km":tx("niet gemeten","not measured","non mesuré","nicht gemessen")}</p>{selected.status==="driving"&&<button disabled={busy} onClick={()=>run(()=>setStatus("at_passenger"))} className="w-full rounded-xl border p-3 font-bold">{tx("AANGEKOMEN BIJ PERSOON","ARRIVED AT PERSON","ARRIVÉ CHEZ LA PERSONNE","BEI PERSON ANGEKOMMEN")}</button>}{selected.status==="at_passenger"&&<button disabled={busy} onClick={()=>run(returning)} className="w-full rounded-xl border p-3 font-bold">{tx("TERUGRIT STARTEN","START RETURN TRIP","DÉMARRER LE RETOUR","RÜCKFAHRT STARTEN")}</button>}{selected.status==="returning"&&<button disabled={busy} onClick={()=>run(stopDriving)} className="w-full rounded-xl bg-violet-600 p-4 font-black text-white">{tx("STOP DRIVING · TERUG OP EVENT","STOP DRIVING · BACK AT EVENT","STOP DRIVING · RETOUR À L’ÉVÉNEMENT","STOP DRIVING · ZURÜCK AM EVENT")}</button>}</div>}
+  {!unavailable&&!activeDriving&&startable.length>0&&<><select aria-label={tripLabel} disabled={busy||startPending} value={taskId} onChange={e=>setTaskId(e.target.value)} className="w-full rounded-lg border bg-background p-3"><option value="">{tripLabel}</option>{startable.map(task=><option key={task.task_id} value={task.task_id}>{task.direction==="pickup"?tx("Ophalen","Pick up","Prendre en charge","Abholen"):tx("Afzetten","Drop off","Déposer","Absetzen")} · {task.passenger_name} · {tripTime(task.scheduled_at)}</option>)}</select>{selected&&<div className="rounded-lg border p-3 text-sm"><p className="font-bold">{selected.passenger_name}</p><a href={`tel:${selected.passenger_phone}`} className="underline">{selected.passenger_phone}</a><p>{selected.address}</p><p>{tx("Geschatte rijtijd","Estimated drive","Trajet estimé","Geschätzte Fahrzeit")}: {selected.estimated_drive_minutes??"—"} min · {selected.expected_km?.toFixed(1)??"—"} km</p><a target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(selected.address)}`} className="mt-2 inline-block rounded-lg border px-3 py-2 font-bold">{tx("NAVIGEREN","NAVIGATE","NAVIGUER","NAVIGIEREN")}</a></div>}<button disabled={busy||startPending||!selected||!driverMayStart(selected.status)} onClick={()=>run(startDriving)} className="w-full rounded-xl bg-violet-600 p-4 font-black text-white disabled:opacity-50">{tx("RIT STARTEN","START DRIVING","DÉMARRER LE TRAJET","FAHRT STARTEN")}</button></>}
+  {!unavailable&&activeDriving&&selected&&<div className="grid gap-2">{!stopHeld&&nearEvent?.rideId===rideId&&nearEvent?.value&&selected.status==="returning"&&<p role="alert" className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 font-semibold">{tx("Je bent terug binnen de eventzone. Stop Driving wanneer je effectief bent aangekomen.","You are back inside the event zone. Stop Driving once you have actually arrived.","Vous êtes de retour dans la zone de l’événement. Arrêtez Driving lorsque vous êtes réellement arrivé.","Du bist wieder in der Eventzone. Stoppe Driving, sobald du tatsächlich angekommen bist.")}</p>}<p className="text-sm font-semibold">{tx("GPS-kilometers deze rit","GPS kilometres this trip","Kilomètres GPS de ce trajet","GPS-Kilometer dieser Fahrt")}: {measured?.rideId===rideId&&measured?.km!==undefined?measured.km.toFixed(2)+" km":tx("niet gemeten","not measured","non mesuré","nicht gemessen")}</p>{!stopHeld&&selected.status==="driving"&&<button disabled={busy} onClick={()=>run(()=>setStatus("at_passenger"))} className="w-full rounded-xl border p-3 font-bold">{tx("AANGEKOMEN BIJ PERSOON","ARRIVED AT PERSON","ARRIVÉ CHEZ LA PERSONNE","BEI PERSON ANGEKOMMEN")}</button>}{!stopHeld&&selected.status==="at_passenger"&&<button disabled={busy} onClick={()=>run(returning)} className="w-full rounded-xl border p-3 font-bold">{tx("TERUGRIT STARTEN","START RETURN TRIP","DÉMARRER LE RETOUR","RÜCKFAHRT STARTEN")}</button>}{!drivingConfirmedClosed&&selected.status==="returning"&&<button disabled={busy||stopHeld} onClick={()=>run(stopDriving)} className="w-full rounded-xl bg-violet-600 p-4 font-black text-white disabled:opacity-50">{tx("STOP DRIVING · TERUG OP EVENT","STOP DRIVING · BACK AT EVENT","STOP DRIVING · RETOUR À L’ÉVÉNEMENT","STOP DRIVING · ZURÜCK AM EVENT")}</button>}</div>}
+  {!unavailable&&showStartFeedback&&<div className="space-y-2">
+   <p role="status">{startFeedback.phase==='available'?tx("Geen actieve rit gevonden. Je kunt opnieuw starten.","No active trip was found. You can try starting again.","Aucun trajet actif trouvé. Vous pouvez réessayer.","Keine aktive Fahrt gefunden. Du kannst erneut starten."):
+    startFeedback.phase==='complete'?tx("Rit gestart.","Trip started.","Trajet démarré.","Fahrt gestartet."):
+    startFeedback.phase==='active'?tx("De rit loopt al, maar de taakstatus is nog niet bevestigd.","The trip is active, but the task status is not confirmed.","Le trajet est actif, mais le statut de la tâche n’est pas confirmé.","Die Fahrt läuft, aber der Aufgabenstatus wurde noch nicht bestätigt."):
+    tx("Ritstart niet bevestigd. Controleer eerst de ritstatus.","Trip start not confirmed. Check the trip status first.","Le départ du trajet n’est pas confirmé. Vérifiez d’abord son statut.","Fahrtbeginn nicht bestätigt. Prüfe zuerst den Fahrtstatus.")}</p>
+   {(startFeedback.phase==='unknown'||startFeedback.phase==='active')&&<button type="button" disabled={busy} data-action="driver-check-start" className="w-full rounded-xl border p-3 font-bold"
+    onClick={()=>run(()=>verifyStart(startFeedback.id,startFeedback.task,startFeedback.phase==='active'))}>{startFeedback.phase==='active'?tx("Actieve rit hervatten","Resume active trip","Reprendre le trajet actif","Aktive Fahrt fortsetzen"):tx("Ritstatus controleren","Check trip status","Vérifier le statut du trajet","Fahrtstatus prüfen")}</button>}
+  </div>}
+  {!unavailable&&activeDriving&&selected&&stopPhase&&<div className="space-y-2">
+   <p role="status">{stopPhase==='active'?tx("De rit loopt nog. Je kunt opnieuw stoppen.","The trip is still active. You can try stopping it again.","Le trajet est toujours en cours. Vous pouvez réessayer de l’arrêter.","Die Fahrt läuft noch. Du kannst erneut versuchen, sie zu beenden."):
+    stopPhase==='complete'?tx("Rit afgesloten.","Trip closed.","Trajet clôturé.","Fahrt beendet."):
+    stopPhase==='closed'?tx("De rit is afgesloten, maar de taakstatus is nog niet bevestigd.","The trip is closed, but the task status is not confirmed.","Le trajet est clôturé, mais le statut de la tâche n’est pas confirmé.","Die Fahrt ist beendet, aber der Aufgabenstatus wurde noch nicht bestätigt."):
+    tx("Ritstop niet bevestigd. Controleer eerst de ritstatus.","Trip stop not confirmed. Check the trip status first.","L’arrêt du trajet n’est pas confirmé. Vérifiez d’abord son statut.","Fahrtende nicht bestätigt. Prüfe zuerst den Fahrtstatus.")}</p>
+   {(stopPhase==='unknown'||stopPhase==='closed')&&<button type="button" disabled={busy} data-action="driver-check-stop" className="w-full rounded-xl border p-3 font-bold"
+    onClick={()=>run(()=>verifyStop(activeDriving.id,selected.task_id,true))}>{stopPhase==='closed'?tx("Afgesloten rit bevestigen","Confirm closed trip","Confirmer le trajet clôturé","Beendete Fahrt bestätigen"):tx("Ritstatus controleren","Check trip status","Vérifier le statut du trajet","Fahrtstatus prüfen")}</button>}
+  </div>}
  </div>
 }

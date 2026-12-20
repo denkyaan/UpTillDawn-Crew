@@ -32,16 +32,33 @@ export function previewProviderSettlement(rows:readonly SettlementTransaction[],
  let net=0
  const ids=new Set<string>()
  for(const row of rows){
-  if(!uuid.test(row.id)||ids.has(row.id)||row.provider!==first.provider||row.event_id!==first.event_id
+  const id=typeof row?.id==='string'?row.id.toLowerCase():''
+  if(!uuid.test(id)||ids.has(id)||row.provider!==first.provider||row.event_id!==first.event_id
     ||!['paid','refunded'].includes(row.status)
     ||!Number.isSafeInteger(row.amount_cents)||row.amount_cents<=0||row.amount_cents>maxCents)return null
-  ids.add(row.id)
+  ids.add(id)
   net+=row.status==='refunded'?-row.amount_cents:row.amount_cents
   if(!Number.isSafeInteger(net))return null
  }
  if(net<=0||net>maxCents||feeCents>=net)return null
  return {provider:first.provider,eventId:first.event_id,transactionCount:rows.length,
   providerNetCents:net,feeCents,payoutCents:net-feeCents}
+}
+
+/** Equal row counts are not evidence that the submitted records were read. */
+export function hasExactSettlementSources(statementId:string,bank:unknown,ids:readonly unknown[],rows:unknown):boolean{
+ if(!bank||typeof bank!=='object'||Array.isArray(bank)||!Array.isArray(rows)||rows.length!==ids.length)return false
+ const bankId=(bank as Record<string,unknown>).id
+ if(typeof bankId!=='string'||bankId.toLowerCase()!==statementId.toLowerCase())return false
+ const remaining=new Set<string>()
+ for(const id of ids){
+  if(typeof id!=='string'||!uuid.test(id)||remaining.has(id.toLowerCase()))return false
+  remaining.add(id.toLowerCase())
+ }
+ for(const row of rows){
+  if(!row||typeof row!=='object'||Array.isArray(row)||typeof row.id!=='string'||!remaining.delete(row.id.toLowerCase()))return false
+ }
+ return remaining.size===0
 }
 
 export type SettlementBankCredit={

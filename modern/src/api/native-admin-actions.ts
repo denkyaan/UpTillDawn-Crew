@@ -1,13 +1,30 @@
+import {isPlatformOperation,platformOperationReceipt,PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
 // First portable server-action wave. Exact original IDs, FormData names,
 // Zod validators and audited Supabase RPCs from lib/actions/{guestlist,sales,platform}.ts.
 // Never use a browser role or import Next.js, admin secrets or service-role keys.
 import {z} from "zod"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
+import {salesEuroToCents} from "../../../lib/sales/euro-amount.ts"
+import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {GUESTLIST_CHANGE_UNCONFIRMED,GUESTLIST_CREATE_DATABASE_MS,GUESTLIST_CREATE_UNCONFIRMED} from "../../../lib/guestlist-create-receipt-copy.ts"
 
 export type NativeAdminActionDb={
  auth:{getUser:()=>Promise<{data:{user:{id:string}|null};error:unknown}>},
  rpc:(name:string,args?:Record<string,unknown>)=>Promise<{data:unknown;error:{message?:string}|null}>
+}
+// The routed Worker uses a PostgREST builder. Keep any Promise-only
+// adapters compatible while configuring the actual SDK request before awaiting it.
+export function platformRpcOnce(db:NativeAdminActionDb,name:string,args:Record<string,unknown>|undefined,signal:AbortSignal){
+ const pending=db.rpc(name,args)
+ type Operation=typeof pending&{
+  retry?:(enabled:boolean)=>Operation
+  abortSignal?:(signal:AbortSignal)=>Operation
+ }
+ const builder=pending as Operation
+ const once=builder.retry?.(false)??builder
+ return once.abortSignal?.(signal)??once
 }
 export const nativeAdminActionIds=[
  "lib/actions/guestlist.ts#addGuestlistEntry",
@@ -36,18 +53,11 @@ const failure=(status:number,code:string)=>Response.json(
  {error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code},
  {status,headers:{"Cache-Control":"private, no-store"}}
 )
-function euroToCents(value:FormDataEntryValue|null):number{
- const normalized=String(value||"").trim().replace(",",".")
- const amount=Number(normalized)
- if(!Number.isFinite(amount)||amount<0||amount>100000)
-  throw Error("Geef een geldig bedrag.")
- return Math.round(amount*100)
-}
-function guestFields(fd:FormData){
+function guestFields(fd:FormData,defaultSpots?:1){
  return {
   p_name:z.string().trim().min(1).max(240).parse(fd.get("name")),
   p_entry_type:entryType.parse(fd.get("entry_type")),
-  p_spots:int(1,100).parse(fd.get("spots")||1),
+  p_spots:int(1,100).parse(fd.get("spots")||defaultSpots),
   p_notes:String(fd.get("notes")||"").trim().slice(0,2000)||undefined
  }
 }
@@ -56,7 +66,7 @@ export function originalAdminCommand(id:NativeAdminActionId,fd:FormData):Command
  switch(id){
   case "lib/actions/guestlist.ts#addGuestlistEntry":
    return {rpc:"upt_guestlist_add_entry",args:{
-    p_event:uuid.parse(fd.get("event_id")),...guestFields(fd)
+    p_event:uuid.parse(fd.get("event_id")),...guestFields(fd,1)
    }}
   case "lib/actions/guestlist.ts#updateGuestlistEntry":
    return {rpc:"upt_guestlist_update_entry",args:{
@@ -81,14 +91,14 @@ export function originalAdminCommand(id:NativeAdminActionId,fd:FormData):Command
     p_item:uuid.parse(fd.get("item_id")),
     p_enabled:enabled,
     p_category:enabled?category.parse(fd.get("sale_category")):undefined,
-    p_price_cents:enabled?euroToCents(fd.get("price")):undefined
+    p_price_cents:enabled?salesEuroToCents(fd.get("price")):undefined
    }}
   }
   case "lib/actions/sales.ts#setOpeningCash":
    return {rpc:"upt_sales_set_opening_cash",args:{
     p_event:uuid.parse(fd.get("event_id")),
     p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_opening_cash_cents:euroToCents(fd.get("opening_cash"))
+    p_opening_cash_cents:salesEuroToCents(fd.get("opening_cash"))
    }}
   case "lib/actions/sales.ts#refundSale":
    return {rpc:"upt_sales_refund",args:{
@@ -134,19 +144,46 @@ export async function nativeAdminActionResponse(
  if(!Array.isArray(args)||args.length!==1||!(args[0] instanceof FormData))
   return failure(400,"invalid_arguments")
  try{
-  const {data:{user},error:authError}=await db.auth.getUser()
-  if(authError||!user)return failure(401,"authentication_required")
-  const [{data:approved,error:approvedError},{data:isAdmin,error:adminError}]=await Promise.all([
-   db.rpc("upt_is_approved"),db.rpc("upt_is_admin",{uid:user.id})
-  ])
-  if(approvedError||adminError||approved!==true||isAdmin!==true)
-   return failure(422,"action_failed")
+  const access=await withRequestDeadline(4500,async signal=>{
+   const {data:{user},error:authError}=await db.auth.getUser()
+   signal.throwIfAborted()
+   if(authError||!user)return "unauthenticated"
+   const [{data:approved,error:approvedError},{data:isAdmin,error:adminError}]=await Promise.all([
+    platformRpcOnce(db,"upt_is_approved",undefined,signal),
+    platformRpcOnce(db,"upt_is_admin",{uid:user.id},signal)
+   ])
+   signal.throwIfAborted()
+   return approvedError||adminError||approved!==true||isAdmin!==true?"denied":"ready"
+  },request.signal).catch(()=>"unavailable" as const)
+  if(access==="unavailable"||request.signal.aborted)return failure(503,"action_unavailable")
+  if(access==="unauthenticated")return failure(401,"authentication_required")
+  if(access!=="ready")return failure(422,"action_failed")
   const command=originalAdminCommand(selected,args[0])
-  const {error}=await db.rpc(command.rpc,command.args)
-  if(error)return failure(422,"action_failed")
+  if(isPlatformOperation(command.rpc)){
+   await platformOperationReceipt(command.rpc,command.args.p_event,signal=>platformRpcOnce(db,command.rpc,command.args,signal),undefined,request.signal)
+   return Response.json({value:encode({saved:true},new FormData()),refresh:true},
+    {headers:{"Cache-Control":"private, no-store"}})
+  }
+  const guestCreate=command.rpc==="upt_guestlist_add_entry"
+  const guestChange=command.rpc==="upt_guestlist_update_entry"||command.rpc==="upt_guestlist_remove_entry"
+  const receipt=guestCreate||guestChange?await withRequestDeadline(GUESTLIST_CREATE_DATABASE_MS,signal=>
+   platformRpcOnce(db,command.rpc,command.args,signal),request.signal).catch(()=>null):await db.rpc(command.rpc,command.args)
+  if(receipt?.error)return failure(422,"action_failed")
+  if(guestCreate&&!uuid.safeParse(receipt?.data).success||guestChange&&(receipt?.data!==null||receipt.error!==null)){
+   const language=request.headers.get("cookie")?.split(";").map(value=>value.trim())
+    .find(value=>value.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
+   const locale=parseAcceptLanguage(request.headers.get("accept-language"))??parseUiLocale(language)??"nl"
+   return Response.json({
+    error:(guestCreate?GUESTLIST_CREATE_UNCONFIRMED:GUESTLIST_CHANGE_UNCONFIRMED)[locale],
+    code:guestCreate?"guestlist_add_unconfirmed":"guestlist_change_unconfirmed"
+   },{status:409,headers:{"Cache-Control":"private, no-store"}})
+  }
   // React SPA uses this same refresh signal after every original Next action.
   const files=new FormData()
   return Response.json({value:encode(undefined,files),refresh:true},
    {headers:{"Cache-Control":"private, no-store"}})
- }catch{return failure(422,"action_failed")}
+ }catch(error){
+  if(error instanceof PlatformOperationFailure)return platformOperationFailure(request,error)
+  return failure(422,"action_failed")
+ }
 }

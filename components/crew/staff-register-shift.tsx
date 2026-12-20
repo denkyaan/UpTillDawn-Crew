@@ -1,10 +1,11 @@
 'use client'
 
 import {useEffect,useRef,useState} from 'react'
+import {withRequestDeadline} from '../../lib/request-deadline'
 import {StaffBarCheckout} from './staff-bar-checkout'
 import {StaffMerchCheckout} from './staff-merch-checkout'
 import {StaffTokenCheckout} from './staff-token-checkout'
-import {readStaffRegisterShift,type StaffRegisterShift} from '../../lib/venue/staff-register-shift'
+import {formatRegisterEuroCents,readStaffRegisterShift,type StaffRegisterShift} from '../../lib/venue/staff-register-shift'
 import type {CheckoutScope,RegisterCheckoutTransport} from '../../lib/venue/register-checkout-intent'
 
 const copy={
@@ -27,12 +28,12 @@ export function StaffRegisterStation({actorId,scope,locale,loadCatalogue,transpo
  return <StaffMerchCheckout {...common} scope={{...scope,station:scope.station}}/>
 }
 export function StaffRegisterShiftPanel({actorId,scope,locale,loadCatalogue,load,transport}:StationProps&{load:ReadShift}){
- const [report,setReport]=useState<StaffRegisterShift|'loading'|null>('loading')
+ const [{report,loading},setReport]=useState<{report:StaffRegisterShift|null;loading:boolean}>({report:null,loading:true})
  const active=useRef<AbortController|null>(null)
  const mounted=useRef(false)
  const lastStarted=useRef(-Infinity)
  const [title,checking,unavailable,recheck,cash,before,issued,accepted,note]=copy[locale]
- const euro=(n:number)=>new Intl.NumberFormat(locales[locale],{style:'currency',currency:'EUR'}).format(n/100)
+ const euro=(n:number)=>formatRegisterEuroCents(n,locales[locale])
  const vouchers=(n:number)=>new Intl.NumberFormat(locales[locale]).format(n/2)
  async function refresh(){
   if(!mounted.current)return
@@ -40,13 +41,14 @@ export function StaffRegisterShiftPanel({actorId,scope,locale,loadCatalogue,load
   const controller=new AbortController()
   active.current=controller
   lastStarted.current=Date.now()
-  setReport('loading')
-  let timer:ReturnType<typeof setTimeout>|undefined
+  // Keep the last confirmed figures visible while a recheck is pending.
+  // An unsuccessful read still clears them rather than implying confirmation.
+  setReport(previous=>({...previous,loading:true}))
   try{
-   const raw=await Promise.race([load(scope,controller.signal),new Promise<null>(r=>{timer=setTimeout(()=>r(null),8000)})])
-   if(!controller.signal.aborted)setReport(readStaffRegisterShift(scope,raw))
-  }catch{if(!controller.signal.aborted)setReport(null)}
-  finally{clearTimeout(timer);controller.abort();if(active.current===controller)active.current=null}
+   const raw=await withRequestDeadline(8000,signal=>load(scope,signal),controller.signal)
+   if(!controller.signal.aborted)setReport({report:readStaffRegisterShift(scope,raw),loading:false})
+  }catch{if(!controller.signal.aborted)setReport({report:null,loading:false})}
+  finally{if(active.current===controller)active.current=null}
  }
  useEffect(()=>{
   mounted.current=true
@@ -83,10 +85,11 @@ export function StaffRegisterShiftPanel({actorId,scope,locale,loadCatalogue,load
   },
  }
  return <>
-  <section className="space-y-2 rounded-xl border p-3" aria-label={title} aria-busy={report==='loading'} data-no-translate
-   data-staff-shift-total={report==='loading'?'loading':report?'verified':'unavailable'}>
+  <section className="space-y-2 rounded-xl border p-3" aria-label={title} aria-busy={loading} data-no-translate
+   data-staff-shift-total={loading?'loading':report?'verified':'unavailable'}>
    <h3 className="font-bold">{title}</h3>
-   {report==='loading'?<p role="status">{checking}</p>:report===null?<p role="status">{unavailable}</p>:<>
+   {loading?<p role="status">{checking}</p>:!report?<p role="status">{unavailable}</p>:null}
+   {report&&<>
     <dl className="grid grid-cols-2 gap-2">
      {scope.station!=='bar'&&<div><dt>{cash}</dt><dd data-staff-shift-cash>{euro(report.totals.bookedCashCents)}</dd></div>}
      {scope.station==='merch'&&<div><dt>{before}</dt><dd data-staff-shift-before>{euro(report.totals.originalCashSalesCents)}</dd></div>}
@@ -95,7 +98,9 @@ export function StaffRegisterShiftPanel({actorId,scope,locale,loadCatalogue,load
     </dl>
     <p className="text-sm text-muted-foreground">{note}</p>
    </>}
-   {report!=='loading'&&<button className="rounded border px-3 py-1" type="button" onClick={()=>void refresh()}>{recheck}</button>}
+   {/* Keep the retry focused during a read; aria-disabled still permits focus. */}
+   <button className="rounded border px-3 py-1 aria-disabled:opacity-50" type="button" aria-disabled={loading}
+    onClick={()=>{if(!loading&&!active.current)void refresh()}}>{recheck}</button>
   </section>
   <StaffRegisterStation actorId={actorId} scope={scope} locale={locale} loadCatalogue={loadCatalogue} transport={operation}/>
  </>

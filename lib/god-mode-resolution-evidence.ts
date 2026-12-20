@@ -1,3 +1,5 @@
+import {comparePostgresJsonTimestamps,postgresJsonTimestamp} from './postgres-json-timestamp.ts'
+import {withRequestDeadline} from './request-deadline.ts'
 import {GodGitHubError} from './god-github-read.ts'
 import {inspectMainPublications} from './main-publication-evidence.ts'
 
@@ -12,7 +14,7 @@ const publishedStep=/^Record successfully verified production release ([a-f0-9]{
 const evidenceObject=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
 const positive=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0
 const successfulStep=(step:Record<string,unknown>)=>step.status==='completed'&&step.conclusion==='success'
-const timestamp=(value:unknown)=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN
+const chronology=(left:unknown,right:unknown)=>comparePostgresJsonTimestamps(left,right)??NaN
 
 function productionProof(jobs:unknown[],run:DeployEvidence){
  const deploy=jobs.filter(job=>evidenceObject(job)&&job.name==='deploy')
@@ -24,20 +26,18 @@ function productionProof(jobs:unknown[],run:DeployEvidence){
   (name:unknown)=>name==='Verify exact live Production marker',
   (name:unknown)=>name==='Retain verified Production rollout evidence',
   (name:unknown)=>typeof name==='string'&&publishedStep.test(name)]
- const startOfRun=timestamp(run.created_at), endOfRun=timestamp(run.updated_at)
- let previousEnd=startOfRun, previousNum=0
+ let previousEnd:unknown=run.created_at, previousNum=0
  let rollout_started_at:string|undefined, published_sha:string|undefined
  for(const [i,match] of names.entries()){
   const exact=steps.filter(step=>match(step.name))
   if(exact.length!==1)return
   const step=exact[0]
   if(!successfulStep(step)||!positive(step.number)||step.number<=previousNum)return
-  const start=timestamp(step.started_at), end=timestamp(step.completed_at)
-  if(!Number.isFinite(startOfRun)||!Number.isFinite(endOfRun)||!Number.isFinite(start)||!Number.isFinite(end)||
-    start<previousEnd||end<start||end>endOfRun)return
+  if(!(chronology(previousEnd,step.started_at)<=0&&chronology(step.started_at,step.completed_at)<=0&&
+    chronology(step.completed_at,run.updated_at)<=0))return
   if(i===0)rollout_started_at=step.started_at as string
   if(i===names.length-1)published_sha=publishedStep.exec(step.name as string)?.[1]
-  previousEnd=end
+  previousEnd=step.completed_at
   previousNum=step.number
  }
  return {rollout_started_at,published_sha}
@@ -51,9 +51,24 @@ export class IncidentReleaseReadError extends Error {
 
 /** Fixed public repository reads only. The caller authenticates the Maker and
  * constructs the read transport from that environment's connection. */
-export async function readIncidentDeploymentEvidence(environment:ReleaseTarget,read:(path:string)=>Promise<unknown>){
+export async function readIncidentDeploymentEvidence(
+ environment:ReleaseTarget,read:(path:string,signal:AbortSignal)=>Promise<unknown>,parent?:AbortSignal,
+){
+ try{return await withRequestDeadline(10_000,signal=>readDeployment(environment,read,signal),parent)}
+ catch(error){
+  if(error instanceof IncidentReleaseReadError||error instanceof GodGitHubError&&error.rateLimited)throw error
+  throw new IncidentReleaseReadError()
+ }
+}
+
+async function readDeployment(environment:ReleaseTarget,read:(path:string,signal:AbortSignal)=>Promise<unknown>,signal:AbortSignal){
  const request=async (path:string)=>{
-  try{return await read(path)}catch(error){
+  try{
+   signal.throwIfAborted()
+   const result=await read(path,signal)
+   signal.throwIfAborted()
+   return result
+  }catch(error){
    if(error instanceof GodGitHubError&&error.rateLimited)throw error
    throw new IncidentReleaseReadError()
   }
@@ -65,7 +80,7 @@ export async function readIncidentDeploymentEvidence(environment:ReleaseTarget,r
  const candidates=raw as DeployEvidence[]
  if(environment==='production'){
   const attempts=candidates.filter(r=>r.head_branch==='main'&&r.event==='workflow_dispatch')
-  const latest=attempts.sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at)||b.id-a.id)[0]
+  const latest=attempts.sort((a,b)=>chronology(b.updated_at,a.updated_at)||b.id-a.id)[0]
   // Production publishes the Worker before its smoke test and tag update.
   // A later failure or an unsettled rollout can leave the old tag in place
   // even when that version is no longer serving. Never fall back to it.
@@ -102,8 +117,7 @@ function validDeployRun(value:unknown){
   typeof run.head_sha==='string'&&SHA.test(run.head_sha)&&typeof run.head_branch==='string'&&
   typeof run.event==='string'&&typeof run.status==='string'&&
   (run.conclusion===null||typeof run.conclusion==='string')&&
-  typeof run.created_at==='string'&&Number.isFinite(Date.parse(run.created_at))&&
-  typeof run.updated_at==='string'&&Number.isFinite(Date.parse(run.updated_at))
+  postgresJsonTimestamp(run.created_at)!==null&&postgresJsonTimestamp(run.updated_at)!==null
 }
 
 /** Only a completed, current deployment strictly after the observed error can close it. */
@@ -114,12 +128,12 @@ export function evaluateReleaseEvidence(input:{
  runs:DeployEvidence[]
  productionCurrentSha?:string|null
 }):VerifiedClosure{
- const {environment,sha,report,runs,productionCurrentSha}=input
- if(!SHA.test(sha))return {ok:false,reason:'Gebruik de volledige commit-SHA van 40 tekens.'}
+ const {environment,report,runs,productionCurrentSha}=input
+ if(!SHA.test(input.sha))return {ok:false,reason:'Gebruik de volledige commit-SHA van 40 tekens.'}
+ const sha=input.sha.toLowerCase()
  if(!['reported','processing','needs_maker','maker_working','failed'].includes(report.status))
   return {ok:false,reason:'Het foutrapport is al afgesloten.'}
- const first=timestamp(report.created_at),reported=timestamp(report.last_reported_at)
- if(!Number.isFinite(first)||!Number.isFinite(reported)||reported<first||
+ if(!(chronology(report.created_at,report.last_reported_at)<=0)||
   !positive(report.reported_count)||report.reported_count>1_000_000)
   return {ok:false,reason:'De laatste foutmelding is niet betrouwbaar vastgelegd.'}
  if(environment==='production'&&productionCurrentSha!==sha)
@@ -127,17 +141,18 @@ export function evaluateReleaseEvidence(input:{
  const successful=runs
   .filter(run=>run.status==='completed'&&run.conclusion==='success'&&SHA.test(run.head_sha)&&
     (environment==='main'?run.event==='workflow_run':run.event==='workflow_dispatch'))
-  .sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at))
+ if(successful.some(run=>!(chronology(run.created_at,run.updated_at)<=0)))
+  return {ok:false,reason:unavailable}
+ successful.sort((a,b)=>chronology(b.updated_at,a.updated_at)||b.id-a.id)
  if(!successful.length)
   return {ok:false,reason:'Er is geen succesvol deploymentbewijs beschikbaar.'}
  const deployed=successful[0]
  if((environment==='production'&&(!positive(deployed.run_attempt)||deployed.published_sha!==sha))||
     (environment==='main'&&deployed.head_sha!==sha))
   return {ok:false,reason:'De opgegeven SHA is niet de laatst succesvol gedeployde versie.'}
- const start=timestamp(deployed.created_at),end=timestamp(deployed.updated_at)
- const deployedAt=environment==='production'?timestamp(deployed.rollout_started_at):start
- if(!Number.isFinite(deployedAt)||deployedAt<=reported||
-    !(start<=deployedAt&&deployedAt<=end))
+ const deployedAt=environment==='production'?deployed.rollout_started_at:deployed.created_at
+ if(!(chronology(report.last_reported_at,deployedAt)<0&&
+      chronology(deployed.created_at,deployedAt)<=0&&chronology(deployedAt,deployed.updated_at)<=0))
   return {ok:false,reason:'De uitrol is niet aantoonbaar gestart na de laatste foutmelding.'}
  return {ok:true,runId:deployed.id,sha,environment,...(environment==='production'?{runAttempt:deployed.run_attempt}:{})}
 }

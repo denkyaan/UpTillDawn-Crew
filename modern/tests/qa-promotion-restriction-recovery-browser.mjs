@@ -84,6 +84,8 @@ try{
      }
      await loaded.waitFor({timeout:12000})
      await retryLink.waitFor()
+     assert.equal(await retryLink.count(),1,'one retry action even when several independent reads are unavailable')
+     assert.equal(await retryLink.getAttribute('href'),path+'?reviewPage=2')
      assert.equal(await page.getByText(empty,{exact:true}).count(),0)
      assert.equal(await page.getByRole('button',{name:lift,exact:true}).count(),0)
      mode='ready'

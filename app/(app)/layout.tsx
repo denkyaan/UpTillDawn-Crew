@@ -9,8 +9,5 @@ import { getCurrentUser } from '@/lib/actions/auth'
 export default async function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
  const current = await getCurrentUser()
  if (!current) redirect('/login')
- const user = { id: current.id }
-
-
- return <LazyAppLayout><ReturnAfterLogin /><PortalSwitcher /><LazyOfflineContentSync userId={user.id}/><ErrorReportBridge/>{children}</LazyAppLayout>
+ return <LazyAppLayout><ReturnAfterLogin /><PortalSwitcher current={current} /><LazyOfflineContentSync userId={current.id}/><ErrorReportBridge/>{children}</LazyAppLayout>
 }

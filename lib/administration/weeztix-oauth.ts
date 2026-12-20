@@ -1,3 +1,6 @@
+import {withRequestDeadline} from "../request-deadline.ts"
+import {readBoundedUpstreamJson} from "../bounded-upstream-json.ts"
+
 /** Fixed-host Weeztix OAuth endpoints; no user-supplied callback URL or token origin. */
 export const WEEZTIX_AUTH_BASE="https://login.weeztix.com/login"
 export const WEEZTIX_TOKEN_ENDPOINT="https://auth.weeztix.com/tokens"
@@ -47,20 +50,13 @@ export function parseWeeztixOAuthTokenResponse(payload:unknown,now=Date.now()):W
  }
 }
 /** Bounded, fixed-host token exchange. Provider error details are never logged or forwarded. */
-export async function requestWeeztixOAuthTokens(body:Record<string,string>):Promise<WeeztixOAuthTokenResult|null>{
- let response:Response
- try{
-  response=await fetch(WEEZTIX_TOKEN_ENDPOINT,{
+export async function requestWeeztixOAuthTokens(body:Record<string,string>,parent?:AbortSignal):Promise<WeeztixOAuthTokenResult|null>{
+ try{return await withRequestDeadline(7_000,async signal=>{
+  const response=await fetch(WEEZTIX_TOKEN_ENDPOINT,{
    method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},
    body:JSON.stringify(body),
-   redirect:"manual",cache:"no-store",signal:AbortSignal.timeout(7000)
+   redirect:"manual",cache:"no-store",signal,
   })
- }catch{return null}
- if(!response.ok)return null
- const claimedSize=Number(response.headers.get("content-length")||"0")
- if(claimedSize>16000)return null
- let content:string
- try{content=await response.text()}catch{return null}
- if(content.length>16000)return null
- try{return parseWeeztixOAuthTokenResponse(JSON.parse(content))}catch{return null}
+  return parseWeeztixOAuthTokenResponse(await readBoundedUpstreamJson(response,16_000))
+ },parent)}catch{return null}
 }

@@ -23,7 +23,11 @@ export function addDriverFix(track: DriverMileage, next: Fix): DriverMileage {
  if (!track.complete || next.timestamp <= track.last.timestamp) return track
  if (!validFix(next)) return { ...track, complete: false }
  const km = driverDistanceKm(track.last, next)
- if (km >= 2 || next.timestamp - track.last.timestamp > 60_000) return { ...track, complete: false }
+ const elapsed=next.timestamp-track.last.timestamp
+ // A short GPS jump can pass the distance limit alone. Allow for both
+ // accuracy radii and a generous 70 m/s travel bound before rejecting it.
+ const plausibleMetres=elapsed*0.07+track.last.accuracy+next.accuracy
+ if (km >= 2 || elapsed > 60_000 || km*1000>plausibleMetres) return { ...track, complete: false }
  return { ...track, last: next, km: track.km + km }
 }
 

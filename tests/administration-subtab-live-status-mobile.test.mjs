@@ -37,7 +37,7 @@ test('subtab data is RLS-scoped, kept separate by source and does not pretend mi
  assert.match(subtab,/upt_crew_directory/)
  assert.match(subtab,/upt_own_profile_details/)
  assert.match(subtab,/admin\?raw\.from\("promotion_evidence"\)/)
- assert.match(subtab,/if\(result\.error\|\|result\.count===null\)/)
+ assert.match(subtab,/!Number\.isSafeInteger\(result\.count\)/)
  assert.match(subtab,/no separate status metric available/i)
  assert.doesNotMatch(subtab,/service.*connected\s*:\s*true/i)
 })

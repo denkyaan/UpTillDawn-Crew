@@ -23,3 +23,14 @@ test('coverage windows expose concurrent understaffing boundaries',()=>{
  assert.deepEqual(coverageWindows(requirement,shifts).map(w=>w.shortfall),[1,0,1])
  assert.equal(coverageShortfall(requirement,shifts),2)
 })
+
+test('back-to-back assignments meet the staffing target without a fictitious handover gap',()=>{
+ const requirement={workplaceId:'bar',startsAt:0,endsAt:100,requiredStaff:1}
+ const shifts=[{workplaceId:'bar',startsAt:0,endsAt:50},{workplaceId:'bar',startsAt:50,endsAt:100}]
+ assert.deepEqual(coverageWindows(requirement,shifts),[{startsAt:0,endsAt:100,assignedStaff:1,shortfall:0}])
+ assert.deepEqual(coverageWindows(requirement,[shifts[0],{...shifts[1],startsAt:51}]),[
+  {startsAt:0,endsAt:50,assignedStaff:1,shortfall:0},
+  {startsAt:50,endsAt:51,assignedStaff:0,shortfall:1},
+  {startsAt:51,endsAt:100,assignedStaff:1,shortfall:0},
+ ])
+})

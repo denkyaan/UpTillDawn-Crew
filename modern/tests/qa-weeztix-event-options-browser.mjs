@@ -36,13 +36,14 @@ const testEnv={UPT_INTEGRATION_ENCRYPTION_KEY:btoa('a'.repeat(32)),UPT_WEEZTIX_O
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,[retry,empty]] of Object.entries(labels))for(const mobile of [false,true]){
+ for(const [locale,[retry,empty]] of Object.entries(labels))await Promise.all([false,true].map(async mobile=>{
   const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await ctx.newPage()
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let changes=0,providerRequests=0,mode='ready'
+   const stalledPages=[]
    const db={rpc:async name=>{
     if(name==='upt_can_manage_integrations')return {data:true,error:null}
     if(name==='upt_integration_credentials')return {data:[],error:null}
@@ -52,11 +53,27 @@ try{
     return {select:(columns,options)=>{
      assert.equal(columns,'id,name')
      assert.deepEqual(options,{count:'exact'})
-     return {order:()=>({order:()=>({range:async(from,to)=>{
-      if(mode==='partial'&&from>=500)return {error:{message:'PRIVATE diagnostic'},data:null,count:null}
-      const visible=mode==='empty'?[]:entries
-      return {data:visible.slice(from,to+1),count:visible.length,error:null}
-     }})})}
+     return {order:(field,options)=>{
+      assert.deepEqual([field,options],['start_at',{ascending:false,nullsFirst:false}])
+      return {order:field=>{
+       assert.equal(field,'id')
+       return {range:(from,to)=>({
+        retry(enabled){assert.equal(enabled,false);return this},
+        async abortSignal(signal){
+         assert.equal(signal.aborted,false)
+         if(mode==='stalled'&&from>=500){
+          stalledPages.push(['started',from,to])
+          await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}))
+          stalledPages.push(['aborted',from,to])
+          signal.throwIfAborted()
+         }
+         if(mode==='partial'&&from>=500)return {error:{message:'PRIVATE diagnostic'},data:null,count:null}
+         const visible=mode==='empty'?[]:entries
+         return {data:visible.slice(from,to+1),count:visible.length,error:null}
+        },
+       })}
+      }}
+     }}
     }}
    }}
    await ctx.route('**/*',async r=>{
@@ -96,16 +113,24 @@ try{
      assert.equal(await selector.inputValue(),entries[500].id)
     }
     await verifyOld()
-    mode='partial'
-    await page.reload({waitUntil:'domcontentloaded'})
-    await card.getByRole('alert').waitFor({timeout:15000})
-    assert.equal(await card.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
-    assert.equal(await selector.count(),0)
-    mode='ready'
-    const link=card.getByRole('link',{name:retry,exact:true})
-    await (mobile?link.tap({timeout:15000}):link.click({timeout:15000}))
-    await verifyOld()
-    assert.equal(page.url(),target)
+    const checkPartialRecovery=async failure=>{
+     mode=failure
+     await page.reload({waitUntil:'domcontentloaded'})
+     await card.getByRole('alert').waitFor({timeout:15000})
+     assert.equal(await card.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+     assert.equal(await selector.count(),0)
+     mode='ready'
+     const link=card.getByRole('link',{name:retry,exact:true})
+     await (mobile?link.tap({timeout:15000}):link.click({timeout:15000}))
+     await verifyOld()
+     assert.equal(page.url(),target)
+    }
+    await checkPartialRecovery('partial')
+    if(locale==='nl'){
+     const previous=stalledPages.length
+     await checkPartialRecovery('stalled')
+     assert.deepEqual(stalledPages.slice(previous),[['started',500,999],['aborted',500,999]])
+    }
     mode='empty'
     await page.reload({waitUntil:'domcontentloaded'})
     await card.getByRole('status').filter({hasText:empty}).waitFor({timeout:15000})
@@ -115,5 +140,5 @@ try{
     console.log('PASS older Weeztix event and same-portal recovery',path,locale,mobile?'mobile':'desktop')
    }
   }finally{await ctx.close()}
- }
+ }))
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

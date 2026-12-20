@@ -2,7 +2,8 @@
 
 import {verifiedImportReceipt} from '@/lib/administration/import-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
-import {useRef,useState,type ChangeEvent} from "react"
+import {readLocalCsvFile,unreadableLocalCsv} from "@/lib/administration/local-csv-file"
+import {useEffect,useRef,useState,type ChangeEvent} from "react"
 import {useRouter} from "next/navigation"
 import {invoiceCsvHeader,validateInvoiceLinesCsv} from "@/lib/administration/invoice-line-csv"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
@@ -27,6 +28,8 @@ const template=invoiceCsvHeader+"\n\"Merchandising T-shirts\",10,12.50,21\n\"Ven
 export default function InvoiceLineCsvImport({locale,drafts}:{locale:SupportedUiLocale;drafts:Draft[]}){
  const t=translations[locale],safe=recoveryCopy[locale],router=useRouter()
  const inputRef=useRef<HTMLInputElement|null>(null),revision=useRef(0),working=useRef(false)
+ const read=useRef<AbortController|null>(null)
+ useEffect(()=>()=>read.current?.abort(),[])
  const [documentId,setDocumentId]=useState("")
  const [file,setFile]=useState<File|null>(null)
  const [csv,setCsv]=useState<string|null>(null)
@@ -37,21 +40,24 @@ export default function InvoiceLineCsvImport({locale,drafts}:{locale:SupportedUi
  const preview=csv===null?null:validateInvoiceLinesCsv(csv)
  const money=(cents:number)=>new Intl.NumberFormat(locale==='en'?'en-BE':locale==='de'?'de-BE':locale==='fr'?'fr-BE':'nl-BE',{style:'currency',currency:'EUR'}).format(cents/100)
  async function selectedFile(event:ChangeEvent<HTMLInputElement>){
-  const next=event.target.files?.[0],id=++revision.current
+  const input=event.currentTarget,next=input.files?.[0],id=++revision.current
+  read.current?.abort();read.current=null
   setFile(null);setCsv(null);setMessage("");setRequestId("");setReading(false)
   if(!next)return
   if(next.size===0||next.size>100_000||!next.name.toLowerCase().endsWith(".csv")){
-   setMessage(t.invalid);return
+   input.value="";setMessage(t.invalid);return
   }
-  setReading(true)
+  const controller=new AbortController()
+  read.current=controller;setReading(true)
   try{
-   const contents=await next.text()
-   if(id===revision.current){setFile(next);setCsv(contents);setRequestId(crypto.randomUUID())}
-  }catch{if(id===revision.current)setMessage(t.invalid)}
-  finally{if(id===revision.current)setReading(false)}
+   const contents=await readLocalCsvFile(next,controller.signal)
+   if(id===revision.current&&!controller.signal.aborted){setFile(next);setCsv(contents);setRequestId(crypto.randomUUID())}
+  }catch{
+   if(id===revision.current&&!controller.signal.aborted){input.value="";setMessage(unreadableLocalCsv[locale])}
+  }finally{if(read.current===controller&&!controller.signal.aborted){read.current=null;setReading(false)}}
  }
  function clearFile(){
-  revision.current++;setFile(null);setCsv(null);setRequestId("")
+  revision.current++;read.current?.abort();read.current=null;setReading(false);setFile(null);setCsv(null);setRequestId("")
   if(inputRef.current)inputRef.current.value=""
  }
  async function submit(retry=false){

@@ -1,8 +1,9 @@
 'use client'
 
 import {useEffect,useRef,useState} from 'react'
+import {withRequestDeadline} from '../../lib/request-deadline'
 import {readOperatorCatalogue,type OperatorCatalogue} from '../../lib/venue/operator-register-catalogue'
-import {earlierUnsubmittedTenders,createRegisterCheckoutHandoff,type CheckoutScope,type RegisterCheckoutTransport,type RegisterReceipt,type RegisterOrder} from '../../lib/venue/register-checkout-intent'
+import {scanEarlierUnsubmittedTenders,createRegisterCheckoutHandoff,type CheckoutScope,type RegisterCheckoutTransport,type RegisterReceipt,type RegisterOrder} from '../../lib/venue/register-checkout-intent'
 
 export type StaffRegisterProps<S extends CheckoutScope['station']>={actorId:string;scope:CheckoutScope&{station:S};
  loadCatalogue:(scope:CheckoutScope&{station:S},signal:AbortSignal)=>Promise<unknown>;transport:RegisterCheckoutTransport}
@@ -19,18 +20,11 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
  const running=useRef(false)
 
  async function readCatalogue(signal:AbortSignal):Promise<Catalogue<S>|null>{
-  const request=new AbortController()
-  const cancel=()=>request.abort()
-  signal.addEventListener('abort',cancel,{once:true})
-  let timer:ReturnType<typeof setTimeout>|undefined
   try{
-   const data=await Promise.race([loadCatalogue(scope,request.signal),new Promise<null>(resolve=>{
-    timer=setTimeout(()=>{resolve(null);cancel()},8000)
-   })])
+   const data=await withRequestDeadline(8000,request=>loadCatalogue(scope,request),signal)
    const catalogue=readOperatorCatalogue(scope,data)
    return !signal.aborted&&catalogue?.station===scope.station?catalogue as Catalogue<S>:null
   }catch{return null}
-  finally{clearTimeout(timer);signal.removeEventListener('abort',cancel)}
  }
 
  async function load(signal:AbortSignal){
@@ -38,9 +32,28 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
   if(!signal.aborted)setState(catalogue?{kind:'ready',catalogue}:{kind:'unavailable'})
  }
 
+ function obtainHandoff(){
+  if(handoff.current)return handoff.current
+  try{
+   const storage=window.localStorage
+   handoff.current=createRegisterCheckoutHandoff({
+    actorId,scope,transport,storage,locks:navigator.locks,acceptReceipt:validReceipt,
+    hasEarlierTender:()=>{
+     const scan=scanEarlierUnsubmittedTenders(actorId,{active:scope,eventIds:[scope.eventId]},storage)
+     return scan.incomplete||scan.items.length>0
+    },
+   })
+   return handoff.current
+  }catch{return null}
+ }
+
  async function check(signal:AbortSignal){
-  if(!handoff.current){setState({kind:'unavailable'});return}
-  const result=await handoff.current.recover()
+  if(signal.aborted)return
+  // Storage may have been unavailable at mount. An explicit retry should
+  // restore this same register without leaving it or replaying a sale.
+  const operations=obtainHandoff()
+  if(!operations){setState({kind:'unavailable'});return}
+  const result=await operations.recover()
   if(signal.aborted)return
   if(result.status==='empty')await load(signal)
   else if(result.status==='closed-unbooked')setState({kind:'closed-unbooked',workSessionId:result.reference.workSessionId})
@@ -51,15 +64,8 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
  useEffect(()=>{
   const controller=new AbortController()
   active.current=controller
-  try{
-   const storage=window.localStorage
-   handoff.current=createRegisterCheckoutHandoff({
-    actorId,scope,transport,storage,locks:navigator.locks,
-    hasEarlierTender:()=>earlierUnsubmittedTenders(actorId,{active:scope,eventIds:[scope.eventId]},storage).length>0,
-   })
-  }
-  catch{handoff.current=null}
-  void check(controller.signal)
+  // Let React finish the effect before reporting a synchronous storage failure.
+  void Promise.resolve().then(()=>check(controller.signal))
   return ()=>{controller.abort();active.current=null;handoff.current=null}
   // The host mounts by an immutable authenticated scope. Adapters are bound
   // once and must be replaced with that scope, not swapped mid-transaction.

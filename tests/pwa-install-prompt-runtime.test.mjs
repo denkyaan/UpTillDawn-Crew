@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+const load=mode=>import('../lib/pwa-install-prompt.ts?mode='+mode)
+function fixture(t,blocked=false){
+ const state=new Map(), events=[]
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'window')
+ Object.defineProperty(globalThis,'window',{configurable:true,value:{
+  get localStorage(){
+   if(blocked==='getter')throw new DOMException('Storage denied','SecurityError')
+   return {
+    setItem(key,value){if(blocked)throw new DOMException('Quota','QuotaExceededError');state.set(key,value)},
+    getItem(key){if(blocked===true)throw new DOMException('Storage denied','SecurityError');return state.get(key)??null},
+    removeItem(key){if(blocked)throw new DOMException('Storage denied','SecurityError');state.delete(key)},
+   }
+  },
+  dispatchEvent(event){events.push(event.type);return true},
+ }})
+ t.after(()=>previous?Object.defineProperty(globalThis,'window',previous):delete globalThis.window)
+ return {state,events}
+}
+test('a storage failure cannot break confirmed signup or prevent the device install event',async t=>{
+ const {events}=fixture(t,'getter')
+ const {queuePwaInstallPrompt,PWA_INSTALL_PROMPT_EVENT}=await load('throw')
+ assert.doesNotThrow(queuePwaInstallPrompt)
+ assert.deepEqual(events,[PWA_INSTALL_PROMPT_EVENT])
+})
+for(const mode of [true,'write-only'])test('installation remains optional with restricted storage: '+mode,async t=>{
+ fixture(t,mode)
+ const {queuePwaInstallPrompt,readPwaInstallPrompt,dismissPwaInstallPrompt,clearQueuedPwaInstallPrompt}=await load('memory-'+mode)
+ assert.deepEqual(readPwaInstallPrompt(),{pending:false,dismissedAt:0})
+ queuePwaInstallPrompt()
+ assert.deepEqual(readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ dismissPwaInstallPrompt(37)
+ assert.deepEqual(readPwaInstallPrompt(),{pending:false,dismissedAt:37})
+ queuePwaInstallPrompt()
+ assert.deepEqual(readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ clearQueuedPwaInstallPrompt(true)
+ assert.deepEqual(readPwaInstallPrompt(),{pending:false,dismissedAt:0})
+})
+test('working browser storage remains the source across page mounts',async t=>{
+ const {state}=fixture(t)
+ const key='upt-pwa-install-dismissed'
+ const {PWA_INSTALL_PROMPT_PENDING_KEY,queuePwaInstallPrompt,dismissPwaInstallPrompt,readPwaInstallPrompt}=await load('working')
+ state.set(key,'not a timestamp')
+ assert.deepEqual(readPwaInstallPrompt(),{pending:false,dismissedAt:0})
+ queuePwaInstallPrompt()
+ assert.equal(state.get(PWA_INSTALL_PROMPT_PENDING_KEY),'1')
+ assert.equal(state.has(key),false)
+ dismissPwaInstallPrompt(41)
+ assert.equal(state.get(key),'41')
+ assert.equal(state.has(PWA_INSTALL_PROMPT_PENDING_KEY),false)
+})
+test('server rendering has no installation state or side effect',async()=>{
+ const {queuePwaInstallPrompt,clearQueuedPwaInstallPrompt,readPwaInstallPrompt}=await load('server')
+ assert.doesNotThrow(queuePwaInstallPrompt)
+ assert.doesNotThrow(clearQueuedPwaInstallPrompt)
+ assert.deepEqual(readPwaInstallPrompt(),{pending:false,dismissedAt:0})
+})
+
+test('installed-app detection distinguishes browser tabs, display mode, and iOS',async t=>{
+ const {isInstalledPwa}=await load('display-mode')
+ assert.equal(isInstalledPwa(),false,'server rendering')
+ fixture(t)
+ window.navigator={}
+ assert.equal(isInstalledPwa(),false,'browser without matchMedia')
+ window.matchMedia=query=>{assert.equal(query,'(display-mode: standalone)');return {matches:false}}
+ assert.equal(isInstalledPwa(),false,'ordinary browser tab')
+ window.navigator.standalone=true
+ assert.equal(isInstalledPwa(),true,'iOS home-screen app')
+ window.navigator.standalone=false
+ window.matchMedia=()=>({matches:true})
+ assert.equal(isInstalledPwa(),true,'standalone display mode')
+})
+
+test('the actual install prompt keeps the last choice while browser storage changes mid-session',async t=>{
+ const pwa=await import('../lib/pwa-install-prompt.ts')
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'window')
+ const storage=new Map(),events=[]
+ let available=true
+ const browser={
+  navigator:{standalone:false},
+  get localStorage(){
+   if(!available)throw new DOMException('Storage was suspended','SecurityError')
+   return {
+    setItem:(key,value)=>storage.set(key,value),
+    getItem:key=>storage.get(key)??null,
+    removeItem:key=>storage.delete(key)
+   }
+  },
+  dispatchEvent(event){events.push(event.type);return true},
+ }
+ t.after(()=>{
+  Object.defineProperty(globalThis,'window',{configurable:true,value:browser})
+  available=true
+  pwa.clearQueuedPwaInstallPrompt(true)
+  if(previous)Object.defineProperty(globalThis,'window',previous);else delete globalThis.window
+ })
+ delete globalThis.window
+ assert.equal(pwa.isInstalledPwa(),false)
+ pwa.queuePwaInstallPrompt()
+ pwa.clearQueuedPwaInstallPrompt(true)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:0})
+ Object.defineProperty(globalThis,'window',{configurable:true,value:browser})
+ pwa.dismissPwaInstallPrompt(41)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:41})
+ available=false
+ pwa.queuePwaInstallPrompt()
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ available=true
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ pwa.dismissPwaInstallPrompt(42)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:42})
+ assert.deepEqual(events,[pwa.PWA_INSTALL_PROMPT_EVENT])
+ pwa.clearQueuedPwaInstallPrompt(true)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:0})
+ assert.equal(pwa.isInstalledPwa(),false)
+ browser.navigator.standalone=true
+ assert.equal(pwa.isInstalledPwa(),true)
+ browser.navigator.standalone=false
+ browser.matchMedia=query=>{assert.equal(query,'(display-mode: standalone)');return {matches:true}}
+ assert.equal(pwa.isInstalledPwa(),true)
+})
+
+test('a temporary storage outage does not undo a user’s install choice after reload',async t=>{
+ const pending='upt-pwa-install-prompt-pending',dismissed='upt-pwa-install-dismissed'
+ const state=new Map([[pending,'1']]);const previous=Object.getOwnPropertyDescriptor(globalThis,'window')
+ let available=false
+ Object.defineProperty(globalThis,'window',{configurable:true,value:{
+  localStorage:{getItem:key=>state.get(key)??null,setItem(key,value){if(!available)throw new DOMException('Storage suspended','SecurityError');state.set(key,value)},removeItem(key){if(!available)throw new DOMException('Storage suspended','SecurityError');state.delete(key)}},
+  dispatchEvent(){return true},
+ }})
+ t.after(()=>previous?Object.defineProperty(globalThis,'window',previous):delete globalThis.window)
+ const pwa=await load('buffered-persistence')
+ pwa.dismissPwaInstallPrompt(57)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:57})
+ assert.equal(state.get(pending),'1','the blocked write has not changed persistent storage')
+ available=true
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:57})
+ assert.equal(state.get(pending),undefined)
+ assert.equal(state.get(dismissed),'57')
+ assert.deepEqual((await load('new-page-after-dismissal')).readPwaInstallPrompt(),{pending:false,dismissedAt:57})
+ available=false
+ pwa.queuePwaInstallPrompt()
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ available=true
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ assert.deepEqual((await load('new-page-after-request')).readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+})
+
+test('install reminder recovers from malformed persisted dismissals and a restored device clock without changing pending choice',async t=>{
+ const {state,events}=fixture(t)
+ const pwa=await import('../lib/pwa-install-prompt.ts')
+ const dismissed='upt-pwa-install-dismissed'
+ const now=Date.now()
+ state.set(pwa.PWA_INSTALL_PROMPT_PENDING_KEY,'1')
+ for(const raw of ['Infinity','1e400','-1','1.5','9007199254740992',String(now+24*60*60*1000),'	 ']){
+  state.set(dismissed,raw)
+  assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0},raw)
+ }
+ for(const time of [1,now-1,now]){
+  state.set(dismissed,String(time))
+  assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:time})
+ }
+ assert.deepEqual(events,[],'reading recovered state does not request installation')
+ pwa.dismissPwaInstallPrompt(now)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:now})
+ pwa.queuePwaInstallPrompt()
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ assert.deepEqual(events,[pwa.PWA_INSTALL_PROMPT_EVENT])
+ pwa.clearQueuedPwaInstallPrompt(true)
+})

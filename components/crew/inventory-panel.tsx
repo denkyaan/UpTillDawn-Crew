@@ -1,8 +1,8 @@
 import { createClient } from '@/lib/supabase/crew-server'
+import { requestQueryOnce, withRequestDeadline } from '@/lib/request-deadline'
 import {
   cancelInventorySettlement,
   createInventoryItem,
-  decideInventorySettlement,
   issueInventoryItem,
   requestInventorySettlement,
   restockInventoryItem,
@@ -48,36 +48,56 @@ function conditionLabel(condition:string){
   return 'VERMIST'
 }
 
+const materialReadCopy={
+  nl:['Materiaal','Materiaalgegevens konden niet worden geladen.','Opnieuw proberen'],
+  fr:['Matériel','Impossible de charger le matériel.','Réessayer'],
+  en:['Equipment','Equipment could not be loaded.','Try again'],
+  de:['Material','Materialdaten konnten nicht geladen werden.','Erneut versuchen'],
+} as const
+
 export async function InventoryPanel({
   userId,
   canManage,
   workplaceOptions,
   crewOptions,
+  locale = "nl",
 }:{
   userId:string
   canManage:boolean
   workplaceOptions:InventoryWorkplaceOption[]
   crewOptions:InventoryCrewOption[]
+  locale?:keyof typeof materialReadCopy
 }){
-  const s=await createClient()
-  const [itemResult,issueResult,movementResult,requestResult]=await Promise.all([
-    s.from('inventory_items').select('*').eq('is_active',true).order('name'),
-    s.from('inventory_issues').select('*').order('issued_at',{ascending:false}).limit(200),
-    s.from('inventory_movements').select('*').order('created_at',{ascending:false}).limit(canManage?20:10),
-    s.from('inventory_settlement_requests').select('*').order('created_at',{ascending:false}).limit(100),
-  ])
+  const results=await withRequestDeadline(8000,async signal=>{
+    const s=await createClient()
+    signal.throwIfAborted()
+    return Promise.all([
+      requestQueryOnce(s.from('inventory_items').select('*').eq('is_active',true).order('name'),signal),
+      requestQueryOnce(s.from('inventory_issues').select('*').order('issued_at',{ascending:false}).limit(200),signal),
+      requestQueryOnce(s.from('inventory_movements').select('*').order('created_at',{ascending:false}).limit(canManage?20:10),signal),
+      requestQueryOnce(s.from('inventory_settlement_requests').select('*').order('created_at',{ascending:false}).limit(100),signal),
+    ])
+  }).catch(()=>null)
 
-  if(itemResult.error||issueResult.error||movementResult.error||requestResult.error){
-    return <section className="rounded-2xl border p-4">
-      <h2 className="text-xl font-black">Materiaal</h2>
-      <p className="mt-2 text-sm text-muted-foreground">Materiaalgegevens konden niet worden geladen.</p>
+  if(!results||results.some(result=>result?.error||!Array.isArray(result?.data)||
+    result.data.some(row=>!row||typeof row.id!=='string'||!row.id))||
+    results[1].data?.some(issue=>!Number.isSafeInteger(issue.quantity)||issue.quantity<=0||
+      !Number.isSafeInteger(issue.outstanding_quantity)||issue.outstanding_quantity<0||
+      issue.outstanding_quantity>issue.quantity)){
+
+    const [title,unavailable,retry]=materialReadCopy[locale]
+    return <section data-no-translate className="rounded-2xl border p-4">
+      <h2 className="text-xl font-black">{title}</h2>
+      <p role="alert" className="mt-2 text-sm text-muted-foreground"><span>{unavailable}</span></p>
+      <a href="" className="mt-2 inline-flex rounded-lg border px-3 py-2">{retry}</a>
     </section>
   }
 
-  const items=(itemResult.data||[]) as Tables<'inventory_items'>[]
-  const issues=(issueResult.data||[]) as Tables<'inventory_issues'>[]
-  const movements=(movementResult.data||[]) as Tables<'inventory_movements'>[]
-  const requests=(requestResult.data||[]) as Tables<'inventory_settlement_requests'>[]
+  const [itemResult,issueResult,movementResult,requestResult]=results
+  const items=itemResult.data!
+  const issues=issueResult.data!
+  const movements=movementResult.data!
+  const requests=requestResult.data!
   const itemsById=new Map(items.map(item=>[item.id,item]))
   const issuesById=new Map(issues.map(issue=>[issue.id,issue]))
   const workplaceById=new Map(workplaceOptions.map(option=>[option.id,option.label]))
@@ -104,37 +124,6 @@ export async function InventoryPanel({
           : 'Meld materiaal als teruggebracht, beschadigd of vermist. De voorraad wordt pas aangepast na bevestiging door Responsible of Admin.'}
       </p>
     </div>
-
-    {canManage&&pendingRequests.length>0&&<section className="space-y-3 rounded-xl border border-violet-500/40 bg-violet-500/5 p-3">
-      <h3 className="font-black">Te beoordelen materiaalmeldingen ({pendingRequests.length})</h3>
-      {pendingRequests.map(request=>{
-        const issue=issuesById.get(request.issue_id)
-        const item=issue?itemsById.get(issue.item_id):null
-        return <article key={request.id} className="space-y-3 rounded-lg border bg-background p-3">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="font-semibold">{item?.name||'Materiaal'} · {crewById.get(request.user_id)||'Personeelslid'}</p>
-              <p className="text-sm text-muted-foreground">{conditionLabel(request.condition)} · {request.quantity} stuk(s) · gemeld {new Date(request.created_at).toLocaleString('nl-BE')}</p>
-              {request.notes&&<p className="mt-1 text-sm text-muted-foreground">{request.notes}</p>}
-            </div>
-            <span className="rounded-full border px-2 py-1 text-xs font-black">WACHT OP CONTROLE</span>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <form action={decideInventorySettlement}>
-              <input type="hidden" name="request_id" value={request.id}/>
-              <input type="hidden" name="decision" value="approved"/>
-              <button className="w-full rounded-lg bg-emerald-600 p-3 font-bold text-white">BEVESTIGEN</button>
-            </form>
-            <form action={decideInventorySettlement} className="grid gap-2">
-              <input type="hidden" name="request_id" value={request.id}/>
-              <input type="hidden" name="decision" value="rejected"/>
-              <input name="note" required minLength={3} maxLength={1000} placeholder="Reden afwijzing" className="rounded-lg border bg-background p-2"/>
-              <button className="rounded-lg border border-red-500/50 p-3 font-bold text-red-600">AFWIJZEN</button>
-            </form>
-          </div>
-        </article>
-      })}
-    </section>}
 
     {canManage&&workplaceOptions.length>0&&<details className="rounded-xl border p-3">
       <summary className="cursor-pointer font-semibold">Materiaal toevoegen</summary>

@@ -2,11 +2,17 @@ import assert from "node:assert/strict"
 import {createServer} from "node:http"
 import {build} from "esbuild"
 import {chromium} from "playwright"
+import {parseGeoapifySuggestions,unavailableGeoapifySuggestions} from "../lib/geoapify-suggestions.ts"
 
 const writes=[]
 const {outputFiles}=await build({
  stdin:{resolveDir:process.cwd(),loader:"tsx",contents:`
  import {createRoot} from "react-dom/client"
+ import {flushSync} from "react-dom"
+ window.setFixtureLanguage=language=>flushSync(()=>{
+  document.documentElement.lang=language
+  window.dispatchEvent(new Event("fixture-language"))
+ })
  import {GeoapifyPlaceFields} from "./components/events/geoapify-place-fields"
  import {AddressAutocomplete} from "./components/crew/address-autocomplete"
  import {BillingAddressFields} from "./components/administration/billing-address-fields"
@@ -29,12 +35,25 @@ const server=createServer((req,res)=>{
   const q=url.searchParams.get("q")
   writes.push([q,url.searchParams.get("lang")])
   res.setHeader("content-type","application/json")
+  if(q?.startsWith("Provider incomplete ")){
+   const first=writes.filter(([text])=>text===q).length===1
+   const fixture={place_id:"real-parser-fixture",formatted:"Recovery Street 9, 1000 Fixture City",
+    lat:50.8,lon:4.3,street:"Recovery Street",housenumber:"9",postcode:"1000",city:"Fixture City",country_code:"be"}
+   const parsed=parseGeoapifySuggestions({results:first?[null]:[null,fixture]},6)
+   if(parsed===null){res.statusCode=502;return res.end(JSON.stringify({error:unavailableGeoapifySuggestions}))}
+   return res.end(JSON.stringify({results:parsed}))
+  }
   if(q?.startsWith("Broken search")&&writes.filter(([text])=>text===q).length===1){
    return res.end(JSON.stringify({results:{incorrect:"not an array"}}))
   }
   if(q?.startsWith("In-flight cancelled search"))return
   if(q?.startsWith("Stuck search")&&writes.filter(([text])=>text===q).length===1)return
   if(q==="Unavailable"){res.statusCode=503;return res.end(JSON.stringify({code:"lookup_unconfigured"}))}
+  if(q?.startsWith("Geoapify area ")){
+   const resultType=q.split(" ")[2]
+   return res.end(JSON.stringify({results:[{id:"fixture-"+resultType,name:"Fixture area",
+    formatted:"Fixture area, 1000",latitude:50.81,longitude:4.31,resultType}]}))
+  }
   if(q?.startsWith("NGI ")){
    const exact=q.startsWith("NGI full")
    return res.end(JSON.stringify({source:"ngi-be",results:[{id:exact?"ngi:addressId:1":"ngi:streetId:2",
@@ -43,7 +62,7 @@ const server=createServer((req,res)=>{
     postalCode:"1000",city:"Fixture City",countryCode:"BE",latitude:50.8,longitude:4.3,
     resultType:exact?"ngi-address":"ngi-street"}]}))
   }
-  return res.end(JSON.stringify({results:[{id:"fixture",name:"Provider Venue",addressLine1:"Fixture street",formatted:"Fixture street 3, 1000",latitude:50.8,longitude:4.3,streetAddress:"Fixture street 3",city:"Fixture City",countryCode:"BE"}]}))
+  return res.end(JSON.stringify({results:[{id:"fixture",name:"Provider Venue",addressLine1:"Fixture street",formatted:"Fixture street 3, 1000",latitude:50.8,longitude:4.3,streetAddress:"Fixture street 3",city:"Fixture City",countryCode:"BE",resultType:"building"}]}))
  }
  res.setHeader("content-type","text/html");res.end('<!doctype html><html lang="'+(["nl","fr","en","de"].includes(url.searchParams.get("lang"))?url.searchParams.get("lang"):"de")+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
 })
@@ -158,6 +177,14 @@ try{
    if(mobile)await eventOption.tap();else await eventOption.click()
    assert.equal(await value(event,"latitude"),"50.8")
    assert.equal(await value(event,"longitude"),"4.3")
+   for(const resultType of ["city","street","postcode","amenity","unknown","building"]){
+    await address.fill("Geoapify area "+resultType+" "+lang)
+    await eventOption.waitFor({timeout:2000})
+    if(mobile)await eventOption.tap();else await eventOption.click()
+    assert.equal(await value(event,"address"),"Fixture area, 1000")
+    assert.equal(await value(event,"latitude"),resultType==="building"?"50.81":"",resultType+" must not silently set the check-in pin")
+    assert.equal(await value(event,"longitude"),resultType==="building"?"4.31":"")
+   }
    await billingAddress.fill("NGI full "+lang)
    const exactBilling=billing.getByRole("option")
    await exactBilling.waitFor({timeout:2000})
@@ -178,6 +205,17 @@ try{
     if(query==="Event")assert.equal(await value(event,"latitude"),"","bad or retried results are not selected")
     if(query==="Billing")assert.equal(await value(billing,"postal_code"),"1000")
    }
+   const serviceQuery="Provider incomplete "+lang+" "+mobile
+   await profileAddress.fill(serviceQuery)
+   await profile.locator('[data-address-lookup-failed]').waitFor({timeout:2000})
+   assert.equal(await profileAddress.inputValue(),serviceQuery)
+   const serviceRetry=profile.getByRole('button',{name:retryLabel,exact:true})
+   if(mobile)await serviceRetry.tap();else await serviceRetry.press('Enter')
+   const recovered=profile.getByRole('option')
+   await recovered.waitFor({timeout:2000})
+   if(mobile)await recovered.tap();else await recovered.click()
+   assert.equal(await value(profile,"address"),"Recovery Street 9, 1000 Fixture City")
+   assert.deepEqual(writes.filter(([q])=>q===serviceQuery),[[serviceQuery,lang],[serviceQuery,lang]])
    const driver=page.locator("#driver")
    const template=page.locator("#template")
    await driver.locator("summary").click()
@@ -185,6 +223,35 @@ try{
    await template.getByRole("checkbox").check()
    const driverInput=driver.locator('input[name="address"]')
    const templateInput=template.getByRole("combobox",{name:addressLabel,exact:true})
+   // Read the menu in the same JavaScript turn as the locale change so the
+   // result cannot disappear merely because a new lookup finished.
+   const nextLang=lang==="en"?"nl":"en"
+   for(const [form,input,area] of [
+    [event,event.locator('[data-qa-control="event-place-venue"]'),"event"],
+    [profile,profile.locator('input[name="address"]'),"profile"],
+    [billing,billing.locator('input[name="address_lookup"]'),"billing"],
+    [driver,driverInput,"driver"],
+    [template,template.locator('[data-qa-control="event-place-address"]'),"template"],
+   ]){
+    const query="Language switch "+area+" "+lang+" "+mobile
+    await input.fill(query)
+    await form.locator('button[role="option"]').waitFor({timeout:10_000})
+    await input.press("ArrowDown")
+    assert.equal(await input.getAttribute("aria-expanded"),"true")
+    const optionsAfterSwitch=await form.evaluate((node,language)=>{
+     window.setFixtureLanguage(language)
+     return node.querySelectorAll('button[role="option"]').length
+    },nextLang)
+    assert.equal(optionsAfterSwitch,0,area+": previous-language results must disappear immediately")
+    assert.equal(await input.getAttribute("aria-activedescendant"),null)
+    assert.equal(await input.inputValue(),query)
+    assert.deepEqual(writes.filter(([q])=>q===query),[[query,lang]])
+    await form.locator('button[role="option"]').waitFor({timeout:10_000})
+    assert.deepEqual(writes.filter(([q])=>q===query),[[query,lang],[query,nextLang]])
+    assert.equal(await input.getAttribute("aria-activedescendant"),null,"a new response must not inherit the previous selection")
+    await input.press("Escape")
+    await page.evaluate(language=>window.setFixtureLanguage(language),lang)
+   }
    await page.clock.install({time:new Date("2026-12-01T12:00:00Z")})
    await page.clock.pauseAt(new Date("2026-12-01T12:00:05Z"))
    for(const [form,input,area] of [[event,place,"venue"],[profile,profileAddress,"profile"],[billing,billingAddress,"billing"],[driver,driverInput,"driver"],[template,templateInput,"template"]]){

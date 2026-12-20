@@ -6,14 +6,14 @@ import {TraceMap,decodedMappings} from '@jridgewell/trace-mapping'
 import {isBrowserOwnedSource} from '../../scripts/main-coverage-source-inventory.mjs'
 
 const digest=text=>createHash('sha256').update(text).digest('hex')
-// esbuild URL-encodes the literal parentheses in Next route-group paths.
+// esbuild URL-encodes parentheses and brackets in Next route paths.
 // Only those encodings are normalized; filenames still have to match
 // the allowlist and sourcesContent exactly.
-const unescapeRouteGroup=path=>path.replace(/%28/gi,'(').replace(/%29/gi,')')
+const unescapeNextRouteSyntax=path=>path.replace(/%28/gi,'(').replace(/%29/gi,')').replace(/%5b/gi,'[').replace(/%5d/gi,']')
 const repoSourcePath=(root,dir,raw,allowed)=>{
  const local=path=>relative(root,resolve(dir,path)).split(sep).join('/')
  const exact=local(raw)
- return allowed.has(exact)?exact:local(unescapeRouteGroup(raw))
+ return allowed.has(exact)?exact:local(unescapeNextRouteSyntax(raw))
 }
 
 /** Most-specific half-open interval wins: an executed outer function does
@@ -84,16 +84,18 @@ export function exactMappedLocations({root,bundleText,mapText,mapFile,tracked,lo
  }
  const starts=[0]
  for(let offset=0;offset<bundleText.length;offset++)if(bundleText.charCodeAt(offset)===10)starts.push(offset+1)
+ const mappedFiles=new Set()
  const locations=decodedMappings(map).flatMap((segments,ln)=>{
   const start=starts[ln],end=starts[ln+1]??bundleText.length
   if(start===undefined)return []
   return segments.flatMap(segment=>{
    const offset=start+segment[0],file=original[segment[1]]
    if(segment.length<4||offset>=end||!wanted.has(file))return []
+   mappedFiles.add(file)
    return [{offset,file,line:segment[2]+1,hit:false}]
   })
  })
- if(!tracked.every(path=>sourceHashes.has(path)&&locations.some(loc=>loc.file===path)))
+ if(!tracked.every(path=>sourceHashes.has(path)&&mappedFiles.has(path)))
   throw Error('BROWSER_SOURCE_EVIDENCE_MISSING_SOURCE')
  return {locations,sourceHashes}
 }
@@ -123,7 +125,10 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,allowMappedZ
    async start(page){await page.coverage.startJSCoverage({resetOnNavigation:false})},
    async finish(page){this.prepare(await page.coverage.stopJSCoverage())()},
    prepare(entries){
-    const scripts=entries.filter(script=>script.url===bundleUrl)
+    // Chromium can report the same URL again after navigation without source.
+    // Never use that entry's ranges. At least one byte-matched entry is required,
+    // and any supplied but different source still invalidates the whole sample.
+    const scripts=entries.filter(script=>script.url===bundleUrl&&script.source!==undefined)
     if(!scripts.length||scripts.some(script=>script.source!==bundleText))throw Error('BROWSER_SOURCE_EVIDENCE_WRONG_BUNDLE')
     const coverage=scripts.map(script=>script.functions.flatMap(fn=>fn.ranges))
     if(allowMappedZero&&coverage.some(ranges=>!ranges.length||ranges.some(({startOffset,endOffset,count})=>
@@ -135,7 +140,17 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,allowMappedZ
     }
    },
    write(){
-    if(!successfulSamples||(!allowMappedZero&&!tracked.every(path=>locations.some(loc=>loc.file===path&&loc.hit))))
+    if(!successfulSamples)throw Error('BROWSER_SOURCE_EVIDENCE_NO_EXECUTION')
+    const summaries=new Map(tracked.map(path=>[path,{mapped:0,executed:0,lines:new Set(),hits:new Set()}]))
+    // One pass over mapping segments, including repeated generated locations
+    // for the same original line; a line counts as hit if any segment ran.
+    for(const {file,line,hit} of locations){
+     const summary=summaries.get(file)
+     summary.mapped++
+     summary.lines.add(line)
+     if(hit){summary.executed++;summary.hits.add(line)}
+    }
+    if(!allowMappedZero&&[...summaries.values()].some(entry=>!entry.executed))
      throw Error('BROWSER_SOURCE_EVIDENCE_NO_EXECUTION')
     const currentCheckout=checkout()
     if(!initialCheckout||!currentCheckout)throw Error('BROWSER_SOURCE_EVIDENCE_CHECKOUT_MISMATCH')
@@ -143,11 +158,10 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,allowMappedZ
      !tracked.every(path=>sourceHashes.get(path)===digest(readFileSync(resolve(root,path),'utf8'))))
      throw Error('BROWSER_SOURCE_EVIDENCE_CHECKOUT_CHANGED')
     const files=tracked.map(path=>{
-     const items=locations.filter(loc=>loc.file===path),touched=items.filter(loc=>loc.hit)
-     const lines=[...new Set(items.map(loc=>loc.line))].sort((a,b)=>a-b)
-     const executedLines=[...new Set(touched.map(loc=>loc.line))].sort((a,b)=>a-b)
-     return {path,sourceSha256:sourceHashes.get(path),mappedSegments:items.length,executedSegments:touched.length,
-      originalLinesWithExecution:executedLines,mappedLinesWithoutExecution:lines.filter(line=>!executedLines.includes(line))}
+     const {mapped,executed,lines,hits}=summaries.get(path)
+     return {path,sourceSha256:sourceHashes.get(path),mappedSegments:mapped,executedSegments:executed,
+      originalLinesWithExecution:[...hits].sort((a,b)=>a-b),
+      mappedLinesWithoutExecution:[...lines].filter(line=>!hits.has(line)).sort((a,b)=>a-b)}
     })
     const out=resolve(root,outputDirectory,fixture+'.json')
     mkdirSync(dirname(out),{recursive:true})
@@ -163,13 +177,13 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,allowMappedZ
 // Instrument the existing routed Vite fixture only when requested. A generated
 // or unmapped source is deliberately not accepted as an original source match.
 export function builtBrowserChunkEvidence({
- root,dist,fixture,tracked,origin,allowMappedZero=false,
+ root,dist,fixture,tracked,origin,allowMappedZero=false,resetOnNavigation=false,
  allSources=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='all'||process.env.UPT_BROWSER_EVIDENCE_ALL==='1',
  outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR,
 }){
  if(!outputDirectory)return null
  if(allSources)
-  return observedBrowserBundleEvidence({root,dist,fixture,origin,outputDirectory})
+  return observedBrowserBundleEvidence({root,dist,fixture,origin,outputDirectory,resetOnNavigation})
  const assets=resolve(dist,'assets')
  const pathToChunk=new Map(),allowed=new Set(tracked)
  for(const file of readdirSync(assets).filter(name=>/^[A-Za-z0-9_.-]+\.js\.map$/.test(name))){
@@ -196,7 +210,7 @@ export function builtBrowserChunkEvidence({
   return plan.track([{path,text},{path:bundlePath,text:readFileSync(bundlePath,'utf8')}])
  })
  return {
-  async start(page){await page.coverage.startJSCoverage({resetOnNavigation:false})},
+  async start(page){await page.coverage.startJSCoverage({resetOnNavigation})},
   async finish(page){
    const entries=await page.coverage.stopJSCoverage()
    // Reject the whole sample before accumulating any hits if a chunk is missing or stale.
@@ -222,7 +236,7 @@ export function assertBrowserAssetParity(dist,referenceDist){
 // Report every app-owned source we can verify in the bundles *observed* in a
 // successful loopback fixture. Unvisited bundles never count as exercised.
 export function observedBrowserBundleEvidence({
- root,dist,fixture,origin,referenceDist=process.env.UPT_REFERENCE_BROWSER_ASSETS,
+ root,dist,fixture,origin,resetOnNavigation=false,referenceDist=process.env.UPT_REFERENCE_BROWSER_ASSETS,
  outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR,
 }){
  if(!outputDirectory)return null
@@ -249,7 +263,7 @@ export function observedBrowserBundleEvidence({
  if(!definitions.size)throw Error('BROWSER_SOURCE_EVIDENCE_MISSING_SOURCE')
  return {
   verifiedAssets,mappableSources:inventory.size,
-  async start(page){await page.coverage.startJSCoverage({resetOnNavigation:false})},
+  async start(page){await page.coverage.startJSCoverage({resetOnNavigation})},
   async finish(page){
    const entries=await page.coverage.stopJSCoverage(),records=[]
    for(const url of new Set(entries.map(entry=>entry.url))){

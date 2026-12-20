@@ -17,7 +17,7 @@ test('one PostgREST-verified request returns user, owner and effective role befo
  const src=read('lib/actions/auth.ts')
  const start=src.indexOf('export const getCurrentUser = cache(')
  assert.ok(start>0)
- const protectedPart=src.slice(start,src.indexOf('export async function verifyAdminSettingsCode()',start))
+ const protectedPart=src.slice(start)
  assert.match(protectedPart,/readContext\('upt_current_session_context'\)/)
  assert.doesNotMatch(protectedPart,/supabase\.auth\.getClaims\(\)|supabase\.rpc\('upt_current_profile'\)|supabase\.rpc\('upt_current_is_owner'\)/)
  assert.match(protectedPart,/if \(error \|\| !profile \|\| !profile\.id/)

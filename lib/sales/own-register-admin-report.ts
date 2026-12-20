@@ -1,3 +1,5 @@
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
+
 type Totals={receiptCount:number;originalCashSalesCents:number;bookedCashCents:number;issuedHalfUnits:number;redeemedHalfUnits:number}
 export const correctionReasons=['wrong_items','wrong_tender','duplicate_suspected','other_discrepancy'] as const
 export type CorrectionSummary={total:number}&Record<typeof correctionReasons[number],number>
@@ -36,7 +38,10 @@ function correctionSummary(value:unknown,receiptCount:number):CorrectionSummary|
 const isId=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)
 function parseRecentCorrections(value:unknown,summary:CorrectionSummary|null,event:string,workplace:string|null):Correction[]|null{
  if(!summary||!Array.isArray(value)||value.length!==Math.min(summary.total,10))return null
- return parseCorrections(value,event,workplace,summary)
+ const rows=parseCorrections(value,event,workplace,summary)
+ // The last row is the next page's cursor. Trust it only when the ordered slice is confirmed.
+ if(!rows||rows.some((row,index)=>index>0&&compareCorrectionOrder(row,rows[index-1])>=0))return null
+ return rows
 }
 function parseCorrections(value:unknown[],event:string,workplace:string|null,summary?:CorrectionSummary):Correction[]|null{
  const seenCases=new Set<string>(),seenReceipts=new Set<string>()
@@ -49,7 +54,7 @@ function parseCorrections(value:unknown[],event:string,workplace:string|null,sum
   const reason=correctionReasons.find(reason=>reason===row.reason)
   if(!isId(caseId)||!isId(receiptId)||!isId(workplaceId)||workplace&&workplaceId!==workplace||
     (station!=='tokens'&&station!=='bar'&&station!=='merch')||!reason||
-    typeof requestedAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(requestedAt)||!Number.isFinite(Date.parse(requestedAt))||
+    typeof requestedAt!=='string'||!postgresJsonTimestamp(requestedAt)||
     seenCases.has(caseId)||seenReceipts.has(receiptId)||summary&&++counts[reason]>summary[reason])return null
   seenCases.add(caseId);seenReceipts.add(receiptId)
   rows.push({caseId,receiptId,workplaceId,station,reason,requestedAt})

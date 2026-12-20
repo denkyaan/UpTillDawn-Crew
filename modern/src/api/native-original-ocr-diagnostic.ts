@@ -1,4 +1,4 @@
-import {verifyMainDeployOIDC} from "../../../lib/administration/github-oidc-deploy-test.ts"
+import {verifyMainDeployOIDC} from "../../../lib/administration/github-oidc-deploy-identity.ts"
 
 /** Authenticated synthetic smoke test used only by the signed main GitHub
  * deployment identity. Never accepts user files or exposes the provider key.
@@ -7,6 +7,31 @@ export const dynamic="force-dynamic"
 const reply=(status:string,http:number,extra?:Record<string,unknown>)=>Response.json({
  status,...extra
 },{status:http,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}})
+
+const MAX_RESPONSE_BYTES=60_000
+async function diagnosticText(response:Response):Promise<string|null>{
+ const length=Number(response.headers.get("content-length")||0)
+ if(length>MAX_RESPONSE_BYTES){
+  void response.body?.cancel().catch(()=>{})
+  return null
+ }
+ if(!response.body)return ""
+ const reader=response.body.getReader(),decoder=new TextDecoder()
+ let bytes=0,text=""
+ try{
+  for(;;){
+   const {done,value}=await reader.read()
+   if(done)return text+decoder.decode()
+   bytes+=value.byteLength
+   if(bytes>MAX_RESPONSE_BYTES){
+    // Do not wait on a stalled upstream cancellation or read more of its body.
+    void reader.cancel().catch(()=>{})
+    return null
+   }
+   text+=decoder.decode(value,{stream:true})
+  }
+ }finally{reader.releaseLock()}
+}
 
 const SYNTHETIC_PNG="iVBORw0KGgoAAAANSUhEUgAAAtAAAAB+AQAAAAAlpRuGAAACs0lEQVR42u2YPW7bQBBG31KMyCKImc5FALFMmQMENoscJLlBShdBuHaVY/gmXuckFJDCXVikoAyCk4Kk+C8pNgIEwWwhiNzh2+Hw+2YpGeFvDQ9FK1rRila0ohWtaEUrWtGK/hfQxsJ9NDy39RfDRcRd5mcZQQFcBUUglRGxpCJuU67EiP1ixKUiBWdSYQRSEQuBZSVwAWxkOrqsH0drfgOXg3Q/0R74xSMC3HaZnVIQscOZx27a1oCMiqJZpB3VSbV2o0pNYh1CDkC5P1eehM5GUxZbtFlZAHuBzc5GYUFxFL1xQWV6Rfna3EWFtfUdCffWuegNFBWk2aYgLYvz4Fpsmh3MOs5HQssAQ/sBGBKIPRjqLTlakJFe+Yh4ZXs+a55YZhNzqhkOROXT2Lip+jPRERUVAndzy/TE/iSjvwBbQlPc0if6acYxuyegw0ZVb/GgWF4/fErW5d42o6iqPb4Ow+W0u4vyaJqQBUs1MV3vyF9+sN6iGZtRkIEZtorQH/r/CHqbzFCxCWOHAJzvv60Wc+pXMZ7qLwE+AKRjOx3NeYCeN6yjnM61/ToteL+oeW+wO03s6MjrS+2SUVfueNbrcaVDtglxrdwY8Evy1wKQ92X+7nhTnboigwxupiUNy+dZJm/5RdcWs7oy/kntyQfibMYu0y7rVRB/uhODV/XL9udZ3+Iai0bNXQsOsmqwb+44vIE93M68n9gYKcDse53h0ibJw49u26k3p+gAOtrZnl12JhETcTPQsg9gv2PjXdzT4rXPNj6UdThvF2u7ZurVnjLNAxioPD6Anu9eBoM/kFaM1x67E7ddDzMzs24DbNxU95yXrDEDWjjj4h7auFczM1cy7tMBn9vYfbcL3HrxvVb/0Fe0ohWtaEUrWtGKVrSiFa1oRSta0YpWtKIV/b+hfwNgzemsa3uxEgAAAABJRU5ErkJggg=="
 
@@ -50,10 +75,8 @@ export async function nativeMainOcrDiagnostic(request:Request,key?:string){
     allowedMethods
    })
   }
-  const len=Number(response.headers.get("content-length")||0)
-  if(len>60000)return reply("provider_response_too_large",502)
-  const raw=await response.text()
-  if(raw.length>60000)return reply("provider_response_too_large",502)
+  const raw=await diagnosticText(response)
+  if(raw===null)return reply("provider_response_too_large",502)
   let result:unknown
   try{result=JSON.parse(raw)}catch{return reply("invalid_provider_response",502)}
   if(!result||typeof result!=="object"||Array.isArray(result))return reply("invalid_provider_response",502)
