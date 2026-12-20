@@ -25,8 +25,9 @@ test('payment recording rejects fractional cents before reconciliation or databa
  assert.ok(start>=0&&end>start)
  const action=source.slice(start,end)
  assert.ok(action.includes("String(formData.get('amount')??'').trim()"))
- assert.ok(action.includes('if(!/^(?:0|[1-9]\\d{0,8})(?:\\.\\d{1,2})?$/.test(amountRaw))redirect('))
- assert.ok(action.indexOf('.test(amountRaw)')<action.indexOf('const amount=Number(amountRaw)'))
+ const parsed=action.indexOf('financialPaymentCents(amountRaw)')
+ assert.ok(parsed>0&&parsed<action.indexOf('const amount=amountCents/100'))
+ assert.ok(parsed<action.indexOf('financePaymentReceipt('))
  assert.ok(action.includes('amountCents>settlement.outstandingCents'))
 })
 

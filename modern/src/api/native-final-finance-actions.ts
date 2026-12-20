@@ -10,7 +10,7 @@ import {parseInvoiceLineForm} from "../../../lib/administration/invoice-line-for
 // Source-exact finance actions — draft documents, counterparties, invoice lines,
 // settlement, reminder approvals, and signed storage attachments. The QA public
 // worker retains writes=false until explicit acceptance of every action.
-import {financialAmountCents,totalFinancialCents,reconcileFinanceInvoice} from "../../../lib/administration/finance-reconciliation.ts"
+import {financialAmountCents,financialPaymentCents,totalFinancialCents,reconcileFinanceInvoice} from "../../../lib/administration/finance-reconciliation.ts"
 import {confirmPaymentReminder,eligiblePaymentReminder,readNextPaymentReminder,overdueCustomerInvoice,validReminderRecipient} from "../../../lib/administration/payment-reminder-draft.ts"
 import {safeUploadName,validateUploadSecurity} from "../../../lib/upload-security.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -314,9 +314,8 @@ export async function finalFinanceResponse(
    case "recordFinancialPayment":{
     const doc=uuid(fd.get("document_id")),payment=uuid(fd.get("payment_id"))
     const amountRaw=str(fd,"amount"),paidOn=str(fd,"paid_on"),reference=str(fd,"bank_reference")
-    if(!decimal.test(amountRaw)||!isDate(paidOn)||!paidOn||reference.length>200)return error()
-    const amount=Number(amountRaw),cents=financialAmountCents(amount)
-    if(amount<=0||amount>999999999||cents<=0)return error()
+    if(!isDate(paidOn)||!paidOn||reference.length>200)return error()
+    const cents=financialPaymentCents(amountRaw),amount=cents/100
     const key={id:payment,documentId:doc,cents,paidOn,reference:reference||null}
     const unconfirmed=()=>redirect(location+"?paymentUnconfirmed=1")
     const read=(signal:AbortSignal)=>client.from("admin_financial_payments").select(financePaymentReceiptFields)

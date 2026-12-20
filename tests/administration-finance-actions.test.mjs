@@ -1,4 +1,4 @@
-import {financialAmountCents,totalFinancialCents,reconcileFinanceInvoice} from '../lib/administration/finance-reconciliation.ts'
+import {financialAmountCents,financialPaymentCents,totalFinancialCents,reconcileFinanceInvoice} from '../lib/administration/finance-reconciliation.ts'
 import {withRequestDeadline} from '../lib/request-deadline.ts'
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from '../lib/administration/finance-payment-receipt.ts'
 import {confirmPaymentReminder} from '../lib/administration/payment-reminder-draft.ts'
@@ -28,6 +28,7 @@ function action(name,next,db,overrides={}){
   redirect:path=>{throw new Redirect(path)},
   revalidatePath:()=>{},
   financialAmountCents:amount=>Math.round(amount*100),
+  financialPaymentCents,
   loadFinancialSettlement:async()=>({status:'approved',outstandingCents:10000}),
   reminderOutstanding:async()=>100,
   withRequestDeadline,
@@ -78,6 +79,14 @@ test('missing or malformed payment submission IDs cannot create ledger entries',
  }
 })
 
+test("payment amounts stay exact at the cent and bound, without touching the ledger on invalid input",async()=>{
+ assert.equal(financialPaymentCents('0.01'),1)
+ assert.equal(financialPaymentCents('999999998.99'),99999999899)
+ assert.equal(financialPaymentCents('999999999.00'),99999999900)
+ const record=action('recordFinancialPayment','updateFinancialStatus',{from:()=>assert.fail('Unexpected ledger read or write')})
+ for(const amount of ['0','00.01','0.001','1e2','3,15','999999999.01','1000000000'])
+  await redirectsTo(()=>record(form({document_id:invoiceId,payment_id:paymentId,amount,paid_on:'2026-11-07'})),failure)
+})
 test('a full-payment replay succeeds when another request settles the invoice during the balance check',async()=>{
  let lookups=0
  const db={from:()=>{

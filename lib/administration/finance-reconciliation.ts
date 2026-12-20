@@ -36,6 +36,12 @@ export function financialAmountCents(value:unknown):number{
  if(!Number.isSafeInteger(cents))throw new Error('Financial total overflow')
  return cents
 }
+/** Payment form bounds apply after exact decimal-to-cent conversion. */
+export function financialPaymentCents(text:string):number{
+ const cents=financialAmountCents(text)
+ if(cents<1||cents>99_999_999_900)throw new Error('Financial payment amount out of range')
+ return cents
+}
 export function totalFinancialCents(amounts:readonly unknown[]):number{
  let cents=0
  for(const amount of amounts){

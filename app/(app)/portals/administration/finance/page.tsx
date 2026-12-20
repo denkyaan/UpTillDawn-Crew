@@ -15,7 +15,7 @@ import InvoiceLineCsvImport from "@/components/administration/invoice-line-csv-i
 import LocalDocumentOcrPreview from "@/components/administration/local-document-ocr-preview"
 import PeppolDocumentFields from '@/components/administration/peppol-document-fields'
 import {peppolFieldLabels,localeIndex} from '@/lib/administration/peppol-copy'
-import {financialAmountCents,totalFinancialCents,reconcileFinanceInvoice} from '@/lib/administration/finance-reconciliation'
+import {financialAmountCents,financialPaymentCents,totalFinancialCents,reconcileFinanceInvoice} from '@/lib/administration/finance-reconciliation'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'node:crypto'
 import { validateUploadSecurity, safeUploadName } from '@/lib/upload-security'
@@ -502,18 +502,15 @@ async function recordFinancialPayment(formData:FormData) {
  // This also prevents duplicates when no bank reference was entered.
  const paymentId=String(formData.get('payment_id')??'')
  const amountRaw=String(formData.get('amount')??'').trim()
- // Financial payments must be entered as exact decimal cents, never rounded from excess precision.
- if(!/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(amountRaw))redirect(location+'?error=1')
- const amount=Number(amountRaw)
  const paidOn=String(formData.get('paid_on')??'')
  const bankReference=String(formData.get('bank_reference')??'').trim()
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
- if(!uuid.test(documentId)||!uuid.test(paymentId)||!Number.isFinite(amount)||amount<=0||amount>999999999||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(paidOn)||bankReference.length>200)redirect(location+'?error=1')
+ if(!uuid.test(documentId)||!uuid.test(paymentId)||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(paidOn)||bankReference.length>200)redirect(location+'?error=1')
  const validDate=!Number.isNaN(Date.parse(paidOn))&&new Date(paidOn).toISOString().slice(0,10)===paidOn
  if(!validDate)redirect(location+'?error=1')
  let amountCents:number
- try {amountCents=financialAmountCents(amount)}catch{redirect(location+'?error=1')}
- if(amountCents<=0)redirect(location+'?error=1')
+ try {amountCents=financialPaymentCents(amountRaw)}catch{redirect(location+'?error=1')}
+ const amount=amountCents/100
  const db=supabase as unknown as SupabaseClient
  const key={id:paymentId,documentId,cents:amountCents,paidOn,reference:bankReference||null}
  const read=(signal:AbortSignal)=>db.from('admin_financial_payments').select(financePaymentReceiptFields)
