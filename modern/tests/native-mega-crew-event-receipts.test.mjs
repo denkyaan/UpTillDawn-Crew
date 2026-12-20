@@ -18,7 +18,7 @@ const form=(action,fields,locale='nl')=>{
  }
  const args=new FormData()
  args.set('_id',action)
- args.set('_args',JSON.stringify(encode([input],args)))
+ args.set('_args',JSON.stringify(encode(action.endsWith('WithState')?[null,input]:[input],args)))
  return new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
   headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin',Cookie:'uptilldawn-language='+locale},
   body:args,
@@ -70,6 +70,10 @@ function fixture(opts={}){
     if(name==='upt_current_session_context')return ok([{...role,...opts.role}])
     if(name==='upt_is_admin')return maybeAdmin(opts)
     if(name==='upt_assign_available_crew_shift')return opts.shiftReply??ok(key(6))
+    if(['upt_archive_event','upt_force_archive_event','upt_restore_event'].includes(name)){
+     if(opts.lifecycleReply instanceof Error)throw opts.lifecycleReply
+     return opts.lifecycleReply??ok(null)
+    }
     if(name==='upt_sync_workplace_catalog_to_event')return ok({workplaces:2,items:3})
     assert.fail('Unexpected business command: '+name)
    }
@@ -226,5 +230,65 @@ test('overlapping setup shift reports a full workplace or uncertain booking with
   assert.deepEqual(f.calls.filter(row=>row.table==='upt_assign_available_crew_shift').map(row=>row.data),[{
    p_event:event,p_workplace:desk,p_user:staff,p_role_name:'Opbouw',p_start:start,p_end:end,p_overlap_allowed:true,p_shift_kind:'setup',
   }])
+ }
+})
+
+test('event creation returns exact date, deadline and coordinate validation without saving partial forms',async()=>{
+ const fields={name:'  Fictional gate  ',start_at:start,end_at:end}
+ for(const [changes,code] of [
+  [{start_at:''},'event_edit_dates'],[{end_at:''},'event_edit_dates'],
+  [{end_at:start},'event_edit_dates'],
+  [{registration_deadline:end},'event_edit_deadline'],
+  [{latitude:'0'},'event_edit_invalid'],[{longitude:'0'},'event_edit_invalid'],
+  [{latitude:'90.001',longitude:'0'},'event_edit_invalid'],
+  [{latitude:'0',longitude:'-180.001'},'event_edit_invalid'],
+  [{max_joiners:'2.5'},'event_edit_invalid'],[{radius:'9'},'event_edit_invalid'],
+ ]){
+  const f=fixture()
+  const response=await invoke(eventForm,f,{...fields,...changes})
+  assert.equal(response.status,200)
+  const body=await response.json()
+  assert.equal(body.refresh,false)
+  assert.deepEqual(decode(body.value,new FormData()),{code})
+  assert.deepEqual(f.writes,[])
+  assert.ok(!f.calls.some(row=>row.table==='upt_sync_workplace_catalog_to_event'))
+ }
+ const f=fixture()
+ const result=await invoke(eventForm,f,{...fields,latitude:'0',longitude:'180',max_joiners:'10000',radius:'10',
+  registration_deadline:'2028-07-14T18:00:00Z',address:'  Fixture Square  ',venue:'  Gate Hall  '})
+ assert.equal(result.status,200)
+ assert.deepEqual(decode((await result.json()).value,new FormData()),{saved:true})
+ assert.deepEqual(f.writes.map(row=>row.data),[{
+  name:'Fictional gate',venue:'Gate Hall',address:'Fixture Square',latitude:0,longitude:180,
+  start_at:start,end_at:end,start_date:start,end_date:end,registration_deadline:'2028-07-14T18:00:00Z',
+  max_joiners:10000,facebook_event_url:null,image_url:null,checkin_radius_m:10,created_by:actor,
+ }])
+ assert.deepEqual(f.calls.filter(row=>row.table==='upt_sync_workplace_catalog_to_event').map(row=>row.data),[{p_event:event}])
+})
+
+test('localized archive and restore controls never refresh or repeat after interrupted confirmation',async()=>{
+ const archive='lib/actions/events.ts#archiveEventWithState'
+ const restore='lib/actions/events.ts#restoreEventWithState'
+ for(const [action,extra,locale,expected,rpc,args] of [
+  [archive,{},'nl',/evenementenoverzicht/,'upt_archive_event',{p_event:event}],
+  [archive,{force:'on',reason:'  Venue closure  '},'en',/event list/,'upt_force_archive_event',{p_event:event,p_reason:'Venue closure'}],
+  [restore,{reason:'  '},'fr',/liste des événements/,'upt_restore_event',{p_event:event,p_reason:undefined}],
+  [restore,{reason:'  New room approved  '},'de',/Veranstaltungsliste/,'upt_restore_event',{p_event:event,p_reason:'New room approved'}],
+ ]){
+  const f=fixture({lifecycleReply:new Error('Synthetic connection lost after submission')})
+  const response=await invoke(action,f,{event_id:event,...extra},locale)
+  assert.equal(response.status,200)
+  const body=await response.json()
+  const value=decode(body.value,new FormData())
+  assert.equal(body.refresh,false)
+  assert.equal(value.unconfirmed,true)
+  assert.match(value.error,expected)
+  assert.deepEqual(f.calls.filter(row=>row.table===rpc).map(row=>row.data),[args])
+  const refreshed=fixture()
+  const confirmed=await invoke(action,refreshed,{event_id:event,...extra},locale)
+  const success=await confirmed.json()
+  assert.equal(success.refresh,true)
+  assert.deepEqual(decode(success.value,new FormData()),{error:null})
+  assert.deepEqual(refreshed.calls.filter(row=>row.table===rpc).map(row=>row.data),[args])
  }
 })

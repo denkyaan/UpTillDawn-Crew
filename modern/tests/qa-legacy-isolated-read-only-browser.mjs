@@ -10,7 +10,7 @@ const root=resolve(import.meta.dirname,'../..')
 const tracked=[
  ...['crew','profile','timesheet-workspace','incident-report','operations','administration','responsible'].map(x=>'modern/src/screens/'+x+'.tsx'),
  ...['break-tracker','checkin-review','history-panel','administration-overview','data-ui'].map(x=>'modern/src/components/'+x+'.tsx'),
- 'modern/src/lib/session.tsx',
+ 'modern/src/lib/session.tsx','modern/src/lib/break-operations.ts',
 ]
 const origin='http://127.0.0.1:39597',bundleUrl=origin+'/fixture.js'
 const plan=browserEvidencePlan({root,fixture:'legacy-read-only-migration-screens',bundleUrl,tracked})
@@ -53,6 +53,11 @@ const {outputFiles}=await build({absWorkingDir:root,outfile:'fixture.js',...plan
     signOut:async()=>({error:null}),
    },from(table){return request(table,tables[table]||[])},rpc(name){
     if(!Object.hasOwn(rpcs,name))throw Error('unexpected RPC '+name);
+    if(name==='upt_work_session_time_summary')return request(name,[{
+     work_session_id:shift,gross_seconds:5400,break_seconds:900,break_allowance_seconds:3600,
+     regular_break_seconds:900,excess_break_seconds:0,break_balance_seconds:2700,
+     net_payable_seconds:window.confirmedTime?5400:4500,active_break:false,
+    }]);
     return request(name,rpcs[name]);
    }};
    export function supabase(){return db}
@@ -125,6 +130,18 @@ try{
     await check('/crew','ready',async()=>{
      await page.getByText('Fixture shift',{exact:true}).waitFor({timeout:5000})
      await button('Gewerkte uren');await heading(timekeepingCopy(locale).breakTitle)
+     const summary=page.locator('section.card').filter({has:page.getByRole('heading',{name:timekeepingCopy(locale).breakTitle,exact:true})}).last()
+     await summary.getByRole('alert').waitFor({timeout:5000})
+     assert.equal(await summary.locator('dl').count(),0,'contradictory time must not be presented as confirmed')
+     assert.equal(await page.evaluate(()=>window.reads.filter(key=>key==='upt_work_session_time_summary').length),1)
+     await page.evaluate(()=>window.confirmedTime=true)
+     const refresh=summary.getByRole('button',{name:'Vernieuwen',exact:true})
+     await (mobile?refresh.tap():refresh.click())
+     await heading(timekeepingCopy(locale).summary)
+     const net=summary.getByText(timekeepingCopy(locale).net,{exact:true})
+     assert.equal(await net.locator('xpath=following-sibling::dd[1]').innerText(),'1u 30m')
+     assert.equal(await summary.getByRole('alert').count(),0)
+     assert.equal(await page.evaluate(()=>window.reads.filter(key=>key==='upt_work_session_time_summary').length),2)
      await button('Timesheets');await heading('Mijn uren indienen')
      await button('Materiaal');await heading('Mijn materiaaluitleen')
      assert.equal(await page.getByRole('button',{name:'Timesheet indienen',exact:true}).count(),0)
