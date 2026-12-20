@@ -68,6 +68,20 @@ for(const [name,response,error] of [
  })
 }
 
+test('signup only confirms the two documented follow-up screens',async t=>{
+ let receipt
+ const calls=fixture(t,()=>Response.json(receipt))
+ for(const redirectTo of [undefined,null,'/login','//unapproved.example.invalid','/verify-email?next=/admin']){
+  receipt={success:true,redirectTo}
+  await assert.rejects(postAccountAction('signUp',new FormData()),{message:'AUTH_RESULT_UNCONFIRMED'})
+ }
+ for(const redirectTo of ['/verify-email','/pending-approval']){
+  receipt={success:true,redirectTo}
+  assert.deepEqual(await postAccountAction('signUp',new FormData()),receipt)
+ }
+ assert.equal(calls.length,7)
+})
+
 test('account transport times out during response parsing and never replays',async t=>{
  t.mock.timers.enable({apis:['setTimeout']})
  let parsing,release

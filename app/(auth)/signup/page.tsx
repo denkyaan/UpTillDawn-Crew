@@ -55,18 +55,19 @@ export default function SignupPage() {
     setFieldErrors({})
 
     startTransition(async () => {
-      const result = await signUp(formData).catch(() => ({
-        error: 'Registratie is mislukt door een technische fout bij de authenticatieservice. Probeer opnieuw; blijft dit gebeuren, meld foutcode signup_auth_error aan de beheerder.',
-        code: 'signup_auth_error',
-      }))
-      if ('error' in result && result.error) {
+      const result = await signUp(formData).catch(() => null)
+      if (result && 'error' in result && result.error) {
         setServerError(result.error)
         setServerErrorCode('code' in result && typeof result.code === 'string' ? result.code : 'signup_error')
-      } else if ('success' in result && result.success) {
+      } else if (result && 'success' in result && result.success === true &&
+        (result.redirectTo === '/verify-email' || result.redirectTo === '/pending-approval')) {
         // Registration can require e-mail verification, so there may be no auth
         // session yet. Queue the install UI locally before navigating away.
         queuePwaInstallPrompt()
-        router.push('redirectTo' in result && typeof result.redirectTo === 'string' ? result.redirectTo : '/pending-approval')
+        router.push(result.redirectTo)
+      } else {
+        setServerError('Registratie is mislukt door een technische fout bij de authenticatieservice. Probeer opnieuw; blijft dit gebeuren, meld foutcode signup_auth_error aan de beheerder.')
+        setServerErrorCode('signup_auth_error')
       }
     })
   }

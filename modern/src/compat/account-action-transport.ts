@@ -16,6 +16,8 @@ export async function postAccountAction(action:string,form:FormData):Promise<Acc
   const confirmedSuccess=result?.success===true&&result.error==null
   const confirmedFailure=(result?.success===undefined||result.success===false)&&hasError
   if(!result||(!confirmedSuccess&&!confirmedFailure))throw Error("AUTH_RESULT_UNCONFIRMED")
+  if(action==='signUp'&&confirmedSuccess&&result.redirectTo!=='/verify-email'&&result.redirectTo!=='/pending-approval')
+   throw Error("AUTH_RESULT_UNCONFIRMED")
   return result
  })
 }
