@@ -42,7 +42,7 @@ export async function importBankStatement(db:SupabaseClient,request:Request){
  const result=await withRequestDeadline(8_000,signal=>requestQueryOnce(
   db.rpc('upt_admin_import_bank_statement_transactions',{p_rows:parsed.rows}),signal
  ),request.signal).catch(()=>null)
- if(!result||result.status===0||result.status>=500||result.error&&!result.error.code)
+ if(!result||result.status===0||result.status>=500||result.error!==null&&!result.error?.code)
   return response({error:'unexpected_import_result'},503)
  const {data,error}=result
  if(error)return response({error:error.code==='23505'?'conflicting_transaction':
@@ -59,7 +59,7 @@ export async function nativeBankStatementReview(db:SupabaseClient,request:Reques
 /** The route verifies origin and administration access before calling this. */
 export async function reviewBankStatement(db:SupabaseClient,request:Request){
  const {data:canApprove,error:roleError}=await readSignedReport(()=>db.rpc('upt_is_admin'),4_500,request.signal)
- if(roleError||typeof canApprove!=='boolean')return response({error:'approval_permission_unavailable'},503)
+ if(roleError!==null||typeof canApprove!=='boolean')return response({error:'approval_permission_unavailable'},503)
  if(canApprove!==true)return response({error:'admin_required'},403)
  let body:unknown
  try{body=await readStrictJson(request,4096,{signal:request.signal,timeoutMs:4_000})}catch{return response({error:'invalid_request'},400)}
@@ -80,7 +80,7 @@ export async function reviewBankStatement(db:SupabaseClient,request:Request){
   write=()=>db.rpc('upt_admin_ignore_bank_statement',{p_statement:statementId,p_reason:note})
  }else return response({error:'invalid_action'},422)
  const result=await withRequestDeadline(8_000,signal=>requestQueryOnce(write(),signal),request.signal).catch(()=>null)
- if(!result||result.status===0||result.status>=500||result.error&&!result.error.code)
+ if(!result||result.status===0||result.status>=500||result.error!==null&&!result.error?.code)
   return response({error:'unexpected_review_result'},503)
  if(result.error)return response({error:result.error.code==='23505'?'already_resolved':
     result.error.code==='42501'?'admin_required':'match_rejected'},
@@ -98,7 +98,7 @@ export async function nativeProviderSettlementApprove(db:SupabaseClient,request:
 /** The route verifies origin and administration access before calling this. */
 export async function approveProviderSettlement(db:SupabaseClient,request:Request){
  const {data:canApprove,error:roleError}=await readSignedReport(()=>db.rpc('upt_is_admin'),4_500,request.signal)
- if(roleError||typeof canApprove!=='boolean')return reply({error:'permission_unavailable'},503)
+ if(roleError!==null||typeof canApprove!=='boolean')return reply({error:'permission_unavailable'},503)
  if(canApprove!==true)return reply({error:'admin_required'},403)
  let value:unknown
  try{value=await readStrictJson(request,32_000,{signal:request.signal,timeoutMs:4_000})}catch{return reply({error:'invalid_request_or_size'},400)}
@@ -106,7 +106,7 @@ export async function approveProviderSettlement(db:SupabaseClient,request:Reques
  const {statementId,transactionIds,feeCents,note}=value as Record<string,unknown>
  if(typeof statementId!=='string'||!uuid.test(statementId)||!Array.isArray(transactionIds)||
    transactionIds.length<1||transactionIds.length>500||transactionIds.some(id=>typeof id!=='string'||!uuid.test(id))||
-   new Set(transactionIds).size!==transactionIds.length||parseCents(feeCents)===null||
+   new Set(transactionIds.map(id=>id.toLowerCase())).size!==transactionIds.length||parseCents(feeCents)===null||
    typeof note!=='string'||note.trim().length<10||note.trim().length>500)
   return reply({error:'invalid_settlement'},422)
  const sources=await withRequestDeadline(6_500,signal=>Promise.all([
@@ -117,7 +117,7 @@ export async function approveProviderSettlement(db:SupabaseClient,request:Reques
  ]),request.signal).catch(()=>null)
  if(!sources)return reply({error:'settlement_source_unavailable'},503)
  const [bank,provider]=sources
- if(bank.error||provider.error||!bank.data||!provider.data||
+ if(bank.error!==null||provider.error!==null||!bank.data||!provider.data||
    !hasExactSettlementSources(statementId,bank.data,transactionIds,provider.data))
   return reply({error:'settlement_source_unavailable'},503)
  const entries:SettlementTransaction[]=[]
@@ -140,7 +140,7 @@ export async function approveProviderSettlement(db:SupabaseClient,request:Reques
  }).retry(false).abortSignal(signal),request.signal).catch(()=>null)
  // A lost write acknowledgement is not proof of a rejection. The register
  // must be re-read before offering another deliberate attempt.
- if(!result||result.status===0||result.status>=500||result.error&&!result.error.code)
+ if(!result||result.status===0||result.status>=500||result.error!==null&&!result.error?.code)
   return reply({error:'unexpected_settlement_result'},503)
  const {data,error}=result
  if(error)return reply({error:error.code==='23505'?'already_settled':

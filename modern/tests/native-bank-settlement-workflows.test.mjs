@@ -22,23 +22,25 @@ function csvReq(text){
  f.set('file',new File([text],'fixture-bank.csv',{type:'text/csv'}))
  return req(f)
 }
-function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:1},statementRow=statement,providerRows=entries,error=null}={}){
+function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:1},statementRow=statement,providerRows=entries,error=null,withoutReceipt,receiptStatus}={}){
  const calls=[],reads=[]
+ const confirm=(stage,data,replyError)=>stage===withoutReceipt
+  ?{data,...(receiptStatus===undefined?{}:{error:receiptStatus})}:{data,error:replyError}
  const db={
   rpc(name,args){
    const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(){return query},then(resolve,reject){return execute().then(resolve,reject)}}
    return query
    async function execute(){
    calls.push([name,args])
-   if(name==='upt_is_admin')return {data:canApprove,error:roleError}
+   if(name==='upt_is_admin')return confirm('role',canApprove,roleError)
    const reviews={
     upt_admin_post_bank_statement_payment:{created:true,paymentId:payment,documentId:doc},
     upt_admin_link_existing_bank_statement_payment:{linked:true,paymentId:payment,documentId:doc},
     upt_admin_ignore_bank_statement:{ignored:true,statementId:bank},
    }
    const settlement={id:key(7),provider:'sumup',eventId:event,providerNetCents:1800,feeCents:125,payoutCents:1675,transactions:2}
-   return {data:name==='upt_admin_import_bank_statement_transactions'?importData:
-    name==='upt_admin_settle_provider_bank_statement'?settlement:reviews[name],error}
+   return confirm('write',name==='upt_admin_import_bank_statement_transactions'?importData:
+    name==='upt_admin_settle_provider_bank_statement'?settlement:reviews[name],error)
    }
   },
   from(table){
@@ -49,8 +51,8 @@ function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:
     eq(k,v){filters.push([k,v]);return q},
     in(k,v){filters.push([k,v]);return q},
     retry(enabled){assert.equal(enabled,false);return q},abortSignal(){return q},
-    async maybeSingle(){reads.push([table,cols,filters]);assert.equal(table,'admin_bank_statement_transactions');return {data:statementRow,error:null}},
-    then(y,n){reads.push([table,cols,filters]);assert.equal(table,'admin_provider_transactions');return Promise.resolve({data:providerRows,error:null}).then(y,n)}
+    async maybeSingle(){reads.push([table,cols,filters]);assert.equal(table,'admin_bank_statement_transactions');return confirm('bank',statementRow,null)},
+    then(y,n){reads.push([table,cols,filters]);assert.equal(table,'admin_provider_transactions');return Promise.resolve(confirm('provider',providerRows,null)).then(y,n)}
    };return q
   }
  }
@@ -130,4 +132,36 @@ test('concurrent duplicate bank import and already matched row do not display a 
  assert.equal(conflicted.status,409)
  assert.deepEqual(await conflicted.json(),{error:'already_resolved'})
  assert.deepEqual(already.calls,[auth,['upt_admin_link_existing_bank_statement_payment',{p_statement:bank,p_payment:payment}]])
+})
+
+
+test('an incomplete accounting receipt is never success, even with exact-looking financial data',async()=>{
+ const settle=()=>req({statementId:bank,transactionIds:[sale,refund],feeCents:125,note:'Review fixture deposit'})
+ const review=()=>req({statementId:bank,action:'post',documentId:doc})
+ for(const [stage,operation,create,expected,count] of [
+  ['role',nativeBankStatementReview,review,'approval_permission_unavailable',1],
+  ['role',nativeProviderSettlementApprove,settle,'permission_unavailable',1],
+  ['bank',nativeProviderSettlementApprove,settle,'settlement_source_unavailable',1],
+  ['provider',nativeProviderSettlementApprove,settle,'settlement_source_unavailable',1],
+  ['write',nativeBankStatementImport,()=>csvReq(csv),'unexpected_import_result',1],
+  ['write',nativeBankStatementReview,review,'unexpected_review_result',2],
+  ['write',nativeProviderSettlementApprove,settle,'unexpected_settlement_result',2],
+ ])for(const receiptStatus of [undefined,false]){
+  const f=fixture({withoutReceipt:stage,receiptStatus})
+  const result=await operation(f.db,create())
+  assert.equal(result.status,503)
+  assert.deepEqual(await result.json(),{error:expected})
+  assert.equal(f.calls.length,count)
+ }
+})
+
+test('settlement rejects repeated transaction identities of different UUID casing before reads',async()=>{
+ const transactionId='71000000-0000-4000-8000-0000000000ab'
+ const f=fixture()
+ const result=await nativeProviderSettlementApprove(f.db,req({statementId:bank,
+  transactionIds:[transactionId,transactionId.toUpperCase()],feeCents:125,note:'Review fixtures deposit'}))
+ assert.equal(result.status,422)
+ assert.deepEqual(await result.json(),{error:'invalid_settlement'})
+ assert.deepEqual(f.calls,[auth])
+ assert.deepEqual(f.reads,[])
 })
