@@ -1,3 +1,4 @@
+import * as artistAgreement from '../lib/administration/artist-agreement-snapshot.ts'
 import * as financeWorkspace from '../lib/administration/finance-workspace.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
@@ -25,6 +26,7 @@ function extract(path,grants=transient,role=staff,additionalExport='',overrides=
  const unavailable=()=>null
  const bindings={
   '@/lib/administration/finance-workspace':financeWorkspace,
+  '@/lib/administration/artist-agreement-snapshot':artistAgreement,
   '@/lib/events/event-artist-workspace':artistWorkspace,
   '@/lib/request-deadline':{withRequestDeadline},
   '@/lib/actions/auth':{getCurrentUser:async()=>role},
@@ -61,6 +63,10 @@ test('legacy finance and agreement actions fail closed on transient authorizatio
   const form=new FormData()
   for(const name of ['id','booking_id','version_id'])form.set(name,uuid)
   form.set('version','1')
+  if(name==='saveTerms'){
+   form.set('terms_revision','2030-01-01T10:00:00Z')
+   for(const field of ['payment_terms','cancellation_terms','liability_terms','governing_law'])form.set('agreement_'+field,'')
+  }
   await assert.rejects(exports[name](form),{message:'Administration access temporarily unavailable'})
  }
  assert.equal(protectedPaths.size,0)

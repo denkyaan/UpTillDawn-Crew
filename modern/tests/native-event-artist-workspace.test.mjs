@@ -97,6 +97,7 @@ for(const variant of ['admin','owner','ordinary-office','unsigned-admin','wrong-
 const {finalAgreementsResponse,finalAgreementsActionIds}=await import('../src/api/native-final-agreements-actions.ts')
 for(const action of finalAgreementsActionIds)test('foreign event never reaches the contract operation: '+action.split('#')[1],async()=>{
  const reads=[]
+ let checkedScope=false
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
   rpc:async name=>name==='upt_current_session_context'?{data:[{id:actor,approved:true,account_blocked:false,is_owner:false,role:'admin',effective_role:'admin'}],error:null}:{data:true,error:null},
@@ -104,17 +105,23 @@ for(const action of finalAgreementsActionIds)test('foreign event never reaches t
    reads.push(table)
    const predicates=[]
    const query={select:()=>query,eq:(key,value)=>{predicates.push([key,value]);return query},
-    maybeSingle:async()=>{assert.deepEqual(predicates,[['id',booking],['event_id',other]]);return {data:{id:booking,event_id:event},error:null}}}
+    retry(flag){assert.equal(flag,false);return query},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},
+    maybeSingle:async()=>{assert.deepEqual(predicates,[['id',booking],['event_id',other]]);checkedScope=true;return {data:{id:booking,event_id:event},error:null}}}
    return query
   }
  }
  const fd=new FormData()
  for(const [k,v] of Object.entries({id:booking,booking_id:booking,version_id:event,request_id:event,version:'1',recipient_email:'fixture@example.invalid',admin_artist_event:other}))fd.set(k,v)
+ if(action.endsWith('#saveTerms')){
+  fd.set('terms_revision','2030-01-01T10:00:00Z')
+  for(const field of ['payment_terms','cancellation_terms','liability_terms','governing_law'])fd.set('agreement_'+field,'')
+ }
  const body=new FormData();body.set('_id',action);body.set('_args',JSON.stringify(encode([fd],body)))
  const result=await finalAgreementsResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
   headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,action)
  assert.equal(result.status,422)
  assert.deepEqual(reads,['admin_artist_bookings'])
+ assert.equal(checkedScope,true)
 })
 
 for(const [action,formValues,fromExpected,success] of [

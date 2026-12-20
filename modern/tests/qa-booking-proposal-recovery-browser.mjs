@@ -29,6 +29,13 @@ const verifyAdminAccess=process.env.UPT_OFFICE_ADMIN_AI_ACCESS_ONLY==='1'
 const verifyChat=process.env.UPT_ADMINISTRATION_AI_CHAT_ONLY==='1'
 const beforeChat=process.env.UPT_ADMINISTRATION_AI_CHAT_BEFORE==='1'
 const chatSend={nl:'Vraag stellen',fr:'Envoyer',en:'Ask AI',de:'KI fragen'}
+const verifyHistory=process.env.UPT_BOOKING_HISTORY_ONLY==='1'
+const historyCopy={
+ nl:['Recente wijzigingen konden niet worden geladen.','Opnieuw laden','Recente wijzigingen'],
+ fr:['Impossible de charger les modifications récentes.','Recharger','Modifications récentes'],
+ en:['Recent changes could not be loaded.','Reload','Recent changes'],
+ de:['Die letzten Änderungen konnten nicht geladen werden.','Neu laden','Letzte Änderungen'],
+}
 const verifyList=process.env.UPT_BOOKING_CHOICES_ONLY==='1'
 const beforeList=process.env.UPT_BOOKING_CHOICES_BEFORE==='1'
 const listCopy={nl:['Boekingen laden','De wijziging kon niet worden uitgevoerd. Herlaad de boeking.'],fr:['Charger les réservations','Modification impossible. Rechargez la réservation.'],en:['Load bookings','Update failed. Reload the booking.'],de:['Buchungen laden','Änderung fehlgeschlagen. Buchung neu laden.']}
@@ -59,7 +66,7 @@ try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(sess),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let proposals=0,writes=0,listReads=0,listMode='valid',release,chats=[],adminAccess='stalled',adminReads=0
-   let recoveryReads=0,currentNotes=old
+   let recoveryReads=0,currentNotes=old,historyReads=0
    const permit=new Promise(resolve=>{release=resolve})
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
@@ -87,6 +94,17 @@ try{
      const received=loc.searchParams.get('bookingId')
      if(verifyBookingId)assert.equal(beforeBookingId?received.toLowerCase():received,bookingId)
      else assert.equal(received,bookingId)
+     if(verifyHistory){
+      historyReads++
+      const row={id:actorId,booking_id:historyReads===1?actorId:bookingId,actor_id:null,
+       changed_at:'2035-02-01T10:00:00Z',previous_length:1,new_length:2}
+      const q={select:()=>q,eq:()=>q,filter:()=>q,order:()=>q,limit:()=>q,retry:()=>q,
+       abortSignal:()=>q,maybeSingle:async()=>({data:booking,error:null}),
+       then(resolve,reject){return Promise.resolve({data:[row],error:null}).then(resolve,reject)}}
+      const response=await nativeBookingNotesGet({from:()=>q},new Request(loc))
+      assert.equal(response.status,200)
+      return r.fulfill({status:response.status,body:await response.text(),contentType:'application/json'})
+     }
      if(verifySave){
       recoveryReads++
       return r.fulfill({json:{booking:{...booking,internal_notes:currentNotes},audit:[]}})
@@ -212,6 +230,25 @@ try{
     assert.equal(p.url(),target)
     assert.equal(writes,0)
     console.log('PASS valid pasted uppercase booking ID loads the same confirmed booking',locale,mobile?'mobile':'desktop')
+    return
+   }
+   if(verifyHistory){
+    const [warn,retry,title]=historyCopy[locale]
+    await area.waitFor()
+    assert.equal(await area.inputValue(),old)
+    const alert=p.getByRole('alert').filter({hasText:warn})
+    await alert.waitFor()
+    assert.equal(await p.getByRole('heading',{name:title,exact:true}).count(),0)
+    await area.fill(draft)
+    const reload=alert.getByRole('button',{name:retry,exact:true})
+    await (mobile?reload.tap():reload.click())
+    await p.getByRole('heading',{name:title,exact:true}).waitFor()
+    await p.locator('time[datetime="2035-02-01T10:00:00Z"]').waitFor()
+    assert.equal(await area.inputValue(),draft)
+    assert.equal(historyReads,2)
+    assert.equal(writes,0)
+    assert.equal(p.url(),target)
+    console.log(JSON.stringify({locale,mobile,unconfirmedHistoryHidden:true,confirmedHistoryRestored:true,localDraftPreserved:true}))
     return
    }
    const button=p.getByRole('button',{name:generate,exact:true})

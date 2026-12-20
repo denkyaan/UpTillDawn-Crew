@@ -188,6 +188,29 @@ for(const [runtime,readNote,saveNote,importCsv] of [
    assert.deepEqual(mutations(stalled.log),[])
   }finally{globalThis.setTimeout=nativeTimeout}
  })
+ test(runtime+' shows only confirmed change history for the selected booking',async t=>{
+  const target=get(bookingPath,'?bookingId='+bookingId)
+  const audit={id:id(6),booking_id:bookingId,actor_id:null,changed_at:'2035-02-01T10:00:00Z',previous_length:1,new_length:2}
+  const good=fixture(t,{audit:[{...audit,unused_field:'not part of the history'}]})
+  assert.deepEqual(await (await readNote(good,target)).json(),{booking,audit:[audit]})
+  assert.deepEqual(good.log[1].terminal,['limit',10])
+  const identified={...audit,actor_id:actorId,changed_at:'2035-02-01T10:00:00.123456+00:00'}
+  const knownActor=fixture(t,{audit:[identified]})
+  assert.deepEqual(await (await readNote(knownActor,target)).json(),{booking,audit:[identified]})
+  for(const rows of [
+   [{...audit,booking_id:otherId}],[{...audit,changed_at:'2035-02-29T10:00:00Z'}],
+   [{...audit,previous_length:-1}],[{...audit,previous_length:'1'}],[{...audit,previous_length:1.5}],
+   [{...audit,new_length:-1}],[{...audit,new_length:1.5}],[{...audit,new_length:'2'}],[{...audit,actor_id:''}],
+   [{...audit,id:''}],[[]],
+   [audit,audit],[null],Array.from({length:11},(_,n)=>({...audit,id:id(10+n)})),
+  ]){
+   const f=fixture(t,{audit:rows})
+   assert.deepEqual(await (await readNote(f,target)).json(),{booking,audit:null})
+   assert.deepEqual(mutations(f.log),[])
+  }
+  const empty=fixture(t,{audit:[]})
+  assert.deepEqual(await (await readNote(empty,target)).json(),{booking,audit:[]})
+ })
  test(runtime+' keeps booking reads and save confirmations attached to the selected booking',async t=>{
   const incomplete=fixture(t,{audit:null})
   const response=await readNote(incomplete,get(bookingPath,'?bookingId='+bookingId))

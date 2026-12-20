@@ -1,3 +1,4 @@
+import {bookingNoteHistoryLimit,confirmedBookingNoteHistory} from "../../../lib/administration/booking-note-history.ts"
 import {isBookingNotesStatus} from "../../../lib/administration/booking-notes-status.ts"
 // Source-exact Administration artist booking notes GET and checked POST.
 // Signed SSR session and upt_can_manage_administration are enforced in Worker;
@@ -44,9 +45,10 @@ export async function nativeBookingNotesGet(db:SupabaseClient,request:Request){
   (data.internal_notes!==null&&typeof data.internal_notes!=="string"))return Response.json({error:"Read failed"},{status:500})
  // History is optional: don't hide already confirmed notes when its read stalls or fails.
  const audit=await withRequestDeadline(2500,signal=>db.from("admin_artist_booking_note_audit" as "admin_artist_bookings")
-  .select("*").filter("booking_id","eq",bookingId).order("changed_at",{ascending:false}).limit(10)
+  .select("id,booking_id,actor_id,changed_at,previous_length,new_length").filter("booking_id","eq",bookingId)
+  .order("changed_at",{ascending:false}).limit(bookingNoteHistoryLimit)
   .retry(false).abortSignal(signal),request.signal).catch(()=>null)
- return Response.json({booking:data,audit:audit?.error===null&&Array.isArray(audit.data)?audit.data:null},{headers:{"Cache-Control":"private, no-store"}})
+ return Response.json({booking:data,audit:audit?.error===null?confirmedBookingNoteHistory(audit.data,bookingId):null},{headers:{"Cache-Control":"private, no-store"}})
 }
 export async function nativeBookingNotesPost(db:SupabaseClient,request:Request){
  const origin=request.headers.get("origin")
