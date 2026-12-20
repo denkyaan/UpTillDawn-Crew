@@ -35,8 +35,9 @@ export function parseGuestlistDelimited(text:string):string[][] {
  }
 }
 
+const countHeaders=new Set(['spots','guest spots','guest_spots','plaatsen','aantal','qty','quantity'])
 const guestlistHeaderNames=new Set([
- 'name','naam','artist','artiest','guest','gast','type','soort','spots','plaatsen','aantal',
+ 'name','naam','artist','artiest','guest','gast','type','soort',...countHeaders,
  'drank','drinks','hospitality','notes','notitie',
 ])
 const defaultGuestlistKinds=new Set(['artist','artiest','performer','guest','gast'])
@@ -68,13 +69,17 @@ export class GuestlistDuplicateColumn extends Error{
 }
 
 /** Do not silently replace an earlier named column with a repeated one. */
-export function guestlistCellValues(headers:readonly string[],values:readonly string[]):Record<string,string>{
+export function guestlistCellValues(headers:readonly string[],values:readonly (string|null)[]):Record<string,string>{
  const row=Object.create(null) as Record<string,string>
  for(const [index,header] of headers.entries()){
-  const value=values[index]??''
-  const previous=row[header]?.trim()
+  const key=countHeaders.has(header)?'spots':header
+  const raw=values[index]
+  // null denotes an Excel calculation/error cell without a usable result;
+  // distinguish it from a genuinely blank input before defaulting counts.
+  const value=raw===null&&key==='spots'?'#INVALID!':raw??''
+  const previous=row[key]?.trim()
   if(previous&&value.trim()&&previous!==value.trim())throw new GuestlistDuplicateColumn()
-  if(!previous)row[header]=value
+  if(!previous)row[key]=value
  }
  return row
 }

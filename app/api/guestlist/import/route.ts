@@ -56,14 +56,14 @@ function mapRow(row:Record<string,string>){
   const name=pick(row,['name','naam'])||artistName||guestName
   const typeRaw=normalize(pick(row,['type','soort','category','categorie']))
   const type=artistName?'artist':guestName?'guest':['artist','artiest','performer'].includes(typeRaw)?'artist':'guest'
-  const spots=pick(row,['spots','guest spots','guest_spots','plaatsen','aantal','qty','quantity'])||'1'
+  const spots=row.spots?.trim()||'1'
   const notes=pick(row,['notes','note','notitie','opmerking','remarks'])
   const drinks=pick(row,['drinks','drink','drank','beverage','hospitality'])
   const hospitalityNotes=pick(row,['hospitality notes','hospitality_notes','backstage notes','backstage_notes','backstage'])
   return {name,type,spots,notes,drinks,hospitality_notes:hospitalityNotes}
 }
 
-function rowsFromMatrix(matrix:string[][]){
+function rowsFromMatrix(matrix:(string|null)[][]){
   if(!matrix.length)return []
   const first=matrix[0].map(normalize)
   const hasHeader=hasGuestlistHeader(first)
@@ -142,14 +142,14 @@ async function parseRichDocument(file:File,ai:AiBinding,signal:AbortSignal){
   }))
 }
 
-function guestlistCellText(value:unknown):string{
+function guestlistCellText(value:unknown):string|null{
   if(!value||typeof value!=='object')return value==null?'':String(value)
   if(Array.isArray((value as {richText?:unknown}).richText))
     return (value as {richText:{text:string}[]}).richText.map(part=>part.text).join('')
   if('text' in value)return typeof value.text==='string'?value.text:''
-  if('result' in value)return guestlistCellText(value.result)
+  if('error' in value)return null
+  if('formula' in value||'sharedFormula' in value)return 'result' in value&&value.result!=null?guestlistCellText(value.result):null
   if(value instanceof Date)return Number.isFinite(value.getTime())?value.toISOString():''
-  // Excel error and uncached formula cells have no importable displayed value.
   return ''
 }
 
@@ -164,11 +164,11 @@ async function parseUpload(file:File,signal:AbortSignal){
     signal.throwIfAborted()
     const ws=wb.worksheets[0]
     if(!ws)throw new Error('Excelbestand bevat geen werkblad.')
-    const matrix:string[][]=[]
+    const matrix:(string|null)[][]=[]
     ws.eachRow({includeEmpty:false},row=>{
       const values=Array.isArray(row.values)?row.values:[]
       const display=values.slice(1).map(guestlistCellText)
-      if(display.some(value=>value.trim()!==''))matrix.push(display)
+      if(display.some(value=>value!==null&&value.trim()!==''))matrix.push(display)
     })
     return rowsFromMatrix(matrix)
   }

@@ -30,14 +30,14 @@ function mapRow(row:Row):Entry{
  const name=pick(row,["name","naam"])||artist||guest
  const kind=normalize(pick(row,["type","soort","category","categorie"]))
  const type:Entry["type"]=artist?"artist":guest?"guest":["artist","artiest","performer"].includes(kind)?"artist":"guest"
- return {name,type,spots:pick(row,["spots","guest spots","guest_spots","plaatsen","aantal","qty","quantity"])||"1",
+ return {name,type,spots:row.spots?.trim()||"1",
   notes:pick(row,["notes","note","notitie","opmerking","remarks"]),
   drinks:pick(row,["drinks","drink","drank","beverage","hospitality"]),
   hospitality_notes:pick(row,["hospitality notes","hospitality_notes","backstage notes","backstage_notes","backstage"])}
 }
-function matrixRows(matrix:string[][]):Entry[]{
+function matrixRows(matrix:(string|null)[][]):Entry[]{
  if(!matrix.length)return []
- const first=matrix[0].map(normalize)
+ const first=matrix[0].map(value=>normalize(value??""))
  const hasHeader=hasGuestlistHeader(first),headers=hasHeader?
   first.map((v,i)=>v||"column_"+i):
   ["name","type","spots","drinks","notes","hospitality_notes"]
@@ -128,13 +128,13 @@ export async function nativeGuestlistXlsx(file:File,signal?:AbortSignal):Promise
  const sharedXml=extract(bytes,parts.get("xl/sharedStrings.xml"))||""
  const shared=[...sharedXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map(x=>textNodes(x[1]))
  if(shared.length>40000)throw Error("Excelbestand bevat te veel waarden.")
- const matrix:string[][]=[]
+ const matrix:(string|null)[][]=[]
  // Empty Excel rows and cells use self-closing tags. Consume them
  // individually, otherwise the next populated cell can be read under
  // the empty cell's preceding column and silently drop a guest note.
  for(const found of sheet.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)){
   if(matrix.length>1001)throw Error("Maximaal 1000 regels per import.")
-  const cols:string[]=[]
+  const cols:(string|null)[]=[]
   for(const cell of (found[1]??"").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){
    const ref=attr(cell[1],"r"),kind=attr(cell[1],"t")
    const column=/^([A-Z]{1,3})\d+$/.exec(ref)
@@ -144,11 +144,12 @@ export async function nativeGuestlistXlsx(file:File,signal?:AbortSignal):Promise
    if(col<0||col>=80)throw Error("Excelbestand bevat te veel kolommen.")
    const content=cell[2]??""
    const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(content)
-   const displayed=kind==="e"?"":kind==="inlineStr"?textNodes(content):kind==="s"?
-    shared[Number(value?.[1]??"-1")]??"":xmlText(value?.[1]??"")
-   cols[col]=displayed.slice(0,5000)
+   const noCachedAnswer=/<f(?:\s|>)/.test(content)&&!value?.[1]&&kind!=="str"
+   const displayed=kind==="e"||noCachedAnswer?null:kind==="inlineStr"?textNodes(content):kind==="s"?
+    shared[Number(value?.[1]??"-1")]??null:xmlText(value?.[1]??"")
+   cols[col]=displayed===null?null:displayed.slice(0,5000)
   }
-  if(cols.some(value=>value.trim()!==""))matrix.push(cols.map(x=>x||""))
+  if(cols.some(value=>value!==null&&value.trim()!==""))matrix.push(cols)
  }
  return matrixRows(matrix)
 }

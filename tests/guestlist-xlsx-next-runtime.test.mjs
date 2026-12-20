@@ -187,6 +187,14 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
     assert.equal(invalid.status,400,`${label}: ${count}`)
     assert.equal((await invalid.json()).code,'guestlist_invalid_spots')
    }
+   const beforeAlias=writes.length
+   const aliased=await submit(request('Naam;Plaatsen;Spots\nDubbel aantal;2;3'))
+   assert.equal(aliased.status,400,label)
+   assert.match((await aliased.json()).error,/Dubbele kolom/)
+   assert.equal(writes.length,beforeAlias,label)
+   const matching=await submit(request('Naam;Plaatsen;Spots\nEenzelfde aantal;2;2'))
+   assert.equal(matching.status,200,label)
+   assert.equal(writes.at(-1).p_entries[0].spots,'2')
    const beforePositional=writes.length
    const positional=await submit(request('Fictieve gast;guest;onbekend\nTweede gast;guest;1'))
    assert.equal(positional.status,400,label)
@@ -336,6 +344,22 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
    assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:fileName,p_entries:[{
     name:'Fictieve Dupré & Co',type:'guest',spots:'2',notes:'Podium links',drinks:'',hospitality_notes:'',
    }]},label)
+  }
+  // A nonblank but unreadable count must not quietly become one.
+  for(const count of [{error:'#REF!'},{formula:'1/0',result:{error:'#DIV/0!'}},{formula:'A42'}]){
+   const workbook=new ExcelJS.Workbook()
+   const sheet=workbook.addWorksheet('Guestlist')
+   sheet.addRow(['Naam','Plaatsen'])
+   sheet.addRow(['Valide eerste gast',2])
+   sheet.addRow(['Onzekere gast',count])
+   const bytes=await workbook.xlsx.writeBuffer()
+   for(const [label,submit] of [['Next',POST],['Main',req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]]){
+    const before=writes.length
+    const response=await submit(request(bytes))
+    assert.equal(writes.length,before,label+' cannot write any row on a disputed count')
+    assert.equal(response.status,400,label)
+    assert.equal((await response.json()).code,'guestlist_invalid_spots',label)
+   }
   }
   expectedFileName=previousFileName;expectedMime=previousMime;receipt=previousReceipt
   const confirmedWrites=writes.length
