@@ -147,17 +147,22 @@ export function scanEarlierRegisterReceipts(actorId:string,scope:EarlierRegister
  const prefix='upt-register-intent-v1:'+actorId+':'
  const events=new Set(scope.eventIds.filter(uuid))
  const current=scope.active?registerPendingKey(actorId,scope.active):null
+ if(events.size===0)return {attempts:[],incomplete:false}
  const found:PinnedCheckout[]=[]
  let incomplete=false
- for(let i=0;i<storage.length;i++){
-  const key=storage.key(i)
-  if(!key?.startsWith(prefix)||key===current)continue
-  const [kind,event,desk,extra]=key.slice(prefix.length).split(':')
-  if(!station(kind)||!events.has(event)||!uuid(desk)||extra!==undefined)continue
+ let slots:number
+ try{slots=storage.length}catch{return {attempts:[],incomplete:true}}
+ for(let i=0;i<slots;i++){
   try{
+   const key=storage.key(i)
+   if(key===null){incomplete=true;continue}
+   if(!key.startsWith(prefix)||key===current)continue
+   const [kind,event,desk,extra]=key.slice(prefix.length).split(':')
+   if(!station(kind)||!events.has(event)||!uuid(desk)||extra!==undefined)continue
    const raw=storage.getItem(key)
-   if(raw!==null)found.push(parsePinnedCheckout(actorId,key,raw))
-  }catch{incomplete=true} // Never send or repair an unreadable pointer.
+   if(raw===null){incomplete=true;continue}
+   found.push(parsePinnedCheckout(actorId,key,raw))
+  }catch{incomplete=true} // Keep other readable receipts; never repair or replay an unreadable pointer.
  }
  return {attempts:found.sort((a,b)=>a.reference.station.localeCompare(b.reference.station)||
   a.reference.workplaceId.localeCompare(b.reference.workplaceId)||a.reference.eventId.localeCompare(b.reference.eventId)),incomplete}

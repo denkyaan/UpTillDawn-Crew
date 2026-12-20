@@ -871,3 +871,26 @@ test('all stations keep malformed and oversized baskets out of checkout transpor
  assert.deepEqual(registerSettlementItems(prepareRegisterCheckout(scope('bar'),id(4),supported)),
   {items:order.bar.tiles,ecoCup:supported.ecoCup})
 })
+
+test('earlier cashier receipt discovery keeps independently readable tills when one key lookup fails',()=>{
+ const actor=id(9),token=ref('tokens'),merch=ref('merch'),booked={v:1,reference:token,receiptId:id(16)}
+ const lookups=[],reads=[]
+ const storage={length:3,key(index){
+  lookups.push(index)
+  if(index===1)throw Error('Storage key temporarily unavailable')
+  return registerPendingKey(actor,index===0?merch:token)
+ },getItem(key){
+  reads.push(key)
+  return JSON.stringify(key===registerPendingKey(actor,token)?booked:{v:1,reference:merch,receiptId:null})
+ }}
+ const result=scanEarlierRegisterReceipts(actor,{eventIds:[token.eventId],active:null},storage)
+ assert.equal(result.incomplete,true)
+ assert.deepEqual(result.attempts,[{v:1,reference:merch,receiptId:null},booked])
+ assert.deepEqual(lookups,[0,1,2])
+ assert.deepEqual(reads,[registerPendingKey(actor,merch),registerPendingKey(actor,token)])
+})
+test('unreadable cashier storage length never looks like a complete zero-receipt result',()=>{
+ const storage={get length(){throw Error('Storage unavailable')},key:()=>assert.fail('cannot enumerate'),getItem:()=>assert.fail('cannot read')}
+ assert.deepEqual(scanEarlierRegisterReceipts(id(9),{eventIds:[id(1)],active:null},storage),{attempts:[],incomplete:true})
+ assert.deepEqual(scanEarlierRegisterReceipts(id(9),{eventIds:[],active:null},storage),{attempts:[],incomplete:false})
+})

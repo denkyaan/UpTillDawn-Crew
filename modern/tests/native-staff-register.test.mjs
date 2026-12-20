@@ -245,3 +245,38 @@ test('operational cashier never treats a mismatched unbooked closure as proof an
   assert.deepEqual(await (await read()).json(),{status:'absent'})
  })
 })
+
+for(const [station,summary,mismatch,expected] of [
+ ['tokens',{...receipt},{looseVouchers:1},'issuedVouchers'],
+ ['bar',{originalCents:0,cashCents:0,issuedVouchers:0,redeemedHalfUnits:9,receivedHalfPieces:1,
+  lines:[{tileId:id(7),label:'Fixture soft drink',quantity:1,unitHalfUnits:8}],cupEligible:1,cupReturned:0,cupUnitHalfUnits:1},
+  {cupReturned:2},'redeemedHalfUnits'],
+ ['merch',{originalCents:975,cashCents:975,issuedVouchers:0,redeemedHalfUnits:0,
+  lines:[{tileId:id(8),label:'Fixture merchandise',quantity:3,unitCents:325}]},
+  {cashCents:970},'cashCents'],
+])test(station+' previous receipt recovers only after its full item and tender totals agree',async()=>{
+ const requested={...ref,station}
+ const confirmed={...summary,...requested,receiptId:id(5)}
+ let reply={receipt:{...confirmed,...mismatch},closure:null}
+ const reads=[]
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  reads.push(args)
+  return reply
+ }},async({call})=>{
+  const read=()=>call('receipt?'+new URLSearchParams(requested))
+  const refused=await read()
+  assert.equal(refused.status,503)
+  assert.deepEqual(await refused.json(),{status:'unavailable'})
+  reply={receipt:confirmed,closure:null}
+  const good=await read()
+  assert.equal(good.status,200)
+  assert.equal(good.headers.get('cache-control'),'private, no-store')
+  const result=await good.json()
+  assert.equal(result.status,'found')
+  assert.equal(result.receipt[expected],confirmed[expected])
+  assert.deepEqual(result.receipt,confirmed)
+  assert.deepEqual(reads,[{p_command:'receipt',p_station:station,p_event:requested.eventId,p_workplace:requested.workplaceId,
+   p_session:requested.workSessionId,p_request:requested.requestId},{p_command:'receipt',p_station:station,p_event:requested.eventId,
+   p_workplace:requested.workplaceId,p_session:requested.workSessionId,p_request:requested.requestId}])
+ })
+})
