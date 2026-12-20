@@ -68,7 +68,7 @@ try {
     if(loc.origin===origin&&loc.pathname==='/api/geocode/autocomplete'){
      geocodes++
      assert.equal(loc.searchParams.get('lang'),locale)
-     return r.fulfill({status:200,json:{results:[{id:'fixture-hall',name:'Loopback Hall',formatted:'Fixture Street 42',addressLine1:'Fixture Street 42',latitude:0,longitude:4.125}]}})
+     return r.fulfill({status:200,json:{results:[{id:'fixture-hall',name:'Loopback Hall',formatted:'Fixture Street 42',addressLine1:'Fixture Street 42',resultType:'ngi-address',latitude:0,longitude:4.125}]}})
     }
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST')return r.fulfill({status:200,json:{value:[]}})
     if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&method==='POST'){
