@@ -78,6 +78,14 @@ const assetFormCopy={
  de:[['Inventarcode','Interner Code zum Wiederfinden des Materials.'],['Barcode oder QR','Der Code auf dem Etikett.'],['Seriennummer','Die vom Hersteller vergebene Nummer.'],['Lagerort','Wo das Material normalerweise aufbewahrt wird.'],['Bestandsschwelle','Warnung bei dieser verfügbaren Menge oder weniger.'],['Stückpreis (€)','Kosten für ein Stück.'],['Notiz','Zum Beispiel Zustand oder Hinweise zur Nutzung.'],'Material speichern'],
 } as const
 
+const knowledgeFormCopy={
+ nl:[['Titel','Geef de instructie een herkenbare naam.'],['Categorie','Optioneel. Groepeer instructies op onderwerp.'],['Evenement','Kies een evenement of laat het artikel algemeen.'],['Werkplek','Beperk de instructie tot een werkplek of kies alle werkplekken.'],['Instructie','Beschrijf de stappen die medewerkers moeten volgen.'],['Offline beschikbaar maken','Schakel dit in als medewerkers de instructie zonder internet nodig hebben.'],'Algemeen artikel','Alle werkplekken','Artikel publiceren'],
+ en:[['Title','Give the instructions a recognizable name.'],['Category','Optional. Group instructions by topic.'],['Event','Select an event or keep the article general.'],['Workplace','Limit the instructions to a workplace or choose all workplaces.'],['Instructions','Describe the steps crew members should follow.'],['Make available offline','Enable this if crew members need the instructions without internet access.'],'General article','All workplaces','Publish article'],
+ fr:[['Titre','Donnez un nom reconnaissable à la procédure.'],['Catégorie','Facultatif. Regroupez les consignes par sujet.'],['Événement','Choisissez un événement ou laissez l’article général.'],['Poste de travail','Limitez la procédure à un poste ou choisissez tous les postes.'],['Consignes','Décrivez les étapes à suivre par le personnel.'],['Rendre disponible hors ligne','Activez cette option si le personnel en a besoin sans connexion Internet.'],'Article général','Tous les postes','Publier l’article'],
+ de:[['Titel','Gib der Anleitung einen eindeutigen Namen.'],['Kategorie','Optional. Ordne Anleitungen nach Thema.'],['Veranstaltung','Wähle eine Veranstaltung oder lass den Artikel allgemein.'],['Arbeitsplatz','Beschränke die Anleitung auf einen Arbeitsplatz oder wähle alle Arbeitsplätze.'],['Anleitung','Beschreibe die Schritte, die das Personal befolgen soll.'],['Offline verfügbar machen','Aktiviere dies, wenn das Personal die Anleitung ohne Internet benötigt.'],'Allgemeiner Artikel','Alle Arbeitsplätze','Artikel veröffentlichen'],
+} as const
+const knowledgeFields=['title','category','event_id','workplace_id','body','offline_critical'] as const
+
 const payRateCopy={
  nl:[['Personeelslid','Kies voor wie dit tarief geldt.'],['Uurloon (€)','Het basisbedrag per gewerkt uur.'],['Werkgeversfactor','Vermenigvuldig het loon met deze factor om de totale werkgeverskost te schatten.'],['Geldig vanaf','De datum vanaf wanneer dit tarief geldt.'],['Notitie','Optionele toelichting bij de afspraak.'],'Kostentarief opslaan','Kies een personeelslid'],
  en:[['Crew member','Choose who this rate applies to.'],['Hourly wage (€)','Base amount per hour worked.'],['Employer cost multiplier','Multiply the wage by this factor to estimate total employer costs.'],['Effective from','The first date this rate applies.'],['Notes','Optional details about the agreement.'],'Save pay rate','Choose a crew member'],
@@ -304,14 +312,22 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
     <section className="grid gap-5 xl:grid-cols-2">
       <article className="space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('knowledge').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('knowledge').description}</p></div>
-        <ConfirmedWriteForm createAction={createKnowledgeArticle} disabled={scopeUnavailable} messages={settingsMessages} className="grid gap-2" submitLabel="ARTIKEL PUBLICEREN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white">
-          <input name="title" required maxLength={200} placeholder="Titel" className={input}/>
-          <input name="category" maxLength={120} placeholder="Categorie" className={input}/>
-          <select name="event_id" className={input}><option value="">Algemeen artikel</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>
-          <select name="workplace_id" className={input}><option value="">Alle werkplekken</option>{workplaces.map(w=><option key={w.id} value={w.id}>{eventName.get(w.event_id)} — {w.name}</option>)}</select>
-          <textarea name="body" required maxLength={20000} className={input+' min-h-28'} placeholder="Procedure of werkinstructie"/>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="offline_critical"/> Offline beschikbaar maken</label>
-          </ConfirmedWriteForm>
+        <ConfirmedWriteForm createAction={createKnowledgeArticle} disabled={scopeUnavailable} messages={settingsMessages} className="grid gap-2" submitLabel={knowledgeFormCopy[locale][8]} submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white">
+          {knowledgeFields.map((name,index)=>{
+            const id='platform-knowledge-'+name,copy=knowledgeFormCopy[locale],[label,help]=copy[index as 0|1|2|3|4|5]
+            const common={id,name,'aria-describedby':id+'-help'}
+            return <div key={name} data-no-translate className="space-y-1">
+              <label htmlFor={id} className="block text-sm font-semibold">{label}</label>
+              <p id={id+'-help'} className="text-xs text-muted-foreground">{help}</p>
+              {name==='title'?<input {...common} required maxLength={200} className={input+' w-full'}/>:
+                name==='category'?<input {...common} maxLength={120} className={input+' w-full'}/>:
+                name==='event_id'?<select {...common} className={input+' w-full'}><option value="">{copy[6]}</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>:
+                name==='workplace_id'?<select {...common} className={input+' w-full'}><option value="">{copy[7]}</option>{workplaces.map(w=><option key={w.id} value={w.id}>{eventName.get(w.event_id)} — {w.name}</option>)}</select>:
+                name==='body'?<textarea {...common} required maxLength={20000} className={input+' w-full min-h-28'}/>:
+                <input {...common} type="checkbox"/>}
+            </div>
+          })}
+        </ConfirmedWriteForm>
         {(knowledgeResult.data||[]).slice(0,8).map(a=><div key={a.id} className="rounded-xl border p-3"><b>{a.title}</b><p className="text-xs text-muted-foreground">{a.category||'Algemeen'}{a.offline_critical?' · offline':''}</p></div>)}
       </article>
 
