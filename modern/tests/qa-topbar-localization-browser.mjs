@@ -21,7 +21,7 @@ const substitutes={
  'next/image':'import React from "react";export default function Image({priority,...props}){return React.createElement("img",props)}',
  '@/lib/providers':'export const useAuth=()=>({roles:["admin"],isAdmin:true});export const useDisplayName=(fallback)=>fallback??"Personeel"',
  '@/lib/actions/auth':'export const signOut=async()=>window.calls.push("logout")',
- '@/lib/push-client':'export const disablePushNotifications=async()=>window.calls.push("push-off")',
+ '@/lib/push-client':'if(new URLSearchParams(location.search).has("missing-push-chunk"))throw Error("Fixture: lazy push chunk unavailable");export const disablePushNotifications=async()=>window.calls.push("push-off")',
 }
 let browser
 try{
@@ -57,8 +57,15 @@ try{
    assert.deepEqual(await page.evaluate(()=>window.calls),['push-off','logout'])
    await coverage?.finish(page)
   }
+  await coverage?.start(page)
+  await page.goto(origin+'/admin?locale=nl&missing-push-chunk=1',{waitUntil:'domcontentloaded',timeout:12000})
+  const logout=page.getByRole('button',{name:'Uitloggen',exact:true})
+  await (mobile?logout.tap():logout.click())
+  await page.waitForFunction(()=>window.calls.includes('logout'))
+  assert.deepEqual(await page.evaluate(()=>window.calls),['logout'])
+  await coverage?.finish(page)
   await context.close()
  }
  coverage?.write()
- console.log('PASS 24 localized topbar layouts and their same-portal links / logout actions')
+ console.log('PASS 24 localized topbar layouts, same-portal links and logout, plus 2 unavailable push chunk checks')
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

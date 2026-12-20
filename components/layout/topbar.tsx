@@ -5,7 +5,7 @@ import Link from "next/link"
 import {usePathname} from "next/navigation"
 import { useAuth,useDisplayName } from "@/lib/providers"
 import { signOut } from "@/lib/actions/auth"
-import { disablePushNotifications } from "@/lib/push-client"
+import { withRequestDeadline } from "@/lib/request-deadline"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 
 const topbarCopy={
@@ -43,7 +43,10 @@ export function Topbar({notificationMissed=0,adminAiAction,locale="nl"}:{notific
     type="button"
     disabled={loggingOut}
     onClick={()=>startLogout(async()=>{
-      await disablePushNotifications(1800).catch(()=>{})
+      // Push cleanup is only needed on logout; do not make every screen load it.
+      // An unavailable or stale lazy chunk must never block signing out.
+      const push=await withRequestDeadline(1000,()=>import("@/lib/push-client")).catch(()=>null)
+      await push?.disablePushNotifications(1800).catch(()=>{})
       await signOut()
     })}
     className="rounded-lg border px-2 py-1.5 text-[11px] disabled:opacity-50 sm:p-2 sm:text-sm"

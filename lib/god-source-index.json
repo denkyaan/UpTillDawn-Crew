@@ -2650,7 +2650,7 @@
 {"file":"components/layout/topbar.tsx","line":30,"kind":"Link","label":"Up Till Dawn","handler":"href={administration?\"/portals/administration\":promotion?\"/portals/promotion\":isAdmin?\"/admin\":\"/\"}"},
 {"file":"components/layout/topbar.tsx","line":37,"kind":"Link","label":"{copy.notifications} 🔔 {notificationMissed>0&& {notificationMissed>99?\"99+\":notificationMissed} }","handler":"href={administration?\"/portals/administration/modules/notifications\":promotion?\"/portals/promotion/notifications\":\"/notifications\"}"},
 {"file":"components/layout/topbar.tsx","line":41,"kind":"Link","label":"{copy.profile}","handler":"href={administration?\"/portals/administration/profile\":promotion?\"/portals/promotion/profile\":\"/settings\"}"},
-{"file":"components/layout/topbar.tsx","line":42,"kind":"button","label":"{loggingOut?\"…\":copy.logout}","handler":"onClick={()=>startLogout(async()=>{\n      await disablePushNotifications(1800).catch(()=>{})\n      await signOut()\n    })}"},
+{"file":"components/layout/topbar.tsx","line":42,"kind":"button","label":"{loggingOut?\"…\":copy.logout}","handler":"onClick={()=>startLogout(async()=>{\n      // Push cleanup is only needed on logout; do not make every screen load it.\n      // An unavailable or stale lazy chunk must never block signing out.\n      const push=await withR"},
 {"file":"components/lazy-client-bootstraps.tsx","line":21,"kind":"functie","label":"LazyPwaRegister","handler":"LazyPwaRegister"},
 {"file":"components/lazy-client-bootstraps.tsx","line":27,"kind":"functie","label":"LazyLocaleSync","handler":"LazyLocaleSync"},
 {"file":"components/locale-sync.tsx","line":71,"kind":"functie","label":"LocaleSync","handler":"LocaleSync"},
