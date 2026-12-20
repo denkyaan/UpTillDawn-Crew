@@ -729,3 +729,66 @@ test('original invoice actions do not write year zero or a due date outside the 
   }finally{delete globalThis.__financeContactFixture}
  }
 })
+
+test('Original invoice date and contact preflights stop at the request deadline',async t=>{
+ for(const action of ['updateInvoiceDates','updateDraftCounterparty'])
+ for(const blocked of ['admin_financial_documents','admin_counterparties'])await t.test(action+' / '+blocked,async t=>{
+  const started=Promise.withResolvers(),late=Promise.withResolvers(),writes=[]
+  let requestSignal
+  globalThis.__financeContactFixture={from(table){
+   const data=table==='admin_counterparties'
+    ?{id:party,kind:'customer',payment_terms_days:30}
+    :{id:other,status:'draft',kind:'sales_invoice',counterparty_id:party,issue_date:'2028-02-28'}
+   let retryMode
+   const q={eq:()=>q,select:()=>q,
+    retry(enabled){retryMode=enabled;return q},
+    abortSignal(signal){if(table===blocked)requestSignal=signal;return q},
+    async maybeSingle(){
+     if(table!==blocked)return {data,error:null}
+     started.resolve(retryMode)
+     return late.promise
+    },
+    update(value){writes.push(value);return q},
+    then(resolve,reject){return Promise.resolve({data:[{id:other}],error:null}).then(resolve,reject)}
+   }
+   return q
+  }}
+  const fd=new FormData()
+  for(const [name,value] of Object.entries({admin_finance_workspace:'office',document_id:other,counterparty_id:party,
+   issue_date:'2028-02-28',use_payment_terms:'on'}))fd.set(name,value)
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const saving=handlers[action](fd)
+   assert.equal(await started.promise,false)
+   t.mock.timers.tick(6000)
+   await assert.rejects(saving,{location:office+'?draftUnconfirmed=1'})
+   assert.equal(requestSignal?.aborted,true)
+   late.resolve({data:{id:party,kind:'customer',payment_terms_days:30},error:null})
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(writes,[])
+  }finally{delete globalThis.__financeContactFixture;late.resolve();t.mock.timers.reset()}
+ })
+})
+
+test('Original invoice preflights keep read failures in the current workspace and do not write',async()=>{
+ for(const action of ['updateInvoiceDates','updateDraftCounterparty'])
+ for(const blocked of ['admin_financial_documents','admin_counterparties']){
+  const reads=[]
+  globalThis.__financeContactFixture={from(table){
+   const q={eq:()=>q,select:()=>q,retry:()=>q,abortSignal:()=>q,update:()=>assert.fail('preflight failed'),
+    async maybeSingle(){
+     reads.push(table)
+     if(table===blocked)return {data:null,error:{code:'fixture_connection_lost'}}
+     return {data:{id:other,status:'draft',kind:'sales_invoice',counterparty_id:party,issue_date:'2028-02-28'},error:null}
+    }}
+   return q
+  }}
+  const fd=new FormData()
+  for(const [name,value] of Object.entries({admin_finance_workspace:'admin',document_id:other,counterparty_id:party,
+   issue_date:'2028-02-28',use_payment_terms:'on'}))fd.set(name,value)
+  try{
+   await assert.rejects(handlers[action](fd),{location:admin+'?draftUnconfirmed=1'})
+   assert.deepEqual(reads,blocked==='admin_financial_documents'?[blocked]:['admin_financial_documents',blocked])
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})

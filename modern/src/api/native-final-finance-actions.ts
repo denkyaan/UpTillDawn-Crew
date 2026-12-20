@@ -241,9 +241,9 @@ export async function finalFinanceResponse(
     const due=useTerms?financeDueDate(existing.issue_date,p!.payment_terms_days):undefined
     if(due===null)return error()
     req.signal.throwIfAborted()
-    return draftWriteResult(await confirmFinanceWrite(doc,()=>client.from("admin_financial_documents")
+    return draftWriteResult(await confirmFinanceWrite(doc,signal=>client.from("admin_financial_documents")
      .update({counterparty_id:partyId?uuid(partyId):null,...(useTerms?{due_date:due}:{} )})
-     .eq("id",doc).eq("status","draft").select("id")))
+     .eq("id",doc).eq("status","draft").select("id").retry(false).abortSignal(signal),undefined,req.signal))
    }
    case "updateInvoiceDates":{
     const doc=uuid(fd.get("document_id")),issue=str(fd,"issue_date")
@@ -260,9 +260,9 @@ export async function finalFinanceResponse(
      due=calculated
     }
     req.signal.throwIfAborted()
-    return draftWriteResult(await confirmFinanceWrite(doc,()=>client.from("admin_financial_documents")
+    return draftWriteResult(await confirmFinanceWrite(doc,signal=>client.from("admin_financial_documents")
      .update({issue_date:issue||null,due_date:due||null})
-     .eq("id",doc).eq("status","draft").select("id")))
+     .eq("id",doc).eq("status","draft").select("id").retry(false).abortSignal(signal),undefined,req.signal))
    }
    case "createPaymentReminder":{
     const doc=uuid(fd.get("document_id")),recipient=str(fd,"recipient_email")

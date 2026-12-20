@@ -530,3 +530,31 @@ test('payment reminder drafts and approvals stop before reading the ledger when 
   }
  }
 })
+
+for(const [action,values] of [
+ ['updateInvoiceDates',{issue_date:'2028-02-28',use_payment_terms:'on'}],
+ ['updateDraftCounterparty',{counterparty_id:party,use_payment_terms:'on'}],
+]){
+ test(action+' cancels the transport, does not retry and does not report a late save as confirmed',async()=>{
+  const cancel=new AbortController()
+  let enter,release,writeSignal,retryEnabled
+  const started=new Promise(resolve=>{enter=resolve})
+  const f=fixture({writeResult:details=>{
+   writeSignal=details.signal
+   retryEnabled=details.retryEnabled
+   return new Promise(resolve=>{release=resolve;enter()})
+  }})
+  const saving=run(f,action,{document_id:doc,...values},200,cancel.signal)
+  await started
+  cancel.abort()
+  let timeout
+  const result=await Promise.race([saving,new Promise(resolve=>{timeout=setTimeout(()=>resolve('hung'),100)})])
+  clearTimeout(timeout)
+  release({data:[{id:doc}],error:null})
+  await saving
+  assert.deepEqual(result,{redirect:base+'?draftUnconfirmed=1'})
+  assert.equal(writeSignal?.aborted,true)
+  assert.equal(retryEnabled,false)
+  assert.equal(f.changes.length,1)
+ })
+}

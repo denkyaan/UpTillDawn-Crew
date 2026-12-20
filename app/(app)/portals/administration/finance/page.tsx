@@ -291,21 +291,25 @@ async function updateDraftCounterparty(formData:FormData) {
  const useTerms=formData.get('use_payment_terms')==='on'
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(id)||(counterpartyId&&!uuid.test(counterpartyId)))redirect(location+'?error=1')
- const {data:document,error:documentError}=await supabase.from('admin_financial_documents').select('id,kind,status,issue_date').eq('id',id).maybeSingle()
- if(documentError||document?.id!==id||document.status!=='draft')redirect(location+'?error=1')
+ const documentRead=await withRequestDeadline(6000,signal=>supabase.from('admin_financial_documents').select('id,kind,status,issue_date').eq('id',id).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null)
+ if(!documentRead||documentRead.error)redirect(location+'?draftUnconfirmed=1')
+ const {data:document}=documentRead
+ if(document?.id!==id||document.status!=='draft')redirect(location+'?error=1')
  let calculatedDueDate:string|null=null
  if(useTerms&&(!counterpartyId||!document.issue_date||!['sales_invoice','purchase_invoice'].includes(document.kind)))redirect(location+'?error=1')
  if(useTerms&&!isFinanceCalendarDate(document.issue_date))redirect(location+'?error=1')
  if(counterpartyId){
-  const {data:party,error:partyError}=await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id',counterpartyId).maybeSingle()
-  if(partyError||party?.id!==counterpartyId||(document.kind==='sales_invoice'&&!['customer','both'].includes(party.kind))||(document.kind==='purchase_invoice'&&!['supplier','both'].includes(party.kind)))redirect(location+'?error=1')
+  const partyRead=await withRequestDeadline(6000,signal=>(supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id',counterpartyId).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null)
+  if(!partyRead||partyRead.error)redirect(location+'?draftUnconfirmed=1')
+  const {data:party}=partyRead
+  if(party?.id!==counterpartyId||(document.kind==='sales_invoice'&&!['customer','both'].includes(party.kind))||(document.kind==='purchase_invoice'&&!['supplier','both'].includes(party.kind)))redirect(location+'?error=1')
   if(useTerms){
    calculatedDueDate=financeDueDate(document.issue_date,party.payment_terms_days)
    if(calculatedDueDate===null)redirect(location+'?error=1')
   }
  }
  const patch=useTerms?{counterparty_id:counterpartyId||null,due_date:calculatedDueDate}:{counterparty_id:counterpartyId||null}
- const result=await confirmFinanceWrite(id,()=>supabase.from('admin_financial_documents').update(patch).eq('id',id).eq('status','draft').select('id'))
+ const result=await confirmFinanceWrite(id,signal=>supabase.from('admin_financial_documents').update(patch).eq('id',id).eq('status','draft').select('id').retry(false).abortSignal(signal))
  if(result==='rejected')redirect(location+'?error=1')
  if(result!=='saved')redirect(location+'?draftUnconfirmed=1')
  revalidatePath(officeFinancePath)
@@ -353,15 +357,19 @@ async function updateInvoiceDates(formData:FormData) {
  if(!uuid.test(id)||!validDate(issueDate)||!validDate(dueDate)||(dueDate&&(!issueDate||dueDate<issueDate)))redirect(location+'?error=1')
  if(useTerms){
   if(!issueDate)redirect(location+'?error=1')
-  const {data:document,error:documentError}=await supabase.from('admin_financial_documents').select('id,kind,counterparty_id').eq('id',id).eq('status','draft').maybeSingle()
-  if(documentError||document?.id!==id||!['sales_invoice','purchase_invoice'].includes(document.kind)||!document.counterparty_id)redirect(location+'?error=1')
-  const {data:party,error:partyError}=await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id',document.counterparty_id).maybeSingle()
-  if(partyError||party?.id!==document.counterparty_id||(document.kind==='sales_invoice'&&!['customer','both'].includes(party.kind))||(document.kind==='purchase_invoice'&&!['supplier','both'].includes(party.kind)))redirect(location+'?error=1')
+  const documentRead=await withRequestDeadline(6000,signal=>supabase.from('admin_financial_documents').select('id,kind,counterparty_id').eq('id',id).eq('status','draft').retry(false).abortSignal(signal).maybeSingle()).catch(()=>null)
+  if(!documentRead||documentRead.error)redirect(location+'?draftUnconfirmed=1')
+  const {data:document}=documentRead
+  if(document?.id!==id||!['sales_invoice','purchase_invoice'].includes(document.kind)||!document.counterparty_id)redirect(location+'?error=1')
+  const partyRead=await withRequestDeadline(6000,signal=>(supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id',document.counterparty_id).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null)
+  if(!partyRead||partyRead.error)redirect(location+'?draftUnconfirmed=1')
+  const {data:party}=partyRead
+  if(party?.id!==document.counterparty_id||(document.kind==='sales_invoice'&&!['customer','both'].includes(party.kind))||(document.kind==='purchase_invoice'&&!['supplier','both'].includes(party.kind)))redirect(location+'?error=1')
   const calculated=financeDueDate(issueDate,party.payment_terms_days)
   if(calculated===null)redirect(location+'?error=1')
   dueDate=calculated
  }
- const result=await confirmFinanceWrite(id,()=>supabase.from('admin_financial_documents').update({issue_date:issueDate||null,due_date:dueDate||null}).eq('id',id).eq('status','draft').select('id'))
+ const result=await confirmFinanceWrite(id,signal=>supabase.from('admin_financial_documents').update({issue_date:issueDate||null,due_date:dueDate||null}).eq('id',id).eq('status','draft').select('id').retry(false).abortSignal(signal))
  if(result==='rejected')redirect(location+'?error=1')
  if(result!=='saved')redirect(location+'?draftUnconfirmed=1')
  revalidatePath(officeFinancePath)
