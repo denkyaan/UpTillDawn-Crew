@@ -443,3 +443,43 @@ test('profile workplace limit counts selectable choices rather than duplicate, b
  }
  assert.ok(x.calls.every(c=>c.signal instanceof AbortSignal))
 })
+
+test('incomplete storage receipts never replace an existing profile photo',async t=>{
+ const x=setup(t)
+ for(const makeReceipt of [
+  target=>({data:{path:target,fullPath:'profile-photos/'+target,id:fixtureId}}),
+  ()=>({data:null,error:null}),
+  target=>({data:{path:target+'/other',fullPath:'profile-photos/'+target,id:fixtureId},error:null}),
+  target=>({data:{path:target,fullPath:'profile-photos/'+target},error:null}),
+  target=>({data:{path:target,fullPath:'profile-photos/'+target,id:'  '},error:null}),
+ ]){
+  x.calls.length=0
+  x.state.upload=makeReceipt
+  await assert.rejects(profile.saveOwnProfile(uid,staff,png,true),{message:'photo_upload_failed'})
+  assert.deepEqual(x.names(),['verify','upload','remove'])
+  assert.deepEqual(x.calls[2].paths,[x.calls[1].path])
+ }
+ x.calls.length=0
+ x.state.upload=okay
+ await profile.saveOwnProfile(uid,staff,png,true)
+ assert.deepEqual(x.names(),['verify','upload',update,preference,completion,mark])
+ assert.equal(x.calls[2].args.p_profile_photo_path,x.calls[1].path)
+})
+
+test('an upload rejected after its deadline cannot start a second save or leave another photo referenced',async t=>{
+ const x=setup(t),started=Promise.withResolvers(),reply=Promise.withResolvers()
+ x.state.upload=path=>{started.resolve(path);return reply.promise}
+ x.state.remove=Error('fixture storage temporarily unavailable')
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=assert.rejects(profile.saveOwnProfile(uid,staff,png,true),{message:'photo_upload_failed'})
+  const path=await started.promise
+  t.mock.timers.tick(12_000)
+  await result
+  assert.deepEqual(x.names(),['verify','upload'])
+  reply.reject(Error('connection interrupted'))
+  await new Promise(setImmediate)
+  assert.deepEqual(x.names(),['verify','upload','remove'])
+  assert.deepEqual(x.calls[2].paths,[path])
+ }finally{reply.resolve();t.mock.timers.reset()}
+})

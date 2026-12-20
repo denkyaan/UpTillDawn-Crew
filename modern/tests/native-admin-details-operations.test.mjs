@@ -104,7 +104,8 @@ test('operational case decisions use the exact submitted revision and preserve a
     action==='rejected'?{status:action,review_note:'Missing venue diagram'}:{status:action},
     [['id',id],['kind','permits'],['status','submitted'],['updated_at',base.updated_at]]]])
   }else assert.deepEqual(f.writes,[])
-  assert.equal(f.reads.length,action==='completed'?0:1)
+  const needsReview=action!=='completed'&&(action!=='rejected'||note.trim().length>=3)
+  assert.equal(f.reads.length,needsReview?1:0)
  }
 })
 

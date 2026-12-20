@@ -28,7 +28,7 @@ const tx=(id,workplace,kind,amount)=>({id,event_id:event,workplace_id:workplace,
  quantity:1,unit_price_cents:amount,total_cents:amount,sale_category:'merch',payment_method:'cash',notes:null,seller_id:null})
 const transactions=[tx('one',post,'sale',1400),tx('two',post,'refund',200),tx('three',sibling,'sale',500)]
 const registers=[{event_id:event,workplace_id:post,opening_cash_cents:500},{event_id:event,workplace_id:sibling,opening_cash_cents:800}]
-const state=(mode='normal')=>{
+const state=(mode='normal',period={start_at:instant,end_at:instant})=>{
  const observations=[]
  const bulk=mode==='portfolio-too-large'?{
   sales_transactions:Array.from({length:13_000},(_,i)=>({...transactions[0],id:'receipt-'+i})),
@@ -91,7 +91,7 @@ const state=(mode='normal')=>{
    })
   },
   from(table){
-   let rows=bulk?.[table]??(table==='events'?[{id:event,name:'Scoped event',start_at:instant,end_at:instant}]:
+   let rows=bulk?.[table]??(table==='events'?[{id:event,name:'Scoped event',...period}]:
     table==='workplaces'?places:table==='sales_transactions'?transactions:registers)
    const clauses=[]
    let readSignal
@@ -336,3 +336,29 @@ test('Original native sales export distinguishes source failures from a workbook
   }
  }
 })
+
+for(const [runtime,read] of Object.entries(readers)){
+ test(runtime+' sales workbook orders real event instants without dropping PostgreSQL microseconds',async()=>{
+  for(const [start,end,first,last] of [
+   ['2030-01-04T20:01:00Z','2030-01-04T20:01:00.000001Z','2030-01-04T20:01:00.000Z','2030-01-04T20:01:00.000001Z'],
+   ['2030-01-04T20:01:00.000001Z','2030-01-04T20:01:00Z',null,null],
+   ['2030-01-04T21:01:00.000009+01:00','2030-01-04T20:01:00.000010Z','2030-01-04T20:01:00.000009Z','2030-01-04T20:01:00.000010Z'],
+   ['2030-01-04T21:01:00.000010+01:00','2030-01-04T20:01:00.000009Z',null,null],
+   ['2030-01-04T21:01:00.000010+01:00','2030-01-04T20:01:00.00001Z','2030-01-04T20:01:00.000010Z','2030-01-04T20:01:00.000010Z'],
+   ['2026-10-25T02:59:59.999999+02:00','2026-10-25T02:00:00+01:00','2026-10-25T00:59:59.999999Z','2026-10-25T01:00:00.000Z'],
+  ]){
+   const f=state('normal',{start_at:start,end_at:end})
+   const result=await read(f.db,mkRequest())
+   assert.equal(result.status,first===null?503:200,start+' / '+end)
+   if(first===null){
+    assert.equal(result.headers.get('content-disposition'),null)
+    assert.ok(!f.observations.some(([name])=>name==='sellers'||name==='upt_own_register_admin_review_page'))
+   }else{
+    const wb=new ExcelJS.Workbook()
+    await wb.xlsx.load(Buffer.from(await result.arrayBuffer()))
+    assert.equal(wb.getWorksheet('Samenvatting').getCell('C2').value,first)
+    assert.equal(wb.getWorksheet('Samenvatting').getCell('C3').value,last)
+   }
+  }
+ })
+}

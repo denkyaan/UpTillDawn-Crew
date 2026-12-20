@@ -7,7 +7,7 @@ import {workHoursExportShifts} from "../../../lib/work-hours-export-shifts.ts"
 // calculation and audit are preserved. All reads remain user/RLS scoped.
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {allocateTime,type TimeSession,type TimeBreak,type Transition} from "../../../lib/crew-time.ts"
-import {salesExportTime,salesLocalTimeColumn,salesUtcTimeColumn} from "../../../lib/sales/recorded-time.ts"
+import {salesExportPeriod,salesExportTime,salesLocalTimeColumn,salesUtcTimeColumn} from "../../../lib/sales/recorded-time.ts"
 import {exportSellerNames} from "../../../lib/sales/export-seller-names.ts"
 import {readSalesExportPages} from "../../../lib/venue/sales-export-pages.ts"
 import {hoursExportReader} from "../../../lib/timesheets/export-pages.ts"
@@ -66,7 +66,7 @@ async function salesXlsx(db:SupabaseClient,request:Request,userId:string,signal:
   const query=(workplaceId?scoped.eq("workplace_id",workplaceId):scoped).order(order)
   return (order==="created_at"?query.order("id"):query).retry(false).abortSignal(readSignal).range(from,to) as unknown as PromiseLike<{data:Row[]|null,error:unknown,count:number|null}>
  },row=>row?.[order==="workplace_id"?"workplace_id":"id"],readSignal)
- let event:Row,eventTime:{start:NonNullable<ReturnType<typeof salesExportTime>>;end:NonNullable<ReturnType<typeof salesExportTime>>},tx:Row[],workplaces:Row[],staff:Map<string,string>,own:Cell[][],corrections:Cell[][],byWorkplace:Cell[][],closeout:NonNullable<ReturnType<typeof legacySalesCloseout>>
+ let event:Row,eventTime:NonNullable<ReturnType<typeof salesExportPeriod>>,tx:Row[],workplaces:Row[],staff:Map<string,string>,own:Cell[][],corrections:Cell[][],byWorkplace:Cell[][],closeout:NonNullable<ReturnType<typeof legacySalesCloseout>>
  try{
   const results=await exportReadGroup(signal,readSignal=>Promise.all([
    db.from("events").select("id,name,start_at,end_at").eq("id",eventId).retry(false).abortSignal(readSignal).single(),
@@ -80,9 +80,9 @@ async function salesXlsx(db:SupabaseClient,request:Request,userId:string,signal:
   if(evt?.error!==null||evt.data?.id!==eventId)throw Error("data_unavailable")
   if(transactions.length+cash.length+posts.length>MAX_SOURCE_ROWS)throw Error("source_too_large")
   const calculated=legacySalesCloseout(transactions,cash,eventId,workplaceId)
-  const start=salesExportTime(evt.data.start_at),end=salesExportTime(evt.data.end_at)
-  if(!calculated||!start||!end||start.utc>end.utc)throw Error("data_unavailable")
-  eventTime={start,end}
+  const period=salesExportPeriod(evt.data.start_at,evt.data.end_at)
+  if(!calculated||!period)throw Error("data_unavailable")
+  eventTime=period
   const ownReport=ownResult?.error===null?await ownRegisterExport(ownResult.data,eventId,(after,attempt)=>
    db.rpc("upt_own_register_admin_review_page",{p_event:eventId,...deskArgs,p_after_case:after}).retry(false).abortSignal(attempt),signal,workplaceId):null
   if(!ownReport)throw Error("data_unavailable")

@@ -34,3 +34,19 @@ test('a calendar rollover is not displayed as an actionable requested or schedul
   assert.equal(confirmedEarlyStartReviews([{...leap,[field]:'2026-02-29T13:45:00+01:00'}]),null)
  }
 })
+
+test('early-start reviews require an actual earlier instant and a reason, including equal displayed milliseconds',()=>{
+ for(const requested_start of [
+  '2026-12-19T14:00:00Z','2026-12-19T15:00:00+01:00','2026-12-19T14:00:00.000001Z',
+  '2026-12-19T19:30:01+05:30',
+ ])assert.equal(confirmedEarlyStartReviews([{...row,requested_start}]),null,requested_start)
+ for(const reason of ['', ' ', '\n\t'])assert.equal(confirmedEarlyStartReviews([{...row,reason}]),null,reason)
+ for(const [requested_start,scheduled_start] of [
+  ['2026-12-19T14:00:00Z','2026-12-19T14:00:00.000001Z'],
+  ['2026-12-19T15:00:00.000009+01:00','2026-12-19T14:00:00.000010Z'],
+  ['2026-10-25T02:45:00+02:00','2026-10-25T02:00:00+01:00'],
+ ]){
+  const valid={...row,requested_start,scheduled_start}
+  assert.deepEqual(confirmedEarlyStartReviews([valid]),[valid])
+ }
+})

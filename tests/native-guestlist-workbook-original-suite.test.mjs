@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {guestlistDeclaredWorksheetRows,nativeGuestlistImport,nativeGuestlistXlsx} from '../modern/src/api/native-original-guestlist.ts'
 
@@ -191,5 +192,14 @@ test('Guestlist imports keep shared-string indices and exact names after empty O
   const f=fixture()
   assert.deepEqual(await submit(f,file),[200,{inserted:1,duplicates:0,supplemented:0}])
   assert.deepEqual(f.writes,[{p_event:eventId,p_entries:expected,p_source_document:'gasten.xlsx'}])
+ }
+})
+
+test('Original and Worker declared worksheet preserve display names separately from phonetic guides',async()=>{
+ const fixtures=JSON.parse(readFileSync(new URL('../modern/tests/fixtures/guestlist-office-phonetic-variants.json',import.meta.url),'utf8'))
+ for(const [scenario,archive] of Object.entries(fixtures)){
+  const file=new File([Buffer.from(archive,'base64')],'fictieve gastlijst.xlsx')
+  assert.deepEqual(guestlistDeclaredWorksheetRows(await file.arrayBuffer()).map(row=>row.name),['山田 太郎','鈴木 花子'],scenario)
+  assert.deepEqual((await nativeGuestlistXlsx(file)).map(row=>row.name),['山田 太郎','鈴木 花子'],scenario)
  }
 })

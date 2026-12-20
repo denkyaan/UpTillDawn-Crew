@@ -4,7 +4,7 @@ import {administrativeExportAccess} from '@/lib/administration/export-access'
 import {NextResponse} from 'next/server'
 import ExcelJS from 'exceljs'
 import {createClient} from '@/lib/supabase/crew-server'
-import {salesExportTime,salesLocalTimeColumn,salesUtcTimeColumn} from '@/lib/sales/recorded-time'
+import {salesExportPeriod,salesExportTime,salesLocalTimeColumn,salesUtcTimeColumn} from '@/lib/sales/recorded-time'
 import {exportSellerNames} from '@/lib/sales/export-seller-names'
 import {readSalesExportPages} from '@/lib/venue/sales-export-pages'
 import {ownRegisterExport,ownRegisterCorrectionsTitle,ownRegisterCorrectionsWidths,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from '@/lib/sales/own-register-export'
@@ -72,10 +72,11 @@ async function exportSales(request:Request,signal:AbortSignal){
   const [eventResult,transactions,registers,workplaces,ownResult]=sales
   const event=eventResult.data
   const closeout=legacySalesCloseout(transactions,registers,eventId,workplaceId)
-  const start=salesExportTime(event.start_at),end=salesExportTime(event.end_at)
-  if(!closeout||!start||!end||start.utc>end.utc){
+  const eventTime=salesExportPeriod(event.start_at,event.end_at)
+  if(!closeout||!eventTime){
     return fail('Salesexport kon niet volledig worden geladen.',503)
   }
+  const {start,end}=eventTime
   const ownReport=ownResult?.error===null?await ownRegisterExport(ownResult.data,eventId,(after,attempt)=>
     s.rpc('upt_own_register_admin_review_page',{p_event:eventId,...deskArgs,p_after_case:after}).retry(false).abortSignal(attempt),signal,workplaceId):null
   if(!ownReport)return fail('Salesexport kon niet volledig worden geladen.',503)

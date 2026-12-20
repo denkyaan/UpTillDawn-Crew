@@ -377,3 +377,28 @@ test('missing optional cashier capabilities do not prevent normal catalogue and 
  assert.deepEqual(await (await f.handler(request('/receipt'+query(ref)))).json(),{status:'found',receipt})
  assert.deepEqual(f.calls,[['catalogue',scope],['receipt',ref]])
 })
+
+test('register keeps receipt proof separate from incomplete shift and catalogue screens',async t=>{
+ const bar={...scope,station:'bar'}
+ const tile={...bar,tileId:id(15)}
+ const complete='2026-12-20T19:16:00.123456+01:00'
+ for(const [label,call,override,status,wanted] of [
+  ['receipt timestamp',request('/receipt'+query(ref)),{receipt:async()=>({status:'found',receipt:{...receipt,recordedAt:complete}})},200,
+   {status:'found',receipt:{...receipt,recordedAt:complete}}],
+  ['receipt invalid calendar day',request('/receipt'+query(ref)),{receipt:async()=>({status:'found',receipt:{...receipt,recordedAt:'2026-02-29T19:16:00+01:00'}})},503],
+  ['receipt missing timestamp value',request('/receipt'+query(ref)),{receipt:async()=>({status:'found',receipt:{...receipt,recordedAt:undefined}})},503],
+  ['unconfirmed receipt service result',request('/receipt'+query(ref)),{receipt:async()=>null},503],
+  ['shift totals not available for current release',request('/shift-summary'+query(scope)),{},404],
+  ['tile photo service not available',request('/tile-photo'+query(tile)),{},404],
+  ['unconfirmed catalogue refresh',request('/catalogue'+query(scope)),{catalogue:async()=>null},503],
+  ['close service not available',request('/close-unbooked',{body:{ref,tenderClear:true}}),{closeUnbooked:undefined},404],
+  ['unsubmitted checkout form',request('/checkout',{body:'null'}),{},400],
+ ])await t.test(label,async()=>{
+  const f=fixture({override})
+  const response=await f.handler(call)
+  assert.equal(response.status,status)
+  assert.deepEqual(await response.json(),wanted??{status:'unavailable'})
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(f.calls,[],'no booking or unrelated follow-up is started')
+ })
+})

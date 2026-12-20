@@ -190,16 +190,16 @@ export async function finalOperationsActionResponse(
     return done({saved:true})
    }
    case "assignPromotionTask":{
-    if(fd.get("operation")==="classify"){
-     const scope=str(fd,"portal_scope")
+    if(checklistFormText(fd,"operation")==="classify"){
+     const scope=(checklistFormText(fd,"portal_scope")??"").trim()
      if(!["promotion","event_operations"].includes(scope))throw Error("Invalid work scope")
-     const assignment=uuid(fd.get("assignment_id"))
+     const assignment=uuid(checklistFormText(fd,"assignment_id"))
      const result=await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_classify_event_task_assignment",{p_assignment:assignment,p_scope:scope}),assignment,false,req.signal)
      if(result==="unconfirmed")throw new TaskSaveUnconfirmed()
      if(result)throw Error("Task classification failed")
      break
     }
-    const task=uuid(fd.get("task_id")),user=uuid(fd.get("user_id"))
+    const task=uuid(checklistFormText(fd,"task_id")),user=uuid(checklistFormText(fd,"user_id"))
     await withRequestDeadline(6000,async signal=>{
      const {data:t,error:te}=await client.from("tasks").select("id,event_id").eq("id",task)
       .retry(false).abortSignal(signal).maybeSingle()
@@ -219,7 +219,7 @@ export async function finalOperationsActionResponse(
     break
    }
    case "removePromotionAssignment":{
-    const assignment=uuid(fd.get("assignment_id"))
+    const assignment=uuid(checklistFormText(fd,"assignment_id"))
     await withRequestDeadline(6000,async signal=>{
      const {data,error}=await client.from("task_assignments").select("id,task_id,portal_scope")
       .eq("id",assignment).retry(false).abortSignal(signal).maybeSingle()

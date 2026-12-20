@@ -58,10 +58,10 @@ async function administrative(db:MegaDb,a:AuthContext,parent:AbortSignal,require
  },parent).catch(()=>{throw new AdministrationAccessUnavailable()})
  if(!allowed)throw Error("Administration assignment required")
 }
-const contactText=(fd:FormData,key:string)=>(checklistFormText(fd,key)??"").trim()
+const singleText=(fd:FormData,key:string)=>(checklistFormText(fd,key)??"").trim()
 function billingAddress(fd:FormData){
- const street_address=contactText(fd,"street_address"),postal_code=contactText(fd,"postal_code")
- const city=contactText(fd,"city"),country_code=contactText(fd,"country_code").toUpperCase()
+ const street_address=singleText(fd,"street_address"),postal_code=singleText(fd,"postal_code")
+ const city=singleText(fd,"city"),country_code=singleText(fd,"country_code").toUpperCase()
  if(street_address.length>300||postal_code.length>32||city.length>120||
   country_code&&!/^[A-Z]{2}$/.test(country_code)||
   /[\u0000-\u001f]/.test(street_address+postal_code+city))throw Error("Invalid address")
@@ -69,8 +69,8 @@ function billingAddress(fd:FormData){
   city:city||null,country_code:country_code||null}
 }
 function counterparty(fd:FormData){
- const name=contactText(fd,"name"),kind=contactText(fd,"kind"),vat=contactText(fd,"vat_number")
- const enterprise=contactText(fd,"enterprise_number"),email=contactText(fd,"email")
+ const name=singleText(fd,"name"),kind=singleText(fd,"kind"),vat=singleText(fd,"vat_number")
+ const enterprise=singleText(fd,"enterprise_number"),email=singleText(fd,"email")
  if(!name||name.length>200||vat.length>40||enterprise.length>40||
   !["customer","supplier","both"].includes(kind)||!emailValid(email))
   throw Error("Invalid counterparty")
@@ -279,41 +279,43 @@ export async function finalAdminDetailsResponse(
     return done()
    }
    case "saveCase":{
-    const kind=str(fd,"kind"),action=str(fd,"action")||"create"
+    const kind=singleText(fd,"kind"),action=singleText(fd,"action")||"create"
     if(!["logistics","permits","tasks"].includes(kind))throw Error("Invalid case type")
-    const table="admin_operational_obligations",id=str(fd,"id")
+    const table="admin_operational_obligations",id=singleText(fd,"id")
     if(action==="create"||action==="edit"){
-     const title=str(fd,"title"),details=str(fd,"details")
+     const title=singleText(fd,"title"),details=singleText(fd,"details")
      if(title.length<3||title.length>180||details.length>4000)throw Error("Invalid case")
-     const due=administrationDeadline(str(fd,"deadline"))
+     const due=administrationDeadline(singleText(fd,"deadline"))
      if(action==="create"){
-      const event=str(fd,"event")
+      const event=singleText(fd,"event")
       const eventId=event?uuid(event):null
       await confirmPlatformInsert((newId,signal)=>client.from(table).insert({
        id:newId,kind,title,details,event_id:eventId,due_at:due,created_by:actor.id
       }).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
      }else{
-      const status=str(fd,"status")
+      const status=singleText(fd,"status"),updatedAt=singleText(fd,"updated_at")
       if(!["open","rejected"].includes(status))throw Error("Invalid case state")
       await confirmPlatformRow(uuid(id).toLowerCase(),(rowId,signal)=>client.from(table).update({title,details,due_at:due})
        .eq("id",rowId).eq("kind",kind).eq("status",status)
-       .eq("updated_at",str(fd,"updated_at")).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
+       .eq("updated_at",updatedAt).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
      }
     }else{
      if(!["submitted","approved","rejected","completed"].includes(action))
       throw Error("Invalid case transition")
+     const status=singleText(fd,"status"),note=singleText(fd,"note"),updatedAt=singleText(fd,"updated_at")
+     if(note.length>2000||action==="rejected"&&note.length<3)throw Error("Reason missing")
      if(["approved","rejected"].includes(action)){
       await administrative(client,actor,req.signal,true)
       const {data,error}=await withRequestDeadline(3500,signal=>client.from(table).select("created_by")
        .eq("id",uuid(id)).eq("kind",kind).eq("status","submitted").retry(false).abortSignal(signal).maybeSingle(),req.signal)
        .catch(()=>{throw new AdministrationAccessUnavailable()})
-      if(error||!data)throw Error("Submitted case not found")
+      if(error!==null)throw new AdministrationAccessUnavailable()
+      if(data===null)throw Error("Submitted case not found")
+      if(typeof data?.created_by!=="string"||!data.created_by.trim())throw new AdministrationAccessUnavailable()
      }
-     const status=str(fd,"status"),note=str(fd,"note")
-     if(note.length>2000||action==="rejected"&&note.length<3)throw Error("Reason missing")
      const changes=action==="rejected"?{status:action,review_note:note}:{status:action}
      await confirmPlatformRow(uuid(id).toLowerCase(),(rowId,signal)=>client.from(table).update(changes).eq("id",rowId)
-      .eq("kind",kind).eq("status",status).eq("updated_at",str(fd,"updated_at"))
+      .eq("kind",kind).eq("status",status).eq("updated_at",updatedAt)
       .select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
     }
     return done()

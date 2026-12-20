@@ -831,3 +831,22 @@ test('declared guestlist worksheet survives ordinary XML spacing and never falls
   }
  }
 })
+
+test('guestlist import keeps displayed text without appending Excel pronunciation guides',async t=>{
+ const fixtures=JSON.parse(readFileSync(new URL('./fixtures/guestlist-office-phonetic-variants.json',import.meta.url),'utf8'))
+ for(const [scenario,archive] of Object.entries(fixtures)){
+  await t.test(scenario,async()=>{
+   const file=new File([Buffer.from(archive,'base64')],'fictieve gastlijst.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+   const store=db()
+   const response=await nativeGuestlistImport(store,event,request('/api/guestlist/import',form(file)))
+   assert.equal(response.status,200)
+   assert.deepEqual(await response.json(),{inserted:2,duplicates:0,supplemented:0})
+   const writes=store.calls.filter(call=>call.name==='upt_guestlist_import')
+   assert.equal(writes.length,1)
+   assert.deepEqual(writes[0].args.p_entries,[
+    {name:'山田 太郎',type:'artist',spots:'2',notes:'Côté accueil — «salut» & entrée',drinks:'',hospitality_notes:''},
+    {name:'鈴木 花子',type:'guest',spots:'1',notes:'',drinks:'',hospitality_notes:''},
+   ])
+  })
+ }
+})

@@ -331,6 +331,7 @@ export async function finalFinanceResponse(
     return result==="saved"?save():result==="unconfirmed"?unconfirmed():error()
    }
    case "updateFinancialStatus":{
+    if(!hasUnambiguousFinanceDraft(fd,["document_id","status"]))return error()
     const id=uuid(fd.get("document_id")),status=str(fd,"status")
     if(!(["review"].includes(status)||["approved","issued","paid","void"].includes(status)&&
       (actor.is_owner||await withRequestDeadline(3500,signal=>verifiedFinanceAdmin(client,actor,signal),req.signal))))return error()

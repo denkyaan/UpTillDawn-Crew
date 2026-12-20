@@ -52,7 +52,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     readWork(signal=>s.from('work_sessions').select('*')
       .eq('user_id',current.id).is('ended_at',null).retry(false).abortSignal(signal).maybeSingle()),
   ])
-  if(!eventRead||eventRead.error||!Array.isArray(eventRead.data)||!session||session.error!==null||!isOpenWorkSessionReceipt(session.data,current.id))
+  if(eventRead?.error!==null||!Array.isArray(eventRead.data)||!session||session.error!==null||!isOpenWorkSessionReceipt(session.data,current.id))
     return readRetry('operations',workReadFailure)
 
   const candidateEvents=eventRead.data
@@ -69,8 +69,8 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
         .eq('user_id',current.id).in('event_id',candidateEventIds).retry(false).abortSignal(signal))
       :{data:[],error:null},
   ])
-  if(!shifts||shifts.error||!Array.isArray(shifts.data))return readRetry('operations',workReadFailure)
-  if(!responsibility||responsibility.error||!Array.isArray(responsibility.data))return readRetry('scope',workReadFailure)
+  if(shifts?.error!==null||!Array.isArray(shifts.data))return readRetry('operations',workReadFailure)
+  if(responsibility?.error!==null||!Array.isArray(responsibility.data))return readRetry('scope',workReadFailure)
   const responsibleEventRows=responsibility.data||[]
   let operationalEventIds=isAdmin
     ? candidateEventIds
@@ -105,9 +105,9 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       .retry(false).abortSignal(signal)):{data:[],error:null},
   ])
 
-  if(!workplaces||workplaces.error||!Array.isArray(workplaces.data)||!pause||pause.error||
-    !ownCheckins||ownCheckins.error||!Array.isArray(ownCheckins.data)||
-    !ownCheckouts||ownCheckouts.error||!Array.isArray(ownCheckouts.data))
+  if(workplaces?.error!==null||!Array.isArray(workplaces.data)||pause?.error!==null||
+    ownCheckins?.error!==null||!Array.isArray(ownCheckins.data)||
+    ownCheckouts?.error!==null||!Array.isArray(ownCheckouts.data))
     return readRetry('operations',workReadFailure)
 
   // An assigned responsible lead may monitor their workplace without being
@@ -130,7 +130,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
         .eq('user_id',current.id).in('event_id',operationalEventIds).retry(false).abortSignal(signal))
       :{data:[],error:null},
   ])
-  if(!scopedAssignments||scopedAssignments.error||!Array.isArray(scopedAssignments.data))
+  if(scopedAssignments?.error!==null||!Array.isArray(scopedAssignments.data))
     return readRetry('scope',workReadFailure)
   const verifiedShift=verifiedSessionShift?.data
   if(!sessionShift&&expectedShift&&(!verifiedSessionShift||verifiedSessionShift.error!==null||
@@ -264,8 +264,8 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       : Promise.resolve({data:[],error:null}),
   ])
 
-  const alertsUnavailable=manager&&(Boolean(operationalAlerts?.error)||!Array.isArray(operationalAlerts?.data))
-  const confirmedTimeReviews=timeReviews&&!timeReviews.error?confirmedEarlyStartReviews(timeReviews.data):null
+  const alertsUnavailable=manager&&(operationalAlerts?.error!==null||!Array.isArray(operationalAlerts?.data))
+  const confirmedTimeReviews=timeReviews?.error===null?confirmedEarlyStartReviews(timeReviews.data):null
   const timeReviewsUnavailable=confirmedTimeReviews===null
   const timeReviewRetryNotice={
     nl:'Vroegstarts konden niet worden geladen. De andere werkgegevens zijn wel beschikbaar.',
@@ -360,14 +360,14 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
 
   if(manager){
     const liveResult=await liveRead
-    if(!liveResult?.error&&Array.isArray(liveResult?.data)){
+    if(liveResult?.error===null&&Array.isArray(liveResult.data)){
       liveSessions=liveResult.data.filter(row=>operationalEventIds.includes(row.event_id))
       const liveSessionIds=liveSessions.map(row=>row.session_id)
       if(!liveSessionIds.length)liveBreaks=[]
       else{
         const breaksResult=await withRequestDeadline(3400,signal=>s.from('break_sessions')
           .select('*').in('work_session_id',liveSessionIds).order('started_at').abortSignal(signal)).catch(()=>null)
-        if(!breaksResult?.error&&Array.isArray(breaksResult?.data))liveBreaks=breaksResult.data
+        if(breaksResult?.error===null&&Array.isArray(breaksResult.data))liveBreaks=breaksResult.data
       }
     }
 
@@ -376,7 +376,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const directoryRows=await Promise.all(directoryReads)
   const uniqueCrew=new Map<string,CrewDirectoryMember>()
   for(const row of directoryRows){
-    if(row?.error||!Array.isArray(row?.data)){
+    if(row?.error!==null||!Array.isArray(row.data)){
       crewDirectoryUnavailable=true
       continue
     }

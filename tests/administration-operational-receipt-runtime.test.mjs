@@ -80,6 +80,7 @@ async function run(runtime,f,fields,status,{signal}={}){
  const json=await response.json()
  assert.equal(json.refresh,status===200?true:undefined)
  if(status===409)assert.equal(json.code,'platform_operation_unknown')
+ if(status===503)assert.equal(json.code,'action_unavailable')
 }
 for(const runtime of ['Next','Main']){
  test(runtime+' distinguishes confirmed creates, edits and reviews from an unrelated or absent receipt',async()=>{
@@ -270,14 +271,14 @@ test('Main work queue publishes the confirmed winter and summer deadlines and se
 })
 
 test('Main work queue does not change unavailable or insufficiently documented case decisions',async()=>{
- for(const [options,fields] of [
-  [{admin:true,lookup:{data:null,error:null}},{action:'approved'}],
-  [{admin:true,lookup:{data:{created_by:actor},error:{code:'57014'}}},{action:'approved'}],
-  [{admin:true},{action:'rejected',note:' '}],
+ for(const [options,fields,expected,lookedUp] of [
+  [{admin:true,lookup:{data:null,error:null}},{action:'approved'},422,true],
+  [{admin:true,lookup:{data:{created_by:actor},error:{code:'57014'}}},{action:'approved'},503,true],
+  [{admin:true},{action:'rejected',note:' '},422,false],
  ]){
   const f=fixture(options)
-  await run('Main',f,{id:selected,status:'submitted',...fields},422)
-  assert.deepEqual(f.reads,[{id:selected,kind:'permits',status:'submitted'}])
+  await run('Main',f,{id:selected,status:'submitted',...fields},expected)
+  assert.deepEqual(f.reads,lookedUp?[{id:selected,kind:'permits',status:'submitted'}]:[])
   noEffects(f)
  }
 })

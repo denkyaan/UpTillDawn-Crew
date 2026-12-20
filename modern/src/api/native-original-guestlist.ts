@@ -74,7 +74,9 @@ function attr(s:string,key:string){
  return found?xmlText(found[1]):""
 }
 function textNodes(s:string){
- return [...s.matchAll(/<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g)].map(v=>xmlText(v[1]??"")).join("")
+ // Phonetic runs annotate the displayed text; they are not part of it.
+ return [...s.matchAll(/<rPh(?:\s[^>]*?)?(?:\/>|>[\s\S]*?<\/rPh>)|<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g)]
+  .map(v=>xmlText(v[1]??"")).join("")
 }
 const spreadsheetNamespace="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 const workbookLinkNamespace="http://schemas.openxmlformats.org/officeDocument/2006/relationships"

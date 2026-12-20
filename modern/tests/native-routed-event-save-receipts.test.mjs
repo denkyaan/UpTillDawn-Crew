@@ -1379,3 +1379,220 @@ test('Main contact directory saves exact fields in its originating page or inlin
   }
  }
 })
+
+test('Main work queue uses exact case revisions, recovers unavailable review reads and rejects conflicting form controls',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const version='2035-09-10T12:00:00.123456Z'
+ const id='components/administration/operational-work-queue.tsx#saveCase'
+ const patch={title:'Fixture stage plan',details:'Check entry',due_at:'2026-03-29T21:59:59.000Z'}
+ const base={kind:'permits',id:workplace,status:'open',updated_at:version}
+ for(const [command,fields,expected] of [
+  ['create',{kind:'logistics',title:' Fixture stage plan ',details:' Check entry ',deadline:'2026-03-29',event},{...patch,event_id:event,created_by:actor,kind:'logistics'}],
+  ['edit',{...base,status:'rejected',action:'edit',title:' Fixture stage plan ',details:' Check entry ',deadline:'2026-03-29'},patch],
+  ['submitted',{...base,action:'submitted'},{status:'submitted'}],
+  ['approved',{...base,status:'submitted',action:'approved'},{status:'approved'}],
+  ['rejected',{...base,status:'submitted',action:'rejected',note:' Fixture attachment pending '},{status:'rejected',review_note:'Fixture attachment pending'}],
+  ['completed',{...base,status:'approved',action:'completed'},{status:'completed'}],
+ ]){
+  const review=command==='approved'||command==='rejected'
+  for(const [mode,status,control] of [
+   ['saved',200],['unknown',409],['mismatch',409],['rejected',422],
+   ...(review?[['review temporarily unavailable',503],['malformed review',503],['missing review',422]]:[]),
+   ...Object.keys(fields).flatMap(key=>[['duplicate',422,key],['file',422,key]]),
+  ]){
+   const reads=[],writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([{id:actor,role:'admin',effective_role:'admin',
+     approved:true,account_blocked:false,is_owner:false}])
+    if(name==='upt_is_admin')return Response.json(true)
+    assert.equal(name,'admin_operational_obligations')
+    const param=(name,value)=>assert.equal(url.searchParams.get(name),value)
+    if(req.method==='GET'){
+     param('id','eq.'+workplace);param('kind','eq.permits');param('status','eq.submitted');param('select','created_by')
+     reads.push(name)
+     if(mode==='review temporarily unavailable')return Response.json({code:'57014'},{status:400})
+     if(mode==='missing review')return Response.json([])
+     return Response.json([{created_by:mode==='malformed review'?null:other}])
+    }
+    assert.equal(req.method,command==='create'?'POST':'PATCH')
+    const updating=command!=='create'
+    param('id',updating?'eq.'+workplace:null);param('kind',updating?'eq.permits':null)
+    param('status',updating?'eq.'+fields.status:null);param('updated_at',updating?'eq.'+version:null);param('select','id')
+    const {id:created,...row}=await req.json()
+    if(updating)assert.equal(created,undefined)
+    else assert.match(created,/^[a-f0-9-]{36}$/)
+    writes.push(row)
+    if(mode==='rejected')return Response.json({code:'23514'},{status:400})
+    if(mode==='unknown')return Response.json(null)
+    return Response.json({id:mode==='mismatch'?other:updating?workplace:created})
+   }
+   const fd=new FormData(),body=new FormData()
+   for(const [key,value] of Object.entries(fields))fd.set(key,value)
+   if(mode==='duplicate')fd.append(control,control==='id'||control==='event'?other:'Conflicting value')
+   if(mode==='file')fd.set(control,new File(['fixture'],'draft.txt'))
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json(),label=[command,mode,control,JSON.stringify(result)].join(' ')
+   assert.equal(res.status,status,label)
+   assert.equal(result.redirect,undefined,label)
+   assert.equal(result.refresh===true,status===200,label)
+   assert.deepEqual(reads,review&&!control?['admin_operational_obligations']:[],label)
+   assert.deepEqual(writes,control||['review temporarily unavailable','malformed review','missing review'].includes(mode)?[]:[expected],label)
+   if(status!==200)assert.equal(result.code,status===409?'platform_operation_unknown':status===503?'action_unavailable':'action_failed',label)
+  }
+ }
+})
+
+test('Main finance document review, approval, issue and void keep the exact current status and reject conflicting controls',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const id='app/(app)/portals/administration/finance/page.tsx#updateFinancialStatus'
+ for(const adminView of [false,true])for(const [current,next] of [
+  ['draft','review'],['review','approved'],['approved','issued'],['issued','void'],
+ ]){
+  const destination=adminView?'/admin/management/finance':'/portals/administration/finance'
+  for(const [mode,query,control] of [
+   ['saved',''],['conflicting returned row','?draftUnconfirmed=1'],['wrong returned status','?draftUnconfirmed=1'],
+   ['missing receipt','?draftUnconfirmed=1'],['rejection','?error=1'],
+   ['document temporarily unavailable','?error=1'],['invalid transition','?conflict=1'],
+   ...['document_id','status'].flatMap(field=>[['duplicate','?error=1',field],['file','?error=1',field]]),
+  ]){
+   const reads=[],writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([{id:actor,role:'admin',effective_role:'admin',
+     approved:true,account_blocked:false,is_owner:false}])
+    if(name==='upt_is_admin')return Response.json(true)
+    assert.equal(name,'admin_financial_documents')
+    assert.equal(url.searchParams.get('id'),'eq.'+workplace)
+    assert.equal(url.searchParams.get('select'),'id,status')
+    if(req.method==='GET'){
+     reads.push(name)
+     if(mode==='document temporarily unavailable')return Response.json({code:'57014'},{status:400})
+     return Response.json([{id:workplace,status:mode==='invalid transition'?'void':current}])
+    }
+    assert.equal(req.method,'PATCH')
+    assert.equal(url.searchParams.get('status'),'eq.'+current)
+    const row=await req.json()
+    writes.push(row)
+    if(mode==='rejection')return Response.json({code:'23514'},{status:400})
+    if(mode==='missing receipt')return Response.json([])
+    return Response.json([{id:mode==='conflicting returned row'?other:workplace,status:mode==='wrong returned status'?current:next}])
+   }
+   const fd=new FormData(),body=new FormData()
+   fd.set('document_id',workplace);fd.set('status',next)
+   if(adminView)fd.set('admin_finance_workspace','admin')
+   if(mode==='duplicate')fd.append(control,control==='document_id'?other:'review')
+   if(mode==='file')fd.set(control,new File(['fixture'],'draft.txt'))
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json(),label=[current,next,mode,control,JSON.stringify(result)].join(' ')
+   assert.equal(res.status,200,label)
+   assert.equal(result.redirect,destination+query,label)
+   assert.deepEqual(reads,control?[]:['admin_financial_documents'],label)
+   const noWrite=control||mode==='document temporarily unavailable'||mode==='invalid transition'
+   if(noWrite)assert.deepEqual(writes,[],label)
+   else{
+    assert.equal(writes.length,1,label)
+    assert.equal(writes[0].status,next,label)
+    if(next==='approved'){
+     assert.equal(writes[0].approved_by,actor,label)
+     assert.ok(Number.isFinite(Date.parse(writes[0].approved_at)),label)
+    }else assert.deepEqual(writes[0],{status:next},label)
+   }
+  }
+ }
+})
+
+test('Main event Promotion task assignment, classification and removal keep the selected work scope and exact receipts',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const source='app/(app)/portals/administration/promotion-tasks/page.tsx#'
+ const cases=[
+  ['assignPromotionTask','upt_admin_assign_event_promotion_task',{task_id:workplace,user_id:other},
+   {p_task:workplace,p_user:other},key(83)],
+  ['assignPromotionTask','upt_admin_classify_event_task_assignment',{operation:'classify',assignment_id:workplace,portal_scope:'promotion'},
+   {p_assignment:workplace,p_scope:'promotion'},workplace],
+  ['assignPromotionTask','upt_admin_classify_event_task_assignment',{operation:'classify',assignment_id:workplace,portal_scope:'event_operations'},
+   {p_assignment:workplace,p_scope:'event_operations'},workplace],
+  ['removePromotionAssignment','upt_remove_task_assignment',{assignment_id:workplace},{p_assignment:workplace},null],
+ ]
+ for(const [command,target,fields,args,ack] of cases){
+  const assign=target==='upt_admin_assign_event_promotion_task',remove=target==='upt_remove_task_assignment'
+  for(const [mode,status,control] of [
+   ['saved',200],['unconfirmed',409],['rejected',422],
+   ...(assign?[['no current membership',422],['profile unavailable',422],['general task',422]]:[]),
+   ...(remove?[['scope moved',422],['general task',422],['ordinary promotion-only task',200]]:[]),
+   ...Object.keys(fields).flatMap(key=>[['duplicate',422,key],['file',422,key]]),
+  ]){
+   const reads=[],writes=[]
+   const localTask=remove?key(84):workplace
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([{id:actor,role:'admin',effective_role:'admin',
+     approved:true,account_blocked:false,is_owner:false}])
+    if(name==='upt_is_admin')return Response.json(true)
+    if(name===target){
+     assert.equal(req.method,'POST')
+     writes.push(await req.json())
+     if(mode==='rejected')return Response.json({code:'23514'},{status:400})
+     return Response.json(mode==='unconfirmed'?(target==='upt_admin_classify_event_task_assignment'?other:{unknown:true}):ack)
+    }
+    reads.push(name)
+    if(name==='upt_admin_profiles'){
+     assert.equal(req.method,'POST')
+     assert.equal(url.searchParams.get('id'),'eq.'+other)
+     assert.equal(url.searchParams.get('approved'),'eq.true')
+     if(mode==='profile unavailable')return Response.json({code:'57014'},{status:400})
+     return Response.json({id:other})
+    }
+    assert.equal(req.method,'GET')
+    if(name==='task_assignments'){
+     assert.equal(url.searchParams.get('id'),'eq.'+workplace)
+     return Response.json([{id:workplace,task_id:localTask,portal_scope:mode==='scope moved'?'event_operations':'promotion'}])
+    }
+    if(name==='tasks'){
+     assert.equal(url.searchParams.get('id'),'eq.'+localTask)
+     return Response.json([{id:localTask,event_id:['general task','ordinary promotion-only task'].includes(mode)?null:event,
+      promotion_only:mode==='ordinary promotion-only task'}])
+    }
+    assert.equal(name,'event_members')
+    assert.equal(url.searchParams.get('event_id'),'eq.'+event)
+    assert.equal(url.searchParams.get('user_id'),'eq.'+other)
+    return Response.json(mode==='no current membership'?[]:[{user_id:other}])
+   }
+   const fd=new FormData(),body=new FormData(),id=source+command
+   for(const [key,value] of Object.entries(fields))fd.set(key,value)
+   if(mode==='duplicate')fd.append(control,control.endsWith('_id')?actor:'Conflicting value')
+   if(mode==='file')fd.set(control,new File(['fixture'],'draft.txt'))
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json(),label=[target,mode,control,JSON.stringify(result)].join(' ')
+   assert.equal(res.status,status,label)
+   assert.equal(result.redirect,undefined,label)
+   assert.equal(result.refresh===true,status===200,label)
+   assert.deepEqual(writes,['saved','unconfirmed','rejected','ordinary promotion-only task'].includes(mode)?[args]:[],label)
+   const expectedReads=control?[]:assign?['tasks',...(mode==='general task'?[]:['event_members','upt_admin_profiles'])]:
+    remove?['task_assignments',...(mode==='scope moved'?[]:['tasks'])]:[]
+   assert.deepEqual(reads.sort(),expectedReads.sort(),label)
+   if(status===409)assert.equal(result.code,remove?'task_removal_unconfirmed':'task_save_unconfirmed',label)
+  }
+ }
+})

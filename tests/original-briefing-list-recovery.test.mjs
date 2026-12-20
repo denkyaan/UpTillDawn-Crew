@@ -55,12 +55,12 @@ async function render(overrides={},locale='en',options={}){
   responsible_assignments:ok([]),upt_visible_operational_profiles:ok([]),upt_responsible_event_members:ok([]),...overrides}
  const db={from(table){
   assert.ok(Object.hasOwn(tables,table),table)
-  const filters=[]
+  const filters=[],exclusions=[]
   let selection='*',signal,retried
-  const q={select(value){selection=value;return q},order(){return q},neq(){return q},
+  const q={select(value){selection=value;return q},order(){return q},neq(...filter){exclusions.push(filter);return q},
    eq(...filter){filters.push(filter);return q},lte(...filter){filters.push(filter);return q},gte(){return q},in(...filter){filters.push(filter);return q},
    retry(value){assert.equal(value,false);retried=value;return q},abortSignal(value){assert.ok(value instanceof AbortSignal);signal=value;return q},
-   then(resolve,reject){reads.push([table,filters]);const input=tables[table];return Promise.resolve(typeof input==='function'?input(selection,filters,{signal,retried}):input).then(resolve,reject)},
+   then(resolve,reject){reads.push([table,filters]);const input=tables[table];return Promise.resolve(typeof input==='function'?input(selection,filters,{signal,retried,exclusions}):input).then(resolve,reject)},
   }
   return q
  },rpc(name){return this.from(name)},storage:{from(bucket){assert.equal(bucket,'work-media');return {async createSignedUrls(paths,seconds){
@@ -399,4 +399,56 @@ test('Original manager briefing shows a same-page retry instead of invalid assig
   const recovered=await render(managerTables,locale,{role,params:{event,workplace}})
   assert.match(recovered.html,/data-briefing-create="true"/,role+' '+table)
  }
+})
+
+test('Original checks exact briefing versions before rendering one copy or requesting acknowledgement',async()=>{
+ for(const [table,idKey,ackTable,itemId,other] of [
+  ['briefings','briefing_id','briefing_acknowledgements',general,'Fixture personal instruction'],
+  ['personal_instructions','instruction_id','personal_instruction_acknowledgements',personal,'Fixture general briefing'],
+ ]){
+  const instruction=documents[table].data[0]
+  for(const rows of [
+   [instruction,{...instruction,version:instruction.version+1}],
+   [instruction,instruction],
+   [{...instruction,title:' '}],
+   [{...instruction,body:'\n '}],
+  ]){
+   const f=await render({...documents,[table]:ok(rows)},'en')
+   assert.match(f.html,/data-briefing-list-unavailable="true"/,table)
+   assert.ok(f.html.includes(other),table)
+   assert.equal(f.html.includes(instruction.title),false,table)
+  }
+
+  const current={[idKey]:itemId,version:2},previous={[idKey]:itemId,version:1}
+  for(const rows of [[{[idKey]:' ',version:2}],[{[idKey]:itemId,version:0}],[{[idKey]:itemId,version:-1}],[previous,previous]]){
+   const f=await render({...documents,[ackTable]:ok(rows)},'en')
+   assert.match(f.html,/data-briefing-acknowledgement-unavailable/,ackTable)
+   assert.ok(f.html.includes(instruction.title),ackTable)
+   assert.ok(f.html.includes(other),ackTable)
+   const confirm=table==='briefings'?'INSTRUCTIE GELEZEN':'Gelezen bevestigen'
+   assert.doesNotMatch(f.html,new RegExp('<button[^>]*>'+confirm+'</button>'),ackTable)
+  }
+
+  const confirmed=await render({...documents,[ackTable]:ok([previous,current])},'en')
+  assert.doesNotMatch(confirmed.html,/data-briefing-acknowledgement-unavailable/)
+  assert.match(confirmed.html,table==='briefings'?/<p>INSTRUCTIE GELEZEN<\/p>/:/<p>Gelezen<\/p>/)
+ }
+})
+
+test('Original briefing preselection ignores a declined shift but retains the admitted same-time shift',async t=>{
+ const other='96000000-0000-4000-8000-000000000008'
+ const choices=ok([{id:event,name:'Current event'},{id:other,name:'Declined event'}])
+ for(const locale of ['nl','en','fr','de'])await t.test(locale,async()=>{
+  for(const [response,expected] of [['declined',event],['accepted',other],['pending',other]]){
+   const {html}=await render({...managerTables,
+    events:columns=>columns==='id'?ok([{id:event},{id:other}]):choices,
+    shifts:(columns,_filters,{exclusions})=>{
+     if(columns!=='event_id')return ok([])
+     const rows=[{event_id:other,response_status:response,status:'scheduled'},{event_id:event,response_status:'accepted',status:'cancelled'}]
+     return ok(rows.filter(row=>exclusions.every(([field,value])=>row[field]!==value)).map(({event_id})=>({event_id})))
+    }
+   },locale,{role:'admin',params:{}})
+   assert.deepEqual(Array.from(html.matchAll(/data-fixture-default-event="([^"]*)"/g),match=>match[1]),[expected,expected])
+  }
+ })
 })

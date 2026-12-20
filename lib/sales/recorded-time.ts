@@ -1,4 +1,4 @@
-import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
+import {comparePostgresJsonTimestamps,postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 const offsetFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Brussels',timeZoneName:'longOffset'})
 export const salesLocalTimeColumn='Datum/tijd (Brussel)'
 export const salesUtcTimeColumn='Oorspronkelijk tijdstip (UTC)'
@@ -21,4 +21,13 @@ export function salesExportTime(value:unknown):{wallClock:Date;utc:string}|null{
  const iso=date.toISOString()
  const utc=recorded.subMillisecond?iso.slice(0,-1)+String(recorded.subMillisecond).padStart(3,'0')+'Z':iso
  return {wallClock:new Date(recorded.instant+minutes*60_000),utc}
+}
+
+// UTC text keeps the original precision, but timestamps with unequal
+// fractional lengths cannot be ordered correctly as strings.
+export function salesExportPeriod(startAt:unknown,endAt:unknown){
+ const order=comparePostgresJsonTimestamps(startAt,endAt)
+ if(order===null||order>0)return null
+ const start=salesExportTime(startAt),end=salesExportTime(endAt)
+ return start&&end?{start,end}:null
 }

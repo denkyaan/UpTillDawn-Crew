@@ -170,7 +170,14 @@ test('Worker incident event changes clear the old workplace and a disabled relea
 })
 
 test('Worker incident refuses to silently switch when an event or workplace disappears from the current shift',async t=>{
- const f=setup(t)
+ for(const [locale,expected] of [
+  ['nl',['Je gekozen evenement','Kies een andere werkplek']],
+  ['en',['Your selected event','Choose a different workplace']],
+  ['fr',['L’événement choisi','Choisissez un autre poste']],
+  ['de',['Die gewählte Veranstaltung','Wählen Sie einen anderen Arbeitsplatz']],
+ ])await t.test(locale,async sub=>{
+ const f=setup(sub)
+ f.storage.locale=locale
  try{
   for(const [type,selected,shifts,validEvent] of [
    ['event',['event-fixture','bar'],[{event_id:'other-event',workplace_id:'other-workplace'}],false],
@@ -188,7 +195,9 @@ test('Worker incident refuses to silently switch when an event or workplace disa
    form.props.onSubmit({preventDefault(){},currentTarget:{reset(){assert.fail('stale input must stay editable')}}})
    await new Promise(setImmediate)
    assert.deepEqual(f.received,[],type)
-   assert.ok(findNode(view,node=>node.type==='p'&&node.props.role==='status'),type)
+   const status=findNode(view,node=>node.type==='p'&&node.props.role==='status')
+   assert.ok(status,type)
+   assert.ok(status.props.children.startsWith(expected[validEvent?1:0]),type)
   }
   f.storage.stateIndex=0
   f.storage.inputState=['event-fixture','other-workplace']
@@ -201,4 +210,5 @@ test('Worker incident refuses to silently switch when an event or workplace disa
   assert.equal(f.received[0].eventId,'event-fixture')
   assert.equal(f.received[0].workplaceId,'other-workplace')
  }finally{f.cleanup()}
+ })
 })

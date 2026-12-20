@@ -47,8 +47,28 @@ function confirmedEventIds(result:{data:unknown;error:unknown},key:'event_id'|'i
 
 function completeInstruction(row:Tables<'briefings'>|Tables<'personal_instructions'>){
  return Boolean(row&&readNonemptyText(row.id)&&readNonemptyText(row.event_id)&&
-  typeof row.title==='string'&&typeof row.body==='string'&&Number.isSafeInteger(row.version)&&row.version>0&&
+  readNonemptyText(row.title)&&readNonemptyText(row.body)&&Number.isSafeInteger(row.version)&&row.version>0&&
   (row.workplace_id===null||readNonemptyText(row.workplace_id)))
+}
+
+function uniqueInstructions(rows:ReadonlyArray<Tables<'briefings'>|Tables<'personal_instructions'>>){
+ return new Set(rows.map(row=>row.id)).size===rows.length
+}
+
+function completeAcknowledgements<Row extends {version:number}>(
+ rows:Row[]|null,error:unknown,readKey:(row:Row)=>unknown,
+){
+ if(error!==null||!Array.isArray(rows))return false
+ const observed=new Map<string,Set<number>>()
+ for(const row of rows){
+  const key=row&&readKey(row)
+  if(!readNonemptyText(key)||!Number.isSafeInteger(row.version)||row.version<1)return false
+  const versions=observed.get(key)??new Set<number>()
+  if(versions.has(row.version))return false
+  versions.add(row.version)
+  observed.set(key,versions)
+ }
+ return true
 }
 
 export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string}>}){
@@ -86,14 +106,14 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   readBriefingPage(s.from('personal_instruction_acknowledgements').select('*').eq('user_id',user.id)),
   readBriefingPage(eventWindowQuery),readBriefingPage(ownMembershipQuery),
   readBriefingPage(s.from('events').select('id').neq('status','archived').lte('start_at','now').gte('end_at','now').order('start_at')),
-  readBriefingPage(s.from('shifts').select('event_id').eq('user_id',user.id).neq('status','cancelled').lte('scheduled_start','now').gte('scheduled_end','now').order('scheduled_start')),
+  readBriefingPage(s.from('shifts').select('event_id').eq('user_id',user.id).neq('status','cancelled').neq('response_status','declined').lte('scheduled_start','now').gte('scheduled_end','now').order('scheduled_start')),
  ])
  const windowIds=confirmedEventIds({data:eventWindows,error:windowError},'id')
  const membershipIds=confirmedEventIds({data:ownMemberships,error:membershipError},'event_id')
- const generalReady=briefError===null&&Array.isArray(briefs)&&briefs.every(completeInstruction)
- const personalReady=personalError===null&&Array.isArray(personal)&&personal.every(row=>completeInstruction(row)&&readNonemptyText(row.user_id))
- const generalAckReady=ackError===null&&Array.isArray(acks)&&acks.every(ack=>typeof ack?.briefing_id==='string'&&Number.isSafeInteger(ack.version))
- const personalAckReady=personalAckError===null&&Array.isArray(packs)&&packs.every(ack=>typeof ack?.instruction_id==='string'&&Number.isSafeInteger(ack.version))
+ const generalReady=briefError===null&&Array.isArray(briefs)&&briefs.every(completeInstruction)&&uniqueInstructions(briefs)
+ const personalReady=personalError===null&&Array.isArray(personal)&&personal.every(row=>completeInstruction(row)&&readNonemptyText(row.user_id))&&uniqueInstructions(personal)
+ const generalAckReady=completeAcknowledgements(acks,ackError,ack=>ack.briefing_id)
+ const personalAckReady=completeAcknowledgements(packs,personalAckError,ack=>ack.instruction_id)
  const audienceUnavailable=windowIds===null||(!isAdmin&&membershipIds===null)
  const listUnavailable=audienceUnavailable||!generalReady||!personalReady
  const readableEventIds=new Set(windowIds??[]),assignedEventIds=new Set(membershipIds??[])
