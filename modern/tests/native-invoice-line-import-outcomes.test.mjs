@@ -108,3 +108,55 @@ test('ticket sales import applies the current mapped event and records normalize
  assert.equal(conflict.status,409)
  assert.deepEqual(await conflict.json(),{error:'conflicting_sale'})
 })
+
+test('ticket import cancels a stalled upload without beginning a write',async()=>{
+ const controller=new AbortController()
+ let pulling, cancelled=false
+ const started=new Promise(resolve=>{pulling=resolve})
+ const stream=new ReadableStream({pull(){pulling();return new Promise(()=>{})},cancel(){cancelled=true}},{highWaterMark:0})
+ const req=new Request(MAIN_ORIGIN+'/api/administration/ticketing/import',{method:'POST',
+  headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','Content-Type':'multipart/form-data; boundary=tickets'},
+  body:stream,duplex:'half',signal:controller.signal})
+ const pending=nativeTicketSalesImport({rpc:()=>assert.fail('an incomplete upload must not dispatch')},req)
+ await started
+ controller.abort()
+ const failed=await pending
+ assert.equal(failed.status,503)
+ assert.deepEqual(await failed.json(),{error:'import_interrupted'})
+ assert.equal(cancelled,true)
+})
+
+test('ticket import sends one cancellable write and rejects a row count without an explicit success receipt',async()=>{
+ const csv='external_id,event_id,quantity,gross_amount,currency,sold_at\nfixture-sale,'+documentId+',1,10.00,EUR,2026-03-17T19:00:00Z\n'
+ const make=(signal)=>{const body=new FormData()
+  body.set('eventId',documentId);body.set('source','manual')
+  body.set('file',new File([csv],'ticket-flow.csv',{type:'text/csv'}))
+  return new Request(MAIN_ORIGIN+'/api/administration/ticketing/import',{method:'POST',headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body,signal})
+ }
+ let calls=0, signalAtDispatch, retryValue
+ const receipt={id:requestId,inserted:1,skipped:0}
+ let answer=()=>Promise.resolve({data:receipt})
+ const db={rpc(name){
+  assert.equal(name,'upt_import_ticket_sales');calls++
+  const query={retry(value){retryValue=value;return query},abortSignal(value){signalAtDispatch=value;return query},
+   then(resolve,reject){return answer().then(resolve,reject)}}
+  return query
+ }}
+ const missing=await nativeTicketSalesImport(db,make())
+ assert.equal(missing.status,503)
+ assert.deepEqual(await missing.json(),{error:'invalid_import_result'})
+ assert.equal(calls,1)
+ assert.equal(retryValue,false)
+ assert.ok(signalAtDispatch instanceof AbortSignal)
+ const controller=new AbortController()
+ let settle, dispatch
+ const begun=new Promise(resolve=>{dispatch=resolve})
+ answer=()=>{dispatch();return new Promise(resolve=>{settle=resolve})}
+ const pending=nativeTicketSalesImport(db,make(controller.signal))
+ await begun
+ controller.abort()
+ assert.equal((await pending).status,503)
+ assert.equal(signalAtDispatch.aborted,true)
+ settle({data:receipt,error:null})
+ assert.equal(calls,2,'a disconnected write must not be replayed')
+})

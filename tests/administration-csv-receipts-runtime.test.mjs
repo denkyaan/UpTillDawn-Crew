@@ -151,3 +151,50 @@ for(const [runtime,run] of [
  assert.deepEqual(f.writes,[['upt_import_ticket_sales',{p_event:eventId,p_source:'eventix',
   p_sha256:createHash('sha256').update(mappedCsv).digest('hex'),p_rows:rows.ticket}]])
 })
+
+test('Next ticket endpoint cancels a held multipart stream before any database dispatch',async t=>{
+ const f=fixture(t,{})
+ const controller=new AbortController()
+ let start,cancelled=false
+ const started=new Promise(resolve=>{start=resolve})
+ const upload=new ReadableStream({pull(){start();return new Promise(()=>{})},cancel(){cancelled=true}},{highWaterMark:0})
+ const source=new Request(origin+paths.ticket,{method:'POST',headers:{Origin:origin,'Content-Type':'multipart/form-data; boundary=tickets'},
+  body:upload,duplex:'half',signal:controller.signal})
+ const pending=ticket.POST(source)
+ await started
+ controller.abort()
+ const response=await pending
+ assert.equal(response.status,503)
+ assert.deepEqual(await response.json(),{error:'import_interrupted'})
+ assert.equal(cancelled,true)
+ assert.deepEqual(f.writes,[])
+})
+
+test('Next ticket endpoint rejects oversized and malformed forms before any database dispatch',async t=>{
+ const f=fixture(t,{})
+ const make=(headers,body)=>new Request(origin+paths.ticket,{method:'POST',headers:{Origin:origin,...headers},body})
+ const invalid=await ticket.POST(make({'Content-Type':'text/plain'},'not a form'))
+ assert.equal(invalid.status,400)
+ const tooLarge=await ticket.POST(make({'Content-Type':'multipart/form-data; boundary=tickets','Content-Length':'2100001'},'ignored'))
+ assert.equal(tooLarge.status,413)
+ assert.deepEqual(await tooLarge.json(),{error:'file_too_large'})
+ assert.deepEqual(f.writes,[])
+})
+
+test('Next ticket endpoint does not confirm an incomplete database response and never retries the import',async t=>{
+ const f=fixture(t,{})
+ let retries,signal
+ f.db.rpc=(name,args)=>{
+  f.writes.push([name,args])
+  const result={data:{id:importId,inserted:1,skipped:0}}
+  const q={retry(value){retries=value;return q},abortSignal(value){signal=value;return q},
+   then(resolve,reject){return Promise.resolve(result).then(resolve,reject)}}
+  return q
+ }
+ const response=await ticket.POST(request('ticket'))
+ assert.equal(response.status,503)
+ assert.deepEqual(await response.json(),{error:'invalid_import_result'})
+ expect(f,'ticket')
+ assert.equal(retries,false)
+ assert.ok(signal instanceof AbortSignal)
+})
