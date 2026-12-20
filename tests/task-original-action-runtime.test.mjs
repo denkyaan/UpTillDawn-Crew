@@ -33,35 +33,40 @@ const input=(desk,includeSecond=true)=>{
  return fd
 }
 
-function fixture(t,{role='admin',receipt=offline,read=ok(row),created=ok(task),eligible=true,active=true,responsible=true,available=true}={}){
+function fixture(t,{role='admin',receipt=offline,read=ok(row),created=ok(task),eligible=true,active=true,responsible=true,available=true,readAudience,readScope}={}){
  const calls=[],effects=[]
  globalThis.taskOriginalFixture={effects,db:{
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
-  rpc:async(name,args)=>{
+  rpc:(name,args)=>{
    if(name==='upt_current_profile')return ok([{approved:true,role}])
    if(name==='upt_current_effective_role')return ok(role)
    calls.push([name,args])
-   if(name==='upt_feature_allowed')return ok(true)
+   if(name==='upt_feature_allowed')return readScope?readScope('feature',ok(true)):ok(true)
    if(name==='upt_create_assigned_task')return created
    assert.equal(name,'upt_assign_task')
    return receipt
   },
   from:table=>{
    const filters=[]
+   let readSignal,retryMode
    const query={
     select:()=>query,
     eq:(column,value)=>{filters.push([column,value]);return query},
     neq:(column,value)=>{filters.push([column,value]);return query},
     in:(column,value)=>{filters.push([column,value]);return query},
-    retry:enabled=>{assert.equal(enabled,false);return query},
-    abortSignal:signal=>{assert.equal(signal.aborted,false);return query},
-    single:async()=>{
+    retry:enabled=>{assert.equal(enabled,false);retryMode=enabled;return query},
+    abortSignal:signal=>{assert.equal(signal.aborted,false);readSignal=signal;return query},
+    single:()=>{
      assert.equal(table,'workplaces')
      assert.deepEqual(filters,[['id',workplace]])
-     return ok({event_id:event,is_active:active})
+     const answer=ok({event_id:event,is_active:active})
+     return readScope?readScope(table,answer):answer
     },
-    maybeSingle:async()=>{
-     if(table==='responsible_assignments')return ok(responsible?{workplace_id:workplace}:null)
+    maybeSingle:()=>{
+     if(table==='responsible_assignments'){
+      const answer=ok(responsible?{workplace_id:workplace}:null)
+      return readScope?readScope(table,answer):answer
+     }
      if(table==='tasks')return ok({id:task})
      assert.equal(table,'task_assignments')
      calls.push(['assignment_read',filters])
@@ -71,7 +76,8 @@ function fixture(t,{role='admin',receipt=offline,read=ok(row),created=ok(task),e
      assert.ok(['event_members','event_availability','shifts'].includes(table))
      assert.deepEqual(filters.at(-1),['user_id',[first,second]])
      const include=table==='shifts'?eligible:table==='event_availability'?available:true
-     return Promise.resolve(ok((include?[first,second]:[first]).map(user_id=>({user_id})))).then(resolve,reject)
+     const normal=ok((include?[first,second]:[first]).map(user_id=>({user_id})))
+     return Promise.resolve(readAudience?readAudience(table,{signal:readSignal,retryMode,normal}):normal).then(resolve,reject)
     },
     delete:()=>{calls.push(['delete',table]);return query},
    }
@@ -292,5 +298,75 @@ for(const mode of ['confirmed','recovered','rejected','uncertain','unconfirmed-c
   assert.deepEqual(taskDeletes,['confirmed','recovered','uncertain'].includes(mode)?[]:[task])
   assert.deepEqual(metadataDeletes,['confirmed','recovered','uncertain'].includes(mode)?[]:[uploads[0]])
   assert.deepEqual(removed,mode==='rejected'?[uploads[1],uploads[0]]:mode==='unconfirmed-cleanup'?[uploads[1]]:[])
+ })
+}
+
+test('original task stops a stalled crew availability check without a late assignment',async t=>{
+ const started=Promise.withResolvers(),release=Promise.withResolvers(),readSignals=[]
+ const f=fixture(t,{readAudience:(table,details)=>{
+  readSignals.push(details)
+  if(table==='event_availability'){started.resolve(details);return release.promise.then(()=>details.normal)}
+  return details.normal
+ }})
+ t.mock.timers.enable({apis:['setTimeout']})
+ const saved=createTask(input())
+ const transport=await started.promise
+ try{
+  assert.equal(transport.retryMode,false)
+  t.mock.timers.tick(3500)
+  await assert.rejects(saved,/De aanvraag kon niet worden verwerkt/)
+  assert.equal(transport.signal?.aborted,true)
+ }finally{
+  release.resolve()
+  await saved.catch(()=>{})
+  t.mock.timers.reset()
+ }
+ assert.equal(readSignals.length,2)
+ assert.equal(readSignals[0].signal,readSignals[1].signal)
+ assert.deepEqual(f.calls,[])
+ assert.deepEqual(f.effects,[])
+})
+
+test('original task distinguishes missing eligible data from a failed audience check and writes neither',async t=>{
+ for(const source of ['event_members','event_availability']){
+  for(const unavailable of [false,true]){
+   const f=fixture(t,{readAudience:(table,details)=>table!==source?details.normal:
+     unavailable?{data:null,error:{code:'FETCH_ERROR'}}:ok(null)})
+   const message=unavailable?/Opslaan mislukt/:/Selecteer alleen toegevoegde medewerkers/
+   await assert.rejects(createTask(input()),message)
+   assert.deepEqual(f.calls,[])
+   assert.deepEqual(f.effects,[])
+  }
+ }
+})
+
+for(const blocked of ['workplaces','responsible_assignments','feature','shifts']){
+ test('original task stops a stalled '+blocked+' check before creating a task',async t=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  let retries,signal,attempts=0
+  const pause=(stage,normal)=>{
+   if(stage!==blocked)return normal
+   return {
+    retry(value){retries=value;return this},
+    abortSignal(value){signal=value;return this},
+    then(resolve,reject){attempts++;started.resolve();return release.promise.then(()=>normal).then(resolve,reject)}
+   }
+  }
+  const f=fixture(t,{role:'responsible_lead',receipt:ok(assignment),readScope:pause,
+   readAudience:(name,d)=>name==='shifts'&&name===blocked
+    ?(retries=d.retryMode,signal=d.signal,attempts++,started.resolve(),release.promise.then(()=>d.normal)):d.normal})
+  t.mock.timers.enable({apis:['setTimeout']})
+  const saved=createTask(input(workplace))
+  await started.promise
+  try{
+   assert.equal(retries,false)
+   assert.ok(signal instanceof AbortSignal)
+   t.mock.timers.tick(3500)
+   await assert.rejects(saved,/De aanvraag kon niet worden verwerkt/)
+   assert.equal(signal.aborted,true)
+  }finally{release.resolve();await saved.catch(()=>{});t.mock.timers.reset()}
+  assert.equal(attempts,1)
+  assert.ok(f.calls.every(([name])=>name==='upt_feature_allowed'))
+  assert.deepEqual(f.effects,[])
  })
 }

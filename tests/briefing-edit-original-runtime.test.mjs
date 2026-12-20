@@ -256,3 +256,59 @@ test('original briefing and instruction do not save into a different event from 
   assert.deepEqual(f.effects,[])
  }
 })
+
+for(const [action,role,route,blocked] of [
+ [createBriefing,'admin',true,'workplace'],
+ [createPersonalInstruction,'admin',true,'workplace'],
+ [createBriefing,'responsible_lead',false,'event-manager'],
+ [createPersonalInstruction,'responsible_lead',false,'feature'],
+ [createPersonalInstruction,'admin',false,'recipient'],
+ [updateBriefing,'admin',false,'current'],
+ [updatePersonalInstruction,'admin',false,'current'],
+]){
+ test(action.name+' stops at a stalled '+blocked+' read before writing or uploading',async t=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers(),effects=[],writes=[]
+  let signal,retries,attempts=0
+  const read=(stage,data)=>stage!==blocked?ok(data):{
+   retry(value){retries=value;return this},
+   abortSignal(value){signal=value;return this},
+   then(resolve,reject){attempts++;started.resolve();return release.promise.then(()=>ok(data)).then(resolve,reject)}
+  }
+  globalThis.briefingEditFixture={effects,db:{
+   auth:{getUser:async()=>ok({user:{id:actor}})},
+   rpc(name,args){
+    if(name==='upt_current_profile')return ok([{approved:true,role}])
+    if(name==='upt_current_effective_role')return ok(role)
+    assert.equal(name,'upt_feature_allowed')
+    assert.equal(args.p_event,event)
+    return read('feature',true)
+   },
+   from(table){
+    let fields
+    const q={
+     select(value){fields=value;return q},eq(){return q},in(){return q},
+     single(){return table==='workplaces'?read('workplace',{event_id:event}):read('current',{event_id:event,workplace_id:null})},
+     maybeSingle(){assert.equal(table,'event_members');return fields==='event_id'?read('event-manager',{event_id:event}):read('recipient',{user_id:recipient})},
+     insert(){writes.push(table);assert.fail('read must finish before insert')},
+     update(){writes.push(table);assert.fail('read must finish before update')},
+    }
+    return q
+   },
+   storage:{from(){writes.push('storage');assert.fail('read must finish before upload')}},
+  }}
+  t.after(()=>delete globalThis.briefingEditFixture)
+  t.mock.timers.enable({apis:['setTimeout']})
+  const saving=action(newForm(route))
+  await started.promise
+  try{
+   assert.equal(retries,false)
+   assert.ok(signal instanceof AbortSignal)
+   t.mock.timers.tick(3500)
+   await assert.rejects(saving,/De aanvraag kon niet worden verwerkt/)
+   assert.equal(signal.aborted,true)
+  }finally{release.resolve();await saving.catch(()=>{});t.mock.timers.reset()}
+  assert.equal(attempts,1)
+  assert.deepEqual(writes,[])
+  assert.deepEqual(effects,[])
+ })
+}

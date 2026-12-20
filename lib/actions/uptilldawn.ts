@@ -76,6 +76,9 @@ async function approvedClient(){
 }
 function check(error:{code?:string}|null){if(error){console.error('[Crew mutation]',{code:error.code});throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')}}
 function requireManager(role:string){if(!['admin','responsible_lead'].includes(role))throw new Error('Geen toegang.')}
+function crewPreflight<T>(read:(signal:AbortSignal)=>PromiseLike<T>){
+ return withRequestDeadline(3500,read).catch(()=>{throw new Error('De aanvraag kon niet worden verwerkt. Probeer opnieuw.')})
+}
 async function requireEventManager(
  s: Awaited<ReturnType<typeof createClient>>,
  userId: string,
@@ -84,12 +87,12 @@ async function requireEventManager(
 ){
  if(role==='admin')return
  if(role!=='responsible_lead')throw new Error('Geen toegang.')
- const {data,error}=await s.from('event_members')
+ const {data,error}=await crewPreflight(signal=>requestQueryOnce(s.from('event_members')
   .select('event_id')
   .eq('event_id',eventId)
   .eq('user_id',userId)
   .in('event_role',['responsible_lead','admin'])
-  .maybeSingle()
+  .maybeSingle(),signal))
  check(error)
  if(!data)throw new Error('Je bent niet als verantwoordelijke aan dit evenement toegewezen.')
 }
@@ -101,11 +104,11 @@ async function requireFeature(
  workplaceId: string | null = null,
 ){
  if(role==='admin')return
- const {data,error}=await s.rpc('upt_feature_allowed',{
+ const {data,error}=await crewPreflight(signal=>requestQueryOnce(s.rpc('upt_feature_allowed',{
   p_feature:feature,
   p_event:eventId ?? undefined,
   p_workplace:workplaceId ?? undefined,
- })
+ }),signal))
  if(error||!data)throw new Error('Deze functie is voor jouw rol op dit moment niet beschikbaar.')
 }
 type WorkPhotoTarget = { type: 'briefing' | 'instruction' | 'task'; id: string }
@@ -582,7 +585,7 @@ export async function createBriefing(fd:FormData){
  const workplaceId=rawWorkplace?uuid.parse(rawWorkplace):null
  let eventId:string
  if(workplaceId){
-  const {data:w,error:wError}=await s.from('workplaces').select('event_id').eq('id',workplaceId).single()
+  const {data:w,error:wError}=await crewPreflight(signal=>requestQueryOnce(s.from('workplaces').select('event_id').eq('id',workplaceId).single(),signal))
   check(wError);if(!w)throw new Error('Werkplek niet gevonden.')
   eventId=uuid.parse(w.event_id)
   const selectedEvent=String(fd.get('event_id')??'').trim()
@@ -615,7 +618,7 @@ export async function createPersonalInstruction(fd:FormData){
  const workplaceId=rawWorkplace?uuid.parse(rawWorkplace):null
  let eventId:string
  if(workplaceId){
-  const {data:w,error:wError}=await s.from('workplaces').select('event_id').eq('id',workplaceId).single()
+  const {data:w,error:wError}=await crewPreflight(signal=>requestQueryOnce(s.from('workplaces').select('event_id').eq('id',workplaceId).single(),signal))
   check(wError);if(!w)throw new Error('Werkplek niet gevonden.')
   eventId=uuid.parse(w.event_id)
   const selectedEvent=String(fd.get('event_id')??'').trim()
@@ -626,11 +629,11 @@ export async function createPersonalInstruction(fd:FormData){
  await requireEventManager(s,user.id,profile.role,eventId)
  await requireFeature(s,profile.role,'briefings',eventId,workplaceId)
  const targetUser=uuid.parse(fd.get('user_id'))
- const {data:member,error:memberError}=await s.from('event_members')
+ const {data:member,error:memberError}=await crewPreflight(signal=>requestQueryOnce(s.from('event_members')
   .select('user_id')
   .eq('event_id',eventId)
   .eq('user_id',targetUser)
-  .maybeSingle()
+  .maybeSingle(),signal))
  check(memberError);if(!member)throw new Error('Selecteer personeel dat aan dit evenement is toegewezen.')
  const title=text.parse(fd.get('title'))
  const body=z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body'))
@@ -652,7 +655,7 @@ export async function updateBriefing(fd:FormData){
  const {s,user,profile}=await approvedClient()
  requireManager(profile.role)
  const id=uuid.parse(fd.get('id'))
- const {data:current,error:currentError}=await s.from('briefings').select('event_id,workplace_id').eq('id',id).single()
+ const {data:current,error:currentError}=await crewPreflight(signal=>requestQueryOnce(s.from('briefings').select('event_id,workplace_id').eq('id',id).single(),signal))
  check(currentError);if(!current)throw new Error('Instructie niet gevonden.')
  await requireEventManager(s,user.id,profile.role,current.event_id)
  await requireFeature(s,profile.role,'briefings',current.event_id,current.workplace_id)
@@ -670,7 +673,7 @@ export async function updatePersonalInstruction(fd:FormData){
  const {s,user,profile}=await approvedClient()
  requireManager(profile.role)
  const id=uuid.parse(fd.get('id'))
- const {data:current,error:currentError}=await s.from('personal_instructions').select('event_id,workplace_id').eq('id',id).single()
+ const {data:current,error:currentError}=await crewPreflight(signal=>requestQueryOnce(s.from('personal_instructions').select('event_id,workplace_id').eq('id',id).single(),signal))
  check(currentError);if(!current)throw new Error('Persoonlijke instructie niet gevonden.')
  await requireEventManager(s,user.id,profile.role,current.event_id)
  await requireFeature(s,profile.role,'briefings',current.event_id,current.workplace_id)
@@ -927,8 +930,9 @@ export async function createTask(fd:FormData){
  let eventId:string
  let workplaceId:string|null=null
  if(rawWorkplace){
-  workplaceId=uuid.parse(rawWorkplace)
-  const {data:w,error:wError}=await s.from('workplaces').select('event_id,is_active').eq('id',workplaceId).single()
+  const selectedWorkplace=uuid.parse(rawWorkplace)
+  workplaceId=selectedWorkplace
+  const {data:w,error:wError}=await crewPreflight(signal=>requestQueryOnce(s.from('workplaces').select('event_id,is_active').eq('id',selectedWorkplace).single(),signal))
   check(wError);if(!w||!w.is_active)throw new Error('Werkplek niet gevonden.')
   eventId=uuid.parse(w.event_id)
   const selectedEvent=String(fd.get('event_id')??'').trim()
@@ -938,12 +942,12 @@ export async function createTask(fd:FormData){
  }
  if(profile.role==='responsible_lead'){
   if(!workplaceId)throw new Error('Kies je toegewezen werkplek.')
-  const {data:assignment,error:assignmentError}=await s.from('responsible_assignments')
+  const {data:assignment,error:assignmentError}=await crewPreflight(signal=>requestQueryOnce(s.from('responsible_assignments')
    .select('workplace_id')
    .eq('event_id',eventId)
    .eq('workplace_id',workplaceId)
    .eq('user_id',user.id)
-   .maybeSingle()
+   .maybeSingle(),signal))
   check(assignmentError)
   if(!assignment)throw new Error('Je kunt alleen taken beheren binnen je eigen toegewezen werkplek.')
  }else{
@@ -952,21 +956,22 @@ export async function createTask(fd:FormData){
  await requireFeature(s,profile.role,'tasks',eventId,workplaceId)
  const userIds=[...new Set(fd.getAll('user_id').map(value=>uuid.parse(value)))]
  if(!userIds.length)throw new Error('Selecteer minstens één medewerker.')
- const [{data:members,error:memberError},{data:available,error:availabilityError}]=await Promise.all([
-  s.from('event_members').select('user_id').eq('event_id',eventId).in('user_id',userIds),
-  s.from('event_availability').select('user_id').eq('event_id',eventId).eq('response','can').in('user_id',userIds),
- ])
+ const audience=await crewPreflight(signal=>Promise.all([
+  requestQueryOnce(s.from('event_members').select('user_id').eq('event_id',eventId).in('user_id',userIds),signal),
+  requestQueryOnce(s.from('event_availability').select('user_id').eq('event_id',eventId).eq('response','can').in('user_id',userIds),signal),
+ ]))
+ const [{data:members,error:memberError},{data:available,error:availabilityError}]=audience
  check(memberError);check(availabilityError)
  const memberIds=new Set((members||[]).map(row=>row.user_id))
  const availableIds=new Set((available||[]).map(row=>row.user_id))
  if(userIds.some(id=>!memberIds.has(id)||!availableIds.has(id)))throw new Error('Selecteer alleen toegevoegde medewerkers die hebben aangeduid dat ze kunnen.')
  if(profile.role==='responsible_lead'&&workplaceId){
-  const {data:workplaceShifts,error:shiftError}=await s.from('shifts')
+  const {data:workplaceShifts,error:shiftError}=await crewPreflight(signal=>requestQueryOnce(s.from('shifts')
    .select('user_id')
    .eq('event_id',eventId)
    .eq('workplace_id',workplaceId)
    .neq('status','cancelled')
-   .in('user_id',userIds)
+   .in('user_id',userIds),signal))
   check(shiftError)
   const workplaceUserIds=new Set((workplaceShifts||[]).map(row=>row.user_id))
   if(userIds.some(id=>!workplaceUserIds.has(id)))throw new Error('Selecteer alleen personeel dat aan jouw werkplek is toegewezen.')
