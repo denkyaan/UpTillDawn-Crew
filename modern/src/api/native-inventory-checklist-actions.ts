@@ -6,7 +6,8 @@ import {confirmInventoryWrite,confirmVoidInventoryWrite,InventoryWriteUnconfirme
 import {z} from "zod"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 
 export const nativeInventoryManagerActionIds=[
  "lib/actions/uptilldawn.ts#createInventoryItem",
@@ -161,28 +162,28 @@ export async function nativeInventoryActionResponse(
  if(!Array.isArray(args)||args.length!==1||!(args[0] instanceof FormData))
   return failure(400,"invalid_arguments")
  try{
-  const {data:{user},error:authError}=await db.auth.getUser()
-  if(authError||!user)return failure(401,"authentication_required")
-  const {data:profiles,error:profileError}=await db.rpc("upt_current_profile")
-  const profile=Array.isArray(profiles)?profiles[0]:null
-  if(profileError||profile?.approved!==true||profile?.account_blocked===true)
-   return failure(422,"action_failed")
-  if(managerIds.has(selected)){
-   const {data:effectiveRole,error:roleError}=await db.rpc("upt_current_effective_role")
-   if(roleError||!(["admin","responsible_lead"].includes(
-    typeof effectiveRole==="string"&&effectiveRole?effectiveRole:String(profile.role||"")
-   )))return failure(422,"action_failed")
-  }
-  const command=originalInventoryCommand(selected,args[0])
-  const write=(signal:AbortSignal)=>{
-   const operation=db.rpc(command.rpc,command.args)
-   const mutation=operation as typeof operation&{
-    retry?:(enabled:boolean)=>typeof operation
-    abortSignal?:(abortSignal:AbortSignal)=>typeof operation
+  const access=await withRequestDeadline(6000,async signal=>{
+   const {data:{user},error:authError}=await db.auth.getUser()
+   signal.throwIfAborted()
+   if(authError||!user)return "unauthenticated"
+   const {data:profiles,error:profileError}=await platformRpcOnce(db,"upt_current_profile",undefined,signal)
+   signal.throwIfAborted()
+   const profile=Array.isArray(profiles)?profiles[0]:null
+   if(profileError||profile?.approved!==true||profile?.account_blocked===true)return "denied"
+   if(managerIds.has(selected)){
+    const {data:effectiveRole,error:roleError}=await platformRpcOnce(db,"upt_current_effective_role",undefined,signal)
+    signal.throwIfAborted()
+    if(roleError||!(["admin","responsible_lead"].includes(
+     typeof effectiveRole==="string"&&effectiveRole?effectiveRole:String(profile.role||"")
+    )))return "denied"
    }
-   const once=(mutation.retry?.(false)??mutation) as typeof mutation
-   return once.abortSignal?.(signal)??once
-  }
+   return "ready"
+  },request.signal).catch(()=>"unavailable" as const)
+  if(access==="unavailable")return failure(503,"access_unavailable")
+  if(access==="unauthenticated")return failure(401,"authentication_required")
+  if(access==="denied")return failure(422,"action_failed")
+  const command=originalInventoryCommand(selected,args[0])
+  const write=(signal:AbortSignal)=>platformRpcOnce(db,command.rpc,command.args,signal)
   if(command.rpc==="upt_apply_operational_checklist_template"||command.rpc==="upt_add_operational_checklist_item"){
    const saved=await requireChecklistCreation(write,request.signal)
    if(!saved)return failure(422,"action_failed")

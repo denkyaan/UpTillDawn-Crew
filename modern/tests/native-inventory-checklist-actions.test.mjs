@@ -300,3 +300,29 @@ test('creating a checklist item or applying a template aborts without accepting 
   assert.equal(calls,2,'each attempted operation dispatches once')
  }
 })
+
+test("cancelled inventory profile or manager-role checks release the request without writing or replay",async()=>{
+ const [name,fields]=cases[0],key=id(name)
+ for(const read of ["upt_current_profile","upt_current_effective_role"]){
+  const f=fixture(),realRpc=f.db.rpc,controller=new AbortController()
+  let signal,release,started
+  const received=new Promise(resolve=>{started=resolve})
+  f.db.rpc=(operation,args)=>{
+   if(operation!==read)return realRpc(operation,args)
+   f.calls.push([operation,args])
+   const stalled=new Promise(resolve=>{release=resolve})
+   const query={then:stalled.then.bind(stalled),abortSignal(next){signal=next;return query}}
+   started()
+   return query
+  }
+  const action=nativeInventoryActionResponse(requestPost(key,fields,{signal:controller.signal}),f.db,key)
+  await received
+  controller.abort()
+  const res=await Promise.race([action,new Promise(resolve=>setTimeout(()=>resolve(null),250))])
+  release({data:read==="upt_current_profile"?[{approved:true,account_blocked:false,role:"admin"}]:"admin",error:null})
+  await action
+  assert.equal(res?.status,503,read+" should release promptly")
+  assert.equal(signal?.aborted,true)
+  assert.deepEqual(f.calls.map(x=>x[0]),read==="upt_current_profile"?["upt_current_profile"]:["upt_current_profile","upt_current_effective_role"])
+ }
+})
