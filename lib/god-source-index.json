@@ -3568,7 +3568,7 @@
 {"file":"lib/geoapify.ts","line":37,"kind":"functie","label":"autocompleteGeoapify","handler":"autocompleteGeoapify"},
 {"file":"lib/geoapify.ts","line":44,"kind":"functie","label":"geocodeGeoapify","handler":"geocodeGeoapify"},
 {"file":"lib/geoapify.ts","line":52,"kind":"functie","label":"drivingRouteGeoapify","handler":"drivingRouteGeoapify"},
-{"file":"lib/geoapify.ts","line":70,"kind":"functie","label":"drivingMinutesGeoapify","handler":"drivingMinutesGeoapify"},
+{"file":"lib/geoapify.ts","line":73,"kind":"functie","label":"drivingMinutesGeoapify","handler":"drivingMinutesGeoapify"},
 {"file":"lib/god-automation-rule-update.ts","line":12,"kind":"functie","label":"godAutomationRequest","handler":"godAutomationRequest"},
 {"file":"lib/god-automation-rule-update.ts","line":41,"kind":"functie","label":"parseGodAutomationRuleUpdate","handler":"parseGodAutomationRuleUpdate"},
 {"file":"lib/god-automation-rule-update.ts","line":51,"kind":"functie","label":"godAutomationRuleArgs","handler":"godAutomationRuleArgs"},

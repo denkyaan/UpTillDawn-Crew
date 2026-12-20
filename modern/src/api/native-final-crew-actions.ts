@@ -237,7 +237,7 @@ async function geoapify(key:string,path:string,params:URLSearchParams,signal:Abo
  const boundary=AbortSignal.any([signal,AbortSignal.timeout(8000)])
  params.set("apiKey",key)
  const response=await fetch("https://api.geoapify.com/v1/"+path+"?"+params,{
-  headers:{Accept:"application/json"},cache:"no-store",signal:boundary
+  headers:{Accept:"application/json"},cache:"no-store",redirect:"manual",signal:boundary
  })
  if(!response.ok)throw Error("Online route unavailable")
  const data=await readBoundedUpstreamJson(response,path==="routing"?1024*1024:256*1024,boundary)

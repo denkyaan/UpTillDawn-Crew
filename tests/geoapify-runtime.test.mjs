@@ -101,3 +101,26 @@ test('a provider response without a real bounded distance cannot book as zero ki
  for(let i=0;i<4;i++)await assert.rejects(drivingRouteGeoapify(from,to),/Autorijtijd kon niet/)
  assert.deepEqual(await drivingRouteGeoapify(from,to),{minutes:1,kilometers:0})
 })
+
+
+test('driver routing does not follow a moved endpoint or accept oversized and malformed replies',async t=>{
+ const options=[]
+ const responses=[
+  new Response(null,{status:302,headers:{location:'https://fixture.invalid/moved'}}),
+  Response.json({features:[{properties:{time:500,distance:2500}}],padding:'x'.repeat(1024*1024)}),
+  new Response('{not json'),
+  route(181,789)
+ ]
+ const calls=fixture(t,responses)
+ const observed=globalThis.fetch
+ t.mock.method(globalThis,'fetch',(url,opts)=>{
+  options.push(opts.redirect)
+  return observed(url,opts)
+ })
+ await assert.rejects(drivingRouteGeoapify(from,to),/Autoroute kon niet/)
+ await assert.rejects(drivingRouteGeoapify(from,to),/Autorijtijd kon niet/)
+ await assert.rejects(drivingRouteGeoapify(from,to),/Autorijtijd kon niet/)
+ assert.deepEqual(await drivingRouteGeoapify(from,to),{minutes:4,kilometers:0.79})
+ assert.deepEqual(options,['manual','manual','manual','manual'])
+ assert.equal(calls.length,4)
+})

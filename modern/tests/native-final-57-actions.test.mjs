@@ -253,10 +253,13 @@ test("Online Driver trip saves verified distance and rejects incomplete or impos
   ["out-of-bounds duration",{latitude:50.88,longitude:4.71},{time:86401,distance:12000},422],
   ["out-of-bounds distance",{latitude:50.88,longitude:4.71},{time:1481,distance:2000001},422],
   ["unavailable provider",{latitude:50.88,longitude:4.71},null,422],
+  ["redirected provider",{latitude:50.88,longitude:4.71},"redirect",422],
+  ["oversized provider",{latitude:50.88,longitude:4.71},"oversized",422],
  ]){
   await t.test(label,async(t)=>{
    const queries=[]
-   t.mock.method(globalThis,"fetch",async(input)=>{
+   t.mock.method(globalThis,"fetch",async(input,options)=>{
+    assert.equal(options.redirect,"manual")
     const url=new URL(input)
     assert.equal(url.origin,"https://api.geoapify.com")
     assert.equal(url.searchParams.get("apiKey"),"fixture-only")
@@ -265,6 +268,8 @@ test("Online Driver trip saves verified distance and rejects incomplete or impos
     assert.equal(url.pathname,"/v1/routing")
     assert.equal(url.searchParams.get("waypoints"),"50.88,4.71|50.91,4.78")
     if(!payload)return new Response(null,{status:503})
+    if(payload==="redirect")return new Response(null,{status:302,headers:{location:"https://fixture.invalid/moved"}})
+    if(payload==="oversized")return Response.json({features:[{properties:{time:1481,distance:12456}}],padding:"x".repeat(1024*1024)})
     return Response.json({features:[{properties:payload}]})
    })
    const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:source}})

@@ -58,14 +58,17 @@ export async function drivingRouteGeoapify(
     mode:"drive",
     apiKey:apiKey(),
   })
-  const response=await fetch(`https://api.geoapify.com/v1/routing?${params.toString()}`,{
-    headers:{Accept:"application/json"},cache:"no-store",signal:AbortSignal.timeout(8_000),
+  return withRequestDeadline(8_000,async signal=>{
+    const response=await fetch(`https://api.geoapify.com/v1/routing?${params.toString()}`,{
+      headers:{Accept:"application/json"},cache:"no-store",redirect:"manual",signal,
+    })
+    if(!response.ok)throw new Error("Autoroute kon niet worden berekend.")
+    const payload=await readBoundedUpstreamJson(response,1024*1024,signal) as
+      {features?:Array<{properties?:unknown}>}|null
+    const estimate=parseDriverRouteEstimate(payload?.features?.[0]?.properties)
+    if(!estimate)throw new Error("Autorijtijd kon niet worden berekend.")
+    return estimate
   })
-  if(!response.ok)throw new Error("Autoroute kon niet worden berekend.")
-  const payload=await response.json() as {features?:Array<{properties?:{time?:number;distance?:number}}>}
-  const estimate=parseDriverRouteEstimate(payload?.features?.[0]?.properties)
-  if(!estimate)throw new Error("Autorijtijd kon niet worden berekend.")
-  return estimate
 }
 export async function drivingMinutesGeoapify(from:{latitude:number;longitude:number},to:{latitude:number;longitude:number}){
   return (await drivingRouteGeoapify(from,to)).minutes
