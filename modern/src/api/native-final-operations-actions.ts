@@ -1,3 +1,4 @@
+import {confirmCrewAction,CrewConfirmationUnconfirmed,crewConfirmationUnconfirmedResponse} from "../../../lib/crew/crew-confirmation-receipt.ts"
 import {isPortalAssignment} from "../../../lib/portal-access.ts"
 import {promotionModerationCopy} from "../../../lib/promotion-moderation-feedback.ts"
 import {promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
@@ -40,7 +41,6 @@ export type FinalOperationsActionId=typeof finalOperationsActionIds[number]
 const registered=new Set<string>(finalOperationsActionIds)
 export const finalOperationsActionAllowed=(id:string|null):id is FinalOperationsActionId=>
  typeof id==="string"&&registered.has(id)
-function chk(r:{error?:unknown}){if(r.error)throw Error("Mutation rejected by RLS/RPC")}
 const str=(fd:FormData,key:string)=>String(fd.get(key)??"").trim()
 async function operationAccess(db:MegaDb,a:AuthContext,which:"promotion"|"administration"|"admin",signal:AbortSignal){
  if(a.is_owner)return true
@@ -332,8 +332,10 @@ export async function finalOperationsActionResponse(
     return redirect(returnTo)
    }
    case "markAdministrationNotificationRead":{
-    const raw=str(fd,"notification_id")
-    if(raw)chk(await client.rpc("upt_mark_notification_read",{p_notification:uuid(raw)}))
+    const id=uuid(fd.get("notification_id"))
+    const saved=await confirmCrewAction("upt_mark_notification_read",signal=>
+     platformRpcOnce(client,"upt_mark_notification_read",{p_notification:id},signal),req.signal)
+    if(!saved)return failure(422,"action_failed")
     break
    }
    case "markAllAdministrationNotificationsRead":{
@@ -346,6 +348,7 @@ export async function finalOperationsActionResponse(
   }
   return done()
  }catch(error){
+  if(error instanceof CrewConfirmationUnconfirmed)return crewConfirmationUnconfirmedResponse(req)
   if(error instanceof NotificationInboxWriteUnconfirmed)return notificationInboxUnconfirmedResponse(req)
   if(error instanceof DraftSaveUnconfirmed)return draftSaveUnconfirmedResponse(req)
   if(error instanceof RosterActionUnconfirmed)return rosterActionUnconfirmedResponse(req)

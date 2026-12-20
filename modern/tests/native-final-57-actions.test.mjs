@@ -78,6 +78,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    if(name==="upt_assign_task"&&taskWrite)return taskWrite(args)
    if(name==="upt_create_assigned_task"&&taskCreate)return taskCreate()
    if(name==="upt_create_assigned_task"&&driverShift)return {data:subject,error:null}
+   if(name==="upt_mark_notification_read")return {data:null,error:null}
    if(name==="upt_set_driver_task_details")return driverDetailsWrite?.(args)??{data:null,error:null}
    if(name==="upt_admin_roster_create")return {data:subject,error:null}
    if(/^upt_admin_roster_(target|apply|plan_new|submit|review)$/.test(name))return {data:null,error:null}
@@ -556,4 +557,50 @@ test('Driver online route aborts a pending address response without booking or r
  assert.equal(cancelled,true)
  assert.equal(outbound,1)
  assert.ok(!f.calls.some(row=>row[1]==='upt_create_assigned_task'||row[1]==='upt_set_driver_task_details'))
+})
+
+test('Administration keeps an unconfirmed single notification read available for a same-portal check',async()=>{
+ const id=finalOperationsActionIds.find(x=>x.endsWith('#markAdministrationNotificationRead'))
+ for(const receipt of [{data:true,error:null},{data:null},{data:null,error:{code:'PGRST000'}}]){
+  const f=fixture()
+  const original=f.db.rpc.bind(f.db)
+  let calls=0
+  f.db.rpc=(name,args)=>{
+   if(name!=='upt_mark_notification_read')return original(name,args)
+   calls++
+   assert.deepEqual(args,{p_notification:subject})
+   const response=Promise.resolve(receipt)
+   return Object.assign(response,{retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.ok(!signal.aborted);return this}})
+  }
+  const response=await finalOperationsActionResponse(post(id,{notification_id:subject}),f.db,id)
+  assert.equal(response.status,409)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.equal((await response.json()).code,'crew_confirmation_unconfirmed')
+  assert.equal(calls,1)
+ }
+})
+
+test('interrupted Administration notification writes abort without replay or public diagnostics',async()=>{
+ const id=finalOperationsActionIds.find(x=>x.endsWith('#markAdministrationNotificationRead'))
+ const controller=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+ const f=fixture()
+ const original=f.db.rpc.bind(f.db)
+ let calls=0
+ f.db.rpc=(name,args)=>{
+  if(name!=='upt_mark_notification_read')return original(name,args)
+  calls++
+  assert.deepEqual(args,{p_notification:subject})
+  return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){started.resolve(signal);return reply.promise}}
+ }
+ const request=post(id,{notification_id:subject},{signal:controller.signal})
+ request.headers.set('Cookie','uptilldawn-language=de')
+ const pending=finalOperationsActionResponse(request,f.db,id)
+ const signal=await started.promise
+ controller.abort()
+ const response=await pending
+ assert.equal(response.status,409)
+ assert.equal(signal.aborted,true)
+ assert.match((await response.json()).error,/nicht bestätigt/i)
+ reply.resolve({data:null,error:null})
+ assert.equal(calls,1)
 })
