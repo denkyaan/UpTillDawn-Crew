@@ -4,7 +4,7 @@ import { confirmPlatformInsert, confirmPlatformRow } from "@/lib/administration/
 import { withRequestDeadline } from "@/lib/request-deadline";
 import { eventArtistFormEvent, eventArtistId, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
 import { administrationPageAccess } from "@/lib/administration/page-access";
-import { bookingDraftDetails, bookingFollowUpUpdate } from "@/lib/administration/booking-performance-time";
+import { bookingDraftDetails, bookingFollowUpUpdate, bookingNoteFields } from "@/lib/administration/booking-performance-time";
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/actions/auth";
@@ -58,9 +58,8 @@ export async function updateBooking(form: FormData) {
     const operator = await getCurrentUser();
     const id = eventArtistId(form.get("id"));
     const status = String(form.get("status") ?? "");
-    const rider_notes = String(form.get("rider_notes") ?? "").trim();
-    const internal_notes = String(form.get("internal_notes") ?? "").trim();
-    if (!id || !["enquiry", "negotiating", "confirmed", "cancelled"].includes(status) || rider_notes.length > 5000 || internal_notes.length > 5000)
+    const noteFields = bookingNoteFields(form);
+    if (!id || !["enquiry", "negotiating", "confirmed", "cancelled"].includes(status) || !noteFields)
         throw new Error("Invalid booking update");
     const edit = bookingDraftDetails(form);
     if (edit === undefined)
@@ -91,8 +90,9 @@ export async function updateBooking(form: FormData) {
             throw new Error("A valid agency is required");
     }
     const history = (booking.internal_notes ?? "").split("\n").filter(line => /^\[\d{4}-\d{2}-\d{2}T.*\] \[(email_sent|reply_received|follow_up)\] \[[0-9a-f-]{36}\] /.test(line));
-    const notes = [internal_notes, ...history].filter(Boolean).join("\n");
-    let updateQuery = db.from("admin_artist_bookings").update({ ...edit?.values, status, rider_notes: rider_notes || null, internal_notes: notes || null, ...followUp, updated_at: new Date().toISOString() }).eq("id", id).eq("status", booking.status);
+    if ("internal_notes" in noteFields)
+        noteFields.internal_notes = [noteFields.internal_notes, ...history].filter(Boolean).join("\n") || null;
+    let updateQuery = db.from("admin_artist_bookings").update({ ...edit?.values, status, ...noteFields, ...followUp, updated_at: new Date().toISOString() }).eq("id", id).eq("status", booking.status);
     if (adminEvent)
         updateQuery = updateQuery.eq("event_id", adminEvent);
     if (edit || confirming)

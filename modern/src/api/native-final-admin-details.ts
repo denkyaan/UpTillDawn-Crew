@@ -9,7 +9,7 @@ import {counterpartyWorkspacePath,wantsAdminCounterparties,wantsInlineCounterpar
 import {adminArtistRegisterPath,eventArtistContactFormScope,eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath,wantsAdminArtistRegister} from "../../../lib/events/event-artist-workspace.ts"
 // Final native administrative inline actions — customer/supplier directory,
 // artist bookings, Peppol identity, billing approval, inventory and work queue.
-import {bookingCreationFee,bookingDraftDetails,bookingFollowUpUpdate,bookingPerformanceTime} from "../../../lib/administration/booking-performance-time.ts"
+import {bookingCreationFee,bookingDraftDetails,bookingFollowUpUpdate,bookingNoteFields,bookingPerformanceTime} from "../../../lib/administration/booking-performance-time.ts"
 import {administrationDeadline} from "../../../lib/administration/deadline.ts"
 import {normalizeEnterprise,peppolPartyIssues} from "../../../lib/administration/peppol.ts"
 import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -187,8 +187,8 @@ export async function finalAdminDetailsResponse(
     const adminEvent=eventArtistFormEvent(fd)
     if(adminEvent)await administrative(client,actor,req.signal,true)
     const booking=uuid(fd.get("id")).toLowerCase(),status=str(fd,"status")
-    const rider=str(fd,"rider_notes"),notesInput=str(fd,"internal_notes")
-    if(!["enquiry","negotiating","confirmed","cancelled"].includes(status)||rider.length>5000||notesInput.length>5000)
+    const noteFields=bookingNoteFields(fd)
+    if(!["enquiry","negotiating","confirmed","cancelled"].includes(status)||!noteFields)
      throw Error("Invalid booking")
     const edit=bookingDraftDetails(fd)
     if(edit===undefined)throw Error("Invalid booking details")
@@ -217,9 +217,9 @@ export async function finalAdminDetailsResponse(
     }
     const prior=(old.internal_notes??"").split("\n")
      .filter((v:string)=>/^\[\d{4}-\d{2}-\d{2}T.*\] \[(email_sent|reply_received|follow_up)\] \[[0-9a-f-]{36}\] /.test(v))
-    const notes=[notesInput,...prior].filter(Boolean).join("\n")
+    if("internal_notes" in noteFields)noteFields.internal_notes=[noteFields.internal_notes,...prior].filter(Boolean).join("\n")||null
     let q=client.from("admin_artist_bookings").update({
-     ...edit?.values,status,rider_notes:rider||null,internal_notes:notes||null,
+     ...edit?.values,status,...noteFields,
      ...followUp,
      updated_at:new Date().toISOString()
     }).eq("id",booking).eq("status",old.status)

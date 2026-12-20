@@ -47,3 +47,17 @@ export function bookingFollowUpUpdate(raw:FormDataEntryValue|null,current:string
  if(existing?.slice(0,16)===value)return {}
  return Date.parse(parsed)<now-60000?undefined:{follow_up_at:parsed}
 }
+
+/** Blank text clears a note; an omitted field leaves the saved note untouched. */
+export function bookingNoteFields(form:FormData){
+ const out:{rider_notes?:string|null;internal_notes?:string|null}={}
+ for(const field of ['rider_notes','internal_notes'] as const){
+  const values=form.getAll(field)
+  if(values.length===0)continue
+  if(values.length!==1||typeof values[0]!=='string')return null
+  const value=values[0].trim()
+  if(value.length>5000)return null
+  out[field]=value||null
+ }
+ return out
+}

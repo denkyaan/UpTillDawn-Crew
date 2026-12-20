@@ -9,7 +9,7 @@ import {administrationPageAccess} from "@/lib/administration/page-access"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from "next/link"
 import { DateInput } from "@/components/crew/date-input"
-import { bookingDraftDetails, bookingFollowUpUpdate } from "@/lib/administration/booking-performance-time"
+import { bookingDraftDetails, bookingFollowUpUpdate, bookingNoteFields } from "@/lib/administration/booking-performance-time"
 import { revalidatePath } from "next/cache"
 import { notFound, redirect } from "next/navigation"
 import { getCurrentUser } from "@/lib/actions/auth"
@@ -63,9 +63,8 @@ async function updateBooking(form:FormData){
  const operator=await getCurrentUser()
  const id=eventArtistId(form.get("id"))
  const status=String(form.get("status")??"")
- const rider_notes=String(form.get("rider_notes")??"").trim()
- const internal_notes=String(form.get("internal_notes")??"").trim()
- if(!id||!["enquiry","negotiating","confirmed","cancelled"].includes(status)||rider_notes.length>5000||internal_notes.length>5000)throw new Error("Invalid booking update")
+ const noteFields=bookingNoteFields(form)
+ if(!id||!["enquiry","negotiating","confirmed","cancelled"].includes(status)||!noteFields)throw new Error("Invalid booking update")
  const edit=bookingDraftDetails(form)
  if(edit===undefined)throw new Error("Invalid booking details")
  const bookingQuery=db.from("admin_artist_bookings").select("id,event_id,status,internal_notes,agency_contact_id,performance_at,fee_amount,updated_at,follow_up_at").eq("id",id)
@@ -87,8 +86,8 @@ async function updateBooking(form:FormData){
  }
 
  const history=(booking.internal_notes??"").split("\n").filter(line=>/^\[\d{4}-\d{2}-\d{2}T.*\] \[(email_sent|reply_received|follow_up)\] \[[0-9a-f-]{36}\] /.test(line))
- const notes=[internal_notes,...history].filter(Boolean).join("\n")
- let updateQuery=db.from("admin_artist_bookings").update({...edit?.values,status,rider_notes:rider_notes||null,internal_notes:notes||null,...followUp,updated_at:new Date().toISOString()}).eq("id",id).eq("status",booking.status)
+ if("internal_notes" in noteFields)noteFields.internal_notes=[noteFields.internal_notes,...history].filter(Boolean).join("\n")||null
+ let updateQuery=db.from("admin_artist_bookings").update({...edit?.values,status,...noteFields,...followUp,updated_at:new Date().toISOString()}).eq("id",id).eq("status",booking.status)
  if(adminEvent)updateQuery=updateQuery.eq("event_id",adminEvent)
  if(edit||confirming)updateQuery=updateQuery.eq("updated_at",edit?.revision??booking.updated_at)
  else if("follow_up_at" in followUp&&!["confirmed","cancelled"].includes(status))updateQuery=booking.follow_up_at===null?updateQuery.is("follow_up_at",null):updateQuery.eq("follow_up_at",booking.follow_up_at)

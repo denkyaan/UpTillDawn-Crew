@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {registerHooks} from 'node:module'
-import {encode} from '../lib/migration/wire.ts'
+import {decode,encode} from '../lib/migration/wire.ts'
 import {eventArtistWorkspacePath} from '../lib/events/event-artist-workspace.ts'
 import {finalAgreementsResponse} from '../modern/src/api/native-final-agreements-actions.ts'
 
@@ -69,7 +69,7 @@ function fixture(steps,cancelData){
     return step.resolve?step.resolve(readSignal):response(step.data,step.error??null)
    }
    const q={
-    select:()=>q,retry(value){assert.equal(value,false);return q},abortSignal(value){readSignal=value;return q},eq:(...args)=>{filters.push(args);return q},in:()=>q,is:()=>q,order:()=>q,limit:()=>q,
+    select:()=>q,retry(value){assert.equal(value,false);return q},abortSignal(value){readSignal=value;return q},eq:(...args)=>{filters.push(args);return q},in:()=>q,is:()=>q,not:()=>q,order:()=>q,limit:()=>q,
     update(value){seen.push(['update',table,value]);return q},
     insert(value){seen.push(['insert',table,value]);return q},
     async maybeSingle(){return finish()},async single(){return finish()},
@@ -806,4 +806,81 @@ test('original contract scope check does not confuse a moved booking with an una
   assert.deepEqual(f.seen,[])
   assert.deepEqual(f.refresh,[])
  }finally{delete globalThis.artistAgreementFixture}
+})
+
+const signingLedger='administration_contract_signing_requests'
+const envelope='fixture-envelope'
+const ledgerRow={document_id:version,document_version:2,envelope_id:envelope,status:'sent'}
+const versionScope=[['id',version],['booking_id',booking],['version_number',2]]
+const ledgerScope=[['document_type','artist'],['document_id',version],['document_version',2]]
+function refreshNative(f,extra={},config={},signal){
+ const action=source+'#refreshSigning'
+ const wire=new FormData()
+ wire.set('_id',action)
+ wire.set('_args',JSON.stringify(encode([form({booking_id:booking,version:'2',...extra})],wire)))
+ return finalAgreementsResponse(new Request(endpoint,{method:'POST',
+  headers:{origin:'https://fixture.invalid'},body:wire,signal,
+ }),f.db,action,config)
+}
+async function unconfirmedStatus(res,status=422,code='action_failed'){
+ assert.equal(res.status,status)
+ assert.deepEqual(await res.json(),{error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.',code})
+}
+test('original-suite native signing status does not contact a transport until the approved version, existing envelope and configuration are confirmed',async t=>{
+ t.mock.method(globalThis,'fetch',()=>assert.fail('this test must not reach a signing transport'))
+ for(const [steps,fields,config,reads] of [
+  [[],{version:'1.5'},{},0],
+  [[row(versions,null,versionScope)],{},{},1],
+  [[row(versions,{id:version},versionScope),row(signingLedger,null,ledgerScope)],{},{},2],
+  [[row(versions,{id:version},versionScope),{...row(signingLedger,null,ledgerScope),error:{message:'ledger unavailable'}}],{},{},2],
+  [[row(versions,{id:version},versionScope),row(signingLedger,{...ledgerRow,document_version:3},ledgerScope)],{},{},2],
+  [[row(versions,{id:version},versionScope),row(signingLedger,ledgerRow,ledgerScope)],{},{},2],
+ ]){
+  const f=fixture(steps)
+  await unconfirmedStatus(await refreshNative(f,fields,config))
+  assert.equal(f.queries(),reads)
+  assert.deepEqual(f.seen,[])
+  assert.deepEqual(f.fixtureErrors,[])
+ }
+ assert.equal(globalThis.fetch.mock.callCount(),0)
+})
+
+test('original-suite native signing refresh shows a read-only reconciliation only for the exact envelope and valid state',async t=>{
+ const config={DOCUMENSO_API_KEY:'synthetic-fixture-not-a-key'}
+ const payload=JSON.stringify({id:envelope,status:'COMPLETED'})
+ const jsonResponse=(body,headers={},status=200)=>new Response(body,{status,headers:{
+  'Content-Type':'application/json; charset=utf-8',...headers,
+ }})
+ const reply=[
+  [()=>jsonResponse(payload,{'Content-Length':String(Buffer.byteLength(payload))}),'completed'],
+  [()=>jsonResponse(JSON.stringify({id:envelope,status:'PENDING'}),{'Content-Encoding':'gzip','Content-Length':'25'}),'sent'],
+  [()=>jsonResponse('<html>Maintenance</html>',{'Content-Type':'text/html'}),null],
+  [()=>jsonResponse(payload,{},503),null],
+  [()=>jsonResponse(payload,{'Content-Length':'65537'}),null],
+  [()=>jsonResponse(payload,{'Content-Length':String(Buffer.byteLength(payload)+1)}),null],
+  [()=>jsonResponse(payload,{'Content-Length':String(Buffer.byteLength(payload)-1)}),null],
+  [()=>jsonResponse(null),null],
+  [()=>jsonResponse(JSON.stringify({id:envelope,status:'PROCESSING'})),null],
+  [()=>jsonResponse(JSON.stringify({id:'another-envelope',status:'COMPLETED'})),null],
+ ]
+ const mock=t.mock.method(globalThis,'fetch',async(url,options)=>{
+  assert.equal(url,'https://app.documenso.com/api/v2/envelope/'+envelope)
+  assert.equal(options.cache,'no-store')
+  return reply[mock.mock.callCount()][0]()
+ })
+ for(const [_,expected] of reply){
+  const f=fixture([row(versions,{id:version},versionScope),row(signingLedger,ledgerRow,ledgerScope)])
+  const result=await refreshNative(f,{},config)
+  if(expected){
+   assert.equal(result.status,200)
+   const data=await result.json()
+   assert.equal(data.refresh,false)
+   assert.deepEqual(decode(data.value,new FormData()),{bookingId:booking,versionId:version,version:2,
+    state:'sent',remoteState:expected,requiresReconciliation:expected!=='sent'})
+  }else await unconfirmedStatus(result)
+  assert.equal(f.queries(),2)
+  assert.deepEqual(f.seen,[],'refresh never persists a remote change')
+  assert.deepEqual(f.fixtureErrors,[])
+ }
+ assert.equal(mock.mock.callCount(),reply.length)
 })

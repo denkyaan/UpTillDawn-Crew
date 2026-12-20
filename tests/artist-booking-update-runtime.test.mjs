@@ -214,7 +214,7 @@ test('original draft edit preserves a zero fee and normalized performance time a
   const [{payload,filters}]=f.writes
   assert.deepEqual(payload,{
    agency_contact_id:other,performance_at:'2037-01-02T17:45:00.000Z',fee_amount:0,status:'negotiating',
-   rider_notes:null,internal_notes:null,updated_at:payload.updated_at,
+   updated_at:payload.updated_at,
   })
   assert.ok(Number.isFinite(Date.parse(payload.updated_at)))
   assert.deepEqual(filters,[['id',id],['status','enquiry'],...(eventScoped?[['event_id',event]]:[]),
@@ -266,4 +266,25 @@ test('original communication form needs a selected booking and a meaningful vali
   assert.deepEqual(f.writes,[])
   assert.deepEqual(f.revalidations,[])
  }
+})
+
+test('original booking leaves omitted notes unchanged, clears explicit text and rejects non-text fields',async t=>{
+ await t.test('omitted',async sub=>{
+  const f=fixture(sub,{values:{rider_notes:undefined,internal_notes:undefined}})
+  await assert.rejects(f.run(),{location:base})
+  assert.equal(Object.hasOwn(f.writes[0].payload,'rider_notes'),false)
+  assert.equal(Object.hasOwn(f.writes[0].payload,'internal_notes'),false)
+ })
+ await t.test('cleared',async sub=>{
+  const f=fixture(sub,{values:{rider_notes:' ',internal_notes:''}})
+  await assert.rejects(f.run(),{location:base})
+  assert.equal(f.writes[0].payload.rider_notes,null)
+  assert.equal(f.writes[0].payload.internal_notes,history)
+ })
+ await t.test('attachment',async sub=>{
+  const f=fixture(sub,{values:{internal_notes:new File(['draft'],'notes.txt')}})
+  await assert.rejects(f.run(),{message:'Invalid booking update'})
+  assert.deepEqual(f.reads,[])
+  assert.deepEqual(f.writes,[])
+ })
 })

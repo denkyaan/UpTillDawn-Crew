@@ -35,7 +35,7 @@ function fixture(readShape,writeShape="exact"){
   const patch=JSON.parse(request.body)
   assert.equal(patch.status,'negotiating')
   assert.equal(patch.rider_notes,'Expected rider')
-  assert.equal(patch.internal_notes,null)
+  assert.equal(Object.hasOwn(patch,'internal_notes'),false)
   return Response.json(writeShape==="wrong"?{id:owner}:writeShape==="missing"?[]:{id})
  }})
  const db={
@@ -277,5 +277,29 @@ test('office scheduling protects existing communication notes and the precise re
   const response=await finalAdminDetailsResponse(submitBooking(action,{...save,follow_up_at}),db,action)
   assert.equal(response.status,422)
   assert.equal(reads,1)
+ }
+})
+
+test('status updates preserve omitted booking notes, while explicit clears keep the communication history',async()=>{
+ const log='[2026-12-05T10:00:00Z] [follow_up] ['+revisionOwner+'] Sent a reminder'
+ const initial={id,event_id:eventId,status:'negotiating',internal_notes:'Prior text\n'+log,rider_notes:'Prior rider',follow_up_at:null,updated_at:revision}
+ for(const [fields,want] of [[{},{}],[{internal_notes:' ',rider_notes:' '},{internal_notes:log,rider_notes:null}],
+  [{rider_notes:' Updated rider '},{rider_notes:'Updated rider'}]]){
+  const calls=[]
+  const db=officeRest(async(url,request)=>{
+   calls.push(request.method)
+   if(request.method==='GET')return Response.json(initial)
+   const change=JSON.parse(request.body)
+   assert.deepEqual(Object.fromEntries(Object.entries(change).filter(([name])=>name.endsWith('_notes'))),want)
+   return Response.json({id})
+  })
+  const response=await finalAdminDetailsResponse(submitBooking(action,{id,status:'negotiating',...fields}),db,action)
+  assert.equal(response.status,200)
+  assert.deepEqual(calls,['GET','PATCH'])
+ }
+ for(const fields of [{internal_notes:new File(['draft'],'notes.txt')},{rider_notes:'x'.repeat(5001)}]){
+  const db=officeRest(async()=>assert.fail('invalid note must not query or change a booking'))
+  const response=await finalAdminDetailsResponse(submitBooking(action,{id,status:'negotiating',...fields}),db,action)
+  assert.equal(response.status,422)
  }
 })

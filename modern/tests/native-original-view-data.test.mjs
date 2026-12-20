@@ -438,3 +438,71 @@ test("partial or ambiguous integration summaries never claim a configured provid
   assert.deepEqual(value.events,{data:[{id:other,name:"Rave"}],error:null})
  }
 })
+
+test('artist preflight distinguishes draft, confirmed saved archive phase and incomplete local ledger without dispatch',async t=>{
+ const network=t.mock.method(globalThis,'fetch',()=>assert.fail('preflight only uses the signed, local data adapters'))
+ const input=[{bookingId:uuid,agreementVersionId:other}]
+ const record={document_type:'artist',document_id:other,document_version:2,document_sha256:'a'.repeat(64),
+  status:'draft',signed_pdf_path:null,envelope_id:null}
+ const path='artist/'+other+'/v2/fixture-signed.pdf'
+ for(const [patch,reasons] of [
+  [{},['approval_missing','envelope_missing']],
+  [{status:'sent',envelope_id:'confirmation-2'},['approval_missing','not_draft']],
+  [{status:'completed',envelope_id:'confirmation-2',signed_pdf_path:path},['approval_missing','not_draft']],
+  [{status:'cancelled',envelope_id:'confirmation-2'},['approval_missing','not_draft']],
+  [{status:'rejected',envelope_id:'confirmation-2'},['approval_missing','not_draft']],
+  [{status:'completed',signed_pdf_path:path},null],
+  [{status:'sent',envelope_id:'confirmation-2',signed_pdf_path:path},null],
+  [{status:'draft',signed_pdf_path:path},null],
+  [{document_type:'event'},null],[{document_id:uuid},null],[{document_version:3},null],
+  [{document_sha256:'missing'},null],[{status:'processing'},null],
+  [{envelope_id:'draft 2'},null],
+ ]){
+  const entry={...record,...patch}
+  const f=fixture({signingRow:entry})
+  const response=await nativeOriginalViewData(f.db,identity,request('artist-signing-preflight',input),'',{})
+  assert.equal(response.status,reasons?200:503,JSON.stringify(patch))
+  const result=await response.json()
+  assert.deepEqual(result,reasons?{value:{ready:false,reasons:[...reasons,'dispatch_disabled','archive_verification_required'],
+   status:entry.status}}:{error:'view_data_unavailable'})
+  assert.deepEqual(f.calls,[['upt_my_portal_assignments',undefined],
+   ['from','admin_artist_agreement_versions'],['from','administration_contract_signing_requests']])
+ }
+ assert.equal(network.mock.callCount(),0)
+})
+
+test('incomplete optional view filters never select unseen ticketing rows or show stale provider detail',async t=>{
+ const network=t.mock.method(globalThis,'fetch',()=>assert.fail('workspace filters must remain local'))
+ const viewRequest=value=>request('external-services-view',[value])
+ for(const query of [undefined,null,{},'weeztix',[null,'weeztix',{}, {id:'unknown'}, {id:'sumup'}]]){
+  const f=fixture()
+  const response=await nativeOriginalViewData(f.db,identity,viewRequest(query),'',{})
+  assert.equal(response.status,200)
+  const {value}=await response.json()
+  assert.deepEqual(value.events,null)
+  assert.deepEqual(value.lookup,{available:true,rows:[{provider:'sumup'}]})
+  assert.ok(!f.calls.some(([kind])=>kind==='eventRange'))
+ }
+ for(const input of [null,[],{bookingId:uuid},{agreementVersionId:other},{bookingId:uuid,agreementVersionId:[]}]){
+  const f=fixture()
+  const response=await nativeOriginalViewData(f.db,identity,request('artist-signing-preflight',[input]),'',{})
+  assert.equal(response.status,400)
+  assert.deepEqual(await response.json(),{error:'view_data_unavailable'})
+  assert.deepEqual(f.calls,[['upt_my_portal_assignments',undefined]])
+ }
+ const f=fixture()
+ const empty=await nativeOriginalViewData(f.db,identity,request('external-services',[null]),'',{})
+ const implicit=await nativeOriginalViewData(f.db,identity,request('external-services',[]),'',{})
+ assert.equal(empty.status,200)
+ assert.deepEqual(await empty.json(),await implicit.json())
+ for(const body of [null,[],{id:'portal-preference'},{id:'portal-preference',args:{}}]){
+  const req=new Request(origin+'/api/migration/view-data',{method:'POST',
+   headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)})
+  const f=fixture()
+  const response=await nativeOriginalViewData(f.db,identity,req,'',{})
+  assert.equal(response.status,400)
+  assert.deepEqual(await response.json(),{error:'view_data_unavailable'})
+  assert.deepEqual(f.calls,[])
+ }
+ assert.equal(network.mock.callCount(),0)
+})
