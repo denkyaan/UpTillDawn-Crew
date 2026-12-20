@@ -24,7 +24,7 @@ const flag={data:true,error:null}
 const cases=[
  ['addGuestlistEntry',{event_id:event,name:'  Fictieve artiest  ',entry_type:'artist',spots:'3',notes:' Bel afspraak '},
   'upt_guestlist_add_entry',{p_event:event,p_name:'Fictieve artiest',p_entry_type:'artist',p_spots:3,p_notes:'Bel afspraak'}],
- ['updateGuestlistEntry',{entry_id:entry,name:' Fictieve gast ',entry_type:'guest',spots:'',notes:' '},
+ ['updateGuestlistEntry',{entry_id:entry,name:' Fictieve gast ',entry_type:'guest',spots:'1',notes:' '},
   'upt_guestlist_update_entry',{p_entry:entry,p_name:'Fictieve gast',p_entry_type:'guest',p_spots:1,p_notes:undefined}],
  ['removeGuestlistEntry',{entry_id:entry},'upt_guestlist_remove_entry',{p_entry:entry}],
  ['setBackstageWorkplace',{event_id:event,workplace_id:workplace},'upt_guestlist_set_backstage_workplace',{p_event:event,p_workplace:workplace}],
@@ -85,6 +85,9 @@ for(const [label,opts,count] of [
 for(const [title,action,fields] of [
  ['blank names','addGuestlistEntry',{...cases[0][1],name:' '}],
  ['fractional guest counts','updateGuestlistEntry',{...cases[1][1],spots:'1.5'}],
+ ['blank guest counts','updateGuestlistEntry',{...cases[1][1],spots:''}],
+ ['whitespace guest counts','updateGuestlistEntry',{...cases[1][1],spots:'  '}],
+ ['missing guest counts','updateGuestlistEntry',{entry_id:entry,name:'Fictieve gast',entry_type:'guest'}],
  ['unknown guest categories','updateGuestlistEntry',{...cases[1][1],entry_type:'unknown'}],
  ['missing entry','removeGuestlistEntry',{}],
  ['wrong workplace ID type','setBackstageWorkplace',{...cases[3][1],workplace_id:'not-an-id'}],

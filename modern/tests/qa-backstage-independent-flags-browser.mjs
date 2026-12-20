@@ -41,7 +41,8 @@ try{
  const words={nl:"Artiestenstatus opnieuw ophalen",en:"Refresh artist status",fr:"Actualiser le statut des artistes",de:"Künstlerstatus aktualisieren"}
  const event="7daecb13-45cc-4689-a306-3fcf7152c9e6",rowId="c4ca44da-88b6-44d5-aa60-57ab23577d99",workplaceId="829d120d-7f6a-4b2d-8fe1-0359edd29fa7"
  const eventRow={id:event,name:"QA Backstage Event",status:"active",start_at:"2026-01-01T00:00:00Z",end_at:"2027-01-01T00:00:00Z"}
- for(const [locale,retry] of Object.entries(words))for(const mobile of [false,true]){
+ for(const [locale,retry] of Object.entries(words)){
+  await Promise.all([false,true].map(async mobile=>{
   const ctx=await browser.newContext({locale,serviceWorkers:"block",viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:"sb-127-auth-token",value:"base64-"+encode(session),url:origin},{name:"uptilldawn-language",value:locale,url:origin}])
@@ -226,6 +227,21 @@ try{
     await entry.locator('p').filter({hasText:row.notes}).waitFor()
     assert.equal(await spots.inputValue(),'7')
     assert.equal(await stale.count(),0)
+    const spotHelp={
+     nl:'Vul het totale aantal plaatsen in, ook voor wie al binnen is.',
+     en:'Enter the total number of places, including anyone already checked in.',
+     fr:'Indiquez le nombre total de places, y compris les personnes déjà entrées.',
+     de:'Gib die Gesamtzahl der Plätze an, auch für bereits eingecheckte Personen.',
+    }
+    const help=await spots.getAttribute('aria-describedby')
+    assert.ok(help)
+    assert.equal(await entry.locator('[id="'+help+'"]').textContent(),spotHelp[locale])
+    await spots.fill('')
+    assert.equal(await spots.evaluate(input=>input.validity.valueMissing),true,'blank is not one place on an existing row')
+    await spots.fill('1')
+    assert.equal(await spots.evaluate(input=>input.checkValidity()),true,'one place remains valid when explicitly entered')
+    await spots.fill('7')
+
 
 
    }
@@ -241,7 +257,7 @@ try{
      assert.equal(checklistReads,readsBefore)
      assert.equal(await page.locator('[data-checklist-save-unconfirmed]').count(),0)
      console.log("Reproduced locked backstage toggles after an unresponsive write",locale,mobile?"mobile":"desktop")
-     continue
+     return
     }
    }
    const uncertain=page.locator('[data-checklist-save-unconfirmed]')
@@ -251,7 +267,7 @@ try{
     assert.equal(await uncertain.count(),0)
     assert.equal(checklistReads,readsBefore)
     console.log("Reproduced false confirmation without event reread",locale,mobile?"mobile":"desktop")
-    continue
+    return
    }
    await uncertain.waitFor()
    assert.doesNotMatch(await uncertain.textContent(),/PRIVATE/)
@@ -269,6 +285,7 @@ try{
    await evidence?.finish(page)
    console.log("PASS independent backstage checklist toggles and safe read after lost response",locale,mobile?"mobile":"desktop")
   }finally{await ctx.close()}
+  }))
  }
  if(!writeBefore)evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

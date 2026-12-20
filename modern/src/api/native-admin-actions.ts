@@ -53,11 +53,11 @@ const failure=(status:number,code:string)=>Response.json(
  {error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code},
  {status,headers:{"Cache-Control":"private, no-store"}}
 )
-function guestFields(fd:FormData){
+function guestFields(fd:FormData,defaultSpots?:1){
  return {
   p_name:z.string().trim().min(1).max(240).parse(fd.get("name")),
   p_entry_type:entryType.parse(fd.get("entry_type")),
-  p_spots:int(1,100).parse(fd.get("spots")||1),
+  p_spots:int(1,100).parse(fd.get("spots")||defaultSpots),
   p_notes:String(fd.get("notes")||"").trim().slice(0,2000)||undefined
  }
 }
@@ -66,7 +66,7 @@ export function originalAdminCommand(id:NativeAdminActionId,fd:FormData):Command
  switch(id){
   case "lib/actions/guestlist.ts#addGuestlistEntry":
    return {rpc:"upt_guestlist_add_entry",args:{
-    p_event:uuid.parse(fd.get("event_id")),...guestFields(fd)
+    p_event:uuid.parse(fd.get("event_id")),...guestFields(fd,1)
    }}
   case "lib/actions/guestlist.ts#updateGuestlistEntry":
    return {rpc:"upt_guestlist_update_entry",args:{

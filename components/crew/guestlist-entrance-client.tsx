@@ -31,12 +31,19 @@ const fields={
  en:['Guest name','Guest type','Number of places','Note (optional)','Search the guest list'],
  de:['Gastname','Gasttyp','Anzahl der Plätze','Notiz (optional)','Gästeliste durchsuchen'],
 } as const
+const editSpotsHelp={
+  nl:'Vul het totale aantal plaatsen in, ook voor wie al binnen is.',
+  en:'Enter the total number of places, including anyone already checked in.',
+  fr:'Indiquez le nombre total de places, y compris les personnes déjà entrées.',
+  de:'Gib die Gesamtzahl der Plätze an, auch für bereits eingecheckte Personen.',
+} as const
 
 function GuestlistEditForm({entry,locale}:{entry:GuestlistEntry;locale:SupportedUiLocale}){
   const name=useConfirmedFieldDraft(entry.name)
   const type=useConfirmedFieldDraft(entry.entry_type)
   const spots=useConfirmedFieldDraft(String(entry.spots_total))
   const notes=useConfirmedFieldDraft(entry.notes??'')
+  const helpId='guestlist-spots-help-'+entry.id
   return <form action={updateGuestlistEntry} className="mt-3 grid gap-2 sm:grid-cols-2">
     <input type="hidden" name="entry_id" value={entry.id}/>
     <label className="grid gap-1"><span data-no-translate>{fields[locale][0]}</span>
@@ -49,7 +56,8 @@ function GuestlistEditForm({entry,locale}:{entry:GuestlistEntry;locale:Supported
       </select>
     </label>
     <label className="grid gap-1"><span data-no-translate>{fields[locale][2]}</span>
-      <input name="spots" type="number" min={Math.max(1,entry.spots_checked_in)} max="100" value={spots.value} onChange={event=>spots.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2"/>
+      <input name="spots" type="number" required min={Math.max(1,entry.spots_checked_in)} max="100" aria-describedby={helpId} value={spots.value} onChange={event=>spots.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2"/>
+      <small id={helpId} data-no-translate>{editSpotsHelp[locale]}</small>
     </label>
     <label className="grid gap-1"><span data-no-translate>{fields[locale][3]}</span>
       <input name="notes" maxLength={2000} value={notes.value} onChange={event=>notes.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2"/>

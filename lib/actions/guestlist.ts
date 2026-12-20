@@ -51,7 +51,7 @@ export async function updateGuestlistEntry(fd:FormData){
     p_entry:uuid.parse(fd.get('entry_id')),
     p_name:z.string().trim().min(1).max(240).parse(fd.get('name')),
     p_entry_type:type.parse(fd.get('entry_type')),
-    p_spots:z.coerce.number().int().min(1).max(100).parse(fd.get('spots')||1),
+    p_spots:z.coerce.number().int().min(1).max(100).parse(fd.get('spots')),
     p_notes:String(fd.get('notes')||'').trim().slice(0,2000)||undefined,
   })
   if(error)throw new Error(error.message)

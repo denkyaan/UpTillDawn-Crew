@@ -298,3 +298,17 @@ test('interrupted planning write aborts the Worker DB request without refresh or
  assert.equal(transport.signal?.aborted,true)
  assert.equal(f.calls.filter(([name])=>name==="upt_generate_planning_recommendations").length,1)
 })
+
+test('editing a guest cannot silently replace a blank seat count with one',async()=>{
+ const [updateId,valid]=cases.find(([name])=>name.endsWith('#updateGuestlistEntry'))
+ const withoutSpots={...valid};delete withoutSpots.spots
+ const [createId,newGuest]=cases.find(([name])=>name.endsWith('#addGuestlistEntry'))
+ assert.equal(originalAdminCommand(createId,form({...newGuest,spots:''})).args.p_spots,1)
+ for(const fields of [withoutSpots,{...valid,spots:''},{...valid,spots:'  '},{...valid,spots:'0'},{...valid,spots:'1.5'}]){
+  const f=stub()
+  const response=await nativeAdminActionResponse(request(updateId,fields),f.db,updateId)
+  assert.equal(response.status,422)
+  assert.equal((await response.json()).code,'action_failed')
+  assert.deepEqual(f.calls,[["upt_is_approved",undefined],["upt_is_admin",{uid:user}]])
+ }
+})
