@@ -585,3 +585,59 @@ for(const [action,form,unconfirmed] of [
   assert.equal(f.changes.length,1)
  })
 }
+
+test('closing a keyed draft submission aborts the write without a late success or background receipt read',async()=>{
+ const controller=new AbortController(),started=Promise.withResolvers(),release=Promise.withResolvers()
+ const finance_draft_attempt='34faaede-e4db-48ad-95df-5f6319657d72'
+ const f=fixture({writeResult(details){
+  started.resolve(details)
+  return release.promise.then(()=>({data:[{id:finance_draft_attempt}],error:null}))
+ }})
+ const pending=run(f,'createDraft',{kind:'quote',net_amount:'10',tax_amount:'0',finance_draft_attempt},200,controller.signal)
+ try{
+  const {signal,retryEnabled}=await started.promise
+  assert.equal(retryEnabled,false)
+  controller.abort()
+  assert.equal(signal.aborted,true)
+  assert.deepEqual(await pending,{value:['value','unconfirmed'],refresh:false})
+ }finally{release.resolve();await pending.catch(()=>{})}
+ assert.equal(f.changes.length,1)
+ assert.deepEqual(f.reads,[])
+})
+
+for(const scope of ['upt_is_admin','upt_my_portal_assignments'])for(const disconnect of [false,true]){
+ test((disconnect?'an interrupted ':'an expired ')+scope+' check cannot start saving a finance contact',async t=>{
+  if(!disconnect)t.mock.timers.enable({apis:['setTimeout']})
+  const controller=new AbortController(),started=Promise.withResolvers(),release=Promise.withResolvers()
+  const f=fixture(), original=f.db.rpc, calls=[]
+  let signal,retries
+  f.db.rpc=(name,args)=>{
+   calls.push(name)
+   if(name===scope)return {
+    retry(value){retries=value;return this},
+    abortSignal(value){signal=value;return this},
+    then(resolve,reject){
+     started.resolve()
+     return release.promise.then(()=>({data:scope==='upt_is_admin'?true:[
+      {portal:'administration', role:'administrative_staff', approved:true, revoked_at:null},
+     ],error:null})).then(resolve,reject)
+    }
+   }
+   if(name==='upt_is_admin')return Promise.resolve({data:false,error:null})
+   return original(name,args)
+  }
+  const done=run(f,'createCounterparty',{admin_finance_workspace:scope==='upt_is_admin'?'admin':'office',name:'Fixture',kind:'customer'},422,controller.signal)
+  try{
+   await started.promise
+   assert.equal(retries,false)
+   assert.ok(signal instanceof AbortSignal)
+   if(disconnect)controller.abort()
+   else t.mock.timers.tick(3500)
+   assert.equal(signal.aborted,true)
+   assert.equal((await done).code,'action_failed')
+  }finally{release.resolve();await done.catch(()=>{})}
+  assert.deepEqual(f.changes,[])
+  assert.deepEqual(f.reads,[])
+  assert.equal(calls.at(-1),scope)
+ })
+}

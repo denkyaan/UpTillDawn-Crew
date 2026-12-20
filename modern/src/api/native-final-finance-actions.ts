@@ -14,7 +14,7 @@ import {financialAmountCents,financialPaymentCents,totalFinancialCents,reconcile
 import {confirmPaymentReminder,eligiblePaymentReminder,readNextPaymentReminder,overdueCustomerInvoice,validReminderRecipient} from "../../../lib/administration/payment-reminder-draft.ts"
 import {safeUploadName,validateUploadSecurity} from "../../../lib/upload-security.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
-import {parseMegaRequest,approvedAdmin,uuid,redirect,failure,done,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
+import {parseMegaRequest,hasAdminRole,uuid,redirect,failure,done,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
 const source="app/(app)/portals/administration/finance/page.tsx#"
 export const finalFinanceActionIds=[
@@ -35,13 +35,20 @@ const chk=(r:{error?:unknown})=>{if(r.error)throw Error("Finance database reject
 const decimal=/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/
 const email=/^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const isDate=(value:string)=>!value||isFinanceCalendarDate(value)
-async function access(db:MegaDb,a:AuthContext,adminOnly=false){
+async function verifiedFinanceAdmin(db:MegaDb,a:AuthContext,signal:AbortSignal){
+ if(!hasAdminRole(a))return false
+ const {data:allowed,error}=await requestQueryOnce(db.rpc("upt_is_admin",{uid:a.id}),signal)
+ signal.throwIfAborted()
+ return !error&&allowed===true
+}
+async function access(db:MegaDb,a:AuthContext,adminOnly:boolean,signal:AbortSignal){
  if((!a.approved||a.account_blocked)&&!a.is_owner)throw Error("Account disabled")
+ signal.throwIfAborted()
  if(a.is_owner)return
- const isAdmin=await approvedAdmin(db,a)
- if(isAdmin)return
+ if(await verifiedFinanceAdmin(db,a,signal))return
  if(adminOnly)throw Error("Admin required")
- const {data,error}=await db.rpc("upt_my_portal_assignments")
+ const {data,error}=await requestQueryOnce(db.rpc("upt_my_portal_assignments"),signal)
+ signal.throwIfAborted()
  if(error||!Array.isArray(data)||!data.some((r:any)=>r.portal==="administration"&&
   ["administrative_staff","admin"].includes(r.role)&&r.approved===true&&r.revoked_at===null))
   throw Error("Administration access required")
@@ -150,7 +157,7 @@ export async function finalFinanceResponse(
  // successful redirect; reject it before any finance data is accessed.
  try{
   if(adminTool&&((actor.effective_role??actor.role)!=="admin"||actor.account_blocked))throw Error("Admin workspace required")
-  await access(client,actor,adminTool)
+  await withRequestDeadline(3500,signal=>access(client,actor,adminTool,signal),req.signal)
  }
  catch{return failure(422,"action_failed")}
  try{
@@ -199,7 +206,7 @@ export async function finalFinanceResponse(
      const result=await confirmFinanceDraftAttempt(payload,actor.id,
       signal=>client.from("admin_financial_documents").insert(payload).select("id").retry(false).abortSignal(signal),
       signal=>client.from("admin_financial_documents").select("id,created_by,kind,document_number,net_amount,tax_amount,event_id,notes,status,currency,counterparty_id,issue_date,due_date,original_invoice_id")
-       .eq("id",id).eq("created_by",actor.id).retry(false).abortSignal(signal).maybeSingle())
+       .eq("id",id).eq("created_by",actor.id).retry(false).abortSignal(signal).maybeSingle(),req.signal)
      return done(result,false)
     }
     const result=await confirmFinanceWrite(id,signal=>requestQueryOnce(client.from("admin_financial_documents").insert(payload).select("id"),signal),undefined,req.signal)
@@ -291,7 +298,7 @@ export async function finalFinanceResponse(
      .eq("id",id).eq("status","draft").eq("revision",version).select("id").retry(false).abortSignal(signal),req.signal))
    }
    case "updatePaymentReminder":{
-    await access(client,actor,true)
+    await withRequestDeadline(3500,signal=>access(client,actor,true,signal),req.signal)
     const id=uuid(fd.get("reminder_id")),version=revision(fd),status=str(fd,"status")
     if(!["approved","cancelled"].includes(status))return error()
     if(status==="approved"){
@@ -333,7 +340,7 @@ export async function finalFinanceResponse(
    case "updateFinancialStatus":{
     const id=uuid(fd.get("document_id")),status=str(fd,"status")
     if(!(["review"].includes(status)||["approved","issued","paid","void"].includes(status)&&
-      (actor.is_owner||await approvedAdmin(client,actor))))return error()
+      (actor.is_owner||await withRequestDeadline(3500,signal=>verifiedFinanceAdmin(client,actor,signal),req.signal))))return error()
     const current=await readFinanceStatus(id,signal=>client.from("admin_financial_documents")
      .select("id,status").eq("id",id).abortSignal(signal).maybeSingle(),req.signal)
     if(!current)return error()
