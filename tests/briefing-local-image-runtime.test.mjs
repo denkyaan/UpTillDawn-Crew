@@ -89,6 +89,7 @@ test('oversized decodes and missing canvas or output release resources without r
 test('invalid file signatures stop before decode while a PDF goes straight to the local reader',async t=>{
  const {calls}=browserFixture(t)
  await assert.rejects(importBriefingLocally(file('crew.gif','image/png',png),'nl'),/Invalid image signature/)
+ await assert.rejects(importBriefingLocally(file('png','image/png',png),'nl'),/Invalid image signature/)
  assert.deepEqual(calls,[])
  const pdf=new File(['%PDF-fixture'],'crew.pdf',{type:'application/pdf'})
  assert.equal((await importBriefingLocally(pdf,'de')).title,'Fixture briefing')

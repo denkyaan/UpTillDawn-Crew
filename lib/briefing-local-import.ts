@@ -117,7 +117,7 @@ async function unpack(bytes:Uint8Array,entry:Entry,maxBytes:number,signal:AbortS
  return out
 }
 function imageType(name:string,bytes:Uint8Array){
- const ext=name.split(".").pop()?.toLowerCase()
+ const ext=/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase()
  if((ext==="jpg"||ext==="jpeg")&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255)return "image/jpeg"
  if(ext==="png"&&bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71)return "image/png"
  if(ext==="webp"&&validUtf8(bytes.subarray(0,4))==="RIFF"&&validUtf8(bytes.subarray(8,12))==="WEBP")return "image/webp"
@@ -170,12 +170,7 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
 function imageAsBoundedPng(file:File,parent?:AbortSignal){return withRequestDeadline(15_000,signal=>convertBriefingImage(file,signal),parent)}
 async function convertBriefingImage(file:File,signal:AbortSignal){
  const head=new Uint8Array(await file.slice(0,12).arrayBuffer())
- const ext=file.name.toLowerCase().split(".").pop()
- const valid=file.type==="image/webp"?imageType(file.name,head)==="image/webp":
-  file.type==="image/png"?ext==="png"&&head[0]===137&&head[1]===80&&head[2]===78&&head[3]===71:
-  file.type==="image/jpeg"?(ext==="jpg"||ext==="jpeg")&&head[0]===255&&head[1]===216&&head[2]===255:
-  false
- if(!valid)throw Error("Invalid image signature")
+ if(imageType(file.name,head)!==file.type)throw Error("Invalid image signature")
  signal.throwIfAborted()
  const bitmap=await createImageBitmap(file)
  try{
