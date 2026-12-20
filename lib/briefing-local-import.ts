@@ -30,6 +30,7 @@ function decodedXml(value:string){
  return value.replace(/&#([xX][0-9a-fA-F]+|\d+);|&(?:amp|lt|gt|quot|apos);/g,(reference,code:string|undefined)=>{
   if(code===undefined)return named[reference]
   const number=code[0].toLowerCase()==="x"?parseInt(code.slice(1),16):parseInt(code,10)
+  if(number===9||number===10||number===13)return String.fromCodePoint(number)
   return number>=32&&number<=0x10ffff&&!(number>=0xd800&&number<=0xdfff)?String.fromCodePoint(number):""
  })
 }
@@ -62,7 +63,7 @@ function spreadsheetLines(xml:string,strings:string[]){
   for(const match of row.matchAll(cellPattern)){
    const content=match[2]
    if(content===undefined)continue
-   const type=/\bt="([^"]+)"/.exec(match[1])?.[1]
+   const type=/\s+t\s*=\s*(["'])(.*?)\1/.exec(match[1])?.[2]
    const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(content)?.[1]
    const index=value?.trim()??""
    const text=type==="s"
@@ -219,11 +220,15 @@ async function convertBriefingImage(file:File,signal:AbortSignal){
   }finally{canvas.width=0;canvas.height=0}
  }finally{bitmap.close()}
 }
+// Keep the existing UI code-unit limits, without returning half a character.
+function boundedText(value:string,limit:number){
+ return value.slice(0,limit).replace(/[\uD800-\uDBFF]$/u,"")
+}
 export function briefingDraftFromText(raw:string,filename:string):Pick<BriefingImportResult,"title"|"instructions">{
- const text=raw.replace(/\u0000/g,"").replace(/\r\n?/g,"\n").replace(/[\u0001-\u0008\u000b-\u001f\u007f]/g,"").trim().slice(0,MAX_TEXT)
+ const text=boundedText(raw.replace(/\u0000/g,"").replace(/\r\n?/g,"\n").replace(/[\u0001-\u0008\u000b-\u001f\u007f]/g,"").trim(),MAX_TEXT)
  if(!text)return {title:"",instructions:""}
  const lines=text.split("\n").map(line=>line.trim()).filter(Boolean)
- const fallback=filename.replace(/\.[^.]+$/,"").replace(/[_-]+/g," ").replace(/[\u0000-\u001f]/g," ").trim().slice(0,120)
+ const fallback=boundedText(filename.replace(/\.[^.]+$/,"").replace(/[_-]+/g," ").replace(/[\u0000-\u001f]/g," ").trim(),120)
  const first=lines[0]||""
  const title=first.length>3&&first.length<=120?first:(fallback||"Crewbriefing")
  return {title,instructions:text}

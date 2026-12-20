@@ -1,3 +1,4 @@
+import {checklistFormCheckbox,checklistFormText} from '../../../lib/crew/checklist-form-fields.ts'
 import {EventCreateFormError,eventRowReceipt,parseEventCreate} from '../shared/event-create-form.ts'
 import {insertWorkplace,saveWorkplace} from "../../../lib/crew/workplace-maintenance.ts"
 import {PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
@@ -145,11 +146,12 @@ export async function megaCrewEventResponse(
     selected.startsWith("lib/actions/events.ts")?"events":"uptilldawn",req.signal)
    case "archiveEventWithState":
    case "restoreEventWithState":{
-    const event=uuid(fd.get("event_id"))
-    const reason=String(fd.get("reason")||"").trim()
+    const event=uuid(checklistFormText(fd,"event_id"))
+    const reason=(checklistFormText(fd,"reason")??"").trim()
+    const force=action==="archiveEventWithState"&&checklistFormCheckbox(fd,"force")
     const command=action==="restoreEventWithState"?
      {rpc:"upt_restore_event",args:{p_event:event,p_reason:reason||undefined}}:
-     fd.get("force")==="on"?
+     force?
       {rpc:"upt_force_archive_event",args:{p_event:event,p_reason:reason}}:
       {rpc:"upt_archive_event",args:{p_event:event}}
     try{
@@ -201,7 +203,7 @@ export async function megaCrewEventResponse(
   if(error instanceof ShiftPlanUnconfirmed)return shiftPlanUnconfirmedResponse(req)
   if(error instanceof ResponsibleAssignmentFailure)return responsibleAssignmentFailure(req,error)
   if(selected.endsWith("WithState"))
-   return done({error:selected.includes("restore")?"Evenement herstellen mislukt.":"Evenement archiveren mislukt."})
+   return done({error:selected.includes("restore")?"Evenement herstellen mislukt.":"Evenement archiveren mislukt."},false)
   return fail()
  }
 }

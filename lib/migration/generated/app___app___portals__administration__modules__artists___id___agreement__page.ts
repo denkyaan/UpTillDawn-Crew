@@ -195,7 +195,7 @@ export async function prepareSignature(form: FormData) {
         const adminEvent = await verifiedAdminEvent(form, db, user, id, signal);
         const { data: version, error: versionError } = await db.from("admin_artist_agreement_versions").select("id,version_number,approved_at").eq("id", versionId).eq("booking_id", id).retry(false).abortSignal(signal).maybeSingle();
         signal.throwIfAborted();
-        if (versionError || version?.id !== versionId || !version.approved_at || !Number.isSafeInteger(version.version_number) || version.version_number < 1)
+        if (versionError !== null || version?.id !== versionId || !version.approved_at || !Number.isSafeInteger(version.version_number) || version.version_number < 1)
             throw new Error("Approved agreement version required");
         const approvalVerified = await createApprovedArtistVersionVerifier(db as unknown as ApprovedArtistVersionReader, signal)({ documentType: "artist", documentId: versionId, version: version.version_number, approvedAt: version.approved_at });
         signal.throwIfAborted();
@@ -205,12 +205,12 @@ export async function prepareSignature(form: FormData) {
         const { data: booking, error: bookingError } = await (adminEvent ? bookingQuery.eq("event_id", adminEvent) : bookingQuery).retry(false).abortSignal(signal).maybeSingle();
         signal.throwIfAborted();
         const agencyId = eventArtistId(booking?.agency_contact_id);
-        if (bookingError || booking?.id !== id || (adminEvent && booking.event_id !== adminEvent) || !agencyId ||
+        if (bookingError !== null || booking?.id !== id || (adminEvent && booking.event_id !== adminEvent) || !agencyId ||
             !["enquiry", "negotiating", "confirmed"].includes(booking.status))
             throw new Error("Booking unavailable");
         const { data: agency, error: agencyError } = await db.from("admin_counterparties").select("id,email").eq("id", agencyId).retry(false).abortSignal(signal).maybeSingle();
         signal.throwIfAborted();
-        if (agencyError)
+        if (agencyError !== null)
             throw new Error("Agency contact lookup failed");
         if (agency?.id !== agencyId || typeof agency.email !== "string" || agency.email.trim().toLowerCase() !== email)
             throw new Error("Agency email mismatch");
@@ -250,11 +250,13 @@ export async function cancelSignaturePreparation(form: FormData) {
         const adminEvent = await verifiedAdminEvent(form, db, user, id, signal);
         const { data: request, error: requestError } = await db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,status").eq("id", requestId).retry(false).abortSignal(signal).maybeSingle();
         signal.throwIfAborted();
-        if (requestError || request?.id !== requestId || request.status !== "prepared")
+        if (requestError !== null || request?.id !== requestId || request.status !== "prepared")
             throw new Error("Preparation unavailable");
         const { data: version, error: versionError } = await db.from("admin_artist_agreement_versions").select("id").eq("id", request.agreement_version_id).eq("booking_id", id).retry(false).abortSignal(signal).maybeSingle();
         signal.throwIfAborted();
-        if (versionError || version?.id !== request.agreement_version_id)
+        if (versionError !== null)
+            throw new Error("Preparation version lookup failed");
+        if (version?.id !== request.agreement_version_id)
             notFound();
         return { db, adminEvent };
     });

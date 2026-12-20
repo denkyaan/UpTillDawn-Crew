@@ -1123,3 +1123,33 @@ test('native signature preparation and cancellation require acknowledged local r
   assert.equal(Array.isArray(recovered.seen[0])?recovered.seen[0][0]:recovered.seen[0],write)
  }
 })
+
+test('Original prepare and cancel keep the local signature draft unchanged if any exact dossier read was not acknowledged',async()=>{
+ for(const [operation,reads,success,cancel] of [
+  ['prepareSignature',[
+   [row(versions,approved),'Approved agreement version required'],
+   [row(bookingTable,bookingRow),'Booking unavailable'],
+   [availableAgency,'Agency contact lookup failed'],
+  ],[row(requests,preparation)],undefined],
+  ['cancelSignaturePreparation',[
+   [selectedPreparation,'Preparation unavailable'],
+   [row(versions,{id:version},[['id',version],['booking_id',booking]]),'Preparation version lookup failed'],
+  ],[],true],
+ ]){
+  for(const [index,[step,message]] of reads.entries())for(const receipt of [{data:step.data},{data:step.data,error:false},{data:null,error:{code:'PGRST000'}}]){
+   const queue=reads.map(([read],at)=>at===index?{...read,resolve:()=>receipt}:read)
+   const f=fixture([...queue,...success],cancel)
+   globalThis.artistAgreementFixture=f
+   try{await assert.rejects(actions[operation](form()),{message})}
+   finally{delete globalThis.artistAgreementFixture}
+   assert.equal(f.queries(),index+1)
+   assert.deepEqual(f.seen,[])
+   assert.deepEqual(f.refresh,[])
+   assert.deepEqual(f.fixtureErrors,[])
+  }
+  const fresh=fixture([...reads.map(([step])=>step),...success],cancel)
+  await execute('original',operation,fresh,form(),redirect)
+  assert.equal(fresh.seen.length,1)
+  assert.deepEqual(fresh.refresh,[redirect])
+ }
+})

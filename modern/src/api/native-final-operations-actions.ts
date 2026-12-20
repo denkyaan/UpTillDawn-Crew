@@ -1,3 +1,4 @@
+import {checklistFormText} from '../../../lib/crew/checklist-form-fields.ts'
 import {confirmCrewAction,CrewConfirmationUnconfirmed,crewConfirmationUnconfirmedResponse} from "../../../lib/crew/crew-confirmation-receipt.ts"
 import {isPortalAssignment} from "../../../lib/portal-access.ts"
 import {promotionModerationCopy} from "../../../lib/promotion-moderation-feedback.ts"
@@ -152,9 +153,9 @@ export async function finalOperationsActionResponse(
  try{
   switch(name){
    case "updateAssignment":{
-    const remove=fd.get("operation")==="remove"
+    const remove=checklistFormText(fd,"operation")==="remove"
     if(remove){
-     const assignment=uuid(fd.get("assignment_id"))
+     const assignment=uuid(checklistFormText(fd,"assignment_id"))
      const target=await withRequestDeadline(6000,signal=>client.from("task_assignments")
       .select("id,tasks(event_id)").eq("id",assignment).retry(false).abortSignal(signal).maybeSingle(),req.signal).catch(()=>null) as
       {data:{id?:unknown;tasks?:{event_id?:unknown}}|null;error:unknown}|null
@@ -163,7 +164,7 @@ export async function finalOperationsActionResponse(
      if(!await confirmTaskAssignmentRemoval(signal=>platformRpcOnce(client,"upt_remove_task_assignment",{p_assignment:assignment},signal),8000,req.signal))
       throw Error("Task assignment update failed")
     }else{
-     const task=uuid(fd.get("task_id")),user=uuid(fd.get("user_id"))
+     const task=uuid(checklistFormText(fd,"task_id")),user=uuid(checklistFormText(fd,"user_id"))
      const target=await withRequestDeadline(6000,signal=>client.from("tasks").select("id,event_id")
       .eq("id",task).retry(false).abortSignal(signal).maybeSingle(),req.signal).catch(()=>null) as {data:{id?:unknown;event_id?:unknown}|null;error:unknown}|null
      if(req.signal.aborted||target?.error!==null)return failure(503,"action_unavailable")
@@ -178,7 +179,7 @@ export async function finalOperationsActionResponse(
     return done({saved:true})
    }
    case "editEventTask":{
-    const task=uuid(fd.get("task_id")),title=str(fd,"title"),description=String(fd.get("description")||"")
+    const task=uuid(checklistFormText(fd,"task_id")),title=(checklistFormText(fd,"title")??"").trim(),description=checklistFormText(fd,"description")??""
     if(!title||title.length>200||description.length>4000)throw Error("Invalid task")
     if(!await confirmEventTaskEdit({id:task,title,description},
      signal=>platformRpcOnce(client,"upt_admin_update_event_task",{p_task:task,p_title:title,p_description:description},signal),

@@ -383,3 +383,32 @@ test('namespaced Excel columns and rich shared strings retain the same briefing 
  assert.equal(result.title,'Evening crew | Keep exits clear')
  assert.equal(result.instructions,'Evening crew | Keep exits clear\nLeave at 22:00')
 })
+
+test('XLSX briefing preserves shared and inline cells with ordinary XML attribute spacing and quoting',async()=>{
+ const source=office('fixture.xlsx',types.xlsx,[
+  ['xl/sharedStrings.xml','<sst><si><t>Équipe soir</t></si></sst>'],
+  ['xl/worksheets/sheet1.xml',`<worksheet><sheetData>
+   <row><c r="A1" t = 's'><v>0</v></c></row>
+   <row><c r="A2" t = "inlineStr"><is><t>Ingang noord</t></is></c><c r="B2"><v>18</v></c></row>
+  </sheetData></worksheet>`],
+ ])
+ const result=await importBriefingLocally(source,'fr')
+ assert.equal(result.title,'Équipe soir')
+ assert.equal(result.instructions,'Équipe soir\nIngang noord | 18')
+})
+
+test('Word briefing preserves XML tab and line-break character references like run breaks',async()=>{
+ const source=office('fixture.docx',types.docx,[
+  ['word/document.xml','<w:document><w:p><w:r><w:t>Bar briefing&#10;Cola&#9;2&#13;Water&#xA;3</w:t></w:r></w:p></w:document>'],
+ ])
+ assert.equal((await importBriefingLocally(source,'nl')).instructions,'Bar briefing\nCola\t2\nWater\n3')
+})
+
+test('briefing title and body limits do not split an emoji at the last available position',()=>{
+ const name='x'.repeat(119)+'🧃.txt'
+ const raw='Start\n'+'a'.repeat(24993)+'🎧'
+ assert.equal(briefingDraftFromText(raw,'fallback.txt').instructions,'Start\n'+'a'.repeat(24993))
+ const {title}=briefingDraftFromText('A\nReady',name)
+ assert.equal(title,'x'.repeat(119))
+ assert.ok(title.isWellFormed())
+})

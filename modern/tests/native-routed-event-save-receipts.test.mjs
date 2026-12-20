@@ -383,7 +383,10 @@ test('Main routes stateful archive and restore controls and does not refresh on 
  for(const [command,rpc,reason,force] of [
   ['archive','upt_archive_event',null,false],['archive','upt_force_archive_event','Venue closure',true],
   ['restore','upt_restore_event','Replacement venue confirmed',false],['restore','upt_restore_event',null,false],
- ])for(const [mode,receipt] of [['saved',null],['unconfirmed',{}],['rejected',{code:'23514'}]]){
+ ])for(const [mode,receipt] of [['saved',null],['unconfirmed',{}],['rejected',{code:'23514'}],
+  ...['event_id','reason',...(command==='archive'?['force']:[])].flatMap(control=>[[control+':duplicate',null],[control+':file',null]]),
+ ]){
+  const invalid=mode.includes(':')
   const writes=[]
   globalThis.fetch=async (input,init)=>{
    const req=new Request(input,init),url=new URL(req.url)
@@ -404,6 +407,14 @@ test('Main routes stateful archive and restore controls and does not refresh on 
   fd.set('event_id',event)
   if(reason)fd.set('reason',' '+reason+' ')
   if(force)fd.set('force','on')
+  if(invalid){
+   const [control,kind]=mode.split(':')
+   if(kind==='file')fd.set(control,new File(['fixture'],'draft.txt'))
+   else{
+    if(!fd.has(control))fd.set(control,control==='force'?'on':'First explanation')
+    fd.append(control,control==='event_id'?other:control==='force'?'off':'Conflicting explanation')
+   }
+  }
   body.set('_id',id);body.set('_args',JSON.stringify(encode([{error:null},fd],body)))
   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
    headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
@@ -411,7 +422,7 @@ test('Main routes stateful archive and restore controls and does not refresh on 
   assert.equal(res.status,200,command+' '+JSON.stringify(result))
   assert.equal(result.refresh,mode==='saved')
   assert.equal(result.redirect,undefined)
-  assert.deepEqual(writes,[{p_event:event,...(reason?{p_reason:reason}:{})}])
+  assert.deepEqual(writes,invalid?[]:[{p_event:event,...(reason?{p_reason:reason}:{})}])
   if(mode==='saved')assert.deepEqual(value,{error:null})
   else if(mode==='unconfirmed'){
    assert.equal(value.unconfirmed,true)
@@ -429,7 +440,9 @@ test('Main event task editing and assignment reconcile recovered writes only aga
  const assignment=key(9)
  for(const edit of [false,true])for(const [mode,status] of [
   ['direct',200],['recovered',200],['different',409],['unavailable',409],['rejected',422],
+  ...(edit?['task_id','title','description']:['task_id','user_id','operation']).flatMap(control=>[[control+':duplicate',422],[control+':file',422]]),
  ]){
+  const invalid=mode.includes(':')
   const calls=[]
   const id='app/(app)/admin/management/event-tasks/page.tsx#'+(edit?'editEventTask':'updateAssignment')
   globalThis.fetch=async (input,init)=>{
@@ -465,6 +478,11 @@ test('Main event task editing and assignment reconcile recovered writes only aga
   const fd=new FormData(),body=new FormData()
   for(const [k,v] of Object.entries(edit?{task_id:workplace,title:' Prepare signs ',description:'Stage entrance'}:
    {task_id:workplace,user_id:other,operation:'add'}))fd.set(k,v)
+  if(invalid){
+   const [control,kind]=mode.split(':')
+   if(kind==='file')fd.set(control,new File(['fixture'],'draft.txt'))
+   else fd.append(control,control.endsWith('_id')?event:'Conflicting field')
+  }
   body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
@@ -475,7 +493,7 @@ test('Main event task editing and assignment reconcile recovered writes only aga
   if(status===409)assert.equal(result.code,'task_save_unconfirmed')
   if(status===200)assert.deepEqual(decode(result.value,new FormData()),{saved:true})
   const recovered=mode!=='direct'&&mode!=='rejected'
-  assert.deepEqual(calls,edit?['upt_admin_update_event_task',...(recovered?['tasks']:[])]:
+  assert.deepEqual(calls,invalid?[]:edit?['upt_admin_update_event_task',...(recovered?['tasks']:[])]:
    ['tasks','upt_assign_task',...(recovered?['task_assignments']:[])])
  }
 })
