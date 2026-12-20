@@ -890,10 +890,13 @@ async function forgotPassword(formData) {
   const unavailable = { error: "De herstelmail kon niet worden verstuurd. Probeer het later opnieuw." };
   try {
     const supabase = await createClient();
-    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${origin}/auth/callback?next=/auth/reset-password` });
-    if (!error)
+    const result = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${origin}/auth/callback?next=/auth/reset-password` });
+    if (result?.error === null)
       return { success: true, message: "Als dit account bestaat, is een herstel-link naar het e-mailadres verstuurd." };
-    if (error.status === 429 || error.code === "over_email_send_rate_limit" || error.message.toLowerCase().includes("rate limit")) {
+    const error = result?.error;
+    if (!error)
+      return unavailable;
+    if (error.status === 429 || error.code === "over_email_send_rate_limit" || String(error.message ?? "").toLowerCase().includes("rate limit")) {
       return { error: "Er is zojuist al een herstelmail verstuurd. Wacht even en gebruik de meest recente herstelmail in je inbox." };
     }
     return unavailable;
@@ -956,8 +959,8 @@ async function resendVerificationEmail(formData) {
   const unavailable = { error: "De verificatiemail kon niet worden verstuurd. Probeer opnieuw." };
   try {
     const supabase = await createClient();
-    const { error } = await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: `${origin}/auth/callback` } });
-    if (error)
+    const result = await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: `${origin}/auth/callback` } });
+    if (result?.error !== null)
       return unavailable;
     return { success: true, message: "Verificatiemail opnieuw verstuurd." };
   } catch {

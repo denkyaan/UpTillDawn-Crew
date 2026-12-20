@@ -79,7 +79,7 @@ function isNoTranslate(node){
 }
 
 test('every static user-facing UI string has NL/FR/EN/DE coverage', async () => {
-  const [extension,complete,appCatalog,appExtraCatalog,crewCatalog,crewExtraCatalog,godCatalog]=await Promise.all([
+  const [extension,complete,appCatalog,appExtraCatalog,crewCatalog,crewExtraCatalog,godCatalog,actionCatalog]=await Promise.all([
     readFile('lib/ui-translation-extensions.ts','utf8'),
     readFile('lib/ui-translation-complete.ts','utf8'),
     readFile('lib/ui-translation-catalog-app.ts','utf8'),
@@ -87,9 +87,11 @@ test('every static user-facing UI string has NL/FR/EN/DE coverage', async () => 
     readFile('lib/ui-translation-catalog-crew.ts','utf8'),
     readFile('lib/ui-translation-catalog-crew-extra.ts','utf8'),
     readFile('lib/ui-translation-catalog-god.ts','utf8'),
+    // translateExact uses the action catalogue too, including for form alerts.
+    readFile('lib/ui-translation-catalog-actions.ts','utf8'),
   ])
   const fourLanguageKeys=new Set()
-  for(const [index,catalogSource] of [extension,complete,appCatalog,appExtraCatalog,crewCatalog,crewExtraCatalog,godCatalog].entries()){
+  for(const [index,catalogSource] of [extension,complete,appCatalog,appExtraCatalog,crewCatalog,crewExtraCatalog,godCatalog,actionCatalog].entries()){
     const source=ts.createSourceFile('catalog-'+index+'.ts',catalogSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS)
     function collect(node){
       if(ts.isPropertyAssignment(node)){

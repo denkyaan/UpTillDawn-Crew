@@ -122,6 +122,19 @@ for(const [name,fn,operation,message] of [
   assert.equal(log.filter(([action])=>action===operation).length,1)
  })
 }
+for(const [name,fn,operation,message] of [
+ ['recovery',forgotPassword,'reset',genericRecovery],
+ ['verification',resendVerificationEmail,'resend',genericVerification],
+]){
+ for(const [label,response] of [['no response',undefined],['missing error field',{}],['ambiguous error values',{error:false}]]){
+  test(name+' rejects incomplete service acknowledgements: '+label,async t=>{
+   const log=fixture(t,{[operation]:response})
+   assert.deepEqual(await fn(emailForm()),{error:message})
+   assert.equal(log.filter(([action])=>action===operation).length,1)
+   assert.equal(fetch.mock.callCount(),0)
+  })
+ }
+}
 test('recovery retains its specific rate-limit feedback without a second send',async t=>{
  const log=fixture(t,{reset:{error:{status:429,message:'rate limit'}}})
  assert.deepEqual(await forgotPassword(emailForm()),{error:'Er is zojuist al een herstelmail verstuurd. Wacht even en gebruik de meest recente herstelmail in je inbox.'})

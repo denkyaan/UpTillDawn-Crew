@@ -23,12 +23,16 @@ export default function ForgotPasswordForm({ initialError = null }: { initialErr
     const email = formData.get("email") as string
 
     startTransition(async () => {
-      const result = await forgotPassword(formData)
-      if (result?.error) {
-        setError(result.error)
-      } else {
-        setSentTo(email)
-        setSent(true)
+      try {
+        const result = await forgotPassword(formData)
+        if (result?.success === true) {
+          setSentTo(email)
+          setSent(true)
+        } else {
+          setError(result?.error || "De herstelmail kon niet worden verstuurd. Probeer het later opnieuw.")
+        }
+      } catch {
+        setError("De herstelmail kon niet worden verstuurd. Probeer het later opnieuw.")
       }
     })
   }
