@@ -460,3 +460,62 @@ test('observability detects an unavailable environment binding before asking for
  }
  assert.equal(upstream.mock.callCount(),0)
 })
+
+test('Workers diagnostics show the requested environment and normalize available messages without fabricating a healthy empty log',async t=>{
+ const wallTime=Date.parse('2025-03-16T18:00:00Z')
+ t.mock.timers.enable({apis:['Date'],now:wallTime})
+ const path='/api/god/cloudflare-logs'
+ const localConfiguration={...env,CLOUDFLARE_OBSERVABILITY_CONFIG:
+  JSON.stringify({accountId:'a'.repeat(32),token:'placeholder-for-local-fixture'})}
+ let expected,rows,shape
+ const upstream=t.mock.method(globalThis,'fetch',async(_path,options)=>{
+  const query=JSON.parse(options.body)
+  assert.deepEqual(query.timeframe,{from:wallTime-5*60_000,to:wallTime})
+  assert.equal(query.limit,8)
+  assert.equal(query.dry,true)
+  assert.equal(query.parameters.filters[0].value,expected)
+  return shape??Response.json({success:true,result:{events:{events:rows}}})
+ })
+ for(const [environment,script] of [['main','uptilldawn-main'],['production','uptilldawn-crew']]){
+  expected=script
+  const load=(configuration=localConfiguration)=>makerObservabilityResponse(fixture().db,
+   request(path+'?environment='+environment+'&minutes=5&limit=8'),cookie,configuration,path)
+  const timestamp=wallTime-1000
+  const standard={timestamp,$metadata:{service:script}}
+  rows=[
+   {...standard,$metadata:{service:script,error:'Fixture failed',message:'Do not replace an error'}},
+   {...standard,$metadata:{service:script,message:'Manual check complete'},source:'Other text'},
+   {...standard,source:'No additional detail'},
+   {...standard,source:{stage:'checkout',status:'held'}},
+   {...standard,source:33},
+   null,{...standard,timestamp:'2025-03-16T17:59:59Z'},
+   {...standard,timestamp:8.65e15},
+  ]
+  let response=await load()
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  assert.deepEqual(await response.json(),{environment,source:'cloudflare-workers',readOnly:true,windowMinutes:5,script,
+   logs:['Fixture failed','Manual check complete','No additional detail','{"stage":"checkout","status":"held"}',''].map(message=>
+    ({timestamp:'2025-03-16T17:59:59.000Z',source:'Cloudflare · '+script,message}))})
+  rows=[null,{...standard,timestamp:null}]
+  response=await load()
+  assert.equal(response.status,502)
+  assert.equal((await response.json()).logs,undefined)
+  rows=[]
+  response=await load()
+  assert.equal(response.status,200)
+  assert.deepEqual((await response.json()).logs,[])
+  shape=new Response('unfinished diagnostics',{status:200})
+  response=await load()
+  assert.equal(response.status,502)
+  assert.equal((await response.json()).logs,undefined)
+  shape=null
+ }
+ for(const config of ['{','{}']){
+  const res=await makerObservabilityResponse(fixture().db,request(path+'?environment=main'),cookie,
+   {...env,CLOUDFLARE_OBSERVABILITY_CONFIG:config},path)
+  assert.equal(res.status,503)
+  assert.match((await res.json()).error,/niet correct geconfigureerd/)
+ }
+ assert.equal(upstream.mock.callCount(),8)
+})

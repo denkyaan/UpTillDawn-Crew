@@ -85,13 +85,18 @@ try{
     assert.equal(await page.evaluate(async url=>(await fetch(url)).text(),url),'fixture')
    }
    await evidence?.finish(page)
-   await page.goto(origin+'/setup')
+   await page.goto(origin+'/setup'+(before?'':'?legacy=1'))
    await page.evaluate(async userId=>await new Promise((resolve,reject)=>{
     const req=indexedDB.open('uptilldawn-offline-content',2)
     req.onsuccess=()=>{
      const db=req.result,tx=db.transaction('content','readwrite')
      tx.objectStore('content').put({
-      userId,savedAt:Date.now(),checklists:[{title:'Checklist fixture',items:[{id:'item',label:'Checklist point'}]}],
+      userId,savedAt:Date.now(),
+      ...(new URL(location.href).searchParams.has('legacy')?{
+       events:{length:1,legacy:true},workplaces:[null,{name:'Saved workplace'}],
+       tasks:[null,{title:'Saved shift task',status:'open'}],inventoryIssues:[null],
+      }:{}),
+      checklists:[{title:'Checklist fixture',items:[...(new URL(location.href).searchParams.has('legacy')?[null]:[]),{id:'item',label:'Checklist point'}]}],
       guestlist:[{id:'guest',name:'Guest fixture',spots_checked_in:0,spots_total:1}],
       saleItems:[{id:'sale',name:'Sale fixture',sale_price_cents:200,available_quantity:1}],
      })
@@ -127,6 +132,9 @@ try{
     assert.equal(keys.length,2)
     console.log('REPRO: a local storage failure gives no feedback and double tap can queue twice')
    }else{
+    await page.getByText('Saved workplace',{exact:true}).waitFor()
+    await page.getByText('Saved shift task',{exact:true}).waitFor()
+    await page.getByText(documentName,{exact:false}).waitFor()
     const [check,guest,sale,failed]=labels
     const cases=[[check,'checklist_item',{item_id:'item',complete:true}],[guest,'guestlist_checkin',{entry_id:'guest',delta:1}],[sale,'sale',{item_id:'sale',quantity:1,payment_method:'cash'}]]
     for(const [index,[name,type,payload]] of cases.entries()){

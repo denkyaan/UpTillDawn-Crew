@@ -30,6 +30,11 @@ const transactions=[tx('one',post,'sale',1400),tx('two',post,'refund',200),tx('t
 const registers=[{event_id:event,workplace_id:post,opening_cash_cents:500},{event_id:event,workplace_id:sibling,opening_cash_cents:800}]
 const state=(mode='normal')=>{
  const observations=[]
+ const bulk=mode==='portfolio-too-large'?{
+  sales_transactions:Array.from({length:13_000},(_,i)=>({...transactions[0],id:'receipt-'+i})),
+  sales_registers:Array.from({length:13_000},(_,i)=>({...registers[0],workplace_id:'desk-'+i})),
+  workplaces:Array.from({length:10_001},(_,i)=>({id:'desk-'+i,event_id:event,name:'Hall '+i})),
+ }:null
  let release,started
  const stalled=new Promise(resolve=>{started=resolve})
  const hold=signal=>new Promise(resolve=>{release=resolve;started(signal)})
@@ -61,7 +66,7 @@ const state=(mode='normal')=>{
    if(name==='upt_is_approved'||name==='upt_is_admin')return {data:mode!=='denied',error:null}
    observations.push([name,input])
    assert.equal(name,'upt_own_register_admin_report')
-   assert.deepEqual(input,mode==='corrections-unavailable'?{p_event:event}:{p_event:event,p_workplace:post})
+   assert.deepEqual(input,['corrections-unavailable','portfolio-too-large'].includes(mode)?{p_event:event}:{p_event:event,p_workplace:post})
    let data=scopedReport
    if(mode==='scope_mismatch')data={...data,report:{...data.report,scope:'event',workplaceId:null,outstandingHalfUnits:0}}
    if(mode==='different_case')data={...data,recentCorrections:[{...caseRow,workplaceId:sibling}]}
@@ -76,7 +81,8 @@ const state=(mode='normal')=>{
      recentCorrections:rows,correctionSummary:{...pending,total:11,wrong_items:11}}
    }
    if(mode==='corrections-unavailable')data={...data,report:{...data.report,scope:'event',workplaceId:null,outstandingHalfUnits:0},correctionCaseSetSha256:'0'.repeat(64)}
-   if(mode==='not_active')data={status:'not_active'}
+   if(mode==='not_active'||mode==='portfolio-too-large')data={status:'not_active'}
+   if(mode==='closeout-report-outage')return {data:null,error:{code:'PGRST000'}}
    return {data,error:null}
    })()
    return Object.assign(read,{
@@ -85,8 +91,8 @@ const state=(mode='normal')=>{
    })
   },
   from(table){
-   let rows=table==='events'?[{id:event,name:'Scoped event',start_at:instant,end_at:instant}]:
-    table==='workplaces'?places:table==='sales_transactions'?transactions:registers
+   let rows=bulk?.[table]??(table==='events'?[{id:event,name:'Scoped event',start_at:instant,end_at:instant}]:
+    table==='workplaces'?places:table==='sales_transactions'?transactions:registers)
    const clauses=[]
    let readSignal
    const request={select:()=>request,eq(column,value){clauses.push([column,value]);rows=rows.filter(row=>row[column]===value);return request},
@@ -111,6 +117,19 @@ const state=(mode='normal')=>{
      if((mode==='seller_details'||mode==='seller_unavailable')&&table==='sales_registers')result=[]
      if(mode==='bad_sales_scope'&&table==='sales_transactions')result=[transactions[2]]
      if(mode==='bad_cash_scope'&&table==='sales_registers')result=[registers[1]]
+     if(table==='sales_transactions'){
+      if(mode==='overlong-label')result=rows.map(row=>({...row,product_name:'L'.repeat(32768)}))
+      if(mode==='maximum-label')result=rows.map(row=>({...row,product_name:'L'.repeat(32767)}))
+      if(mode==='negative-refund')result=[{...rows[1],total_cents:-1}]
+      if(mode==='bad-quantity')result=[{...rows[0],quantity:0}]
+      if(mode==='non-numeric-line-price')result=[{...rows[0],unit_price_cents:null}]
+      if(mode==='non-cash-or-card')result=[{...rows[0],payment_method:'pending'}]
+      if(mode==='missing-total-count')return {data:result,error:null,count:null}
+     }
+     if(table==='sales_registers'){
+      if(mode==='negative-opening')result=[{...rows[0],opening_cash_cents:-1}]
+      if(mode==='duplicate-opening')result=[rows[0],rows[0]]
+     }
      if(mode==='bad_calendar_date'&&table==='sales_transactions')result=rows.map((row,index)=>index===0?{...row,created_at:'2026-02-29T12:00:00+01:00'}:row)
      return {data:result.slice(from,to+1),count:result.length,error:null}
     }}
@@ -281,4 +300,39 @@ test('main event-wide sales export labels incomplete cash correction history wit
  assert.deepEqual(observations.filter(x=>x[0]==='upt_own_register_admin_review_page'),[
   ['upt_own_register_admin_review_page',{p_event:event,p_after_case:'7f00aa00-aaaa-4aaa-8aaa-000000000069'}],
  ])
+})
+
+test('Original native sales export refuses a combined oversized portfolio before enrichment and permits a scoped corrected download',async()=>{
+ const heavy=state('portfolio-too-large')
+ const refused=await nativeSalesXlsx(heavy.db,mkRequest(''),actor)
+ assert.equal(refused.status,503)
+ assert.equal(refused.headers.get('content-disposition'),null)
+ assert.equal(await refused.text(),'Salesexport kon niet volledig worden geladen.')
+ assert.ok(heavy.observations.filter(([name])=>name==='sales_transactions').length>1)
+ assert.ok(heavy.observations.filter(([name])=>name==='sales_registers').length>1)
+ assert.ok(heavy.observations.filter(([name])=>name==='workplaces').length>1)
+ assert.equal(heavy.observations.some(([name])=>name==='sellers'||name==='upt_own_register_admin_review_page'),false)
+ const scoped=state()
+ const ready=await nativeSalesXlsx(scoped.db,mkRequest(),actor)
+ assert.equal(ready.status,200)
+ assert.match(ready.headers.get('content-disposition'),new RegExp(post))
+})
+
+test('Original native sales export distinguishes source failures from a workbook field limit and carries a valid limit exactly',async()=>{
+ for(const [mode,status] of [
+  ['closeout-report-outage',503],['missing-total-count',503],['negative-refund',503],
+  ['bad-quantity',503],['non-numeric-line-price',503],['non-cash-or-card',503],
+  ['negative-opening',503],['duplicate-opening',503],['overlong-label',413],['maximum-label',200],
+ ]){
+  const f=state(mode)
+  const result=await nativeSalesXlsx(f.db,mkRequest(),actor)
+  assert.equal(result.status,status,mode)
+  if(status!==200)assert.equal(result.headers.get('content-disposition'),null,mode)
+  else{
+   const book=new ExcelJS.Workbook()
+   await book.xlsx.load(Buffer.from(await result.arrayBuffer()))
+   assert.equal(book.getWorksheet('Transacties').getCell('D2').value.length,32767)
+   assert.equal(book.getWorksheet('Samenvatting').getCell('B5').value,12)
+  }
+ }
 })

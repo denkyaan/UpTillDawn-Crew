@@ -118,3 +118,26 @@ test('Original native work hours only delivers a complete audited workbook after
  const next=await workbook(refreshed)
  assert.deepEqual([3,6].map(i=>next.worksheets[0].getRow(2).getCell(i).value),['Updated Name','Shift Lead'])
 })
+
+test('Original native work hours refuses oversized output and never audits an unsent workbook',async()=>{
+ const epoch=Date.parse(start)
+ const iso=offset=>new Date(epoch+offset*60_000).toISOString()
+ const sessions=Array.from({length:8000},(_,i)=>({...source.work_sessions[0],id:'fixture-session-'+i,
+  started_at:iso(i*2),ended_at:iso(i*2+2)}))
+ const transitions=sessions.map(({id},i)=>({id:'fixture-transfer-'+i,work_session_id:id,to_workplace_id:doors,confirmed_at:iso(i*2+1)}))
+ for(const [tables,want] of [
+  [{...source,work_sessions:sessions,workplace_transitions:transitions,break_sessions:[]},409],
+  [{...source,events:[{id:event,name:'N'.repeat(32768),timezone:'Europe/Brussels'}]},413],
+ ]){
+  const desk=fixture({tables})
+  const response=await nativeWorkSessionsXlsx(desk.db,actor)
+  assert.equal(response.status,want)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.equal(desk.calls.some(([,name])=>name==='upt_audit_export'),false)
+ }
+ const corrected=await workbook(fixture({tables:{...source,work_sessions:sessions.slice(0,1),workplace_transitions:transitions.slice(0,1),break_sessions:[]}}))
+ const detail=corrected.getWorksheet('Werkpleksegmenten')
+ assert.equal(detail.rowCount,3)
+ assert.deepEqual([2,3].map(i=>detail.getRow(i).getCell(4).value),['Bar','Entrance'])
+ assert.deepEqual([2,3].map(i=>detail.getRow(i).getCell(9).value),[1/60,1/60])
+})
