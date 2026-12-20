@@ -304,3 +304,21 @@ test('Original print does not publish a contract with inconsistent version metad
   assert.deepEqual(f.log,[[['id',versionId],['booking_id',bookingId]]])
  }
 })
+
+test('both artist print routes refuse impossible calendar dates in the approved snapshot',async t=>{
+ for(const [row,status] of [
+  [{...record,snapshot:{...snapshot,event_start_at:'2025-02-29T18:00:00Z'}},404],
+  [{...record,approved_at:'2025-04-31T12:00:00+02:00'},404],
+  [{...record,snapshot:{...snapshot,event_start_at:'2024-02-29T23:00:00.010001+01:00'}},200],
+  [{...record,snapshot:{...snapshot,event_start_at:'2024-02-29'}},200],
+ ]){
+  const f=fixture(t,{row})
+  const replies=await Promise.all([readNext(),nativeArtistContractPrint(f.db,bookingId,versionId)])
+  for(const response of replies){
+   assert.equal(response.status,status,JSON.stringify(row))
+   assert.equal(Boolean(response.headers.get('content-disposition')),status===200)
+   if(status!==200)assert.doesNotMatch(await response.text(),/Event &amp; Crew/)
+  }
+  assert.deepEqual(f.log,Array.from({length:2},()=>[['id',versionId],['booking_id',bookingId]]))
+ }
+})

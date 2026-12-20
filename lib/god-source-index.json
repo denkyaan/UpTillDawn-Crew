@@ -3034,7 +3034,7 @@
 {"file":"lib/administration/contract-archive.ts","line":48,"kind":"functie","label":"readContractArchiveObject","handler":"readContractArchiveObject"},
 {"file":"lib/administration/contract-archive.ts","line":76,"kind":"functie","label":"contractArchiveDownloadError","handler":"contractArchiveDownloadError"},
 {"file":"lib/administration/contract-dispatch-readiness.ts","line":11,"kind":"functie","label":"checkContractDispatchReadiness","handler":"checkContractDispatchReadiness"},
-{"file":"lib/administration/contract-document.ts","line":36,"kind":"functie","label":"buildContractDocument","handler":"buildContractDocument"},
+{"file":"lib/administration/contract-document.ts","line":43,"kind":"functie","label":"buildContractDocument","handler":"buildContractDocument"},
 {"file":"lib/administration/contract-generation-pipeline.ts","line":17,"kind":"functie","label":"generateAndArchiveContract","handler":"generateAndArchiveContract"},
 {"file":"lib/administration/contract-integrity.ts","line":7,"kind":"functie","label":"canonicalContractBytes","handler":"canonicalContractBytes"},
 {"file":"lib/administration/contract-integrity.ts","line":23,"kind":"functie","label":"contractSha256","handler":"contractSha256"},

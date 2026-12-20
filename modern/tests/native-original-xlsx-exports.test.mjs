@@ -739,3 +739,54 @@ test('sales workbook with an unreadable recorded time omits the entire download,
  assert.match(sheet,/2104-02-29T11:00:00\.000Z/)
  assert.match(sheet,/2104-02-29T11:00:13\.019Z/)
 })
+
+test('work-hours export refuses a valid but oversized segment history without auditing a partial workbook',async()=>{
+ const person='44444444-4444-4444-8444-444444444444'
+ const start=Date.parse('2026-11-20T08:00:00Z')
+ const iso=offset=>new Date(start+offset*60_000).toISOString()
+ const sessions=Array.from({length:8_000},(_,i)=>({id:'session-'+i,event_id:eventId,user_id:person,
+  started_at:iso(i*2),ended_at:iso(i*2+2),shift_id:null}))
+ const changes=sessions.map((session,i)=>({id:'movement-'+i,work_session_id:session.id,to_workplace_id:'Bar',
+  confirmed_at:iso(i*2+1)}))
+ const database={events:[{id:eventId,name:'Fictional month roster',timezone:'Europe/Brussels'}],workplaces:[{id:'Bar',name:'Bar'}]}
+ const f=fakeDb({tables:{...database,work_sessions:sessions,workplace_transitions:changes}})
+ const tooMany=await nativeWorkSessionsXlsx(f,person)
+ assert.equal(tooMany.status,409)
+ assert.equal(tooMany.headers.get('content-disposition'),null)
+ assert.match(await tooMany.text(),/Tijdregistraties vereisen correctie/)
+ assert.equal(f.calls.includes('upt_audit_export'),false)
+ const corrected=fakeDb({tables:{...database,work_sessions:sessions.slice(0,1),workplace_transitions:changes.slice(0,1)}})
+ const report=await nativeWorkSessionsXlsx(corrected,person)
+ assert.equal(report.status,200)
+ assert.equal(corrected.calls.at(-1),'upt_audit_export')
+ const sheet=parts(new Uint8Array(await report.arrayBuffer())).get('xl/worksheets/sheet1.xml').content
+ assert.match(sheet,/<row r="2"/)
+ assert.match(sheet,/<row r="3"/)
+ assert.doesNotMatch(sheet,/<row r="4"/)
+ assert.match(sheet,/<c r="D3"[^>]*><is><t[^>]*>Bar<\/t>/)
+})
+
+test('incomplete workplace report dependencies never paint unavailable work and briefing rows as empty',async()=>{
+ const first={id:'fixture-session',event_id:eventId,user_id:eventId,shift_id:null,
+  started_at:'2026-11-20T08:00:00Z',ended_at:'2026-11-20T09:00:00Z'}
+ const tables={events:[{id:eventId,name:'Fixture event',timezone:'Europe/Brussels'}],work_sessions:[first]}
+ for(const [table,outcome] of [
+  ['break_sessions',{data:null,count:0,error:null}],
+  ['workplace_transitions',{data:[],count:null,error:null}],
+  ['briefings',{data:[{id:'fixture'}],count:0,error:null}],
+  ['task_assignments',{data:[],count:0,error:{code:'FETCH_ERROR'}}],
+ ]){
+  const f=fakeDb({tables,page:relation=>relation===table?outcome:undefined})
+  const response=await nativeWorkSessionsXlsx(f,eventId)
+  assert.equal(response.status,503,table)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.equal(f.calls.includes('upt_audit_export'),false)
+ }
+ const fresh=fakeDb({tables})
+ const response=await nativeWorkSessionsXlsx(fresh,eventId)
+ assert.equal(response.status,200)
+ assert.equal(fresh.calls.at(-1),'upt_audit_export')
+ const row=parts(new Uint8Array(await response.arrayBuffer())).get('xl/worksheets/sheet1.xml').content
+ assert.match(row,/<c r="N2"[^>]*><is><t[^>]*>N\.v\.t\.<\/t>/)
+ assert.match(row,/<c r="O2"[^>]*><is><t[^>]*>N\.v\.t\.<\/t>/)
+})

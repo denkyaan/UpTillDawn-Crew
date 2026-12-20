@@ -28,21 +28,24 @@ const origin='https://fixture.invalid'
 const base={name:'Fixture event',venue:'Fixture venue',start_at:'2030-01-01T10:00:00Z',end_at:'2030-01-01T11:00:00Z'}
 const location={address:'  Fixturelaan 20  ',latitude:'51.1',longitude:'4.2'}
 
-function fixture(result,{hang=false,ready}={}){
- const calls=[],refresh=[],transport=[]
+function fixture(result,{hang=false,ready,grants}={}){
+ const calls=[],refresh=[],transport=[],access=[]
  const user={id:actor,approved:true,account_blocked:false,isOwner:false,realIsAdmin:false,role:'staff'}
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
   rpc(name,args){
    if(name==='upt_current_session_context')return Promise.resolve({data:[{...user,is_owner:false}],error:null})
-   if(name==='upt_my_portal_assignments')return Promise.resolve({data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null})
+   if(name==='upt_my_portal_assignments'){
+    access.push(name)
+    return Promise.resolve(grants??{data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null})
+   }
    calls.push([name,args])
    return {
     retry(on){transport.push(on);return this},abortSignal(signal){transport.push(signal);ready?.();return hang?new Promise(()=>{}):Promise.resolve(result)},
    }
   }
  }
- return {db,user,calls,refresh,transport}
+ return {db,user,calls,refresh,transport,access}
 }
 async function exercise(runtime,f,fields,expected,locale='en'){
  const form=new FormData()
@@ -191,5 +194,90 @@ test('both event draft runtimes validate actual calendar days and preserve expli
    p_event_id:null,p_name:base.name,p_venue:base.venue,p_start_at:'2032-02-29T09:00:00.000Z',
    p_end_at:'2032-02-29T11:00:00.000Z',
   }]])
+ }
+})
+
+test('Original Administration draft opens the appropriate recovery path after an expired session or unavailable assignment',async()=>{
+ for(const [identity,grants,error,access] of [
+  [null,undefined,'REDIRECT:/login',[]],
+  [{approved:false},undefined,'REDIRECT:/portals',[]],
+  [{account_blocked:true},undefined,'REDIRECT:/portals',[]],
+  [{},{data:null,error:{message:'Local membership service unavailable'}},'Administration access temporarily unavailable',['upt_my_portal_assignments']],
+  [{},{data:null,error:null},'REDIRECT:/portals',['upt_my_portal_assignments']],
+  [{},{data:[{portal:'promotion',role:'promoter',approved:true,revoked_at:null}],error:null},'REDIRECT:/portals',['upt_my_portal_assignments']],
+  [{},{data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:'2030-01-03T19:00:00Z'}],error:null},'REDIRECT:/portals',['upt_my_portal_assignments']],
+ ]){
+  const f=fixture({data:draft,error:null},{grants})
+  f.user=identity?{...f.user,...identity}:null
+  const form=new FormData()
+  for(const [key,value] of Object.entries({...base,...location}))form.set(key,value)
+  globalThis.draftReceiptFixture=f
+  try{
+   await assert.rejects(saveAdministrationEventDraft(form),{message:error})
+   assert.deepEqual(f.access,access)
+   assert.deepEqual(f.calls,[])
+   assert.deepEqual(f.refresh,[])
+   assert.equal(form.get('address'),location.address)
+  }finally{delete globalThis.draftReceiptFixture}
+ }
+})
+
+test('Original Administration only marks a currently selected notification and keeps the shared bulk action empty when no form was supplied',async()=>{
+ for(const role of ['owner','administration']){
+  const f=fixture(null)
+  const delegated=[]
+  if(role==='owner')Object.assign(f.user,{role:'admin',isOwner:true,realIsAdmin:true})
+  f.markAll=async data=>delegated.push(data)
+  globalThis.draftReceiptFixture=f
+  try{
+   for(const form of [new FormData(),(()=>{const data=new FormData();data.set('notification_id','old selection');return data})()]){
+    await markAdministrationNotificationRead(form)
+    assert.deepEqual(f.calls,[])
+    assert.deepEqual(f.refresh,[])
+   }
+   await markAllAdministrationNotificationsRead()
+   assert.deepEqual(delegated,[undefined])
+   assert.deepEqual(f.refresh,['/portals/administration/modules/notifications','/notifications'])
+   assert.deepEqual(f.access,role==='owner'?[]:Array(3).fill('upt_my_portal_assignments'))
+  }finally{delete globalThis.draftReceiptFixture}
+ }
+})
+
+test('both event draft runtimes distinguish unchanged locations, explicit clearing and valid signed zero coordinates',async()=>{
+ for(const runtime of ['Next','Main']){
+  for(const [fields,expectedArgs] of [
+   [{event_id:draft},null],
+   [{event_id:draft,address:' ',latitude:'',longitude:''},{p_address:null,p_latitude:null,p_longitude:null}],
+   [{event_id:draft,address:'  Quai des Péniches ',latitude:'0',longitude:'-0.25'},
+    {p_address:'Quai des Péniches',p_latitude:0,p_longitude:-0.25}],
+   [{event_id:draft,address:' Hall ',latitude:'',longitude:''},{p_address:'Hall',p_latitude:null,p_longitude:null}],
+  ]){
+   const f=fixture({data:draft,error:null})
+   await exercise(runtime,f,fields,200)
+   assert.deepEqual(f.calls,[[
+    'upt_administration_save'+(expectedArgs?'_located':'')+'_event_draft',
+    {p_event_id:draft,p_name:base.name,p_venue:base.venue,p_start_at:'2030-01-01T10:00:00.000Z',
+     p_end_at:'2030-01-01T11:00:00.000Z',...expectedArgs},
+   ]])
+  }
+ }
+ for(const fields of [
+  {address:'Hall',latitude:'51.1'},
+  {...location,latitude:''},
+  {...location,latitude:'91'},
+  {...location,longitude:'-181'},
+  {...location,latitude:'not yet found'},
+  {...location,address:'x'.repeat(501)},
+ ]){
+  const original=fixture({data:draft,error:null}),native=fixture({data:draft,error:null}),form=new FormData()
+  for(const [key,value] of Object.entries({...base,...fields}))form.set(key,value)
+  globalThis.draftReceiptFixture=original
+  try{
+   await assert.rejects(saveAdministrationEventDraft(form),{message:'Invalid event draft location'})
+   assert.deepEqual(original.calls,[])
+   assert.deepEqual(original.refresh,[])
+  }finally{delete globalThis.draftReceiptFixture}
+  await exercise('Main',native,fields,422)
+  assert.deepEqual(native.calls,[])
  }
 })

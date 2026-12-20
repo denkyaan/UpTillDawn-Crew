@@ -228,3 +228,26 @@ test('truncated characters and a torn local receipt do not admit or automaticall
  assert.deepEqual(await scanOwnWeeztixTicket(input),{ok:false,code:'provider_busy'})
  assert.equal(fetch.mock.callCount(),3)
 })
+
+test('scanner session read failure stops the request and a fresh manual attempt can recover',async t=>{
+ const attempts=[]
+ fixture(t,async(path,settings)=>{
+  assert.equal(path,'/api/v1/tickets/weeztix/scan')
+  attempts.push(JSON.parse(settings.body))
+  return Response.json({ok:false,code:'ticket_not_found'},{status:404})
+ })
+ let mode='unavailable'
+ globalThis[slot].db.auth.getSession=async()=>{
+  if(mode==='throw')throw new Error('Local session storage unavailable')
+  return {data:{session:{access_token:fixtureToken}},error:mode==='unavailable'?{message:'Local session unavailable'}:null}
+ }
+ await assert.rejects(scanOwnWeeztixTicket(input),/authentication_required/)
+ mode='throw'
+ await assert.rejects(scanOwnWeeztixTicket(input),/session storage unavailable/)
+ assert.deepEqual(attempts,[])
+ mode='ready'
+ const corrected={...input,barcode:'FIXTURE_00002'}
+ const result=await scanOwnWeeztixTicket(corrected)
+ assert.deepEqual(result,{ok:false,code:'ticket_not_found'})
+ assert.deepEqual(attempts,[corrected])
+})

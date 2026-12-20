@@ -2,6 +2,8 @@
  * Deterministic, read-only contract document payloads.
  * PDF rendering and dispatch are intentionally separate, audited operations.
  */
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
+
 export type ContractParty = {
  name:string
  email:string
@@ -33,11 +35,17 @@ const clean=(value:string,max:number)=>{
  if(!normalized||normalized.length>max)throw new Error("Invalid contract field")
  return normalized
 }
+function contractDate(value:unknown){
+ if(typeof value!=='string')return null
+ const original=value.trim()
+ return postgresJsonTimestamp(/^\d{4}-\d{2}-\d{2}$/.test(original)?original+'T00:00:00Z':original)
+}
 export function buildContractDocument(input:ContractDocumentInput):ContractDocument{
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.documentId))throw new Error("Invalid contract ID")
  if(!Number.isSafeInteger(input.version)||input.version<1)throw new Error("Invalid contract version")
- if(!input.approvedAt?.trim()||!input.eventDate?.trim()||!Number.isFinite(Date.parse(input.approvedAt))||!Number.isFinite(Date.parse(input.eventDate)))throw new Error("Invalid contract dates")
- if(Date.parse(input.approvedAt)>Date.now()+60_000)throw new Error("Contract approval cannot be in the future")
+ const approved=contractDate(input.approvedAt),event=contractDate(input.eventDate)
+ if(!approved||!event)throw new Error("Invalid contract dates")
+ if(approved.instant>Date.now()+60_000)throw new Error("Contract approval cannot be in the future")
  const party=(value:ContractParty):ContractParty=>({
   name:clean(value.name,240),
   email:(()=>{const email=clean(value.email,320).toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new Error("Invalid contract party email");return email})(),
