@@ -934,6 +934,12 @@ export async function reopenOperationalChecklist(fd:FormData){
  await revalidatePath('/tasks');await revalidatePath('/workplaces');await revalidatePath('/inventory')
 }
 
+function confirmedRecipientIds(reply:{data:{user_id:string}[]|null;error:{code?:string}|null}){
+ check(reply.error)
+ if(reply.error!==null||!Array.isArray(reply.data)||reply.data.some(row=>typeof row?.user_id!=='string'||!row.user_id))
+  throw new Error('De aanvraag kon niet worden verwerkt. Probeer opnieuw.')
+ return new Set(reply.data.map(row=>row.user_id))
+}
 export async function createTask(fd:FormData){
  const {s,user,profile}=await approvedClient()
  requireManager(profile.role)
@@ -972,20 +978,16 @@ export async function createTask(fd:FormData){
   requestQueryOnce(s.from('event_members').select('user_id').eq('event_id',eventId).in('user_id',userIds),signal),
   requestQueryOnce(s.from('event_availability').select('user_id').eq('event_id',eventId).eq('response','can').in('user_id',userIds),signal),
  ]))
- const [{data:members,error:memberError},{data:available,error:availabilityError}]=audience
- check(memberError);check(availabilityError)
- const memberIds=new Set((members||[]).map(row=>row.user_id))
- const availableIds=new Set((available||[]).map(row=>row.user_id))
+ const memberIds=confirmedRecipientIds(audience[0]),availableIds=confirmedRecipientIds(audience[1])
  if(userIds.some(id=>!memberIds.has(id)||!availableIds.has(id)))throw new Error('Selecteer alleen toegevoegde medewerkers die hebben aangeduid dat ze kunnen.')
  if(profile.role==='responsible_lead'&&workplaceId){
-  const {data:workplaceShifts,error:shiftError}=await crewPreflight(signal=>requestQueryOnce(s.from('shifts')
+  const workplaceShifts=await crewPreflight(signal=>requestQueryOnce(s.from('shifts')
    .select('user_id')
    .eq('event_id',eventId)
    .eq('workplace_id',workplaceId)
    .neq('status','cancelled')
    .in('user_id',userIds),signal))
-  check(shiftError)
-  const workplaceUserIds=new Set((workplaceShifts||[]).map(row=>row.user_id))
+  const workplaceUserIds=confirmedRecipientIds(workplaceShifts)
   if(userIds.some(id=>!workplaceUserIds.has(id)))throw new Error('Selecteer alleen personeel dat aan jouw werkplek is toegewezen.')
  }
  const [first,...rest]=userIds

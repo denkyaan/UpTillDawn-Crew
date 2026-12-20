@@ -224,3 +224,50 @@ test('Main routes Promotion edits with optimistic version and retains the curren
   }
  }
 })
+
+test('Main finance contact create and edit retain the submitting portal and distinguish lost receipts',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const adminView of [false,true])for(const edit of [false,true]){
+  const id='app/(app)/portals/administration/finance/page.tsx#'+(edit?'updateCounterparty':'createCounterparty')
+  for(const [mode,query] of [['saved',''],['missing','?contactUnconfirmed=1'],['other','?contactUnconfirmed=1'],['rejected','?error=1'],['invalid','?error=1']]){
+   const writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(url.pathname.endsWith('/upt_current_session_context'))return Response.json([
+     {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+    ])
+    if(url.pathname.endsWith('/upt_is_admin'))return Response.json(true)
+    assert.equal(url.pathname,'/rest/v1/admin_counterparties')
+    assert.equal(req.method,edit?'PATCH':'POST')
+    assert.equal(url.searchParams.get('id'),edit?'eq.'+workplace:null)
+    assert.equal(url.searchParams.get('select'),'id')
+    const row=await req.json()
+    const {id:created,...fields}=row
+    if(edit)assert.equal(created,undefined)
+    else assert.match(created,/^[a-f0-9-]{36}$/)
+    assert.deepEqual(fields,{name:'Fixture production supplies',kind:'supplier',email:null,street_address:null,
+     postal_code:null,city:null,country_code:'BE',iban:null,bic:null,payment_terms_days:null,
+     vat_number:null,enterprise_number:null,peppol_endpoint:null})
+    writes.push(row)
+    if(mode==='rejected')return Response.json({code:'23505'},{status:409})
+    return Response.json(mode==='missing'?[]:[{id:mode==='other'?other:edit?workplace:created}])
+   }
+   const fd=new FormData(),body=new FormData()
+   fd.set('name',mode==='invalid'?' ':' Fixture production supplies ')
+   fd.set('kind','supplier');fd.set('country_code','be')
+   if(edit)fd.set('counterparty_id',workplace)
+   if(adminView)fd.set('admin_finance_workspace','admin')
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json()
+   assert.equal(res.status,200,mode+' '+JSON.stringify(result))
+   assert.equal(result.redirect,(adminView?'/admin/management/finance':'/portals/administration/finance')+query)
+   assert.equal(writes.length,mode==='invalid'?0:1,mode)
+  }
+ }
+})

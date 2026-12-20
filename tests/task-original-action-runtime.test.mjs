@@ -356,7 +356,7 @@ test('original task distinguishes missing eligible data from a failed audience c
  for(const source of ['event_members','event_availability']){
   for(const unavailable of [false,true]){
    const f=fixture(t,{readAudience:(table,details)=>table!==source?details.normal:
-     unavailable?{data:null,error:{code:'FETCH_ERROR'}}:ok(null)})
+     unavailable?{data:null,error:{code:'FETCH_ERROR'}}:ok([])})
    const message=unavailable?/Opslaan mislukt/:/Selecteer alleen toegevoegde medewerkers/
    await assert.rejects(createTask(input()),message)
    assert.deepEqual(f.calls,[])
@@ -498,4 +498,22 @@ test('Original manual Driver form stays editable unless the selected shift and e
    p_expected_km:35.5,p_guestlist_entry:scenario.patch?.guestlist_entry_id},scenario.name)
  }
  t.after(()=>delete globalThis.taskOriginalFixture)
+})
+
+test('original task planner never assigns from unacknowledged or incomplete crew lists and accepts a fresh confirmed selection',async t=>{
+ for(const source of ['event_members','event_availability','shifts'])for(const answer of [
+  {data:[{user_id:first},{user_id:second}]},ok(null),ok({}),ok([null]),ok([{user_id:first},{}]),
+ ]){
+  const desk=fixture(t,{role:'responsible_lead',readAudience:(table,details)=>table===source?answer:details.normal})
+  const draft=input(workplace),before=[...draft]
+  await assert.rejects(createTask(draft),/De aanvraag kon niet worden verwerkt. Probeer opnieuw./)
+  assert.deepEqual([...draft],before)
+  assert.deepEqual(desk.calls.map(([rpc])=>rpc),['upt_feature_allowed'])
+  assert.deepEqual(desk.effects,[])
+ }
+ const ready=fixture(t,{role:'responsible_lead',receipt:ok(assignment)})
+ const result=await createTask(input(workplace))
+ assert.deepEqual(result,{saved:true})
+ assert.deepEqual(ready.calls.map(([rpc])=>rpc),['upt_feature_allowed','upt_create_assigned_task','upt_assign_task'])
+ assert.deepEqual(ready.effects,['/tasks'])
 })

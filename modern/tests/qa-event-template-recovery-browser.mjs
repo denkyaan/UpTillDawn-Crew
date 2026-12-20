@@ -41,7 +41,14 @@ const copy={
  en:[/template action was rejected/i,/change is unconfirmed/i,'Reload overview'],
  de:[/Aktion wurde abgelehnt/i,/Änderung ist nicht bestätigt/i,'Übersicht neu laden'],
 }
+const invalidDraft={
+ nl:/kies een geldig evenement of template/i,
+ fr:/choisissez un événement ou un modèle valide/i,
+ en:/choose a valid event or template/i,
+ de:/wähle ein gültiges event oder eine vorlage/i,
+}
 const platform=process.env.UPT_PLATFORM_TEMPLATE_APPLY_ONLY==='1'
+const ambiguityOnly=process.env.UPT_TEMPLATE_AMBIGUITY_ONLY==='1'
 const accessible={
  nl:['Naam nieuw evenement','Begindatum en -tijd','Einddatum en -tijd',/Lokale tijd van dit toestel/],
  en:['New event name','Start date and time','End date and time',/Local time on this device/],
@@ -159,6 +166,24 @@ try{
      el.requestSubmit(action)
      el.requestSubmit(action)
     })
+    if(!platform){
+     await form.evaluate((el,key)=>{
+      const stale=document.createElement('input')
+      stale.type='hidden';stale.name=key;stale.value='Old fixture draft';stale.dataset.fixtureStale='1'
+      el.appendChild(stale)
+     },apply?'name':'template_name')
+     const [duplicate]=await Promise.all([response(),attempt()])
+     assert.equal(duplicate.status(),200)
+     await form.getByRole('alert').filter({hasText:invalidDraft[locale]}).waitFor()
+     assert.equal(await name.inputValue(),draft)
+     assert.equal(await submit.isEnabled(),true)
+     assert.equal(writes,0)
+     assert.equal(sync,0)
+     assert.equal(page.url(),origin+path)
+     await form.locator('[data-fixture-stale]').evaluate(el=>el.remove())
+     console.log('PASS ambiguous template draft keeps input and never writes',apply?'apply':'capture',office?'administration':'admin',locale,mobile?'mobile':'desktop')
+     if(ambiguityOnly)continue
+    }
     const [denied]=await Promise.all([response(),attempt()])
     assert.equal(denied.status(),platform?422:200)
     await form.getByRole('alert').filter({hasText:platform?platformRejected[locale]:rejected}).waitFor()
