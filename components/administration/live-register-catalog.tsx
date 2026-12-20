@@ -325,13 +325,16 @@ function EventRegisterCatalog({event,initialWorkplace,locale,workspace='administ
     if(response.status===0||(typeof response.status==='number'&&response.status>=500))return requireCheck()
     setSaveError(true);return false
    }
+   if(name==='upt_own_register_admin_save_tile'?
+    typeof response.data!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(response.data)||
+    (args.p_tile!=null&&args.p_tile!==response.data):response.data!==null)return requireCheck()
    try{
     const next=await load(event,workplace,parent)
     parent.throwIfAborted()
     setChoices({event,workplaces:next.snapshot.workplaces})
     setState({workplace,result:next})
-   }catch{if(!parent.aborted)setState({workplace,result,failed:true})}
-   return !parent.aborted
+   }catch{if(!parent.aborted)setState({workplace,result,failed:true});return false}
+   return true
   }catch{return requireCheck()}
   finally{busy.current=false;if(!parent.aborted)setPending(false)}
  }

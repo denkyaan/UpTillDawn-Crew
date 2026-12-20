@@ -124,7 +124,7 @@ try{
     let assigned=null,partialLayoutStatus=null;const layoutCalls=[]
     let showPhotos=false,photoMode='unavailable',malformedCatalogue=false,hangSnapshot=false
     const configureCalls=[],tileWrites=[]
-    let tileEdit=null,rejectTileSave=false
+    let tileEdit=null,rejectTileSave=false,wrongTileReceipt=false,failTileRefresh=false,failTileSnapshot=false
     let checkoutFixture=null
     await ctx.route('**/*',async r=>{
      const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
@@ -140,6 +140,7 @@ try{
       contentRange
      if(key==='upt_own_register_admin_snapshot'){
       if(hangSnapshot&&args?.p_workplace===failedDesk)return
+      if(failTileSnapshot&&args?.p_workplace===workplace)return r.fulfill({status:503,headers,json:{code:'PGRST000',message:'fixture snapshot unavailable'}})
       json={workplaces:[{id:workplace,name:'Synthetic bar'},{id:failedDesk,name:'Unavailable desk'}],tiles:[],stock:[],mode:'own',
        station:args?.p_workplace===workplace?'bar':null,canConfigure:false,canArchive:true,canEdit:args?.p_workplace===workplace}
       if(showPhotos&&args?.p_workplace===workplace){
@@ -173,13 +174,14 @@ try{
        checkoutFixture.station=args.p_station
        checkoutFixture.enabled=args.p_enabled
        if(checkoutFixture.loseRead)checkoutFixture.failRead=true
-       json=true
+       json=null
       }
      }
      if(key==='upt_own_register_admin_save_tile'){
       tileWrites.push(args)
       if(rejectTileSave){status=409;json={code:'40001',message:'fixture rejected tile save'}}
-      else {tileEdit=args;json=true}
+      else if(wrongTileReceipt){json=otherTile}
+      else {tileEdit=args;json=photoTile;if(failTileRefresh)failTileSnapshot=true}
      }
      if(key==='upt_own_register_admin_photos'){
       if(photoMode==='hang')return
@@ -512,11 +514,33 @@ try{
     assert.equal(await tile.count(),1)
     assert.deepEqual(tileWrites,[write])
     rejectTileSave=false
+    wrongTileReceipt=true
+    const checkRegisterLabel={nl:'Kassa opnieuw controleren',en:'Check register again',fr:'Vérifier de nouveau la caisse',de:'Kasse erneut prüfen'}[locale]
+    await click(saveTile)
+    const checkRegister=catalog.getByRole('button',{name:checkRegisterLabel,exact:true})
+    await checkRegister.waitFor()
+    assert.equal(await name.inputValue(),'Unsaved tile label')
+    assert.deepEqual(tileWrites,[write,write])
+    wrongTileReceipt=false
+    await click(checkRegister)
+    await name.waitFor()
+    assert.equal(await name.inputValue(),'Unsaved tile label')
+    assert.deepEqual(tileWrites,[write,write],'checking does not replay the save')
+    failTileRefresh=true
+    await click(saveTile)
+    const checkRefreshedCatalogue=catalog.getByRole('button',{name:retryCatalog,exact:true})
+    await checkRefreshedCatalogue.waitFor()
+    assert.equal(await name.inputValue(),'Unsaved tile label','a failed refresh must not discard the editor')
+    failTileSnapshot=failTileRefresh=false
+    await click(checkRefreshedCatalogue)
+    await name.waitFor()
+    assert.equal(await name.inputValue(),'Unsaved tile label')
+    assert.deepEqual(tileWrites,[write,write,write],'refreshing does not duplicate the save')
     await click(saveTile)
     await catalog.getByRole('button',{name:'Unsaved tile label',exact:true}).waitFor()
     await name.waitFor({state:'detached'})
     assert.equal(await catalog.getByRole('alert').count(),0)
-    assert.deepEqual(tileWrites,[write,write])
+    assert.deepEqual(tileWrites,[write,write,write,write])
     await registerEvidence?.finish(page)
 
     // Choosing an in-house register only prepares it. Two prerequisites
