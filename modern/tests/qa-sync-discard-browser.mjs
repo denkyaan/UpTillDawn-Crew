@@ -12,7 +12,10 @@ const stubs={
  '@/lib/supabase/crew-client':`export const createClient=()=>{
   if(!window.fixture.allowSync)throw Error('OFFLINE_FIXTURE_NETWORK_FORBIDDEN')
   return {
-   auth:{getUser:async()=>({data:{user:{id:'fixture-crew'}},error:null})},
+   auth:{getUser:async()=>{
+    if(window.fixture.awaitSession)throw Error('Fixture session temporarily unavailable')
+    return {data:{user:{id:'fixture-crew'}},error:null}
+   }},
    rpc:async(name,args)=>{
     if(name!=='upt_sync_operation')throw Error('Unexpected queued action')
     window.fixture.sent.push(args)
@@ -25,10 +28,14 @@ const {outputFiles}=await build({...plan.buildOptions,bundle:true,write:false,ab
  stdin:{resolveDir:root,loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
   import {SyncCenter} from './components/crew/sync-center'
+  import {enqueue} from './lib/crew-queue'
   import {LocaleSync} from './components/locale-sync'
   const fixture={writes:[],rejects:[],sent:[],abort:true}
   window.fixture=fixture
   window.addEventListener('unhandledrejection',event=>fixture.rejects.push(String(event.reason)))
+  fixture.saveChecklist=()=>enqueue('fixture-crew','checklist_item',{
+   item_id:'10000000-0000-4000-8000-000000000003',done:true,
+  })
   const open=()=>new Promise((resolve,reject)=>{
    const request=indexedDB.open('uptilldawn-operations',2)
    request.onupgradeneeded=()=>{
@@ -204,13 +211,29 @@ try{
   await page.locator('article').waitFor({state:'detached'})
   assert.deepEqual(await ids('operations'),[])
   assert.deepEqual(await page.evaluate(()=>window.fixture.sent.map(row=>row.p_id)),['fixture-unreadable-stop','fixture-recorded-stop'])
+  const checklist=await page.evaluate(()=>{
+   window.fixture.awaitSession=true
+   return window.fixture.saveChecklist()
+  })
+  await page.locator('article').waitFor()
+  assert.deepEqual(await ids('operations'),[checklist])
+  assert.deepEqual(await page.evaluate(()=>window.fixture.sent.map(row=>row.p_id)),
+   ['fixture-unreadable-stop','fixture-recorded-stop'])
+  await page.evaluate(()=>{window.fixture.awaitSession=false})
+  await sync.click()
+  await page.locator('article').waitFor({state:'detached'})
+  assert.deepEqual(await ids('operations'),[])
+  assert.deepEqual(await page.evaluate(()=>window.fixture.sent.at(-1)),{
+   p_id:checklist,p_type:'checklist_item',p_payload:{item_id:'10000000-0000-4000-8000-000000000003',done:true},
+  })
+  assert.equal(await page.evaluate(id=>window.fixture.sent.filter(row=>row.p_id===id).length,checklist),1)
   assert.deepEqual(await page.evaluate(()=>window.fixture.rejects),[])
   assert.deepEqual(errors,[])
   await coverage?.finish(page)
-  console.log('PASS stalled local lookup, rollback, and scoped pause reconciliation',lang,mobile?'mobile':'desktop')
+  console.log('PASS stalled local lookup, rollback, scoped pause reconciliation and checklist retry',lang,mobile?'mobile':'desktop')
   await page.close()
  }
  coverage?.write()
- console.log('Offline queue: 8/8 profiles; real IndexedDB rollback, explicit removal and ordered pause confirmation')
+ console.log('Offline queue: 8/8 profiles; real IndexedDB rollback, explicit removal ordered pause and checklist confirmation')
 
 }finally{await browser.close()}

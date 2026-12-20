@@ -264,3 +264,48 @@ test('a stalled permission dialog releases the action without late enrollment an
  assert.equal(await push.enablePushNotifications(),'granted')
  assert.deepEqual(f.receipts,[['prompt'],configCall,['subscribe',keyBytes,true],saveCall,['set badge',8]])
 })
+
+test('browser dismissal leaves notification preference unchanged and permits a later explicit request',async t=>{
+ const f=fixture(t,{permission:'default',prompt:'default'})
+ assert.equal(await push.enablePushNotifications(),'default')
+ assert.equal(await push.getPushState(),'default')
+ assert.deepEqual(f.receipts,[['prompt']])
+ Notification.requestPermission=async()=>{f.receipts.push(['prompt']);return 'granted'}
+ assert.equal(await push.enablePushNotifications(),'granted')
+ assert.deepEqual(f.receipts,[['prompt'],['prompt'],configCall,['subscribe',keyBytes,true],saveCall,['set badge',8]])
+})
+
+test('revoking browser permission during an unread refresh never publishes the late count',async t=>{
+ const started=Promise.withResolvers(),reply=Promise.withResolvers()
+ const f=fixture(t,{current:[keyBytes],holdBadgeConfig:()=>{started.resolve();return reply.promise}})
+ const old=push.refreshPushBadge()
+ await started.promise
+ Notification.permission='denied'
+ reply.resolve()
+ await old
+ assert.deepEqual(f.receipts,[configCall])
+ assert.equal(await push.getPushState(),'denied')
+ await push.refreshPushBadge()
+ assert.deepEqual(f.receipts,[configCall])
+})
+
+test('unread badge updates are optional on devices missing the relevant method',async t=>{
+ const f=fixture(t)
+ delete f.navigator.setAppBadge
+ await push.syncAppBadgeCount(8)
+ await push.syncAppBadgeCount(null)
+ assert.deepEqual(f.receipts,[])
+ await push.syncAppBadgeCount(0)
+ assert.deepEqual(f.receipts,[['clear badge']])
+ delete f.navigator.clearAppBadge
+ await push.syncAppBadgeCount(0)
+ assert.deepEqual(f.receipts,[['clear badge']])
+ assert.equal(await push.enablePushNotifications(),'granted')
+ assert.deepEqual(f.receipts.slice(1),[configCall,['subscribe',keyBytes,true],saveCall])
+})
+
+test('service worker startup failure does not read or alter a push subscription',async t=>{
+ const f=fixture(t,{ready:Promise.reject(new Error('fixture service worker did not start'))})
+ assert.equal(await push.getPushState(),'error')
+ assert.deepEqual(f.receipts,[])
+})

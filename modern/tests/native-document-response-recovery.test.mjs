@@ -330,3 +330,21 @@ test('interrupted local briefing selection is not treated as an empty result, an
  await hasResponse(recovered,200,{images:[{name:'image1.png',mimeType:'image/png',base64:png.toString('base64')}]})
  assert.equal(network.mock.callCount(),0)
 })
+
+test('briefing media distinguishes standard Office previews without supported images from a readable embedded photo',async t=>{
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('Image preview must stay local'))
+ const target='/api/briefing-extract-media'
+ const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+ const run=(bytes,name)=>nativeBriefingMediaExtract(request(target,form(name,bytes,mime)))
+ const gifWorkbook=await readFile(new URL('./fixtures/briefing-ordinary-logo.xlsx',import.meta.url))
+ const photoWorkbook=await readFile(new URL('./fixtures/briefing-ordinary-photo.xlsx',import.meta.url))
+ const localChecklist=buildXlsx([{name:'Crew notes',rows:[['Load in','14:00'],['Sound check','16:00']]}])
+ await hasResponse(await run(localChecklist,'crew-notes.xlsx'),200,{images:[]})
+ // The workbook logo is a regular embedded GIF, which preview does not support.
+ await hasResponse(await run(gifWorkbook,'crew-logo.xlsx'),200,{images:[]})
+ // An uncompressed workbook retains its PNG and exposes a portable filename.
+ await hasResponse(await run(photoWorkbook,'crew-photos.xlsx'),200,{
+  images:[{name:'sc_ne.png',mimeType:'image/png',base64:png.toString('base64')}],
+ })
+ assert.equal(network.mock.callCount(),0)
+})
