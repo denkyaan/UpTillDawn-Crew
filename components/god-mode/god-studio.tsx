@@ -65,6 +65,12 @@ const historyFailureCopy={
  fr:'L’historique des versions n’a pas pu être vérifié. Sélectionnez Actualiser le statut pour réessayer.',
  de:'Der Versionsverlauf konnte nicht geprüft werden. Wähle Status aktualisieren, um es erneut zu versuchen.',
 } as const
+const publicationCopy={
+ nl:['Publicatie niet bevestigd. Vernieuw de status voordat je opnieuw publiceert.','Samengevoegd naar Main. Productie is ongewijzigd.'],
+ fr:['Publication non confirmée. Actualisez le statut avant de republier.','Fusionné dans Main. La production reste inchangée.'],
+ en:['Publication not confirmed. Refresh the status before publishing again.','Merged into Main. Production is unchanged.'],
+ de:['Veröffentlichung nicht bestätigt. Aktualisiere den Status vor einem erneuten Versuch.','In Main zusammengeführt. Produktion bleibt unverändert.'],
+} as const
 const sourceFileCopy={
  nl:{loading:'Bestand ophalen…',failed:'Het bestand kon niet worden geladen.',retry:'Bestand opnieuw ophalen'},
  en:{loading:'Loading file…',failed:'The file could not be loaded.',retry:'Retry loading file'},
@@ -280,6 +286,8 @@ export function GodStudio(){
   const [history,setHistory]=useState<Commit[]>([])
   const [historyState,setHistoryState]=useState<'idle'|'loading'|'ready'|'failed'>('idle')
   const [pulls,setPulls]=useState<Pull[]>([])
+  const [publicationUnconfirmed,setPublicationUnconfirmed]=useState(false)
+  const publicationInFlight=useRef(false)
   const [pullChecks,setPullChecks]=useState<PullChecks|null>(null)
   const [credential,setCredential]=useState('')
   const [databaseKey,setDatabaseKey]=useState('')
@@ -376,7 +384,7 @@ export function GodStudio(){
   const proposalReadReady=managedGitHubRead||managedGitHubSetup==='configured'||connected&&managedGitHubSetup!=='invalid'
   async function load(){
     const version=githubCredentialVersion.current
-    const data=await api<SourceTree>('/api/god/source')
+    const data=await withRequestDeadline(12_000,signal=>api<SourceTree>('/api/god/source',undefined,'GET',signal))
     acceptSourceTree(data)
     if(version===githubCredentialVersion.current){
       setConnected(data.connected);setGithubCredentialDenied(data.personalWriteStatus==='denied'||(!data.managedReadConnected&&data.credentialStored===true&&!data.connected))
@@ -577,9 +585,24 @@ export function GodStudio(){
       const data=await withRequestDeadline(12_000,signal=>api<unknown>('/api/god/source?action=history',undefined,'GET',signal))
       const verified=readGodStudioHistory(data)
       if(!verified)throw Error('Unconfirmed history')
-      setHistory(verified.commits);setPulls(verified.pulls);setHistoryState('ready')
+      setHistory(verified.commits);setPulls(verified.pulls);setHistoryState('ready');setPublicationUnconfirmed(false)
       return true
     }catch{setHistoryState('failed');return false}
+  }
+  async function publishVersion(pull:Pull){
+    if(publicationInFlight.current||publicationUnconfirmed||!connected||historyState!=='ready')return
+    publicationInFlight.current=true
+    try{
+      const data=await withRequestDeadline(25_000,signal=>api<{ok?:unknown;sha?:unknown}>(
+        '/api/god/source',{action:'publish',number:pull.number,sha:pull.head.sha},'POST',signal))
+      if(data?.ok!==true||typeof data.sha!=='string'||!/^[a-f0-9]{40}$/.test(data.sha))throw new Error()
+      setMessage(publicationCopy[locale][1])
+      setPulls(current=>current.filter(item=>item.number!==pull.number))
+      await Promise.all([loadHistory(),load().catch(()=>{})])
+    }catch(error){
+      if(error instanceof MakerRequestError&&[400,401,403,409,428].includes(error.status))throw error
+      setPublicationUnconfirmed(true)
+    }finally{publicationInFlight.current=false}
   }
   async function askAi(){
     if(!fileReady)return
@@ -924,6 +947,7 @@ export function GodStudio(){
     {tab==='sql'&&<GodSqlEditor key={environment} environment={environment}/>}
     {tab==='roles'&&<GodModeEditor/>}
     {tab==='versions'&&<section className="space-y-4"><h2 className="text-xl font-black">{releasePanel.heading}</h2><p className="text-sm text-muted-foreground">{releasePanel.help}</p><button disabled={busy} onClick={()=>void action(loadHistory)} className="rounded-xl border px-4 py-2">{checksCopy.refresh}</button>
+      {publicationUnconfirmed&&<p role="status" className="rounded border border-amber-500/40 p-3 text-sm">{publicationCopy[locale][0]}</p>}
       {historyState==='failed'&&<p role="status" className="rounded border border-amber-500/40 p-3 text-sm">{historyFailureCopy[locale]}</p>}
       {proposal&&<a href={proposal.url} target="_blank" rel="noreferrer" className="block text-violet-400 underline">{releasePanel.last(proposal.number)}</a>}
       {pulls.map(p=>{
@@ -933,7 +957,7 @@ export function GodStudio(){
           <p className="font-mono text-xs">{p.head.sha.slice(0,8)}</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={busy} onClick={()=>void action(()=>loadPullChecks(p))} className="rounded-xl border px-4 py-2">{checksCopy.check}</button>
-            <button disabled={busy||!connected||historyState!=='ready'} onClick={()=>void action(async()=>{const data=await api<{notice:string}>('/api/god/source',{action:'publish',number:p.number,sha:p.head.sha});setMessage(data.notice);await loadHistory();await load()})} className="rounded-xl bg-violet-600 px-4 py-2 font-bold text-white disabled:opacity-50">{releasePanel.publish}</button>
+            <button disabled={busy||!connected||publicationUnconfirmed||historyState!=='ready'} onClick={()=>void action(()=>publishVersion(p))} className="rounded-xl bg-violet-600 px-4 py-2 font-bold text-white disabled:opacity-50">{releasePanel.publish}</button>
           </div>
           {result&&<div role="status" className="space-y-2 text-sm">
             {result.state==='loading'?checksCopy.loading:result.state==='failed'?checksCopy.failed:
