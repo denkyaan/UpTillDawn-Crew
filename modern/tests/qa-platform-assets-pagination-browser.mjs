@@ -278,6 +278,16 @@ try{
       await page.goto(href,{waitUntil:'domcontentloaded'})
       const percentage=page.getByRole('spinbutton',{name:label,exact:true})
       const form=page.locator('form').filter({has:percentage})
+      const [audience,notes]={
+       nl:['Doelgroep','Notitie'],fr:['Public cible','Note'],en:['Audience','Note'],de:['Zielgruppe','Notiz'],
+      }[locale]
+      assert.equal(await form.getByRole('combobox',{name:audience,exact:true}).inputValue(),'staff')
+      assert.equal(await form.getByRole('textbox',{name:notes,exact:true}).inputValue(),'Fixture only')
+      for(const field of ['audience','rollout_percentage','notes','enabled']){
+       const description=await form.locator('[name="'+field+'"]').getAttribute('aria-describedby')
+       assert.ok(description)
+       assert.ok((await form.locator('[id="'+description+'"]').innerText()).trim())
+      }
       const button=form.locator('button[type=submit]')
       const submit=()=>mobile?button.tap():button.click()
       const [rejected,confirmed,unknown]={

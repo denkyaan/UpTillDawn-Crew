@@ -85,6 +85,13 @@ const templateCaptureCopy={
  de:['Quellveranstaltung','Wähle die Veranstaltung, deren Bereiche du speichern möchtest.','Veranstaltung auswählen','Vorlagenname','Gib einen Namen mit mindestens drei Zeichen ein.','Zu kopierende Bereiche','Lass mindestens einen Bereich ausgewählt.',['Arbeitsplätze','Briefing','Aufgaben','Checklisten','Inventar'],'Vorlage speichern','Vorlage abgelehnt. Prüfe Veranstaltung, Namen und gewählte Bereiche.'],
 } as const
 
+const rolloutFormCopy={
+ nl:{fields:[['Doelgroep','Kies voor welke rol de functie wordt uitgerold.'],['Uitrolpercentage','Kies 0 tot 100% van die doelgroep.'],['Actief','Schakel deze uitrol in of uit.'],['Notitie','Optioneel. Noteer waarom je deze instelling wijzigt.']],roles:['Iedereen','Admin','Verantwoordelijke','Personeel'],save:'Opslaan'},
+ en:{fields:[['Audience','Choose which role receives the feature.'],['Rollout percentage','Choose 0 to 100% of that audience.'],['Enabled','Turn this rollout on or off.'],['Note','Optional. Record why you are changing this setting.']],roles:['Everyone','Admin','Supervisor','Staff'],save:'Save'},
+ fr:{fields:[['Public cible','Choisissez le rôle qui recevra la fonctionnalité.'],['Pourcentage de déploiement','Choisissez de 0 à 100 % du public cible.'],['Actif','Activez ou désactivez ce déploiement.'],['Note','Facultatif. Indiquez la raison de cette modification.']],roles:['Tout le monde','Admin','Responsable','Personnel'],save:'Enregistrer'},
+ de:{fields:[['Zielgruppe','Wähle die Rolle, für die die Funktion ausgerollt wird.'],['Rollout-Prozentsatz','Wähle 0 bis 100 % dieser Zielgruppe.'],['Aktiv','Schalte diesen Rollout ein oder aus.'],['Notiz','Optional. Halte den Grund für die Änderung fest.']],roles:['Alle','Admin','Verantwortliche','Personal'],save:'Speichern'},
+} as const
+
 const snapshotFormCopy={
  nl:['Versienotitie','Optioneel. Noteer waarom je deze configuratieversie bewaart.','Configuratieversie opslaan'],
  en:['Version notes','Optional. Note why you are saving this configuration version.','Save configuration version'],
@@ -373,13 +380,28 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
     <section className="grid gap-5 xl:grid-cols-2">
       <article className="space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('rollouts').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('rollouts').description}</p></div>
-        {(featuresResult.data||[]).map(feature=><ConfirmedWriteForm key={feature.feature_key} createAction={setFeatureRollout} messages={settingsMessages} timeoutMs={16_000} keepValues className="grid gap-2 rounded-xl border p-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]" submitLabel="OPSLAAN" submitClassName="rounded-xl border px-3 py-2 font-bold">
-          <input type="hidden" name="feature_key" value={feature.feature_key}/><div><b>{feature.feature_key}</b><p className="text-xs text-muted-foreground">{feature.notes||'Geen notitie'}</p></div>
-          <select name="audience" defaultValue={feature.audience} className={input}><option value="all">all</option><option value="admin">admin</option><option value="responsible">responsible</option><option value="staff">staff</option></select>
-          <input name="rollout_percentage" type="number" min="0" max="100" required aria-label={{nl:"Uitrolpercentage",fr:"Pourcentage de déploiement",en:"Rollout percentage",de:"Rollout-Prozentsatz"}[locale]} defaultValue={feature.rollout_percentage} className={input+' w-24'}/>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="enabled" defaultChecked={feature.enabled}/> Actief</label>
-          <input name="notes" defaultValue={feature.notes||''} placeholder="Notitie" className={input}/>
-        </ConfirmedWriteForm>)}
+        {(featuresResult.data||[]).map(feature=>{
+          const copy=rolloutFormCopy[locale]
+          return <ConfirmedWriteForm key={feature.feature_key} createAction={setFeatureRollout} messages={settingsMessages} timeoutMs={16_000} keepValues
+            className="grid gap-3 rounded-xl border p-3 sm:grid-cols-2" submitLabel={copy.save} submitClassName="rounded-xl border px-3 py-2 font-bold">
+            <input type="hidden" name="feature_key" value={feature.feature_key}/>
+            <b className="break-all sm:col-span-2">{feature.feature_key}</b>
+            {(['audience','rollout_percentage','enabled','notes'] as const).map((name,index)=>{
+              const id='rollout-'+encodeURIComponent(feature.feature_key)+'-'+name
+              const [label,help]=copy.fields[index]!
+              const common={id,name,'aria-describedby':id+'-help'}
+              return <div key={name} data-no-translate className="space-y-1">
+                <label htmlFor={id} className="block text-sm font-semibold">{label}</label>
+                <p id={id+'-help'} className="text-xs text-muted-foreground">{help}</p>
+                {name==='audience'?<select {...common} defaultValue={feature.audience} className={input+' w-full'}>
+                  {(['all','admin','responsible','staff'] as const).map((role,i)=><option key={role} value={role}>{copy.roles[i]}</option>)}
+                </select>:name==='rollout_percentage'?<input {...common} type="number" min="0" max="100" step="1" required defaultValue={feature.rollout_percentage} className={input+' w-full'}/>:
+                name==='enabled'?<input {...common} type="checkbox" defaultChecked={feature.enabled}/>:
+                <input {...common} maxLength={1000} defaultValue={feature.notes||''} className={input+' w-full'}/>}
+              </div>
+            })}
+          </ConfirmedWriteForm>
+        })}
       </article>
 
       <article className="space-y-3 rounded-2xl border p-4">
