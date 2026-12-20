@@ -8,8 +8,9 @@ const root=resolve(import.meta.dirname,'../..')
 const dist=resolve(process.env.QA_OFFICE_STATIC_ROOT||resolve(root,'modern/dist'))
 const origin='http://127.0.0.1:39193'
 const html={'.html':'text/html','.js':'application/javascript','.css':'text/css'}
-const evidence=builtBrowserChunkEvidence({root,dist,origin,fixture:'public-auth-link-recovery',
- tracked:['app/(auth)/auth/recovery/page.tsx','app/(auth)/auth/confirm/page.tsx']})
+const plan=(name,path)=>builtBrowserChunkEvidence({root,dist,origin,fixture:'public-auth-link-'+name,tracked:[path]})
+const recovery=plan('recovery','app/(auth)/auth/recovery/page.tsx')
+const confirm=plan('confirm','app/(auth)/auth/confirm/page.tsx')
 const copy={
  nl:['Ongeldige herstel-link','Wachtwoord herstellen','Ongeldige bevestigingslink','Verificatiemail opnieuw versturen','Terug naar inloggen'],
  en:['Invalid recovery link','Reset password','Invalid confirmation link','Resend verification email','Back to login'],
@@ -46,18 +47,21 @@ try{
     }catch{return route.fulfill({status:404})}
    })
    const page=await context.newPage()
-   await evidence?.start(page)
+   await recovery?.start(page)
    const heading=name=>page.getByRole('heading',{name,level:1,exact:true})
    const link=name=>page.getByRole('link',{name,exact:true})
    const activate=control=>mobile?control.tap():control.click()
    await page.goto(origin+'/auth/recovery')
    await heading(badReset).waitFor()
+   await recovery?.finish(page)
    await activate(link(reset))
    await page.waitForURL(origin+'/forgot-password')
    await page.locator('input[type=email]').waitFor()
+   await confirm?.start(page)
    await page.goto(origin+'/auth/confirm')
    await heading(badConfirm).waitFor()
    assert.equal(await link(login).getAttribute('href'),'/login')
+   await confirm?.finish(page)
    await activate(link(resend))
    await page.waitForURL(origin+'/verify-email')
    await page.locator('input[type=email]').waitFor()
@@ -74,9 +78,8 @@ try{
    }
    assert.equal(writes,0,'opening a recovery screen never sends an email on behalf of the visitor')
    assert.equal(callbacks,0,'invalid links must not use a confirmation code')
-   await evidence?.finish(page)
    console.log('PASS invalid links, invites and temporary auth outages',locale,mobile?'mobile':'desktop')
   }finally{await context.close()}
  }
- evidence?.write()
+ recovery?.write();confirm?.write()
 }finally{await browser.close()}

@@ -6,6 +6,7 @@ import { createTask, removeTaskAssignment } from '@/lib/actions/uptilldawn'
 import { createClient } from '@/lib/supabase/crew-server'
 import { readCompleteRowPages } from '@/lib/complete-row-pages'
 import { boundedQueries } from '@/lib/administration/bounded-queries'
+import { withRequestDeadline } from '@/lib/request-deadline'
 import { TaskControls } from '@/components/crew/task-controls'
 import { taskStatusLabel } from '@/lib/crew-task-copy'
 import { ManagerOnly } from '@/components/auth/manager-only'
@@ -26,6 +27,13 @@ const taskFormCopy={
  en:['Task name','Use a short, recognisable name.','Description (optional)','Describe what needs to happen and by when.'],
  fr:['Nom de la tâche','Choisissez un nom court et facile à reconnaître.','Description (facultative)','Indiquez ce qui doit être fait et pour quand.'],
  de:['Aufgabenname','Verwende einen kurzen, eindeutigen Namen.','Beschreibung (optional)','Beschreibe, was bis wann erledigt werden soll.'],
+} as const
+
+const taskShiftRetry={
+ nl:['Je shift kon niet worden gecontroleerd. Probeer opnieuw.','Opnieuw proberen'],
+ en:['Your shift could not be checked. Try again.','Try again'],
+ fr:['Votre service n’a pas pu être vérifié. Réessayez.','Réessayer'],
+ de:['Deine Schicht konnte nicht überprüft werden. Versuche es erneut.','Erneut versuchen'],
 } as const
 
 type CrewOption = { id: string; full_name: string | null }
@@ -52,6 +60,18 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     .order('created_at')
   const roleTaskAssignments=isAdmin||isResponsible?taskAssignmentQuery:taskAssignmentQuery.eq('user_id',user.id)
 
+  const readActiveShifts=()=>withRequestDeadline(8_000,signal=>s.from('shifts')
+    .select('event_id,workplace_id')
+    .eq('user_id',user.id)
+    .neq('status','cancelled')
+    .lte('scheduled_start','now')
+    .gte('scheduled_end','now')
+    .retry(false).abortSignal(signal)).catch(()=>null)
+  // Keep the request lazy so it still uses one of the three query slots.
+  const activeShiftQuery:PromiseLike<Awaited<ReturnType<typeof readActiveShifts>>>={
+    then(resolve,reject){return readActiveShifts().then(resolve,reject)}
+  }
+
   // One RLS-authorized event listing supplies the names and all time-based
   // visibility checks. Do not ask Supabase for the same events three times
   // on every navigation. Staff does not need the manager-wide availability
@@ -62,7 +82,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     { data, error },
     { data: ownMemberships },
     { data: availabilityRows },
-    { data: ownActiveShifts },
+    shiftRead,
   ] = await boundedQueries([
     s.from('events').select('id,name,start_at,end_at').neq('status','archived').order('start_at'),
     roleTaskAssignments,
@@ -70,13 +90,19 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     manager
       ? s.from('event_availability').select('event_id,user_id').eq('response','can')
       : Promise.resolve({data:[] as {event_id:string;user_id:string}[]}),
-    s.from('shifts')
-      .select('event_id,workplace_id')
-      .eq('user_id',user.id)
-      .neq('status','cancelled')
-      .lte('scheduled_start','now')
-      .gte('scheduled_end','now'),
+    activeShiftQuery,
   ],3)
+  const ownActiveShifts=shiftRead?.data??null
+  if(isResponsible&&(!shiftRead||shiftRead.error||!Array.isArray(ownActiveShifts))){
+    const [message,retry]=taskShiftRetry[locale]
+    return <main className="space-y-4 p-4 md:p-8">
+      <h1 className="text-3xl font-black">Taken</h1>
+      <section data-manager-task-shift-retry data-no-translate className="space-y-2 rounded-xl border p-4">
+        <p role="alert">{message}</p>
+        <a href="" className="inline-flex rounded-lg border px-3 py-2">{retry}</a>
+      </section>
+    </main>
+  }
   const now=new Date().getTime()
   const activeEvents=(events||[]).filter(event=>
     Date.parse(event.start_at)<=now&&Date.parse(event.end_at)>=now)
