@@ -39,7 +39,7 @@ function post(key,fields={},options={}){
   },body
  })
 }
-function fixture({signed=true,approved=true,blocked=false,admin=true,role="responsible_lead",effectiveRole=role,error=null,emergencyReceipt={data:null,error},saveReceipt={data:handover,error},acceptReceipt={data:null,error},createReceipt={data:shift,error},updateReceipt={data:null,error}}={}){
+function fixture({signed=true,approved=true,blocked=false,admin=true,role="responsible_lead",effectiveRole=role,error=null,emergencyReceipt={data:null,error},saveReceipt={data:handover,error},acceptReceipt={data:null,error},createReceipt={data:shift,error},updateReceipt={data:null,error},declineReceipt={data:null,error}}={}){
  const calls=[]
  const db={
   auth:{getUser:async()=>({data:{user:signed?{id:user}:null},error:null})},
@@ -54,6 +54,7 @@ function fixture({signed=true,approved=true,blocked=false,admin=true,role="respo
    if(name==="upt_accept_shift_handover")return acceptReceipt
    if(name==="upt_create_shift")return createReceipt
    if(name==="upt_update_shift")return updateReceipt
+   if(name==="upt_respond_shift")return declineReceipt
    return {data:null,error}
   }
  }
@@ -207,6 +208,24 @@ test("Main create and edit shift reject uncertain receipts in each locale withou
     if(name==='createShift'&&data===null)labels.push(result.error)
     assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
    }
+  }
+ }
+ assert.equal(new Set(labels).size,4)
+})
+
+test("Main declining a shift reports an uncertain receipt in all languages and does not reload or repeat",async()=>{
+ const [,fields,rpc]=cases.find(([name])=>name==='declineShift')
+ const labels=[]
+ for(const locale of ['nl','fr','en','de']){
+  for(const data of [undefined,false,[],{id:shift}]){
+   const f=fixture({declineReceipt:{data,error:null}})
+   const response=await nativeRosterActionResponse(post(id('declineShift'),fields,{locale}),f.db,id('declineShift'))
+   assert.equal(response.status,409)
+   const result=await response.json()
+   assert.equal(result.code,'shift_plan_unconfirmed')
+   assert.equal(result.refresh,undefined)
+   if(data===undefined)labels.push(result.error)
+   assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
   }
  }
  assert.equal(new Set(labels).size,4)
@@ -368,5 +387,31 @@ test('Main availability times out one stalled write and cannot treat a late rece
  assert.equal(cancelled.aborted,true)
  reply.resolve({data:null,error:null})
  await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(attempts,1)
+})
+
+test('Main does not retry or report success for a stalled shift decline with a late receipt',async t=>{
+ const [,fields,rpcName]=cases.find(([name])=>name==='declineShift')
+ const selected=id('declineShift'),f=fixture(),rpc=f.db.rpc
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers()
+ let cancelled,attempts=0
+ f.db.rpc=(name,args)=>{
+  if(name!==rpcName)return rpc(name,args)
+  attempts++
+  return Object.assign(reply.promise,{
+   retry(value){assert.equal(value,false);return this},
+   abortSignal(signal){cancelled=signal;entered.resolve();return this},
+  })
+ }
+ t.mock.timers.enable({apis:['setTimeout']})
+ const pending=nativeRosterActionResponse(post(selected,fields),f.db,selected)
+ await entered.promise
+ t.mock.timers.tick(8000)
+ const response=await pending
+ assert.equal(response.status,409)
+ assert.equal((await response.json()).code,'shift_plan_unconfirmed')
+ assert.equal(cancelled.aborted,true)
+ reply.resolve({data:null,error:null})
+ await new Promise(setImmediate)
  assert.equal(attempts,1)
 })

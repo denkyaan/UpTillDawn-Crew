@@ -63,6 +63,12 @@ function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead
     const pending=Promise.resolve({error,data})
     return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
    }
+   if(['upt_confirm_shift','upt_respond_shift','upt_reassign_shift','upt_cancel_shift'].includes(name)){
+    return Object.assign(Promise.resolve({error,data:confirmationData===undefined?null:confirmationData}),{
+     retry(value){assert.equal(value,false);return this},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+    })
+   }
    if(['upt_assign_available_crew_shift','upt_create_shift','upt_update_shift'].includes(name)){
     const data=confirmationData===undefined?(error||name==='upt_update_shift'?null:uuid(70)):confirmationData
     return Object.assign(Promise.resolve({error,data}),{
@@ -403,7 +409,7 @@ test('Next shift responses and change requests send distinct commands and never 
    :method==='decideShiftChange'?{id:requestId,status:'rejected',decision_reason:why}:null
   const expected=[[rpc,args],...(decisionReceipt?[['upt_shift_change_requests',undefined]]:[])]
   const failed=setup({...options,error:{code:'PGRST000'}})
-  await assert.rejects(actions[method](form(fields)),decisionReceipt||rpc==='upt_request_shift_change'?/Aanvraag niet bevestigd/:/Opslaan mislukt/,method)
+  await assert.rejects(actions[method](form(fields)),decisionReceipt||rpc==='upt_request_shift_change'?/Aanvraag niet bevestigd/:/Wijziging niet bevestigd/,method)
   assert.deepEqual(failed,expected,method)
   assert.deepEqual(state.effects,[],method)
   if(decisionReceipt){
@@ -416,6 +422,23 @@ test('Next shift responses and change requests send distinct commands and never 
   await actions[method](form(fields))
   assert.deepEqual(success,expected,method)
   assert.deepEqual(state.effects,routes,method)
+ }
+})
+test('Next shift operations refresh only after a confirmed write and never replay an uncertain write',async()=>{
+ for(const [method,rpc,role] of [
+  ['confirmShift','upt_confirm_shift','staff'],['declineShift','upt_respond_shift','staff'],
+  ['reassignShift','upt_reassign_shift','admin'],['cancelShift','upt_cancel_shift','admin'],
+ ]){
+  for(const confirmationData of [[],false,{id:shiftId}]){
+   const calls=setup({role,confirmationData})
+   await assert.rejects(actions[method](form(rosterForm)),{name:'ShiftPlanUnconfirmed'},method)
+   assert.deepEqual(calls.map(([name])=>name),[rpc],method)
+   assert.deepEqual(state.effects,[],method)
+  }
+  const confirmed=setup({role})
+  await actions[method](form(rosterForm))
+  assert.deepEqual(confirmed.map(([name])=>name),[rpc],method)
+  assert.deepEqual(state.effects,['declineShift','reassignShift'].includes(method)?notifiedRoutes:shiftRoutes,method)
  }
 })
 test('Next roster validation blocks invalid schedules and empty reasons before mutation',async()=>{
@@ -440,7 +463,7 @@ test('Next capacity rejection uses fixed translated copy for only the two known 
   [{code:'P0001',message:fixed},fixed],
   [{code:'P0001',message:'Maximumbezetting wordt door de ruil overschreden.'},fixed],
   [{code:'P0001',message:'Maximumbezetting met interne diagnose'},'Opslaan mislukt. Controleer je invoer en probeer opnieuw.'],
-  [{code:'PGRST000',message:fixed},'Opslaan mislukt. Controleer je invoer en probeer opnieuw.'],
+  [{code:'PGRST000',message:fixed},'Wijziging niet bevestigd. Controleer de planning voordat je opnieuw probeert.'],
  ]){
   const calls=setup({role:'staff',error})
   await assert.rejects(actions.confirmShift(form(rosterForm)),{message:expected})

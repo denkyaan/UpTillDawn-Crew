@@ -204,8 +204,8 @@ export async function nativeRosterActionResponse(
    if(!receipt.confirmed)return capacityActionFailure(receipt.error)??fail(422,"action_failed")
    return Response.json({value:encode({saved:true},new FormData()),refresh:true},{headers:noStore})
   }else{
-   const {error}=await db.rpc(cmd.rpc,cmd.args)
-   if(error)return fail(422,"action_failed")
+   const receipt=await confirmShiftPlan(()=>db.rpc(cmd.rpc,cmd.args),"void",request.signal)
+   if(!receipt.confirmed)return fail(422,"action_failed")
   }
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
  }catch(error){

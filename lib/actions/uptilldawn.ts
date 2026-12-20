@@ -415,8 +415,9 @@ export async function updateShift(fd:FormData){
 }
 export async function confirmShift(fd:FormData){
  const {s}=await approvedClient()
- const {error}=await s.rpc('upt_confirm_shift',{p_shift:uuid.parse(fd.get('shift_id'))})
- shiftMutationCheck(error)
+ const shift=uuid.parse(fd.get('shift_id'))
+ const result=await confirmShiftPlan(()=>s.rpc('upt_confirm_shift',{p_shift:shift}),'void')
+ if(!result.confirmed)shiftMutationCheck(result.error)
  await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations')
 }
 export async function declineShift(fd:FormData){
@@ -430,23 +431,20 @@ export async function declineShift(fd:FormData){
   reason,
   updatedAt:Date.now(),
  }))throw new Error('Geef een reden waarom je deze dienst niet kunt uitvoeren.')
- const {error}=await s.rpc('upt_respond_shift',{
+ const result=await confirmShiftPlan(()=>s.rpc('upt_respond_shift',{
   p_shift:shiftId,
   p_response:'declined',
   p_reason:reason,
- })
- check(error)
+ }),'void')
+ if(!result.confirmed)check(result.error)
  await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations');await revalidatePath('/notifications')
 }
 export async function reassignShift(fd:FormData){
  const {s}=await adminClient()
  const reason=z.string().trim().min(3).max(500).parse(fd.get('reason'))
- const {error}=await s.rpc('upt_reassign_shift',{
-  p_shift:uuid.parse(fd.get('shift_id')),
-  p_user:uuid.parse(fd.get('user_id')),
-  p_reason:reason,
- })
- shiftMutationCheck(error)
+ const args={p_shift:uuid.parse(fd.get('shift_id')),p_user:uuid.parse(fd.get('user_id')),p_reason:reason}
+ const result=await confirmShiftPlan(()=>s.rpc('upt_reassign_shift',args),'void')
+ if(!result.confirmed)shiftMutationCheck(result.error)
  await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations');await revalidatePath('/notifications')
 }
 export async function requestShiftReplacement(fd:FormData){
@@ -521,8 +519,10 @@ export async function decideShiftChange(fd:FormData){
 export async function cancelShift(fd:FormData){
  const {s}=await adminClient()
  const reason=String(fd.get('reason')||'').trim().slice(0,500)
- const {error}=await s.rpc('upt_cancel_shift',{p_shift:uuid.parse(fd.get('shift_id')),...(reason?{p_reason:reason}:{})})
- check(error);await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations')
+ const args={p_shift:uuid.parse(fd.get('shift_id')),...(reason?{p_reason:reason}:{})}
+ const result=await confirmShiftPlan(()=>s.rpc('upt_cancel_shift',args),'void')
+ if(!result.confirmed)check(result.error)
+ await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations')
 }
 export async function approvePersonnelAccount(fd:FormData){
  const origin=fd.get('personnel_origin')
