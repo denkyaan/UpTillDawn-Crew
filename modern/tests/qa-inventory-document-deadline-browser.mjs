@@ -38,6 +38,15 @@ const docs=['held','ready'].map(filename=>({id:'doc-'+filename,title:'Fixture '+
  offline_critical:false,kind:'briefing',storage_path:'fixture-event/'+filename+'.pdf',file_name:filename+'.pdf',file_size_bytes:3000,is_active:true}))
 const probeMaterialLabels=process.env.UPT_INVENTORY_MATERIAL_LABELS_BEFORE==='1'
 const testMaterialLabels=process.env.UPT_INVENTORY_MATERIAL_LABELS_ONLY==='1'
+const testReturns=process.env.UPT_INVENTORY_RETURNS_ONLY==='1'
+const decisionAction='lib/actions/uptilldawn.ts#decideInventorySettlement'
+const report='0bc6a9dc-ae41-4bfc-b2d7-5916a53961a2',issued='0bc6a9dc-ae41-4bfc-b2d7-5916a53961a3'
+const reviews={
+ nl:['Beslissing','Toelichting','Beslissing opslaan','Geef een reden van minstens 3 tekens.','Inventaris opnieuw laden'],
+ en:['Decision','Reason','Save decision','Enter a reason of at least 3 characters.','Reload inventory'],
+ fr:['Décision','Motif','Enregistrer la décision','Saisissez un motif d’au moins 3 caractères.','Recharger l’inventaire'],
+ de:['Entscheidung','Begründung','Entscheidung speichern','Gib eine Begründung mit mindestens 3 Zeichen ein.','Bestand neu laden'],
+}
 const translations={
  nl:['Opnieuw proberen','Bestandslink tijdelijk niet beschikbaar'],
  en:['Try again','File link temporarily unavailable'],
@@ -54,7 +63,8 @@ const inventoryTextCopy={
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,[retryLabel,heldCopy]] of Object.entries(translations))for(const mobile of [false,true])for(const role of testMaterialLabels?['admin','staff','responsible_lead']:['staff','admin']){
+ for(const [locale,[retryLabel,heldCopy]] of Object.entries(translations))for(const mobile of [false,true])for(const scope of testReturns?['admin','staff','responsible_lead','responsible_unassigned']:testMaterialLabels?['admin','staff','responsible_lead']:['staff','admin']){
+  const role=scope==='responsible_unassigned'?'responsible_lead':scope
   const admin=role==='admin'
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   try{
@@ -62,7 +72,7 @@ try{
    const profile={id:uid,role,effective_role:role,approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:site},{name:'uptilldawn-language',value:locale,url:site},{name:'uptilldawn-language-source',value:'account',url:site}])
    await context.routeWebSocket('**/*',ws=>ws.close())
-   let phase=testMaterialLabels?'available':'held-list',writes=0
+   let phase=testMaterialLabels||testReturns?'available':'held-list',writes=0,reviewReads=0
    const opened=[],assetWrites=[]
    let assetReceipt=false
    await context.route('**/*',async r=>{
@@ -71,6 +81,23 @@ try{
     if(loc.origin===site&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
      assert.equal(r.request().postDataJSON().id,'external-services')
      return r.fulfill({json:{value:[]}})
+    }
+    if(testReturns&&loc.origin===site&&loc.pathname==='/api/migration/actions'){
+     const headers=await r.request().allHeaders()
+     assert.equal(headers['x-uptilldawn-action-hint'],decisionAction)
+     const req=new Request(loc,{method,headers,body:r.request().postDataBuffer()})
+     const response=await nativeInventoryActionResponse(req,{
+      auth:{getUser:async()=>({data:{user:actor},error:null})},
+      rpc:async(name,args)=>{
+       if(name==='upt_current_profile')return {data:[profile],error:null}
+       if(name==='upt_current_effective_role')return {data:role,error:null}
+       assert.equal(name,'upt_decide_inventory_settlement')
+       assert.deepEqual(args,{p_request:report,p_decision:'rejected',p_note:'Fixture reason'})
+       assetWrites.push(args)
+       return {data:[],error:null}
+      },
+     },decisionAction)
+     return r.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()})
     }
     if(testMaterialLabels&&admin&&loc.origin===site&&loc.pathname==='/api/migration/actions'){
      const headers=await r.request().allHeaders()
@@ -104,6 +131,16 @@ try{
      return r.fulfill({json:{signedURL:'/object/sign/work-media/fixture-event/'+key+'?token=loopback-fixture'},headers})
     }
     if(!['GET','HEAD'].includes(method)&&!loc.pathname.includes('/rpc/'))writes++
+    if(testReturns&&key==='inventory_settlement_requests'){
+     reviewReads++
+     assert.ok(scope==='admin'||scope==='responsible_lead')
+     assert.equal(loc.searchParams.get('workplace_id'),'in.('+workplace+')')
+     assert.equal(loc.searchParams.get('status'),'eq.pending')
+     headers['content-range']='0-0/1'
+     return r.fulfill({headers,json:[{id:report,issue_id:issued,event_id:event,workplace_id:workplace,user_id:uid,status:'pending',condition:'returned',quantity:1,notes:'Fixture return',
+      inventory_issues:{id:issued,workplace_id:workplace,event_id:event,user_id:uid,outstanding_quantity:1,inventory_items:{name:'Fixture return cable',workplace_id:workplace,event_id:event}},
+     }]})
+    }
     if(key==='event_documents'){
      if(loc.searchParams.get('workplace_id')!=='in.('+workplace+')')return r.fulfill({json:[],headers})
      if(phase==='held-list')return
@@ -113,7 +150,7 @@ try{
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?admin:key==='upt_can_manage_administration'?true:key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
      key==='events'?[selected]:key==='event_documents'?docs:
-     key==='responsible_assignments'?[]:key==='shifts'?[{event_id:event,workplace_id:workplace,scheduled_start:'2026-01-01T00:00:00Z',scheduled_end:'2099-01-01T00:00:00Z',work_sessions:[]}]:
+     key==='responsible_assignments'?(testReturns&&scope==='responsible_lead'?[{event_id:event,workplace_id:workplace}]:[]):key==='shifts'?[{event_id:event,workplace_id:workplace,scheduled_start:'2026-01-01T00:00:00Z',scheduled_end:'2099-01-01T00:00:00Z',work_sessions:[]}]:
      key==='workplaces'?[{id:workplace,event_id:event,name:'Fixture assigned workplace',is_active:true}]:
      key==='inventory_items'?[{id:material,event_id:event,workplace_id:workplace,name:'Fixture available material',category:'other',item_kind:testMaterialLabels?'asset':'consumable',total_quantity:testMaterialLabels?5:3,available_quantity:3,issued_quantity:0,damaged_quantity:testMaterialLabels?1:0,missing_quantity:testMaterialLabels?1:0}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
@@ -136,6 +173,36 @@ try{
    const list=step('/event_documents')
    await page.goto(target,{waitUntil:'domcontentloaded'})
    await list
+   if(testReturns){
+    const [decision,reason,save,shortReason,reload]=reviews[locale]
+    const section=page.locator('#inventory-'+workplace)
+    const review=section.locator('article').filter({has:page.getByRole('heading',{name:'Fixture return cable',exact:true})})
+    await section.getByText('Fixture available material',{exact:true}).first().waitFor()
+    if(scope==='staff'||scope==='responsible_unassigned'){
+     assert.equal(await review.count(),0)
+     assert.equal(reviewReads,0)
+    }else{
+     await review.getByRole('combobox',{name:decision,exact:true}).selectOption('rejected')
+     const note=review.locator('input[name="note"]')
+     assert.ok(await note.evaluate(input=>document.getElementById(input.getAttribute('aria-describedby'))?.textContent?.trim()))
+     const button=review.getByRole('button',{name:save,exact:true})
+     await note.fill('No')
+     await click(button)
+     await review.getByText(shortReason,{exact:true}).waitFor()
+     assert.equal(assetWrites.length,0)
+     await note.fill('Fixture reason')
+     await click(button)
+     await review.getByText(inventoryWriteUnconfirmedCopy[locale],{exact:true}).waitFor()
+     await review.getByRole('button',{name:reload,exact:true}).waitFor()
+     assert.equal(await note.inputValue(),'Fixture reason')
+     assert.equal(await button.isEnabled(),false)
+     assert.equal(assetWrites.length,1)
+    }
+    assert.equal(page.url(),target)
+    await evidence?.finish(page)
+    console.log('PASS inventory return review, role and unknown write',scope,locale,mobile?'mobile':'desktop')
+    continue
+   }
    if(testMaterialLabels){
     const materialScope=page.locator('#inventory-'+workplace)
     const fields=materialFieldCopy[locale]

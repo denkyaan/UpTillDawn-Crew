@@ -743,13 +743,13 @@ export async function issueInventoryItem(fd:FormData){
 }
 export async function settleInventoryIssue(fd:FormData){
  const {s}=await approvedClient()
- const {error}=await s.rpc('upt_settle_inventory_issue',{
+ const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_settle_inventory_issue',{
   p_issue:uuid.parse(fd.get('issue_id')),
   p_condition:z.enum(['returned','damaged','missing']).parse(fd.get('condition')),
   p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
   p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/notifications')
 }
 export async function requestInventorySettlement(fd:FormData){
@@ -777,14 +777,15 @@ export async function decideInventorySettlement(fd:FormData){
  requireManager(profile.role)
  const decision=z.enum(['approved','rejected']).parse(fd.get('decision'))
  const note=String(fd.get('note')||'').trim().slice(0,1000)
- if(decision==='rejected'&&note.length<3)throw new Error('Geef een reden voor de afwijzing.')
- const {error}=await s.rpc('upt_decide_inventory_settlement',{
+ if(decision==='rejected'&&note.length<3)throw new Error('Geef een reden voor de afwijzing.',{cause:'inventory_decision_note'})
+ const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_decide_inventory_settlement',{
   p_request:uuid.parse(fd.get('request_id')),
   p_decision:decision,
   ...(note?{p_note:note}:{}),
- })
- check(error)
- await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/notifications')
+ }).retry(false).abortSignal(signal))
+ if(!receipt)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.',{cause:'inventory_decision_rejected'})
+ await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/notifications');await revalidatePath('/inventory')
+ return {saved:true} as const
 }
 export async function restoreInventoryQuantity(fd:FormData){
  const {s,profile}=await approvedClient()

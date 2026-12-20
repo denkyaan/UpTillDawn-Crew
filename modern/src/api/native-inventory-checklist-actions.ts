@@ -104,7 +104,7 @@ export function originalInventoryCommand(id:NativeInventoryActionId,fd:FormData)
   case "lib/actions/uptilldawn.ts#decideInventorySettlement":{
    const outcome=decision.parse(fd.get("decision"))
    const note=String(fd.get("note")||"").trim().slice(0,1000)
-   if(outcome==="rejected"&&note.length<3)throw Error("Invalid rejection reason")
+   if(outcome==="rejected"&&note.length<3)throw Error("Invalid rejection reason",{cause:"inventory_decision_note"})
    return {rpc:"upt_decide_inventory_settlement",args:{
     p_request:uuid.parse(fd.get("request_id")),
     p_decision:outcome,...(note?{p_note:note}:{})
@@ -191,19 +191,17 @@ export async function nativeInventoryActionResponse(
    if(!saved)return failure(422,"action_failed")
   }else if(requiresVoidInventoryReceipt(command.rpc)){
    const saved=await confirmVoidInventoryWrite(write,request.signal)
-   if(!saved)return failure(422,"action_failed")
-  }else if(requiresInventoryWriteReceipt(command.rpc)){
-   const saved=await confirmInventoryWrite(write,request.signal)
-   if(!saved)return failure(422,"action_failed")
+   if(!saved)return failure(422,command.rpc==="upt_decide_inventory_settlement"?"inventory_decision_rejected":"action_failed")
   }else{
-   const {error}=await db.rpc(command.rpc,command.args)
-   if(error)return failure(422,"action_failed")
+   const saved=requiresInventoryWriteReceipt(command.rpc)&&await confirmInventoryWrite(write,request.signal)
+   if(!saved)return failure(422,"action_failed")
   }
-  const value=command.rpc==="upt_set_inventory_asset_details"?{saved:true}:undefined
+  const value=command.rpc==="upt_set_inventory_asset_details"||command.rpc==="upt_decide_inventory_settlement"?{saved:true}:undefined
   return Response.json({value:encode(value,new FormData()),refresh:true},{
    headers:{"Cache-Control":"private, no-store"}
   })
  }catch(error){
+  if(error instanceof Error&&error.cause==="inventory_decision_note")return failure(422,"inventory_decision_note")
   if(error instanceof ChecklistLifecycleUnconfirmed)return checklistLifecycleUnconfirmedResponse(request)
   if(error instanceof InventoryWriteUnconfirmed)return inventoryWriteUnconfirmedResponse(request)
   return error instanceof ChecklistCreationUnconfirmed?checklistCreationUnconfirmedResponse(request):failure(422,"action_failed")

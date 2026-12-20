@@ -3,7 +3,6 @@ import { requestQueryOnce, withRequestDeadline } from '@/lib/request-deadline'
 import {
   cancelInventorySettlement,
   createInventoryItem,
-  decideInventorySettlement,
   issueInventoryItem,
   requestInventorySettlement,
   restockInventoryItem,
@@ -125,37 +124,6 @@ export async function InventoryPanel({
           : 'Meld materiaal als teruggebracht, beschadigd of vermist. De voorraad wordt pas aangepast na bevestiging door Responsible of Admin.'}
       </p>
     </div>
-
-    {canManage&&pendingRequests.length>0&&<section className="space-y-3 rounded-xl border border-violet-500/40 bg-violet-500/5 p-3">
-      <h3 className="font-black">Te beoordelen materiaalmeldingen ({pendingRequests.length})</h3>
-      {pendingRequests.map(request=>{
-        const issue=issuesById.get(request.issue_id)
-        const item=issue?itemsById.get(issue.item_id):null
-        return <article key={request.id} className="space-y-3 rounded-lg border bg-background p-3">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="font-semibold">{item?.name||'Materiaal'} · {crewById.get(request.user_id)||'Personeelslid'}</p>
-              <p className="text-sm text-muted-foreground">{conditionLabel(request.condition)} · {request.quantity} stuk(s) · gemeld {new Date(request.created_at).toLocaleString('nl-BE')}</p>
-              {request.notes&&<p className="mt-1 text-sm text-muted-foreground">{request.notes}</p>}
-            </div>
-            <span className="rounded-full border px-2 py-1 text-xs font-black">WACHT OP CONTROLE</span>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <form action={decideInventorySettlement}>
-              <input type="hidden" name="request_id" value={request.id}/>
-              <input type="hidden" name="decision" value="approved"/>
-              <button className="w-full rounded-lg bg-emerald-600 p-3 font-bold text-white">BEVESTIGEN</button>
-            </form>
-            <form action={decideInventorySettlement} className="grid gap-2">
-              <input type="hidden" name="request_id" value={request.id}/>
-              <input type="hidden" name="decision" value="rejected"/>
-              <input name="note" required minLength={3} maxLength={1000} placeholder="Reden afwijzing" className="rounded-lg border bg-background p-2"/>
-              <button className="rounded-lg border border-red-500/50 p-3 font-bold text-red-600">AFWIJZEN</button>
-            </form>
-          </div>
-        </article>
-      })}
-    </section>}
 
     {canManage&&workplaceOptions.length>0&&<details className="rounded-xl border p-3">
       <summary className="cursor-pointer font-semibold">Materiaal toevoegen</summary>

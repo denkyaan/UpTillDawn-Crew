@@ -31,7 +31,7 @@ const base={event_id:uuid(1),workplace_id:uuid(2)}
 const routes=['/operations','/notifications']
 const inboxRoutes=['/notifications','/portals/administration/modules/notifications','/portals/promotion/notifications']
 const voidStockReceipts=new Set(['upt_set_inventory_asset_details','upt_cancel_inventory_settlement','upt_report_workplace_inventory_condition',
- 'upt_restock_inventory_item','upt_restore_inventory_quantity'])
+ 'upt_restock_inventory_item','upt_restore_inventory_quantity','upt_settle_inventory_issue','upt_decide_inventory_settlement'])
 const stockReceipts=new Set(['upt_create_inventory_item','upt_issue_inventory','upt_request_inventory_settlement',...voidStockReceipts])
 function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=role,error=null,from,profiles,inboxCount=0,confirmationData,shiftReceipt=[]}={}){
  state.effects=[]
@@ -462,10 +462,10 @@ const inventoryCases=[
   {request_id:inventoryRequest},{p_request:inventoryRequest},inventoryWorkspaceRoutes],
  ['decideInventorySettlement','upt_decide_inventory_settlement','admin',
   {request_id:inventoryRequest,decision:'approved',note:'  '},
-  {p_request:inventoryRequest,p_decision:'approved'},inventoryNoticeRoutes],
+  {p_request:inventoryRequest,p_decision:'approved'},[...inventoryNoticeRoutes,'/inventory']],
  ['decideInventorySettlement','upt_decide_inventory_settlement','responsible_lead',
   {request_id:inventoryRequest,decision:'rejected',note:'  Nog niet binnen  '},
-  {p_request:inventoryRequest,p_decision:'rejected',p_note:'Nog niet binnen'},inventoryNoticeRoutes],
+  {p_request:inventoryRequest,p_decision:'rejected',p_note:'Nog niet binnen'},[...inventoryNoticeRoutes,'/inventory']],
  ['restoreInventoryQuantity','upt_restore_inventory_quantity','responsible_lead',
   {item_id:inventoryItem,condition:'damaged',quantity:'4',notes:'  Gerepareerd  '},
   {p_item:inventoryItem,p_condition:'damaged',p_quantity:4,p_notes:'Gerepareerd'},[...inventoryWorkspaceRoutes,'/inventory']],
@@ -474,7 +474,7 @@ test('Next inventory actions submit exact warehouse commands and refresh only th
  for(const [method,rpc,role,fields,args,expectedViews] of inventoryCases){
   const calls=setup({role})
   const result=await actions[method](form(fields))
-  if(method==='updateInventoryAssetDetails')assert.deepEqual(result,{saved:true})
+  if(method==='updateInventoryAssetDetails'||method==='decideInventorySettlement')assert.deepEqual(result,{saved:true})
   assert.deepEqual(calls,[[rpc,args]],method)
   assert.deepEqual(state.effects,expectedViews,method)
  }

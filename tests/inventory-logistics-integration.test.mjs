@@ -95,17 +95,20 @@ test('handover captures and exposes inventory state at ready time', async () => 
 })
 
 test('inventory is integrated as a workplace-scoped navigation feature while retaining material workflows', async () => {
-  const [tasks,workplaces,panel,roles,nav,inventoryPage]=await Promise.all([
+  const [tasks,workplaces,panel,roles,nav,inventoryPage,reviews]=await Promise.all([
     readFile(new URL('../app/(app)/tasks/manager-page.tsx',import.meta.url),'utf8'),
     readFile(new URL('../components/crew/workplace-workspace.tsx',import.meta.url),'utf8'),
     readFile(new URL('../components/crew/inventory-panel.tsx',import.meta.url),'utf8'),
     readFile(new URL('../lib/role-ui.ts',import.meta.url),'utf8'),
     readFile(new URL('../components/layout/navigation-items.ts',import.meta.url),'utf8'),
     readFile(new URL('../app/(app)/inventory/page.tsx',import.meta.url),'utf8'),
+    readFile(new URL('../components/crew/inventory-return-reviews.tsx',import.meta.url),'utf8'),
   ])
   assert.match(tasks,/!manager&&<InventoryPanel/)
   assert.doesNotMatch(workplaces,/InventoryPanel/)
-  for(const label of ['Materiaalbeheer','Mijn materiaal','RETOUR MELDEN','BEVESTIGEN','AFWIJZEN','TERUGGEVONDEN'])assert.ok(panel.includes(label),label)
+  for(const label of ['Materiaalbeheer','Mijn materiaal','RETOUR MELDEN','TERUGGEVONDEN'])assert.ok(panel.includes(label),label)
+  assert.match(inventoryPage,/reviewWorkplaceIds\.has\(workplace\.id\)&&<InventoryReturnReviews/ )
+  assert.match(reviews,/<ConfirmedWriteForm createAction=\{decideInventorySettlement\}/)
   assert.match(roles,/navRule\("admin","inventory","Inventaris"/)
   assert.match(roles,/navRule\("responsible_lead","inventory","Inventaris"/)
   assert.match(roles,/navRule\("staff","inventory","Inventaris"/)

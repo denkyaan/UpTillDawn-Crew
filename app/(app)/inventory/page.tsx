@@ -5,6 +5,8 @@ import { createClient } from '@/lib/supabase/crew-server'
 import { EventDocumentsView, loadInventoryDocuments } from '@/components/crew/event-documents-panel'
 import { PlatformAiAssistant } from '@/components/admin/platform-ai-assistant'
 import { WorkplaceInventoryMaterials, type WorkplaceInventoryMaterial } from '@/components/crew/workplace-inventory-materials'
+import { InventoryReturnReviews } from '@/components/crew/inventory-return-reviews'
+import { confirmedReturnReviews } from '@/lib/crew/inventory-return-reviews'
 import { requestUiLocale } from '@/lib/server-locale'
 import { withRequestDeadline } from '@/lib/request-deadline'
 import {confirmInventoryMaterialRows,joinInventoryWorkplaceEvents} from '@/lib/crew/inventory-event-join'
@@ -48,6 +50,7 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
     withRequestDeadline(3400,query).catch(()=>null)
   let workplaceLoadError=false
   let allowedWorkplaces:string[]|null=null
+  const managedScope=new Set<string>()
   if(!isAdmin){
     const [shifts,responsibility]=await Promise.all([
       readInventory(signal=>s.from('shifts').select('event_id,workplace_id').eq('user_id',current.id)
@@ -59,6 +62,7 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
       result&&!result.error&&Array.isArray(result.data)?result.data:null
     const shiftRows=usable(shifts),responsibleRows=usable(responsibility)
     workplaceLoadError=!shiftRows||!responsibleRows
+    if(isResponsible)for(const row of responsibleRows??[])managedScope.add(row.event_id+':'+row.workplace_id)
     allowedWorkplaces=[...new Set([
       ...(shiftRows||[]).map(row=>row.workplace_id),
       ...(responsibleRows||[]).map(row=>row.workplace_id),
@@ -94,7 +98,9 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
       return Number(bSelected)-Number(aSelected)||a.name.localeCompare(b.name,'nl')
     })
   const workplaceIds=visible.map(workplace=>workplace.id)
-  const [materialResult,documentPanels,catalog]=await Promise.all([
+  const reviewWorkplaces=visible.filter(w=>isAdmin||isResponsible&&managedScope.has(w.event_id+':'+w.id))
+  const reviewWorkplaceIds=new Set(reviewWorkplaces.map(w=>w.id))
+  const [materialResult,documentPanels,catalog,returnResult]=await Promise.all([
     workplaceIds.length
     ? readInventory(signal=>s.from('inventory_items')
         .select('id,workplace_id,name,category,total_quantity,available_quantity,issued_quantity,damaged_quantity,missing_quantity,item_kind,asset_code,barcode,serial_number')
@@ -105,11 +111,18 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
     : {data:[],error:null},
     loadInventoryDocuments(visible),
     catalogReads,
+    reviewWorkplaces.length
+      ? readInventory(signal=>s.from('inventory_settlement_requests')
+          .select('id,event_id,workplace_id,issue_id,user_id,condition,quantity,notes,status,inventory_issues(id,event_id,workplace_id,user_id,outstanding_quantity,inventory_items(name,workplace_id,event_id))',{count:'exact'})
+          .in('workplace_id',[...reviewWorkplaceIds]).eq('status','pending').order('created_at').limit(200)
+          .retry(false).abortSignal(signal))
+      : {data:[],count:0,error:null},
   ])
   const catalogLoadError=catalog?.some(result=>result?.error||!Array.isArray(result?.data))
   const materialRows=materialResult?.error?null:confirmInventoryMaterialRows(materialResult?.data,workplaceIds)
   const materialLoadError=materialRows===null
   const materials=(materialRows??[]) as WorkplaceInventoryMaterial[]
+  const returns=confirmedReturnReviews(returnResult,reviewWorkplaces)
 
 
   return <main className="space-y-6 p-4 pb-28 md:p-8">
@@ -156,6 +169,9 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
         isResponsible={isResponsible}
         locale={locale}
       />}
+
+      {reviewWorkplaceIds.has(workplace.id)&&<InventoryReturnReviews locale={locale}
+        rows={returns?.filter(row=>row.workplace_id===workplace.id)??null}/>}
 
       <EventDocumentsView
         loaded={documentPanels.get(workplace.id)!}
