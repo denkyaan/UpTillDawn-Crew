@@ -12,7 +12,7 @@ const file=prefix+'/finance/attachments/'+attachment
 const peppol=prefix+'/peppol/prepare'
 const peppolInvoice={...peppolInput().document,id:invoice,counterparty_id:key(11)}
 const baseLine=peppolInput().lines[0]
-const cappedPayments=Array.from({length:1001},()=>({amount:'0.01'}))
+const cappedPayments=Array.from({length:1001},(_,i)=>({id:'capped-payment-'+(i+1),amount:'0.01'}))
 const manyLines=Array.from({length:1000},(_,i)=>({...baseLine,id:'line-'+i,quantity:'1',unit_price:'1',vat_rate:'21'}))
 const largeInvoice={...peppolInvoice,net_amount:'1000.00',tax_amount:'210.00',gross_amount:'1210.00'}
 const peppolRows={admin_financial_documents:[peppolInvoice],admin_financial_lines:[baseLine],admin_financial_payments:[],
@@ -237,7 +237,7 @@ for(const [label,overrides,cap,missingCount] of [
  ['line cap hides a row that would alter the visible total',{admin_financial_documents:[largeInvoice],admin_financial_lines:[...manyLines,{...baseLine,id:'extra'}]},{admin_financial_lines:1000}],
  ['payment count is unknown',{}, {},'admin_financial_payments'],
  ['invoice line count is unknown',{}, {},'admin_financial_lines'],
- ['a partial short page omits even one payment',{admin_financial_payments:[{amount:'1.00'},{amount:'2.00'}]},{admin_financial_payments:1}],
+ ['a partial short page omits even one payment',{admin_financial_payments:[{id:'payment-one',amount:'1.00'},{id:'payment-two',amount:'2.00'}]},{admin_financial_payments:1}],
 ]){
  test('Main Peppol blocks preview and XML when '+label,async t=>{
   const calls=readFixture(t,{rows:{...peppolRows,...overrides},pageCap:cap,missingCount})
@@ -259,7 +259,7 @@ for(const [label,overrides,cap,missingCount] of [
 }
 for(const [label,overrides,payable] of [
  ['no payments',{},'24.20'],
- ['ordinary payments',{admin_financial_payments:[{amount:'0.10'},{amount:'0.20'}]},'23.90'],
+ ['ordinary payments',{admin_financial_payments:[{id:'payment-one',amount:'0.10'},{id:'payment-two',amount:'0.20'}]},'23.90'],
  ['exactly one thousand payments',{admin_financial_payments:cappedPayments.slice(0,1000)},'14.20'],
  ['exactly one thousand invoice lines',{admin_financial_documents:[largeInvoice],admin_financial_lines:manyLines},'1210.00'],
 ]){
@@ -289,11 +289,11 @@ test('The routed Worker requires a string invoice ID and does not read financial
 for(const [label,overrides,field] of [
  ['a structured invoice total',{admin_financial_documents:[{...peppolInvoice,gross_amount:['24.20']}]},'document.totals'],
  ['a structured line quantity',{admin_financial_lines:[{...baseLine,quantity:['2.000']}]},'lines.1.amount'],
- ['a structured recorded payment',{admin_financial_payments:[{amount:['0.10']}]},'document.totals'],
+ ['a structured recorded payment',{admin_financial_payments:[{id:payment,amount:['0.10']}]},'document.totals'],
  ['a negative quantity',{admin_financial_lines:[{...baseLine,quantity:'-1'}]},'lines.1.amount'],
  ['a zero rate without a category',{admin_financial_lines:[{...baseLine,vat_rate:'0',vat_category:null}]},'lines.1.vat_category'],
  ['an invalid posting date',{admin_financial_documents:[{...peppolInvoice,issue_date:'2027-02-29'}]},'document.issue_date'],
- ['a payment above the invoice total',{admin_financial_payments:[{amount:'24.21'}]},'document.totals'],
+ ['a payment above the invoice total',{admin_financial_payments:[{id:payment,amount:'24.21'}]},'document.totals'],
  ['an unapproved billing profile',{admin_billing_profile:[peppolInput().seller]},'seller.approved'],
  ['a missing seller',{admin_billing_profile:[]},'seller.name'],
  ['a missing counterparty',{admin_counterparties:[]},'buyer.name'],
@@ -355,7 +355,7 @@ for(const [sample,payable,category] of [
   readFixture(t,{rows:{...peppolRows,
    admin_financial_documents:[{...peppolInvoice,...sampleData.document,id:invoice,counterparty_id:key(11)}],
    admin_financial_lines:sampleData.lines,
-   admin_financial_payments:(sampleData.payments??[]).map(amount=>({amount})),
+   admin_financial_payments:(sampleData.payments??[]).map((amount,index)=>({id:'sample-payment-'+index,amount})),
    admin_counterparties:[{...sampleData.buyer,id:key(11)}],
   }})
   const response=await downloadPeppol()

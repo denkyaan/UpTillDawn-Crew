@@ -18,7 +18,7 @@ export async function loadPeppolPreparation(db:SupabaseClient,id:string,signal:A
   doc.counterparty_id?db.from('admin_counterparties').select('*').eq('id',doc.counterparty_id).retry(false).abortSignal(signal).maybeSingle():Promise.resolve({data:null,error:null}),
   db.from('admin_financial_lines').select('id,description,quantity,unit_price,vat_rate,unit_code,vat_category,vat_exemption_reason',{count:'exact'}).eq('document_id',id).order('created_at').order('id').limit(peppolRowLimit).retry(false).abortSignal(signal),
   doc.original_invoice_id?db.from('admin_financial_documents').select('id,kind,status,document_number,issue_date,currency,counterparty_id').eq('id',doc.original_invoice_id).retry(false).abortSignal(signal).maybeSingle():Promise.resolve({data:null,error:null}),
-  db.from('admin_financial_payments').select('amount',{count:'exact'}).eq('document_id',id).order('id').limit(peppolRowLimit).retry(false).abortSignal(signal),
+  db.from('admin_financial_payments').select('id,amount',{count:'exact'}).eq('document_id',id).order('id').limit(peppolRowLimit).retry(false).abortSignal(signal),
  ])
  signal.throwIfAborted()
  if(profile.error!==null||customer.error!==null||original.error!==null||!completePeppolRows(lineResult)||!completePeppolRows(payments)||

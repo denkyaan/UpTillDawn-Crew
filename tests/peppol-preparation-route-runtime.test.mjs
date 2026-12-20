@@ -127,7 +127,7 @@ for(const runtime of ['Next','Main']){
   for(const records of [
    {admin_financial_documents:[{...seed.admin_financial_documents[0],gross_amount:[invoice.document.gross_amount]}]},
    {admin_financial_lines:[{...invoice.lines[0],unit_price:[invoice.lines[0].unit_price]}]},
-   {admin_financial_payments:[{amount:['0.10']}]},
+   {admin_financial_payments:[{id:other,amount:['0.10']}]},
   ])for(const download of [false,true]){
    const {r}=await invoke(runtime,{records,download})
    assert.equal(r.status,download?422:200)
@@ -222,7 +222,23 @@ test('both Peppol routes decline malformed line and payment records without deli
   assert.equal(r.headers.get('content-disposition'),null)
   assert.deepEqual(await r.json(),{error:'unavailable'})
  }
- const {r}=await invoke('Main',{download:true,records:{admin_financial_payments:[{amount:'0.20'}]}})
+ const {r}=await invoke('Main',{download:true,records:{admin_financial_payments:[{id:other,amount:'0.20'}]}})
  assert.equal(r.status,200)
  assert.match(await r.text(),/PayableAmount currencyID="EUR">24\.00</)
+})
+
+test('both Peppol routes decline repeated or unconfirmed invoice lines and payments even when the exact count matches',async()=>{
+ const paid='034e7b42-2629-4ad3-b899-885535703034'
+ const doubled={...seed.admin_financial_documents[0],net_amount:'40.00',tax_amount:'8.40',gross_amount:'48.40'}
+ for(const runtime of ['Next','Main'])for(const download of [false,true])for(const records of [
+  {admin_financial_payments:[{id:paid,amount:'0.20'},{id:paid.toUpperCase(),amount:'0.20'}]},
+  {admin_financial_documents:[doubled],admin_financial_lines:[invoice.lines[0],invoice.lines[0]]},
+  {admin_financial_payments:[{amount:'0.20'}]},
+  {admin_financial_lines:[{...invoice.lines[0],id:' '}]},
+ ]){
+  const {r}=await invoke(runtime,{download,records})
+  assert.equal(r.status,503,JSON.stringify({runtime,download,table:Object.keys(records).at(-1)}))
+  assert.equal(r.headers.get('content-disposition'),null)
+  assert.deepEqual(await r.json(),{error:'unavailable'})
+ }
 })

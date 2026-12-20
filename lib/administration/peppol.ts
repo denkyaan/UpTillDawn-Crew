@@ -7,10 +7,20 @@ export type PeppolInput={document:PeppolDocument;seller:PeppolParty;buyer:Peppol
 
 export const peppolRowLimit=1000
 
-/** A bounded PostgREST response is usable only if the total proves no rows were omitted. */
+/** Exact counts are not enough: each line and payment must have a distinct
+ * confirmed identity before it contributes to a document or its balance. */
 export function completePeppolRows<T>(result:{data:T[]|null;count:number|null;error:unknown}):result is {data:T[];count:number;error:null}{
- return result.error===null&&Array.isArray(result.data)&&result.count===result.data.length&&result.data.length<=peppolRowLimit&&
-  result.data.every(row=>row!==null&&typeof row==='object'&&!Array.isArray(row))
+ if(result.error!==null||!Array.isArray(result.data)||result.count!==result.data.length||result.data.length>peppolRowLimit)return false
+ const seen=new Set<string>()
+ return result.data.every(row=>{
+  if(!row||typeof row!=='object'||Array.isArray(row))return false
+  const id=(row as {id?:unknown}).id
+  if(typeof id!=='string'||!id||id.trim()!==id)return false
+  const key=id.toLowerCase()
+  if(seen.has(key))return false
+  seen.add(key)
+  return true
+ })
 }
 /** PostgREST text columns may be null, but a malformed response must not
  * turn lists, numbers or objects into printable names or tax identifiers. */
