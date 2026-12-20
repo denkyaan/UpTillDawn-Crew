@@ -868,7 +868,7 @@ test('original-suite native signing refresh shows a read-only reconciliation onl
   assert.equal(options.cache,'no-store')
   return reply[mock.mock.callCount()][0]()
  })
- for(const [_,expected] of reply){
+ for(const [,expected] of reply){
   const f=fixture([row(versions,{id:version},versionScope),row(signingLedger,ledgerRow,ledgerScope)])
   const result=await refreshNative(f,{},config)
   if(expected){

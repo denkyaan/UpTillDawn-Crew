@@ -126,3 +126,75 @@ test('Belgian address search keeps a valid suggestion when other results are unu
   ['Jan van Stopenberghestraat 2','Jan van Stopenberghestraat 2','3000','Leuven'])
  assert.equal(calls.length,2)
 })
+
+test('lookup distinguishes an offline or indeterminate address service from a confirmed empty search and retries only on request',async t=>{
+ const calls=[]
+ const outcomes=[()=>{throw new TypeError('Network unavailable')},
+  ()=>new Response(null,{status:503}),()=>response({results:[{lat:50.8,lon:4.7}]}),
+  ()=>response({results:[]}),()=>response({results:[{lat:50.8,lon:4.7,formatted:'Leuven, België'}]})]
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+  calls.push([new URL(url).pathname,init.signal])
+  return outcomes.shift()()
+ })
+ const attempt=()=>nativeGeoapifyAutocompleteResponse(signed(),request(' Leuven '),'local-fixture-key',false)
+ for(let i=0;i<3;i++){
+  const result=await attempt()
+  assert.equal(result.status,502)
+  assert.deepEqual(await result.json(),{error:'Locaties konden niet worden opgezocht.'})
+  assert.equal(calls.length,i+1)
+ }
+ assert.deepEqual(await (await attempt()).json(),{results:[]})
+ const recovered=await (await attempt()).json()
+ assert.deepEqual(recovered.results.map(row=>[row.formatted,row.latitude,row.longitude]),[['Leuven, België',50.8,4.7]])
+ assert.deepEqual(calls.map(([path])=>path),Array(5).fill('/v1/geocode/autocomplete'))
+ assert.equal(new Set(calls.map(([,signal])=>signal)).size,5)
+})
+
+test('autocomplete normalizes street or locality results, preserves accented terms, and limits duplicates to one suggestion',async t=>{
+ const variants=[
+  {place_id:'  building-1 ',lat:50.81,lon:4.71,address_line1:'Rue de l’Église 4',address_line2:'1300 Wavre',
+   street:'Rue de l’Église',housenumber:'4',postcode:'1300',city:'Wavre',country_code:'be',result_type:'building'},
+  {place_id:'building-1',lat:50.82,lon:4.71,formatted:'Duplicate result'},
+  {lat:50.70,lon:4.20,address_line1:'Braine',town:'Braine',country_code:'Belgium'},
+  {lat:50.71,lon:4.21,name:'Village',formatted:'Village, België',village:'Village',country_code:'BE'},
+  {lat:50.72,lon:4.22,formatted:'Other 1'},{lat:50.73,lon:4.23,formatted:'Other 2'},
+  {lat:50.74,lon:4.24,formatted:'Other 3'},{lat:50.75,lon:4.25,formatted:'Extra'},
+ ]
+ const queries=[]
+ t.mock.method(globalThis,'fetch',async url=>{
+  const parsed=new URL(url)
+  queries.push([parsed.searchParams.get('text'),parsed.searchParams.get('lang')])
+  return response({results:variants})
+ })
+ for(const language of ['NL-be','fr-BE','EN','de','es','']){
+  const url=new URL(request(' Rue de l’Église 4 & Wavre ').url)
+  url.searchParams.set('lang',language)
+  const out=await nativeGeoapifyAutocompleteResponse(signed(),new Request(url),'local-fixture-key',false)
+  assert.equal(out.status,200)
+  const {results}=await out.json()
+  assert.equal(results.length,6)
+  assert.deepEqual(results.slice(0,3).map(row=>[row.id,row.formatted,row.streetAddress,row.city,row.countryCode,row.resultType]),[
+   ['building-1','Rue de l’Église 4, 1300 Wavre','Rue de l’Église 4','Wavre','BE','building'],
+   ['50.7:4.2:2','Braine','Braine','Braine','','unknown'],
+   ['50.71:4.21:3','Village, België','','Village','BE','unknown'],
+  ])
+  assert.equal(results.at(-1).formatted,'Other 3')
+ }
+ assert.deepEqual(queries,['nl','fr','en','de','nl','nl'].map(lang=>['Rue de l’Église 4 & Wavre',lang]))
+})
+
+test('autocomplete waits for active cooldown before retry and reports the configured delay or safe fallback',async t=>{
+ const mock=t.mock.method(globalThis,'fetch',async()=>response({results:[]}))
+ for(const [retryValue,retryAfter] of [[4,'4'],[0,'60'],[1.5,'60'],['4','60'],[undefined,'60']]){
+  const db={rpc:addressRpc(async name=>({data:name==='upt_is_approved'?true:{allowed:false,retry_after:retryValue},error:null}))}
+  const out=await nativeGeoapifyAutocompleteResponse(db,request('Leuven'),'local-fixture-key')
+  assert.equal(out.status,429)
+  assert.equal(out.headers.get('retry-after'),retryAfter)
+  assert.equal(out.headers.get('cache-control'),'no-store')
+ }
+ assert.equal(mock.mock.callCount(),0)
+ const out=await nativeGeoapifyAutocompleteResponse(signed(),request('Leuven'),'local-fixture-key')
+ assert.equal(out.status,200)
+ assert.equal(out.headers.has('retry-after'),false)
+ assert.equal(mock.mock.callCount(),1)
+})
