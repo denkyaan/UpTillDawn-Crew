@@ -123,6 +123,38 @@ test('stalled offline queue lookups release same-page retry and late reads never
  assert.deepEqual(await queue.queued(a),[])
 })
 
+test('a late offline submission receipt cannot remove a queued operation after the sync is interrupted',async t=>{
+ const x=setup(t)
+ const id=await queue.enqueue(a,'task',{id:'hold'})
+ x.net.onLine=true
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers()
+ let abortSignal,disableRetries
+ client.rpc=(name,args)=>{
+  x.calls.push([name,args])
+  return {
+   retry(enabled){disableRetries=enabled;return this},
+   abortSignal(signal){abortSignal=signal;return this},
+   then(resolve,reject){entered.resolve();return reply.promise.then(resolve,reject)}
+  }
+ }
+ t.mock.timers.enable({apis:['setTimeout']})
+ const first=queue.synchronize(a)
+ await entered.promise
+ t.mock.timers.tick(8500)
+ await first
+ assert.equal(abortSignal.aborted,true)
+ assert.equal(disableRetries,false)
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[id,1]])
+ reply.resolve({...x.ok,data:{id:receipt}})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual((await queue.queued(a)).map(row=>row.id),[id])
+ assert.equal(x.calls.length,1)
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);return {...x.ok,data:{id:receipt}}}
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_id),[id,id])
+ assert.deepEqual(await queue.queued(a),[])
+})
+
 test('reconnect sends only the active user’s messages once with the original reply and mentions',async t=>{
  const x=setup(t)
  const id=await queue.enqueue(a,'message',{channel_id:'general',body:'Offline bericht',reply_to_message_id:'parent',mention_ids:['crew']})
