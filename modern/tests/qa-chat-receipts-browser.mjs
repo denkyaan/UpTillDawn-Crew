@@ -107,6 +107,16 @@ try{
      }
      await dialog.getByText(error,{exact:true}).waitFor()
      assert.doesNotMatch(await dialog.textContent(),/PRIVATE/)
+     const trigger=own.getByRole('button',{name:label,exact:true})
+     const close=dialog.getByRole('button').first()
+     assert.equal(await close.evaluate(el=>document.activeElement===el),true,'read dialog must receive keyboard focus')
+     await page.keyboard.press('Tab')
+     assert.equal(await dialog.getByRole('button',{name:retry,exact:true}).evaluate(el=>document.activeElement===el),true)
+     await page.keyboard.press('Escape')
+     await dialog.waitFor({state:'detached'})
+     assert.equal(await trigger.evaluate(el=>document.activeElement===el),true,'Escape must restore the exact message button')
+     await activate(trigger)
+     await dialog.getByText(error,{exact:true}).waitFor()
      failed=false
      malformed=true
      await activate(dialog.getByRole('button',{name:retry,exact:true}))
