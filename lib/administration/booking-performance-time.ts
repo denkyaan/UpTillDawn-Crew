@@ -9,6 +9,17 @@ export function bookingPerformanceTime(raw:string):string|null|undefined{
  return instant.toISOString()
 }
 
+/** An optional fee must be a decimal amount in whole cents, not a number syntax. */
+export function bookingCreationFee(raw:FormDataEntryValue|null):number|null|undefined{
+ if(raw===null)return null
+ if(typeof raw!=='string')return undefined
+ const amount=raw.trim()
+ if(!amount)return null
+ if(!/^\d{1,9}(?:\.\d{1,2})?$/.test(amount))return undefined
+ const value=Number(amount)
+ return value<=999999999?value:undefined
+}
+
 /** Details can be supplied only as one complete draft edit. Omission preserves old action clients. */
 export function bookingDraftDetails(form:FormData){
  const names=['agency_contact_id','performance_at','fee_amount','booking_revision'] as const

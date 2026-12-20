@@ -9,7 +9,7 @@ export const peppolRowLimit=1000
 
 /** A bounded PostgREST response is usable only if the total proves no rows were omitted. */
 export function completePeppolRows<T>(result:{data:T[]|null;count:number|null;error:unknown}):result is {data:T[];count:number;error:null}{
- return !result.error&&Array.isArray(result.data)&&result.count===result.data.length&&result.data.length<=peppolRowLimit
+ return result.error===null&&Array.isArray(result.data)&&result.count===result.data.length&&result.data.length<=peppolRowLimit
 }
 /** PostgREST text columns may be null, but a malformed response must not
  * turn lists, numbers or objects into printable names or tax identifiers. */

@@ -12,7 +12,11 @@ const booking='3c234567-1234-4321-8123-123456789abc'
 const user='4c234567-1234-4321-8123-123456789abc'
 const base='/portals/administration/modules/artists'
 
-for(const scenario of ['supplier','both','blank','customer','missing','read failure','wrong identity','invalid ID','event unavailable','save failed','wrong receipt','missing receipt']){
+const invalidFees=new Map([
+ ['fractional cents','0.001'],['scientific fee','1e2'],['hexadecimal fee','0x20'],['over maximum fee','999999999.01'],
+ ['fee file',new File(['125.50'],'fee.txt')],
+])
+for(const scenario of ['supplier','both','blank','customer','missing','read failure','wrong identity','invalid ID','event unavailable','save failed','wrong receipt','missing receipt',...invalidFees.keys()]){
  test('Main contract creation: '+scenario,async()=>{
   const calls=[]
   let submittedId
@@ -52,7 +56,7 @@ for(const scenario of ['supplier','both','blank','customer','missing','read fail
   }
   const fields={artist_name:'Fixture DJ',event_id:event,contract_context:'1',
    agency_contact_id:withoutAgency?'':scenario==='invalid ID'?'-'.repeat(36):['supplier','both'].includes(scenario)?agency.toUpperCase():agency,
-   performance_at:'2026-12-11T22:30:00+01:00',fee_amount:'125.50'}
+   performance_at:'2026-12-11T22:30:00+01:00',fee_amount:invalidFees.get(scenario)??'125.50'}
   const form=new FormData()
   for(const [key,value] of Object.entries(fields))form.set(key,value)
   const body=new FormData()
@@ -67,8 +71,8 @@ for(const scenario of ['supplier','both','blank','customer','missing','read fail
   if(success)assert.deepEqual(await result.json(),{redirect:base+'/'+submittedId+'/agreement'})
   if(unknown)assert.equal((await result.json()).code,'platform_operation_unknown')
   assert.deepEqual(calls,[
-   ...(scenario==='invalid ID'?[]:[['events','GET','eq.'+event,'id']]),
-   ...(withoutAgency||['invalid ID','event unavailable'].includes(scenario)?[]:[['admin_counterparties','GET','eq.'+agency,'id,kind']]),
+   ...(scenario==='invalid ID'||invalidFees.has(scenario)?[]:[['events','GET','eq.'+event,'id']]),
+   ...(withoutAgency||invalidFees.has(scenario)||['invalid ID','event unavailable'].includes(scenario)?[]:[['admin_counterparties','GET','eq.'+agency,'id,kind']]),
    ...(success||unknown?[['admin_artist_bookings','POST',null,'id']]:[]),
   ])
  })

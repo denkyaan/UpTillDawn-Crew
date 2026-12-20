@@ -6,7 +6,7 @@ import Link from "next/link"
 import {DateInput} from "@/components/crew/date-input"
 import {adminArtistRegisterField,adminArtistRegisterPath,adminContractRegisterPath,eventArtistFormEvent,eventArtistId,eventArtistContextField,eventArtistWorkspacePath,wantsAdminArtistRegister} from "@/lib/events/event-artist-workspace"
 import {confirmPlatformInsert,PlatformOperationFailure} from "@/lib/administration/platform-operation-receipts"
-import {bookingPerformanceTime} from "@/lib/administration/booking-performance-time"
+import {bookingCreationFee,bookingPerformanceTime} from "@/lib/administration/booking-performance-time"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { requestUiLocale } from "@/lib/server-locale"
@@ -34,11 +34,10 @@ async function createBooking(form:FormData){
  const agency_contact_id=eventArtistId(agencyInput)
  const rider_notes=String(form.get("rider_notes")??"").trim()
  const internal_notes=String(form.get("internal_notes")??"").trim()
- const rawFee=String(form.get("fee_amount")??"").trim()
- const fee_amount=rawFee===""?null:Number(rawFee)
+ const fee_amount=bookingCreationFee(form.get("fee_amount"))
  const performance=String(form.get("performance_at")??"")
  const performanceDate=bookingPerformanceTime(performance)
- if(!artist_name||artist_name.length>180||rider_notes.length>5000||internal_notes.length>5000||(agencyInput!==null&&agencyInput!==""&&!agency_contact_id)||fee_amount!==null&&(!Number.isFinite(fee_amount)||fee_amount<0||fee_amount>999999999)||performanceDate===undefined)throw new Error("Invalid booking details")
+ if(!artist_name||artist_name.length>180||rider_notes.length>5000||internal_notes.length>5000||(agencyInput!==null&&agencyInput!==""&&!agency_contact_id)||fee_amount===undefined||performanceDate===undefined)throw new Error("Invalid booking details")
  const {data:event,error:eventError}=await withRequestDeadline(3500,signal=>db.from("events").select("id").eq("id",event_id).retry(false).abortSignal(signal).maybeSingle())
  if(eventError||event?.id!==event_id)throw new Error("Event unavailable")
  if(agency_contact_id){

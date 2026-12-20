@@ -91,6 +91,7 @@ for(const [label,fields] of [
  ['invalid agency ID',{agency_contact_id:'-'.repeat(36)}],
  ['blank artist',{artist_name:'   '}],
  ['negative fee',{fee_amount:'-0.01'}],
+ ...['0.001','1e2','0x20','999999999.01',new File(['125.50'],'fee.txt')].map((fee,i)=>['invalid fee '+i,{fee_amount:fee}]),
  ['time without timezone',{performance_at:'2026-12-11T22:30'}],
 ])test(label+' is rejected before queries or writes',async()=>{
  const x=fixture()

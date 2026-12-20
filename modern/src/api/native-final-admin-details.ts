@@ -7,7 +7,7 @@ import {counterpartyWorkspacePath,wantsAdminCounterparties,wantsInlineCounterpar
 import {adminArtistRegisterPath,eventArtistContactFormScope,eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath,wantsAdminArtistRegister} from "../../../lib/events/event-artist-workspace.ts"
 // Final native administrative inline actions — customer/supplier directory,
 // artist bookings, Peppol identity, billing approval, inventory and work queue.
-import {bookingDraftDetails,bookingFollowUpUpdate,bookingPerformanceTime} from "../../../lib/administration/booking-performance-time.ts"
+import {bookingCreationFee,bookingDraftDetails,bookingFollowUpUpdate,bookingPerformanceTime} from "../../../lib/administration/booking-performance-time.ts"
 import {administrationDeadline} from "../../../lib/administration/deadline.ts"
 import {normalizeEnterprise,peppolPartyIssues,peppolVatCategories} from "../../../lib/administration/peppol.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -148,12 +148,12 @@ export async function finalAdminDetailsResponse(
     if(adminEvent)await administrative(client,actor,true)
     const artist=str(fd,"artist_name")
     const agencyInput=fd.get("agency_contact_id"),agency=eventArtistId(agencyInput),rider=str(fd,"rider_notes")
-    const notes=str(fd,"internal_notes"),feeRaw=str(fd,"fee_amount")
-    const fee=feeRaw?Number(feeRaw):null,performance=str(fd,"performance_at")
+    const notes=str(fd,"internal_notes")
+    const fee=bookingCreationFee(fd.get("fee_amount")),performance=str(fd,"performance_at")
     const date=bookingPerformanceTime(performance)
     if(!artist||artist.length>180||rider.length>5000||notes.length>5000||
      (agencyInput!==null&&agencyInput!==""&&!agency)||
-     (fee!==null&&(!Number.isFinite(fee)||fee<0||fee>999999999))||
+     fee===undefined||
      date===undefined)throw Error("Invalid booking")
     const {data:exists,error:e}=await withRequestDeadline(3500,signal=>requestQueryOnce<{data:{id:string}|null;error:unknown}>(
      client.from("events").select("id").eq("id",event).maybeSingle(),signal),req.signal)

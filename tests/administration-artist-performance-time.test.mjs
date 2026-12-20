@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {bookingFollowUpUpdate as followUp,bookingPerformanceTime as time} from '../lib/administration/booking-performance-time.ts'
+import {bookingCreationFee as creationFee,bookingFollowUpUpdate as followUp,bookingPerformanceTime as time} from '../lib/administration/booking-performance-time.ts'
 
 test('artist performance time requires an explicit timezone and distinguishes repeated local hours',()=>{
  assert.equal(time(''),null)
@@ -22,4 +22,12 @@ test('artist follow-up keeps an existing exact instant without introducing a pas
  assert.deepEqual(followUp('2030-07-12T12:05',saved,now,false),{follow_up_at:'2030-07-12T12:05:00.000Z'})
  for(const value of ['2029-01-08T19:35','2031-02-31T12:15','2031-01-01T12:15Z'])
   assert.equal(followUp(value,saved,now,false),undefined,value)
+})
+
+test('artist fees keep zero distinct from a missing amount and reject sub-cent or out-of-range values',()=>{
+ for(const [value,expected] of [
+  [null,null],['  ',null],['0.00',0],['0.01',0.01],[' 25.50 ',25.50],['999999999.00',999999999],
+  ['999999999.01',undefined],['0.001',undefined],['1e2',undefined],['0x20',undefined],
+  ['-0.01',undefined],[new File(['125.50'],'fee.txt'),undefined],
+ ])assert.equal(creationFee(value),expected,String(value))
 })

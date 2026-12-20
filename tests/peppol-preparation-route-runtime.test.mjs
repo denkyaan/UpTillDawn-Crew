@@ -31,18 +31,21 @@ const seed={
  admin_financial_lines:invoice.lines,
  admin_financial_payments:[],
 }
-async function invoke(runtime,{download=false,records={},denied,requested=id,body,headers={},broken=false,controller,hold,loadStarted,signals=[],creditSource}={}){
+async function invoke(runtime,{download=false,records={},denied,requested=id,body,headers={},broken=false,controller,hold,loadStarted,signals=[],creditSource,incomplete}={}){
  const calls=[]
  const db={from(table){
   calls.push(table)
   const data={...seed,...records}[table]
   let signal,selectedId
   const pause=()=>{if(hold?.table===table){loadStarted?.resolve();return hold.late.promise}}
+  const reply=(value,isCredit=false)=>incomplete?.table===table&&Boolean(incomplete.credit)===isCredit
+   ?incomplete.error===undefined?value:{...value,error:incomplete.error}
+   :{...value,error:null}
   const query={select:()=>query,eq(name,value){if(name==='id')selectedId=value;return query},order:()=>query,limit:()=>query,
    retry(enabled){assert.equal(enabled,false);return query},
    abortSignal(value){signal=value;signals.push(value);return query},
-   async maybeSingle(){assert.ok(signal instanceof AbortSignal);if(broken)throw Error('private fixture error');await pause();return {data:table==='admin_financial_documents'&&creditSource&&selectedId===creditSource.requested?creditSource.reply:data?.[0]??null,error:null}},
-   then(resolve,reject){assert.ok(signal instanceof AbortSignal);return Promise.resolve(pause()).then(()=>({data,count:data.length,error:null})).then(resolve,reject)}}
+   async maybeSingle(){assert.ok(signal instanceof AbortSignal);if(broken)throw Error('private fixture error');await pause();const isCredit=table==='admin_financial_documents'&&Boolean(creditSource&&selectedId===creditSource.requested);return reply({data:isCredit?creditSource.reply:data?.[0]??null},isCredit)},
+   then(resolve,reject){assert.ok(signal instanceof AbortSignal);return Promise.resolve(pause()).then(()=>reply({data,count:data.length})).then(resolve,reject)}}
   return query
  }}
  globalThis.peppolRouteFixture=denied?{ok:false,status:denied}:{ok:true,db}
@@ -171,5 +174,23 @@ test('both runtimes require the referenced invoice before a credit note can yiel
    if(status===503)assert.equal(result.error,'unavailable')
    else assert.ok(result.issues.some(issue=>issue.path==='document.original_invoice'))
   }
+ }
+})
+
+
+for(const runtime of ['Next','Main'])test(runtime+' needs explicit successful receipts from every Peppol data source',async()=>{
+ const linked='33333333-3333-4333-8333-333333333333'
+ const creditNote={...seed.admin_financial_documents[0],kind:'credit_note',
+  document_number:'FIX-CREDIT-03',due_date:null,original_invoice_id:linked}
+ const original={...seed.admin_financial_documents[0],id:linked,document_number:'FIX-INVOICE-03'}
+ const base={records:{admin_financial_documents:[creditNote]},creditSource:{requested:linked,reply:original}}
+ for(const target of [
+  ...Object.keys(seed).map(table=>({table})),{table:'admin_financial_documents',credit:true}
+ ])for(const download of [false,true])for(const error of [undefined,false]){
+  const {r,calls}=await invoke(runtime,{...base,download,incomplete:{...target,error}})
+  assert.equal(r.status,503,JSON.stringify(target))
+  assert.equal(r.headers.get('content-disposition'),null)
+  assert.deepEqual(await r.json(),{error:'unavailable'})
+  assert.equal(calls.length,target.table==='admin_financial_documents'&&!target.credit?1:6)
  }
 })

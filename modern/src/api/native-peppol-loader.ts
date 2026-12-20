@@ -11,7 +11,7 @@ export async function loadPeppolPreparation(db:SupabaseClient,id:string,signal:A
  signal.throwIfAborted()
  const {data:doc,error}=await db.from('admin_financial_documents').select('id,kind,status,document_number,issue_date,due_date,currency,net_amount,tax_amount,gross_amount,buyer_reference,order_reference,delivery_date,delivery_country,notes,counterparty_id,original_invoice_id').eq('id',id).retry(false).abortSignal(signal).maybeSingle()
  signal.throwIfAborted()
- if(error)return {error:'unavailable' as const}
+ if(error!==null)return {error:'unavailable' as const}
  if(!doc)return {error:'not_found' as const}
  if(typeof doc.id!=='string'||doc.id.toLowerCase()!==id.toLowerCase())return {error:'unavailable' as const}
  const [profile,customer,lineResult,original,payments]=await Promise.all([
@@ -22,7 +22,7 @@ export async function loadPeppolPreparation(db:SupabaseClient,id:string,signal:A
   db.from('admin_financial_payments').select('amount',{count:'exact'}).eq('document_id',id).order('id').limit(peppolRowLimit).retry(false).abortSignal(signal),
  ])
  signal.throwIfAborted()
- if(profile.error||customer.error||original.error||!completePeppolRows(lineResult)||!completePeppolRows(payments)||
+ if(profile.error!==null||customer.error!==null||original.error!==null||!completePeppolRows(lineResult)||!completePeppolRows(payments)||
   !confirmedPeppolPartyFields(profile.data,billingFields)||!confirmedPeppolPartyFields(customer.data,billingFields)||
   original.data!==null&&original.data?.id!==doc.original_invoice_id)return {error:'unavailable' as const}
  const prepared=preparePeppol({document:doc as PeppolDocument,seller:billingParty(profile.data),buyer:billingParty(customer.data),lines:lineResult.data as PeppolLine[],payments:payments.data.map(row=>row.amount),original:original.data,counterparty_id:doc.counterparty_id,profileApproved:Boolean(profile.data?.approved_by&&profile.data?.approved_at)})
