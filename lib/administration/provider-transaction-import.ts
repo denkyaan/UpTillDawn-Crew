@@ -116,9 +116,10 @@ export async function confirmedProviderTransactionImport(db:ImportClient,request
    const query=db.from('admin_provider_event_mappings').select('id,event_id,external_event_id,provider,enabled')
     .eq('id',mappingId).eq('enabled',true)
    const lookup=query.retry?.(false)??query
-   const {data:raw,error:mappingError}=await (lookup.abortSignal?.(signal)??lookup).maybeSingle()
+   const mappingReply=await (lookup.abortSignal?.(signal)??lookup).maybeSingle()
    signal.throwIfAborted()
-   if(mappingError)return rejected(503,'mapping_unavailable')
+   if(mappingReply?.error!==null)return rejected(503,'mapping_unavailable')
+   const raw=mappingReply.data
    if(raw===null)return rejected(409,'mapping_inactive')
    const mapping=readProviderMappingRows([raw])?.[0]
    if(!mapping||mapping.id.toLowerCase()!==mappingId||!mapping.enabled)
@@ -134,10 +135,15 @@ export async function confirmedProviderTransactionImport(db:ImportClient,request
      ({transactionId,category,saleReference,status,amountCents,occurredAt})),
    })
    const once=operation.retry?.(false)??operation
-   const {data,error}=await (once.abortSignal?.(signal)??once)
+   const importReply=await (once.abortSignal?.(signal)??once)
    signal.throwIfAborted()
-   if(error)return error.code==='23505'?rejected(409,'conflicting_transaction'):
-    error.code==='42501'?rejected(403,'mapping_inactive'):rejected(422,'import_rejected')
+   if(importReply?.error!==null){
+    const error=importReply?.error
+    if(!error||typeof error!=='object'||Array.isArray(error))return rejected(503,'unexpected_import_result')
+    return error.code==='23505'?rejected(409,'conflicting_transaction'):
+     error.code==='42501'?rejected(403,'mapping_inactive'):rejected(422,'import_rejected')
+   }
+   const data=importReply.data
    const receipt=data&&typeof data==='object'&&!Array.isArray(data)?data as Record<string,unknown>:null
    const inserted=receipt?.inserted,skipped=receipt?.skipped
    if(typeof inserted!=='number'||typeof skipped!=='number'||!Number.isSafeInteger(inserted)||!Number.isSafeInteger(skipped)||

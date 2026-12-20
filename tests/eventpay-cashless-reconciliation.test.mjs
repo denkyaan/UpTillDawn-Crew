@@ -181,3 +181,27 @@ test('the signed import never records a transaction from a malformed header',asy
  assert.equal(reads,1)
  assert.equal(writes,0)
 })
+
+test('the EventPay import requires explicit lookup and write confirmations without replay',async()=>{
+ const mapping='223e4567-e89b-42d3-a456-426614174000'
+ const linked={id:mapping,event_id:eventId,external_event_id:external,provider:'eventpay',enabled:true}
+ const receipt={inserted:1,skipped:0}
+ for(const error of [undefined,false,0,'']){
+  for(const stage of ['mapping','import']){
+   let reads=0,writes=0
+   const response=data=>error===undefined?{data}:{data,error}
+   const lookup={
+    eq(){return lookup},
+    async maybeSingle(){reads++;return stage==='mapping'?response(linked):{data:linked,error:null}},
+   }
+   const db={from(){return {select:()=>lookup}},async rpc(){writes++;return response(receipt)}}
+   const form=new FormData()
+   form.set('mappingId',mapping)
+   form.set('file',new File([header+row('CONFIRM-1','bar','sale-1','3.50')],'eventpay.csv',{type:'text/csv'}))
+   const result=await confirmedProviderTransactionImport(db,new Request('http://127.0.0.1/api/import',{method:'POST',body:form}))
+   assert.deepEqual(result,{status:503,body:{error:stage==='mapping'?'mapping_unavailable':'unexpected_import_result'}})
+   assert.equal(reads,1)
+   assert.equal(writes,stage==='mapping'?0:1)
+  }
+ }
+})

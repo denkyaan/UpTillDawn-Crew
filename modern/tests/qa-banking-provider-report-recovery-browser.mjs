@@ -58,6 +58,14 @@ const stallSelectedCsv=()=>{
  }
 }
 const providerFileOnly=process.env.UPT_PROVIDER_CSV_FILE_READ_ONLY==='1'
+const providerConfirmOnly=process.env.UPT_PROVIDER_CSV_CONFIRMATION_ONLY==='1'
+const nativeImport=providerConfirmOnly?(await import('../src/api/native-provider-mutations.ts')).nativeProviderTransactionsImport:null
+const providerReceiptCopy={
+ nl:'Opslag kon niet worden bevestigd. Controleer het rapport vóór je hetzelfde bestand opnieuw probeert.',
+ fr:'L’enregistrement n’a pas pu être confirmé. Vérifiez le rapport avant de réessayer avec le même fichier.',
+ en:'The save could not be confirmed. Check the report before retrying the same file.',
+ de:'Die Speicherung konnte nicht bestätigt werden. Prüfe den Bericht, bevor du dieselbe Datei erneut versuchst.',
+}
 const bankCsvOnly=process.env.UPT_BANK_CSV_RECOVERY_ONLY==='1'
 const bankCsvCopy={
  nl:['Bankafschriften en factuurafstemming','Banktransacties importeren','Het CSV-bestand kon niet worden gelezen. Selecteer het opnieuw.','Opslaan niet bevestigd. Vernieuw de gegevens voor je opnieuw probeert.','Gegevens vernieuwen'],
@@ -73,7 +81,7 @@ const rows=Array.from({length:501},(_,n)=>({id:'10000000-0000-4000-8000-'+(n+1).
 const bankId='20000000-0000-4000-8000-000000000001'
 const navigation={nl:['Vorige','Volgende'],fr:['Précédente','Suivante'],en:['Previous','Next'],de:['Zurück','Weiter']}
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?await builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:bankCsvOnly?'bank-csv-recovery-routed':pontoOnly?'ponto-account-retry-routed':longHistory?'provider-settlement-page-routed':settlementOnly?'provider-settlement-retry-routed':'provider-transaction-report-routed',
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:providerConfirmOnly?'provider-import-confirmation-routed':bankCsvOnly?'bank-csv-recovery-routed':pontoOnly?'ponto-account-retry-routed':longHistory?'provider-settlement-page-routed':settlementOnly?'provider-settlement-retry-routed':'provider-transaction-report-routed',
  tracked:bankCsvOnly?['components/administration/bank-statement-workspace.tsx','lib/request-deadline.ts']:pontoOnly?['components/administration/ponto-bank-import.tsx']:settlementOnly||longHistory?['components/administration/provider-bank-settlement-workspace.tsx','lib/request-deadline.ts']:
   ['components/administration/provider-transaction-workspace.tsx','lib/administration/provider-transaction-overview.ts'],
 }):null
@@ -118,6 +126,7 @@ try{
    let changes=0,mode='ready',reportReads=0,settlementReads=0,eventLabelReads=0,labelFailure=false
    let paymentFault='', paymentReads={payments:0,reminders:0}
    let pontoMode='held',pontoReads=0,bankWrites=0,bankReads=0
+   let providerStage='mapping',providerLookups=0,providerWrites=0
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -148,6 +157,20 @@ try{
      return r.fulfill({json:{bankStatements,transactions:longHistory?rows:[],settlements:[],canApprove:true}})
     }
     if(loc.origin===origin&&method==='GET'&&key==='provider-mappings')return r.fulfill({json:{mappings:[mapping]}})
+    if(nativeImport&&loc.origin===origin&&method==='POST'&&key==='provider-transactions'){
+     changes++
+     const lookup={eq(){return lookup},async maybeSingle(){providerLookups++;return providerStage==='mapping'?{data:mapping}:{data:mapping,error:null}}}
+     const db={from(table){assert.equal(table,'admin_provider_event_mappings');return {select:()=>lookup}},async rpc(name,payload){
+      providerWrites++
+      assert.equal(name,'upt_import_admin_provider_transactions')
+      assert.equal(payload.p_mapping,mapping.id)
+      assert.deepEqual(payload.p_rows,[{transactionId:'TEST-1',category:'bar',saleReference:'ORDER-1',status:'paid',amountCents:800,occurredAt:'2026-12-05T12:00:00.000Z'}])
+      return {data:{inserted:1,skipped:0}}
+     }}
+     const request=new Request(loc.href,{method,headers:await r.request().allHeaders(),body:r.request().postDataBuffer()})
+     const reply=await nativeImport(db,request)
+     return r.fulfill({status:reply.status,json:await reply.json()})
+    }
     if(loc.origin===origin&&method==='GET'&&key==='provider-transactions'){
      reportReads++
      const exceptions={conflicts:mode==='partial'?null:[],unmatched:[],duplicates:[],pending:[]}
@@ -403,6 +426,32 @@ try{
     const file=workspace.locator('input[type="file"]')
     const tap=target=>mobile?target.tap({timeout:15000}):target.click({timeout:15000})
     await link.waitFor({timeout:15000})
+    if(providerConfirmOnly){
+     const uploadsBefore=changes,lookupsBefore=providerLookups,writesBefore=providerWrites
+     const save=workspace.getByRole('button',{name:({nl:'Transacties registreren',fr:'Enregistrer les transactions',en:'Record transactions',de:'Transaktionen erfassen'})[locale],exact:true})
+     const warning=workspace.getByText(providerReceiptCopy[locale],{exact:true})
+     await file.setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(source)})
+     for(const [index,stage] of ['mapping','import'].entries()){
+      providerStage=stage
+      const response=page.waitForResponse(r=>r.url()===origin+'/api/administration/provider-transactions'&&r.request().method()==='POST')
+      await tap(save)
+      assert.equal((await response).status(),503)
+      await warning.waitFor()
+      assert.equal(changes,uploadsBefore+index+1)
+      assert.equal(providerLookups,lookupsBefore+index+1)
+      assert.equal(providerWrites,writesBefore+index)
+      assert.equal(page.url(),target)
+      assert.match(await file.inputValue(),/fixture\.csv$/)
+      if(!index){
+       const checked=page.waitForResponse(r=>r.url()===origin+'/api/administration/provider-transactions'&&r.request().method()==='GET')
+       await tap(retryReport)
+       assert.equal((await checked).status(),200)
+      }
+     }
+     await evidence?.finish(page)
+     console.log('PASS provider import requires confirmed mapping and receipt',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     if(providerFileOnly){
      const select=contents=>file.setInputFiles({name:'retry-file-provider.csv',mimeType:'text/csv',buffer:Buffer.from(contents)})
      const save=workspace.getByRole('button',{name:({nl:'Transacties registreren',fr:'Enregistrer les transactions',en:'Record transactions',de:'Transaktionen erfassen'})[locale],exact:true})
