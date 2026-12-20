@@ -101,7 +101,10 @@ test('CSV register reports unconfirmed or rejected outcomes without mistaking th
   [{inserted:1,skipped:0},'',503,{error:'unexpected_import_result'}],
   [null,{code:'23505'},409,{error:'conflicting_transaction'}],
   [null,{code:'42501'},403,{error:'mapping_inactive'}],
-  [null,{code:'503'},422,{error:'import_rejected'}],
+  [null,{code:'22023'},422,{error:'import_rejected'}],
+  [null,{code:'503'},503,{error:'unexpected_import_result'}],
+  [null,{},503,{error:'unexpected_import_result'}],
+  [null,{code:503},503,{error:'unexpected_import_result'}],
  ]){
   const form=new FormData()
   form.set('mappingId',mapping);form.set('file',new File([csv],'provider.csv',{type:'text/csv'}))

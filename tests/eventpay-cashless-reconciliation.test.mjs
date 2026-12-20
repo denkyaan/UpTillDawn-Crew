@@ -205,3 +205,38 @@ test('the EventPay import requires explicit lookup and write confirmations witho
   }
  }
 })
+
+test('EventPay import propagates cancellation to the active operation and ignores late confirmations',async()=>{
+ const mapping='223e4567-e89b-42d3-a456-426614174000'
+ const linked={id:mapping,event_id:eventId,external_event_id:external,provider:'eventpay',enabled:true}
+ for(const stage of ['mapping','write']){
+  const cancel=new AbortController(),calls=[]
+  let resume,start
+  const started=new Promise(resolve=>{start=resolve}), held=new Promise(resolve=>{resume=resolve})
+  let lookupSignal,writeSignal
+  const lookup={
+   eq(){return lookup},
+   retry(value){calls.push(['mappingRetry',value]);return lookup},
+   abortSignal(signal){lookupSignal=signal;return lookup},
+   maybeSingle(){calls.push('mapping');if(stage==='mapping'){start();return held}return Promise.resolve({data:linked,error:null})},
+  }
+  const operation={
+   retry(value){calls.push(['writeRetry',value]);return operation},
+   abortSignal(signal){writeSignal=signal;start();return held},
+  }
+  const db={from(){return {select:()=>lookup}},rpc(){calls.push('write');return operation}}
+  const form=new FormData()
+  form.set('mappingId',mapping)
+  form.set('file',new File([header+row('ABORT-1','bar','sale-1','3.50')],'eventpay.csv',{type:'text/csv'}))
+  const result=confirmedProviderTransactionImport(db,new Request('http://127.0.0.1/api/import',{method:'POST',body:form,signal:cancel.signal}))
+  await started
+  assert.equal(lookupSignal.aborted,false)
+  if(stage==='write')assert.equal(writeSignal,lookupSignal)
+  cancel.abort()
+  assert.deepEqual(await result,{status:503,body:{error:stage==='mapping'?'mapping_unavailable':'unexpected_import_result'}})
+  assert.equal(lookupSignal.aborted,true)
+  resume({data:stage==='mapping'?linked:{inserted:1,skipped:0},error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(calls,stage==='mapping'?[['mappingRetry',false],'mapping']:[['mappingRetry',false],'mapping','write',['writeRetry',false]])
+ }
+})

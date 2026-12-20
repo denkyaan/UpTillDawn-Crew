@@ -140,8 +140,11 @@ export async function confirmedProviderTransactionImport(db:ImportClient,request
    if(importReply?.error!==null){
     const error=importReply?.error
     if(!error||typeof error!=='object'||Array.isArray(error))return rejected(503,'unexpected_import_result')
-    return error.code==='23505'?rejected(409,'conflicting_transaction'):
-     error.code==='42501'?rejected(403,'mapping_inactive'):rejected(422,'import_rejected')
+    if(error.code==='23505')return rejected(409,'conflicting_transaction')
+    if(error.code==='42501')return rejected(403,'mapping_inactive')
+    if(error.code==='22023')return rejected(422,'import_rejected')
+    // A gateway error or incomplete error envelope cannot prove rollback.
+    return rejected(503,'unexpected_import_result')
    }
    const data=importReply.data
    const receipt=data&&typeof data==='object'&&!Array.isArray(data)?data as Record<string,unknown>:null

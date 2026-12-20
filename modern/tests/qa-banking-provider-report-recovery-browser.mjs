@@ -165,7 +165,7 @@ try{
       assert.equal(name,'upt_import_admin_provider_transactions')
       assert.equal(payload.p_mapping,mapping.id)
       assert.deepEqual(payload.p_rows,[{transactionId:'TEST-1',category:'bar',saleReference:'ORDER-1',status:'paid',amountCents:800,occurredAt:'2026-12-05T12:00:00.000Z'}])
-      return {data:{inserted:1,skipped:0}}
+      return providerStage==='gateway'?{data:null,error:{code:'503'}}:{data:{inserted:1,skipped:0}}
      }}
      const request=new Request(loc.href,{method,headers:await r.request().allHeaders(),body:r.request().postDataBuffer()})
      const reply=await nativeImport(db,request)
@@ -431,7 +431,7 @@ try{
      const save=workspace.getByRole('button',{name:({nl:'Transacties registreren',fr:'Enregistrer les transactions',en:'Record transactions',de:'Transaktionen erfassen'})[locale],exact:true})
      const warning=workspace.getByText(providerReceiptCopy[locale],{exact:true})
      await file.setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(source)})
-     for(const [index,stage] of ['mapping','import'].entries()){
+     for(const [index,stage] of ['mapping','import','gateway'].entries()){
       providerStage=stage
       const response=page.waitForResponse(r=>r.url()===origin+'/api/administration/provider-transactions'&&r.request().method()==='POST')
       await tap(save)
