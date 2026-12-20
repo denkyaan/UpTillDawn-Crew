@@ -660,6 +660,9 @@ test('document guestlist validates complete local extraction output before impor
  for(const [reply,status] of [
   [{response:JSON.stringify(accepted)},200],
   [accepted,200],
+  [{...accepted,partial:true},400],
+  [{response:JSON.stringify({...accepted,omitted_rows:2})},400],
+  [{entries:{}},400],
   [{response:'Ingevoerd zonder JSON'},400],
   [{response:'[]'},400],
   [{entries:[]},400],

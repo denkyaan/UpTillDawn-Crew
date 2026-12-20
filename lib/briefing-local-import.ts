@@ -36,12 +36,12 @@ function decodedXml(value:string){
 }
 function textNodes(xml:string){
  const result:string[]=[]
- // Word stores visual breaks as run elements, not as characters in w:t.
+ // Word and PowerPoint store visual breaks as elements, outside text runs.
  // A tab stop definition has attributes, unlike a tab in the text itself.
- const pattern=/<(w:t|a:t|t)\b[^>]*?(?:\/>|>([\s\S]*?)<\/\1>)|<w:(br|cr)(?=[\s/>])[^>]*?(?:\/>|>\s*<\/w:\3>)|<(w:tab)\s*(?:\/>|>\s*<\/\4>)/g
+ const pattern=/<(w:t|a:t|t)\b[^>]*?(?:\/>|>([\s\S]*?)<\/\1>)|<w:(br|cr)(?=[\s/>])[^>]*?(?:\/>|>\s*<\/w:\3>)|<(w:tab)\s*(?:\/>|>\s*<\/\4>)|<(a:br)(?=[\s/>])[^>]*?(?:\/>|>[\s\S]*?<\/\5>)/g
  for(const match of xml.matchAll(pattern)){
   if(match[2]!==undefined)result.push(decodedXml(match[2]))
-  else if(match[3])result.push("\n")
+  else if(match[3]||match[5])result.push("\n")
   else if(match[4])result.push("\t")
  }
  return result.join("")

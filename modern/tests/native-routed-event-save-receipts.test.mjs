@@ -905,3 +905,68 @@ test('Main publishes scoped training articles and QR references only after exact
   }
  }
 })
+
+test('Main local CSV imports distinguish confirmed rejection from an interrupted commit reply without replay',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const importId=key(32)
+ for(const invoice of [false,true]){
+  const path=invoice?'/api/administration/finance/invoice-lines/import':'/api/administration/ticketing/import'
+  const rpc=invoice?'upt_admin_import_invoice_lines_csv':'upt_import_ticket_sales'
+  const receipt=invoice?{documentId:workplace,inserted:1,skipped:0}:{id:importId,inserted:1,skipped:0,replayed:false}
+  for(const [mode,code,status,error] of [
+   ['saved',null,200,null],['replay',null,200,null],['invalid counts',null,503,'invalid_import_result'],
+   ['business rejected',invoice?'22023':'P0001',422,'import_rejected'],
+   ['conflict','23505',409,invoice?'conflicting_import':'conflicting_sale'],
+   ['permission','42501',403,invoice?'access_denied':'import_rejected'],
+   ['unavailable','57014',503,'invalid_import_result'],
+   ['DB interrupted','08006',503,'invalid_import_result'],
+   ['network reply lost',null,503,'invalid_import_result'],
+   ['invalid rows',null,422,invoice?'invalid_invoice_lines':'invalid_rows'],
+  ]){
+   const writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(name==='upt_current_session_context')return Response.json([
+     {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+    ])
+    if(name==='upt_can_manage_administration')return Response.json(true)
+    assert.equal(name,rpc)
+    assert.equal(req.method,'POST')
+    writes.push(await req.json())
+    if(mode==='network reply lost')throw new TypeError('Fixture lost the import response')
+    if(code)return Response.json({code},{status:400})
+    if(mode==='invalid counts')return Response.json({...receipt,inserted:0})
+    return Response.json(mode==='replay'?{...receipt,inserted:0,skipped:1,...(invoice?{}:{replayed:true})}:receipt)
+   }
+   const form=new FormData()
+   const csv=invoice?'description,quantity,unit_price,vat_rate\nFixture workshop hire,'+(mode==='invalid rows'?'0':'1')+',20.00,21':
+    'external_id,event_id,quantity,gross_amount,currency,sold_at\nfixture-sale,'+event+','+
+    (mode==='invalid rows'?'0':'2')+',15.25,EUR,2026-03-17T20:00:00+01:00'
+   form.set('file',new File([csv],'fixture.csv',{type:'text/csv'}))
+   if(invoice){form.set('documentId',workplace);form.set('requestId',importId)}
+   else{form.set('eventId',event);form.set('source','manual')}
+   const res=await app.request(new Request(MAIN_ORIGIN+path,{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body:form}),{},env)
+   const result=await res.json(),label=rpc+' '+mode+' '+JSON.stringify(result)
+   assert.equal(res.status,status,label)
+   assert.equal(writes.length,mode==='invalid rows'?0:1,label)
+   if(writes.length){
+    const [{p_sha256:recordDigest,...fields}]=writes
+    assert.match(recordDigest,/^[a-f0-9]{64}$/)
+    assert.deepEqual(fields,invoice?{p_request:importId,p_document:workplace,p_source_name:'fixture.csv',
+     p_rows:[{description:'Fixture workshop hire',quantity:'1',unitPrice:'20.00',vatRate:'21'}]}:
+     {p_event:event,p_source:'manual',p_rows:[{externalId:'fixture-sale',eventId:event,quantity:2,
+      grossCents:1525,currency:'EUR',soldAt:'2026-03-17T19:00:00.000Z'}]},label)
+   }
+   if(error)assert.equal(result.error,error,label)
+   else{
+    const expected=mode==='replay'?{...receipt,inserted:0,skipped:1,...(invoice?{}:{replayed:true})}:receipt
+    assert.deepEqual(result,invoice?{...expected,preview:{netCents:2000,taxCents:420}}:{result:expected},label)
+   }
+  }
+ }
+})

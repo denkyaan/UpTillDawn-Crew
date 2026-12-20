@@ -9,7 +9,7 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateTicketSalesCsv} from "../../../lib/administration/ticket-import.ts"
 import {validateInvoiceLinesCsv} from "../../../lib/administration/invoice-line-csv.ts"
 import {safeUploadName} from "../../../lib/upload-security.ts"
-import {verifiedImportReceipt} from "../../../lib/administration/import-receipt.ts"
+import {ticketSalesImportFailure,verifiedImportReceipt} from "../../../lib/administration/import-receipt.ts"
 import {sameOriginMutation} from "./native-admin-document-routes.ts"
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const fail=(error:string,status:number)=>Response.json({error},{status,headers:{"Cache-Control":"no-store"}})
@@ -92,8 +92,8 @@ export async function nativeTicketSalesImport(db:SupabaseClient,request:Request)
  if(!result||result.error===undefined)return fail("invalid_import_result",503)
  const {data,error}=result
  if(error){
-  const code=error.code==="42501"?403:error.code==="23505"?409:422
-  return fail(code===409?"conflicting_sale":"import_rejected",code)
+  const failure=ticketSalesImportFailure(error.code)
+  return fail(failure.error,failure.status)
  }
  if(!verifiedImportReceipt(data,validation.rows.length,{kind:"ticket-sales"}))return fail("invalid_import_result",503)
  return Response.json({result:data},{headers:{"Cache-Control":"private, no-store"}})

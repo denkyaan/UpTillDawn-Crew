@@ -12,3 +12,14 @@ export function verifiedImportReceipt(data:unknown,rowCount:number,expected:Expe
    inserted<0||skipped<0||inserted+skipped!==rowCount)return null
  return {inserted,skipped}
 }
+
+/** Only an explicit database rejection authorizes telling the operator that
+ * the ticket batch was not imported. A lost or unfamiliar response may have
+ * arrived after the import committed. */
+export function ticketSalesImportFailure(code:unknown):{error:string;status:number}{
+ if(code==='23505')return {error:'conflicting_sale',status:409}
+ if(code==='42501')return {error:'import_rejected',status:403}
+ if(code==='P0001'||code==='22023'||code==='23503'||code==='23514')
+  return {error:'import_rejected',status:422}
+ return {error:'invalid_import_result',status:503}
+}

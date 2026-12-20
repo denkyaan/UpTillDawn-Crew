@@ -3119,6 +3119,7 @@
 {"file":"lib/administration/github-oidc-deploy-identity.ts","line":10,"kind":"functie","label":"matchesMainDeployClaims","handler":"matchesMainDeployClaims"},
 {"file":"lib/administration/github-oidc-deploy-identity.ts","line":30,"kind":"functie","label":"verifyMainDeployOIDC","handler":"verifyMainDeployOIDC"},
 {"file":"lib/administration/import-receipt.ts","line":6,"kind":"functie","label":"verifiedImportReceipt","handler":"verifiedImportReceipt"},
+{"file":"lib/administration/import-receipt.ts","line":19,"kind":"functie","label":"ticketSalesImportFailure","handler":"ticketSalesImportFailure"},
 {"file":"lib/administration/integration-credentials.ts","line":16,"kind":"functie","label":"isIntegrationProvider","handler":"isIntegrationProvider"},
 {"file":"lib/administration/integration-credentials.ts","line":19,"kind":"functie","label":"parseIntegrationConfiguration","handler":"parseIntegrationConfiguration"},
 {"file":"lib/administration/integration-crypto.ts","line":11,"kind":"functie","label":"validIntegrationMasterKey","handler":"validIntegrationMasterKey"},

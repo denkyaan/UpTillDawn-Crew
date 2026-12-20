@@ -226,7 +226,8 @@ async function richDocument(file:File,ai:GuestlistAI,signal:AbortSignal):Promise
  signal.throwIfAborted()
  let decoded:unknown=(output as {response?:unknown})?.response??output
  if(typeof decoded==="string"){try{decoded=JSON.parse(decoded)}catch{decoded=null}}
- if(!decoded||typeof decoded!=="object"||Array.isArray(decoded))throw Error("AI kon geen geldige guestlist uit dit document halen.")
+ if(!decoded||typeof decoded!=="object"||Array.isArray(decoded)||Object.keys(decoded).some(key=>key!=="entries"))
+  throw Error("AI kon geen geldige guestlist uit dit document halen.")
  const entries=(decoded as Record<string,unknown>).entries
  if(!Array.isArray(entries)||entries.length<1||entries.length>1000)
   throw Error("AI kon geen geldige guestlist uit dit document halen.")

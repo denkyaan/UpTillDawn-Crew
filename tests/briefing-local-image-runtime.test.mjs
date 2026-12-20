@@ -386,3 +386,22 @@ test('Office briefing previews decode XML once, preserving literal entity exampl
   }
  }
 })
+
+test('PowerPoint briefing drafts preserve intentional soft breaks in slide text and presenter notes',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const type='application/vnd.openxmlformats-officedocument.presentationml.presentation'
+ const namespace='xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+ for(const [path,root] of [['slides/slide1.xml','sld'],['notesSlides/notesSlide1.xml','notes']]){
+  for(const softBreak of ['<a:br/>','<a:br />','<a:br></a:br>','<a:br><a:rPr lang="fr-BE"/></a:br>']){
+   const archive=new Zip()
+   archive.file('ppt/'+path,`<p:${root} xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" ${namespace}>
+   <p:sp><p:txBody><a:p><a:r><a:t>Ouverture</a:t></a:r>${softBreak}<a:r><a:t>Préparer les radios</a:t></a:r></a:p>
+   <a:p><a:r><a:t>Confirmer la liste</a:t></a:r></a:p></p:txBody></p:sp></p:${root}>`)
+   const bytes=await archive.generateAsync({type:'uint8array',compression:'DEFLATE'})
+   const file=new File([bytes],'consignes.pptx',{type})
+   assert.deepEqual(await importBriefingLocally(file,'fr'),{
+    title:'Ouverture',instructions:'Ouverture\nPréparer les radios\nConfirmer la liste',images:[],
+   },path+' '+softBreak)
+  }
+ }
+})

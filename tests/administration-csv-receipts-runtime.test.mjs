@@ -329,3 +329,20 @@ for(const [runtime,run] of [
    p_sha256:expected,p_rows:[{...rows.ticket[0],externalId:'Café'}]}]])
  }
 })
+
+test('Original and Worker ticket imports classify interrupted RPC confirmations separately from confirmed rejections',async t=>{
+ for(const [code,status,error] of [
+  ['P0001',422,'import_rejected'],['22023',422,'import_rejected'],['23503',422,'import_rejected'],
+  ['23514',422,'import_rejected'],['42501',403,'import_rejected'],['23505',409,'conflicting_sale'],
+  ['57014',503,'invalid_import_result'],['08006',503,'invalid_import_result'],
+  ['PGRST000',503,'invalid_import_result'],['',503,'invalid_import_result'],
+ ]){
+  for(const run of [(_db,r)=>ticket.POST(r),nativeTicketSalesImport]){
+   const f=fixture(t,{error:{code}})
+   const response=await run(f.db,request('ticket'))
+   assert.equal(response.status,status,code)
+   assert.deepEqual(await response.json(),{error})
+   expect(f,'ticket')
+  }
+ }
+})
