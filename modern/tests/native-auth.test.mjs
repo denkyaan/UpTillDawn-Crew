@@ -448,3 +448,73 @@ test('native Admin login releases a stalled optional audit and keeps the approve
   assert.ok(!calls.includes('/auth/v1/logout'))
  }finally{release.resolve();t.mock.timers.reset()}
 })
+
+test('signup distinguishes account, provider, rate-limit and verification outcomes without promising delivery',async t=>{
+ const email='new-fixture@example.invalid',password='Only-Fixture-Password!59'
+ const cases=[
+  [{code:'user_already_exists',msg:'already registered'},422,'account_exists'],
+  [{code:'email_exists',msg:'existing account'},422,'account_exists'],
+  [{msg:'already been registered'},422,'account_exists'],
+  [{code:'over_email_send_rate_limit',msg:'mail capacity'},429,'email_rate_limit'],
+  [{msg:'rate limit from mail gateway'},422,'email_rate_limit'],
+  [{code:'email_address_invalid',msg:'invalid address'},422,'invalid_email'],
+  [{code:'validation_failed',msg:'address rejected'},422,'invalid_email'],
+  [{msg:'invalid email'},422,'invalid_email'],
+  [{code:'weak_password',msg:'not accepted'},422,'weak_password'],
+  [{msg:'password rejected'},422,'weak_password'],
+  [{code:'signup_disabled',msg:'closed'},422,'signup_disabled'],
+  [{msg:'signups not allowed'},422,'signup_disabled'],
+  [{msg:'signup is disabled'},422,'signup_disabled'],
+  [{code:'captcha_failed',msg:'verification incomplete'},422,'captcha_failed'],
+  [{msg:'captcha required'},422,'captcha_failed'],
+  [{code:'unknown_fixture_failure',msg:'provider returned an unexpected response'},422,'unknown_fixture_failure'],
+  [{msg:'temporary provider outage'},503,'signup_auth_error'],
+ ]
+ for(const [reply,status,code] of cases)await t.test(code+': '+reply.msg,async t=>{
+  const spy=t.mock.method(globalThis,'fetch',async(input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,MAIN_QA_PROJECT)
+   assert.equal(url.pathname,'/auth/v1/signup')
+   assert.equal(req.method,'POST')
+   assert.equal((await req.json()).email,email)
+   return Response.json(reply,{status,headers:{'x-supabase-api-version':'2024-01-01'}})
+  })
+  const response=await nativeOriginalAuth(request('/api/auth/account-action',{_action:'signUp',email,password}),binding,key)
+  const data=await response.json()
+  assert.equal(response.status,200)
+  assert.equal(data.code,code)
+  assert.equal(data.success,undefined)
+  assert.ok(!response.headers.getSetCookie().some(cookie=>/^sb-[a-z]+-auth-token(?:\.\d+)?=/.test(cookie)))
+  assert.equal(spy.mock.callCount(),1)
+ })
+})
+
+test('signup verifies that the provider acknowledged an account before opening the verification page',async t=>{
+ const email='new-fixture@example.invalid',password='Only-Fixture-Password!59'
+ for(const [label,payload,expected] of [
+  ['empty body',{},false],
+  ['missing identifier',{user:{email}},false],
+  ['blank identifier',{user:{id:' ',email}},false],
+  ['account waiting for email',{user:{id:uid,email}},true],
+ ])await t.test(label,async t=>{
+  const spy=t.mock.method(globalThis,'fetch',async(input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,MAIN_QA_PROJECT)
+   assert.equal(url.pathname,'/auth/v1/signup')
+   assert.equal(req.method,'POST')
+   const sent=await req.json()
+   assert.equal(sent.email,email)
+   assert.equal(sent.data.full_name,'Voorbeeld')
+   assert.equal(sent.data.pwa_install_prompt_pending,true)
+   return Response.json(payload)
+  })
+  const response=await nativeOriginalAuth(request('/api/auth/account-action',
+   {_action:'signUp',email,password,full_name:' Voorbeeld '}),binding,key)
+  const data=await response.json()
+  if(expected)assert.deepEqual(data,{success:true,redirectTo:'/verify-email',userId:uid})
+  else assert.deepEqual({code:data.code,success:data.success,redirectTo:data.redirectTo},
+   {code:'signup_auth_error',success:undefined,redirectTo:undefined})
+  assert.ok(!response.headers.getSetCookie().some(cookie=>/^sb-[a-z]+-auth-token(?:\.\d+)?=/.test(cookie)))
+  assert.equal(spy.mock.callCount(),1)
+ })
+})

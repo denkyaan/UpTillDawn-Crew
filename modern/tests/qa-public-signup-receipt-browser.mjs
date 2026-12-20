@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {extname,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {nativeOriginalAuth} from '../src/api/native-auth.ts'
+import {mainAuthRuntimeConfiguration,MAIN_QA_PROJECT} from '../../lib/migration/main-auth-runtime-config.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
@@ -16,6 +18,31 @@ const unavailable={
  fr:'Le service de connexion est temporairement indisponible. Réessayez.',
  de:'Der Anmeldedienst ist vorübergehend nicht erreichbar. Bitte erneut versuchen.',
 }
+const signupOrigin='https://uptilldawn-main.uptilldawn.workers.dev'
+async function providerReceipt(route,confirmed){
+ const raw=route.request()
+ const request=new Request(signupOrigin+'/api/auth/account-action',{method:'POST',
+  headers:{origin:signupOrigin,'content-type':raw.headers()['content-type']},body:raw.postDataBuffer()})
+ const originalFetch=globalThis.fetch
+ let calls=0
+ globalThis.fetch=async (input,init)=>{
+  const outbound=new Request(input,init),url=new URL(outbound.url)
+  assert.equal(url.origin,MAIN_QA_PROJECT)
+  assert.equal(url.pathname,'/auth/v1/signup')
+  assert.equal(outbound.method,'POST')
+  assert.equal((await outbound.json()).email,'signup@example.invalid')
+  calls++
+  return Response.json(confirmed?{user:{id:'00000000-0000-4000-8000-000000000001',email:'signup@example.invalid'}}:{})
+ }
+ try{
+  const result=await nativeOriginalAuth(request,{runtimeConfiguration:async()=>mainAuthRuntimeConfiguration({})},
+   'sb_publishable_loopback_fixture')
+  assert.equal(result.status,200)
+  assert.equal(calls,1)
+  return await result.json()
+ }finally{globalThis.fetch=originalFetch}
+}
+
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,copy] of Object.entries(unavailable))for(const mobile of [false,true]){
@@ -41,7 +68,7 @@ try{
      if(posts.length===1)return route.fulfill({json:{success:true}})
      if(posts.length===2)return route.fulfill({json:{success:true,redirectTo:'//unapproved.example.invalid'}})
      if(posts.length===3){delayed=route;return}
-     if(posts.length===4)return route.fulfill({json:{success:true,redirectTo:'/verify-email'}})
+     if(posts.length===4||posts.length===5)return route.fulfill({json:await providerReceipt(route,posts.length===5)})
      throw Error('Unexpected signup replay')
     }
     if(loc.pathname.startsWith('/api')||method!=='GET')return route.abort()
@@ -71,8 +98,14 @@ try{
    await delayed.fulfill({json:{success:true,redirectTo:'/pending-approval'}}).catch(()=>{})
    assert.equal(new URL(page.url()).pathname,'/signup')
    await activate()
-   await page.waitForURL(origin+'/verify-email')
+   await page.getByRole('alert').getByText('signup_auth_error',{exact:true}).waitFor()
    assert.equal(posts.length,4)
+   assert.equal(new URL(page.url()).pathname,'/signup')
+   for(const [field,value] of Object.entries(data))assert.equal(await form.locator('[name='+field+']').inputValue(),value)
+   assert.equal(await submit.isEnabled(),true)
+   await activate()
+   await page.waitForURL(origin+'/verify-email')
+   assert.equal(posts.length,5)
    await evidence?.finish(page)
    console.log('PASS signup confirmations preserve the form and ignore late responses',locale,mobile?'mobile':'desktop')
   }finally{await context.close()}

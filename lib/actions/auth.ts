@@ -179,10 +179,12 @@ export async function signUp(formData: FormData) {
     const supabase = await createClient()
     const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: `${origin}/auth/callback`, data: { full_name: fullName, pwa_install_prompt_pending: true } } })
     if (error) return signUpError(error)
+    const accountId = data?.user?.id
+    if (typeof accountId !== 'string' || !accountId.trim()) return signUpError({ code: 'unexpected_failure' })
     return {
         success: true,
         redirectTo: data.session ? '/pending-approval' : '/verify-email',
-        userId: data.user?.id,
+        userId: accountId,
     }
 }
 
