@@ -34,7 +34,7 @@ const visibleForMs=720
 
 function loadQrDecoder(signal:AbortSignal):Promise<QRReader>{
  const existing=(window as QRWindow).jsQR
- if(existing)return Promise.resolve(existing)
+ if(typeof existing==="function")return Promise.resolve(existing)
  return new Promise((resolve,reject)=>{
   const script=document.createElement("script")
   const finish=()=>{
@@ -47,7 +47,7 @@ function loadQrDecoder(signal:AbortSignal):Promise<QRReader>{
   script.async=true
   script.onload=()=>{
    const qr=(window as QRWindow).jsQR
-   if(!qr){fail(new Error("qr_decoder_missing"));return}
+   if(typeof qr!=="function"){fail(new Error("qr_decoder_missing"));return}
    finish();resolve(qr)
   }
   script.onerror=()=>fail(new Error("qr_decoder_load_failed"))
@@ -162,8 +162,12 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
    try{ctx.drawImage(v,0,0,width,height);pixels=ctx.getImageData(0,0,width,height)}
    catch{missingFrame();return}
    picture.position=position;picture.lastAt=now
-   const detected=qr(pixels.data,width,height,{inversionAttempts:"attemptBoth"})
-   const code=detected?.data.trim()
+   let code:string|undefined
+   try{code=qr(pixels.data,width,height,{inversionAttempts:"attemptBoth"})?.data.trim()}
+   catch{
+    if((window as QRWindow).jsQR===qr)delete (window as QRWindow).jsQR
+    stop();setCameraProblem("unavailable");return
+   }
    if(!code){clearOldView();return}
    if(code!==observation.current.code)forgetView()
    if(!validWeeztixBarcode(code)){

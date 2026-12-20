@@ -96,13 +96,39 @@ try{
    await tap(stop)
    await page.waitForFunction(()=>window.stops.includes('live'))
 
+   const uncaught=[]
+   page.on('pageerror',error=>uncaught.push(error.message))
+   const draft=page.getByRole('textbox',{name:manual,exact:true})
+   await draft.fill('synthetic-unsubmitted-qr')
+   await page.evaluate(()=>{
+    let position=0
+    Object.defineProperties(HTMLVideoElement.prototype,{
+     readyState:{configurable:true,get:()=>2},
+     videoWidth:{configurable:true,get:()=>64},
+     videoHeight:{configurable:true,get:()=>64},
+    })
+    HTMLVideoElement.prototype.getVideoPlaybackQuality=()=>({totalVideoFrames:++position})
+    HTMLCanvasElement.prototype.getContext=()=>({drawImage(){},getImageData(){return {data:new Uint8ClampedArray(64*64*4)}}})
+    window.jsQR=()=>{throw new Error('incompatible camera frame decoder')}
+   })
    await tap(start)
    await page.waitForFunction(()=>window.requests.length===4)
-   await page.evaluate(()=>{window.fixtureUnmount();window.requests[3](window.fixtureStream('unmounted'))})
+   await page.evaluate(()=>window.requests[3](window.fixtureStream('decoder failed')))
+   await page.clock.fastForward(250)
+   await page.getByRole('alert').getByText(unavailable,{exact:true}).waitFor({timeout:1800})
+   await page.waitForFunction(()=>window.stops.includes('decoder failed'))
+   assert.deepEqual(uncaught,[])
+   assert.equal(await draft.isEnabled(),true)
+   assert.equal(await draft.inputValue(),'synthetic-unsubmitted-qr')
+
+   await tap(start)
+   await page.waitForFunction(()=>window.requests.length===5)
+   assert.equal(await page.evaluate(()=>window.jsQR()),null,'restart replaces the failed decoder before requesting the camera')
+   await page.evaluate(()=>{window.fixtureUnmount();window.requests[4](window.fixtureStream('unmounted'))})
    await page.waitForFunction(()=>window.stops.includes('unmounted'))
    assert.equal(unexpected,0)
    await evidence?.finish(page)
-   console.log('PASS camera preparation cancel, deadline, restart and late-stream cleanup',locale,mobile?'mobile':'desktop')
+   console.log('PASS camera cancel, deadline, decoder crash, draft preservation and restart',locale,mobile?'mobile':'desktop')
   }finally{releaseDecoder?.();await page.close()}
  }))
  evidence?.write()
