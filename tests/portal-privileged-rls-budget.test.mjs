@@ -22,7 +22,14 @@ test('assigned roles retain live membership validation and blocked-account denia
   assert.match(portal,/if \(\(!current\.approved \|\| current\.account_blocked === true\) && !current\.isOwner\) redirect\('\/portals'\)/)
 })
 
-test('promotion chat still queries with an authenticated server client',()=>{
+test('Promotion fallback reuses the portal-specific page and keeps chat scoped',()=>{
   assert.match(portal,/if \(portal === 'administration'\) return <>[\s\S]*?<LazyAdministrationOverviewDashboard/)
-  assert.match(portal,/const \{data:promotionChats\}=await \(await createClient\(\)\)\.from\('chat_channels'\)/)
+  assert.match(portal,/await import\('\.\.\/promotion\/page'\)/)
+  assert.doesNotMatch(portal,/from\('chat_channels'\)|href="\/(chat|tasks|notifications)"/)
+  const promotion=readFileSync('app/(app)/portals/promotion/page.tsx','utf8')
+  const chats=readFileSync('app/(app)/portals/promotion/chats/page.tsx','utf8')
+  assert.match(promotion,/href="\/portals\/promotion\/chats"/)
+  assert.match(promotion,/href="\/portals\/promotion\/tasks"/)
+  assert.match(chats,/await getCurrentUser\(\)/)
+  assert.match(chats,/<SharedChatPage promotionOnly/)
 })
