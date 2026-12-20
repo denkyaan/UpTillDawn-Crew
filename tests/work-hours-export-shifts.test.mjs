@@ -30,3 +30,14 @@ test('ambiguous and mismatched assignments never supply a guessed label',()=>{
  assert.equal(index.forSegment(row),undefined)
  assert.equal(index.forSegment({...row,sessionId:'unknown',workplaceId:'not-scheduled'}),undefined)
 })
+
+test('missing scheduled start or end never synthesizes roster hours nor hides a valid event-wide assignment',()=>{
+ const linked={...shift,workplace_id:null,scheduled_end:undefined}
+ const missingStart={...shift,id:'no-start',scheduled_start:null}
+ const valid={...shift,id:'event-wide',workplace_id:null,scheduled_start:raw('17')}
+ const index=workHoursExportShifts([session],[linked,missingStart,valid])
+ assert.equal(index.startingWorkplace(session),null)
+ assert.equal(index.forSegment({...segment,workplaceId:null}),valid)
+ assert.equal(index.forSegment(segment),undefined)
+ assert.equal(index.forSegment({...segment,workplaceId:null,start:Date.parse(raw('22'))}),undefined)
+})

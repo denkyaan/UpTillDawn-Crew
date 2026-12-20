@@ -32,6 +32,7 @@ async function contractSha256(document:ContractDocument):Promise<string>{
  return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("")
 }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const unavailable=()=>Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
 const missing=()=>new Response("Not found",{status:404,headers:{"Cache-Control":"private, no-store"}})
 async function readArchiveBytes(db:SupabaseClient,path:string,signal?:AbortSignal):Promise<Uint8Array>{
  if(!isContractArchivePath(path))throw Error("Invalid contract archive path")
@@ -55,9 +56,10 @@ export async function nativeArtistContractArchive(
   .select("id,version_number,approved_at")
   .eq("id",versionId).eq("booking_id",id)
  const {data:version,error}=await (signal?query.retry(false).abortSignal(signal):query).maybeSingle()
- if(signal?.aborted)return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
- if(error&&error.code!=="42501")return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
+ if(signal?.aborted)return unavailable()
+ if(error&&error.code!=="42501")return unavailable()
  if(error||!version?.approved_at||version.id!==versionId.toLowerCase())return missing()
+ if(!Number.isSafeInteger(version.version_number)||version.version_number<1)return unavailable()
  const path=new URL(request.url).searchParams.get("path")
  if(!path||!isContractArchivePath(path))return missing()
  const prefix="artist/"+versionId+"/v"+version.version_number+"/"
@@ -79,9 +81,10 @@ export async function nativeArtistContractPrint(
   .select("id,version_number,snapshot,approved_at")
   .eq("id",versionId).eq("booking_id",id)
  const {data:version,error}=await (signal?query.retry(false).abortSignal(signal):query).maybeSingle()
- if(signal?.aborted)return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
- if(error&&error.code!=="42501")return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
+ if(signal?.aborted)return unavailable()
+ if(error&&error.code!=="42501")return unavailable()
  if(error||!version?.approved_at||version.id!==versionId.toLowerCase())return missing()
+ if(!Number.isSafeInteger(version.version_number)||version.version_number<1)return unavailable()
  const snapshot:unknown=version.snapshot
  if(!snapshot||typeof snapshot!=="object"||Array.isArray(snapshot))return missing()
  const values=snapshot as Record<string,unknown>

@@ -33,12 +33,13 @@ export async function GET(request:Request,{params}:{params:Promise<{id:string;ve
    .select("id,version_number,snapshot,approved_at").eq("id",versionId).eq("booking_id",id).retry(false).abortSignal(signal).maybeSingle()
   if(signal.aborted||(error&&error.code!=="42501"))return {response:unavailable(stage)}
   if(error||!version?.approved_at||version.id!==versionId.toLowerCase())return {missing:true}
-  return {version}
+  return {version,approvedAt:version.approved_at}
  },request.signal).catch(()=>({response:unavailable(stage)}))
  if("location" in observed&&observed.location)redirect(observed.location)
  if("response" in observed&&observed.response)return observed.response
  if(!("version" in observed)||!observed.version)notFound()
  const version=observed.version
+ if(!Number.isSafeInteger(version.version_number)||version.version_number<1)return unavailable(stage)
  const snapshot=version.snapshot
  if(!snapshot||typeof snapshot!=="object"||Array.isArray(snapshot))notFound()
  const values=snapshot as Record<string,unknown>
@@ -58,7 +59,7 @@ export async function GET(request:Request,{params}:{params:Promise<{id:string;ve
    eventName:str("event_name"),eventDate:str("event_start_at"),
    issuer:{name:"Up Till Dawn",email:process.env.CONTRACT_ISSUER_EMAIL??"contracts@uptilldawn.be"},
    recipient:{name:str("agency_name"),email:str("agency_email")},
-   terms,approvedAt:version.approved_at
+   terms,approvedAt:observed.approvedAt
   })
   const digest=await contractSha256(doc)
   const html=renderContractPrintHtml(doc)

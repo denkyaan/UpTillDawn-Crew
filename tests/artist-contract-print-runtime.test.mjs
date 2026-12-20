@@ -293,3 +293,14 @@ test('Original print treats an unconfirmed Administration grant as unavailable, 
  assert.equal((await readNext()).status,200)
  assert.deepEqual(confirmed.log,[['assignment'],[['id',versionId],['booking_id',bookingId]]])
 })
+
+test('Original print does not publish a contract with inconsistent version metadata',async t=>{
+ for(const version_number of [null,0,1.5]){
+  const f=fixture(t,{row:{...record,version_number}})
+  const response=await readNext()
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.deepEqual(await response.json(),{error:'contract_read_unavailable'})
+  assert.deepEqual(f.log,[[['id',versionId],['booking_id',bookingId]]])
+ }
+})

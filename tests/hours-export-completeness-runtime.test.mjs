@@ -31,6 +31,25 @@ const tables={
  [ops]:[{id:user,full_name:'Fixture name'}],
  briefings:Array.from({length:501},(_,i)=>({id:String(i).padStart(3,'0'),event_id:event,required:i===500,version:1})),
 }
+const reportingRows=mode=>{
+ const visible=scopedRows()
+ const generic={id:'global',event_id:event,required:true,version:2,workplace_id:null}
+ const scoped={id:'scoped',event_id:event,required:true,version:3,workplace_id:workplace}
+ const elsewhere={id:'elsewhere',event_id:event,required:true,version:1,workplace_id:shift}
+ return {
+  ...visible,
+  events:[{id:event,name:'Night edition',timezone:null}],
+  [ops]:[], // Removed profile names must not be manufactured.
+  shifts:visible.shifts.map(row=>({...row,role_name:'Crew Lead'})),
+  briefings:[generic,scoped,elsewhere],
+  briefing_acknowledgements:[{id:'one',briefing_id:generic.id,user_id:user,version:2},
+   {id:'two',briefing_id:scoped.id,user_id:user,version:mode==='confirmation-stale'?2:3}],
+  tasks:[{id:'local',event_id:event,workplace_id:workplace},{id:'other',event_id:otherEvent,workplace_id:workplace}],
+  task_assignments:[{id:'one',task_id:'local',user_id:user,status:mode==='confirmation-stale'?'IN PROGRESS':'COMPLETED'},
+   {id:'two',task_id:'other',user_id:user,status:'IN PROGRESS'}],
+  check_ins:[{id:'one',user_id:user,event_id:event,status:mode==='confirmation-stale'?'pending':'approved'}],
+ }
+}
 const source=new URL('../app/api/uptilldawn/export/route.ts',import.meta.url)
 const libRoot=new URL('../lib/',import.meta.url).href
 const hooks=registerHooks({resolve(id,context,next){
@@ -80,7 +99,7 @@ function fixture(mode){
   if(name==='profiles'&&mode==='good')return send({message:'profiles closed',code:'42501'},403)
   const rows=name==='work_sessions'&&mode==='stall-read'
    ?Array.from({length:501},(_,index)=>({...tables.work_sessions[0],id:'fixture-'+index}))
-   :(mode==='scope'?scopedRows()[name]:undefined)??tables[name]??[]
+   :(mode==='scope'?scopedRows()[name]:mode.startsWith('confirmation-')?reportingRows(mode)[name]:undefined)??tables[name]??[]
   let values=rows.slice(offset,offset+limit),count=rows.length
   if(name==='briefings'&&mode==='no-required-briefing')values=values.map(row=>({...row,required:false}))
   if(name==='work_sessions'&&mode==='short')values=[]
@@ -236,4 +255,32 @@ for(const runtime of ['Main','Next'])test(runtime+' work report never claims a b
   await workbook.xlsx.load(Buffer.from(await result.arrayBuffer()))
   assert.equal(workbook.getWorksheet('Werkpleksegmenten').getCell('N2').value,'N.v.t.')
  }finally{delete globalThis.__hoursExportDB}
+})
+
+
+test('Original hours workbook reports exact briefing versions, local tasks and approved check-in evidence',async()=>{
+ for(const [mode,expected] of [
+  ['confirmation-exact',['Ja','Ja','Goedgekeurd']],
+  ['confirmation-stale',['Nee','Nee','Niet goedgekeurd']],
+ ]){
+  const {db,calls}=fixture(mode)
+  globalThis.__hoursExportDB=db
+  try{
+   const response=await next()
+   assert.equal(response.status,200)
+   assert.equal(calls.filter(c=>c.name==='rpc/upt_audit_export').length,1)
+   const workbook=new ExcelJS.Workbook()
+   await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()))
+   const sheet=workbook.getWorksheet('Werkpleksegmenten')
+   assert.equal(sheet.getCell('B2').value,'Night edition')
+   assert.equal(sheet.getCell('C2').text,'')
+   assert.equal(sheet.getCell('D2').value,'Fixture post')
+   assert.equal(sheet.getCell('E2').value,'Crew Lead')
+   assert.equal(sheet.getCell('F2').value,lead)
+   const local=new Intl.DateTimeFormat('nl-BE',{timeZone:'Europe/Brussels',dateStyle:'short',timeStyle:'short'})
+   assert.equal(sheet.getCell('G2').value,local.format(Date.parse(stamp)))
+   assert.equal(sheet.getCell('H2').value,local.format(Date.parse('2026-12-05T13:00:00Z')))
+   assert.deepEqual(['N2','O2','P2'].map(cell=>sheet.getCell(cell).value),expected)
+  }finally{delete globalThis.__hoursExportDB}
+ }
 })

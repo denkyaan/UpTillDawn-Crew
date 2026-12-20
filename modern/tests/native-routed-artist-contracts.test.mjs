@@ -29,7 +29,7 @@ const row={id:version,version_number:4,approved_at:'2025-02-01T10:00:00Z',snapsh
  agency_name:'Mock agency',agency_email:'agency@example.test',currency:'EUR',fee_amount:200,
 }}
 const identity='upt_current_session_context',access='upt_can_manage_administration',record='admin_artist_agreement_versions'
-function fixture(t,{grant=true,stall,pdfResult=pdf}={}){
+function fixture(t,{grant=true,stall,pdfResult=pdf,agreement=row}={}){
  const calls=[]
  const started=Promise.withResolvers(),release=Promise.withResolvers()
  t.mock.method(globalThis,'fetch',async(input,init)=>{
@@ -45,7 +45,7 @@ function fixture(t,{grant=true,stall,pdfResult=pdf}={}){
    case record:
     assert.equal(url.searchParams.get('id'),'eq.'+version)
     assert.equal(url.searchParams.get('booking_id'),'eq.'+booking)
-    return Response.json((req.headers.get('accept')??'').includes('vnd.pgrst.object')?row:[row])
+    return Response.json((req.headers.get('accept')??'').includes('vnd.pgrst.object')?agreement:agreement?[agreement]:[])
    case 'pdf':
     assert.ok(url.pathname.endsWith('/administration-contracts/'+storagePath))
     return new Response(pdfResult,{headers:{'content-type':'application/pdf'}})
@@ -118,6 +118,36 @@ test('Main artist archive never offers an empty or mismatched storage object as 
  }
 })
 
+
+for(const operation of ['print','archive']){
+ test('Main artist '+operation+' does not publish an unavailable version number or a draft',async t=>{
+  for(const [agreement,status] of [
+   [{...row,version_number:null},503],
+   [{...row,version_number:0},503],
+   [{...row,approved_at:null},404],
+   [null,404],
+  ]){
+   const f=fixture(t,{agreement})
+   const response=await read(operation)
+   assert.equal(response.status,status)
+   assert.equal(response.headers.get('content-disposition'),null)
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+   assert.deepEqual(f.calls,[identity,access,record])
+   t.mock.restoreAll()
+  }
+ })
+}
+test('Main artist print keeps historical agreements without a separately recorded fee usable',async t=>{
+ const oldSnapshot={...row.snapshot}
+ delete oldSnapshot.fee_amount
+ const f=fixture(t,{agreement:{...row,snapshot:oldSnapshot}})
+ const response=await read('print')
+ assert.equal(response.status,200)
+ const html=await response.text()
+ assert.match(html,/Fictief evenement/)
+ assert.doesNotMatch(html,/Agreed fee/)
+ assert.deepEqual(f.calls,[identity,access,record])
+})
 
 const refreshAction='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#refreshSigning'
 const signingLedger='administration_contract_signing_requests'
