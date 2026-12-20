@@ -30,9 +30,9 @@ for(const reference of [false,true])for(const mode of ['accepted','png','lost','
   const db={
    auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
    rpc:async(name,args)=>{
-    if(name==='upt_current_session_context')return {data:[{id:actor,approved:true,role:reference?'admin':'staff',effective_role:reference?'admin':'staff',is_owner:false,account_blocked:false}]}
-    if(name==='upt_is_admin')return {data:reference}
-    if(name==='upt_my_portal_assignments')return {data:[{portal:'promotion',role:'promoter',approved:true,revoked_at:null}]}
+    if(name==='upt_current_session_context')return {data:[{id:actor,approved:true,role:reference?'admin':'staff',effective_role:reference?'admin':'staff',is_owner:false,account_blocked:false}],error:null}
+    if(name==='upt_is_admin')return {data:reference,error:null}
+    if(name==='upt_my_portal_assignments')return {data:[{portal:'promotion',role:'promoter',approved:true,revoked_at:null}],error:null}
     if(name==='upt_promotion_is_blocked')return {data:false,error:null}
     assert.equal(name,rpc)
     calls.push(name)

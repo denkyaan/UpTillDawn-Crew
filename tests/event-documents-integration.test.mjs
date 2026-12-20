@@ -89,7 +89,8 @@ test('critical documents are stored per user offline and cleared on logout', asy
     readFile(new URL('../lib/offline-critical-documents.ts',import.meta.url),'utf8'),
   ])
   assert.match(snapshot,/OfflineDocument/)
-  assert.match(snapshot,/indexedDB\.open\('uptilldawn-offline-content',2\)/)
+  assert.match(snapshot,/openSnapshotDb\('uptilldawn-offline-content',2,/)
+  assert.match(snapshot,/indexedDB\.open\(name,version\)/)
   assert.match(collector,/key:userId\+":"\+row\.id/)
   assert.match(snapshot,/tx=content\.transaction\(\['content','documents'\],'readwrite'\)/)
   assert.match(sync,/event_documents/)

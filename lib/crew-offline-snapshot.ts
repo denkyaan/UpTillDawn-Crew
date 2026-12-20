@@ -20,20 +20,22 @@ export type OfflineGuestlistEntry={id:string;event_id:string;name:string;entry_t
 export type OfflineSaleItem={id:string;event_id:string;workplace_id:string;name:string;sale_category:string|null;sale_price_cents:number|null;available_quantity:number}
 export type OfflineContentSnapshot={userId:string;savedAt:number;briefings:OfflineBriefing[];tasks:OfflineTask[];emergency:OfflineEmergencyInfo[];events:OfflineEvent[];workplaces:OfflineWorkplace[];shifts:OfflineShift[];incidents:OfflineIncident[];checklists:OfflineChecklist[];inventoryItems:OfflineInventoryItem[];inventoryIssues:OfflineInventoryIssue[];knowledge:OfflineKnowledgeArticle[];guestlist:OfflineGuestlistEntry[];saleItems:OfflineSaleItem[]}
 
-function openShellDb():Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const request=indexedDB.open('uptilldawn-offline-shell',1);request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains('snapshots'))db.createObjectStore('snapshots',{keyPath:'userId'});if(!db.objectStoreNames.contains('meta'))db.createObjectStore('meta',{keyPath:'key'})};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)})}
-function openContentDb():Promise<IDBDatabase>{
+function openSnapshotDb(name:string,version:number,stores:readonly {name:string;keyPath:string}[]):Promise<IDBDatabase>{
  return withRequestDeadline(2200,signal=>new Promise((resolve,reject)=>{
-  const request=indexedDB.open('uptilldawn-offline-content',2)
+  const request=indexedDB.open(name,version)
+  let abandoned=false
+  request.onblocked=()=>{abandoned=true;reject(new Error('OFFLINE_SNAPSHOT_DATABASE_BLOCKED'))}
   request.onupgradeneeded=()=>{
-   if(signal.aborted){request.transaction?.abort();return}
+   if(signal.aborted||abandoned){request.transaction?.abort();return}
    const db=request.result
-   if(!db.objectStoreNames.contains('content'))db.createObjectStore('content',{keyPath:'userId'})
-   if(!db.objectStoreNames.contains('documents'))db.createObjectStore('documents',{keyPath:'key'})
+   for(const store of stores)if(!db.objectStoreNames.contains(store.name))db.createObjectStore(store.name,{keyPath:store.keyPath})
   }
-  request.onsuccess=()=>{if(signal.aborted){request.result.close();return}resolve(request.result)}
-  request.onerror=()=>reject(request.error)
+  request.onsuccess=()=>{if(signal.aborted||abandoned){request.result.close();return}resolve(request.result)}
+  request.onerror=()=>reject(request.error??new Error('OFFLINE_SNAPSHOT_DATABASE_UNAVAILABLE'))
  }))
 }
+const openShellDb=()=>openSnapshotDb('uptilldawn-offline-shell',1,[{name:'snapshots',keyPath:'userId'},{name:'meta',keyPath:'key'}])
+const openContentDb=()=>openSnapshotDb('uptilldawn-offline-content',2,[{name:'content',keyPath:'userId'},{name:'documents',keyPath:'key'}])
 
 export async function saveOperationsSnapshot(snapshot:OfflineOperationsSnapshot){const db=await openShellDb();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction(['snapshots','meta'],'readwrite');tx.objectStore('snapshots').put(snapshot);tx.objectStore('meta').put({key:'activeUserId',value:snapshot.userId});tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
 
@@ -59,8 +61,15 @@ export async function loadOfflineDocuments(userId:string){
    signal.addEventListener('abort',cancel,{once:true})
    const release=()=>signal.removeEventListener('abort',cancel)
    const request=tx.objectStore('documents').getAll()
-   request.onsuccess=()=>{release();resolve((request.result as OfflineDocument[]).filter(row=>row.userId===userId))}
-   request.onerror=()=>{release();reject(request.error)}
+   let documents:OfflineDocument[]|undefined
+   const fail=(reason:unknown)=>{release();reject(reason??new Error('OFFLINE_DOCUMENT_CACHE_UNAVAILABLE'))}
+   request.onsuccess=()=>{documents=request.result}
+   request.onerror=()=>fail(request.error)
+   tx.onabort=()=>fail(tx.error)
+   tx.oncomplete=()=>{
+    if(!Array.isArray(documents)){fail(null);return}
+    release();resolve(documents.filter(row=>row.userId===userId))
+   }
   }))
  }finally{db.close()}
 }

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {registerHooks} from 'node:module'
+import {createRequire,registerHooks} from 'node:module'
+import {crc32} from 'node:zlib'
 import {readFile} from 'node:fs/promises'
 import {nativeBriefingMediaExtract} from '../modern/src/api/native-briefing-media.ts'
 import {nativeOriginalBriefingAnalyze} from '../modern/src/api/native-original-briefing-analysis.ts'
@@ -340,4 +341,60 @@ test('Next briefing abandons a stalled Office file read and accepts a fresh file
  }
  assert.deepEqual(calls,[])
  assert.equal(globalThis.fetch.mock.callCount(),0)
+})
+
+test('briefing media keeps supported embedded images in ZIP order and skips entries outside each Office image budget',async t=>{
+ const calls=fixture(t)
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ // Valid small PNGs with optional plain-text metadata allow exercising the
+ // Office attachment budgets without requiring large images or a provider.
+ function annotatedPng(mib){
+  const payload=Buffer.alloc(mib*1024*1024,65)
+  Buffer.from('Description\0').copy(payload)
+  const type=Buffer.from('tEXt')
+  const chunk=Buffer.concat([Buffer.alloc(4),type,payload,Buffer.alloc(4)])
+  chunk.writeUInt32BE(payload.length)
+  chunk.writeUInt32BE(crc32(chunk.subarray(4,-4)),chunk.length-4)
+  return Buffer.concat([png.subarray(0,-12),chunk,png.subarray(-12)])
+ }
+ const tooLarge=annotatedPng(11)
+ const standard=annotatedPng(7)
+ const zip=new Zip()
+ zip.file('xl/drawings/thumbnail.png',png)
+ zip.file('xl/media/office-preview.svg','<svg xmlns="http://www.w3.org/2000/svg"/>')
+ zip.file('xl/media/larger-attachment.png',tooLarge)
+ zip.file('xl/media/room-planning.png',standard)
+ zip.file('xl/media/access-map.PNG',standard)
+ zip.file('xl/media/session-layout.png',standard)
+ zip.file('xl/media/note étage.png',png,{compression:'STORE'})
+ zip.file('xl/media/alternate.png',png)
+ zip.file('xl/media/final.png',png)
+ zip.file('xl/media/sixth-eligible.png',png)
+ const bytes=await zip.generateAsync({type:'uint8array',compression:'DEFLATE'})
+ for(const handler of [media,nativeBriefingMediaExtract]){
+  const result=await handler(request(mediaPath,file('planning.xlsx',bytes,sheetType)))
+  assert.equal(result.status,200)
+  const {images}=await result.json()
+  assert.deepEqual(images.map(image=>image.name),['room-planning.png','access-map.PNG','note__tage.png','alternate.png','final.png'])
+  for(const [index,image] of images.entries()){
+   assert.equal(image.mimeType,'image/png')
+   assert.deepEqual(Buffer.from(image.base64,'base64'),index<2?standard:png)
+  }
+ }
+ assert.deepEqual(calls,[])
+})
+
+test('briefing media reports an office export beyond the configured archive entry budget, then accepts a fresh file',async t=>{
+ const calls=fixture(t)
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const zip=new Zip()
+ for(let n=0;n<5001;n++)zip.file('xl/worksheets/sheet'+(n+1)+'.xml','<worksheet/>',{createFolders:false})
+ const bytes=await zip.generateAsync({type:'uint8array',compression:'STORE'})
+ const de={Cookie:'uptilldawn-language=de'}
+ for(const handler of [media,nativeBriefingMediaExtract]){
+  await expectJson(await handler(request(mediaPath,file('full-team-export.xlsx',bytes,sheetType),de)),422,
+   {error:'Eingebettete Bilder konnten nicht zuverlässig gelesen werden.'})
+  await expectJson(await handler(sheet()),200,{images:[{name:'image1.png',mimeType:'image/png',base64:png.toString('base64')}]})
+ }
+ assert.deepEqual(calls,[])
 })

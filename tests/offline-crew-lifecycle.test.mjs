@@ -1418,3 +1418,49 @@ test('Original queue never exposes a provisional snapshot when the IndexedDB rea
  }
  assert.deepEqual(x.calls,[])
 })
+
+test('An aborted document cache read keeps the previous offline files and waits for fresh confirmation',async t=>{
+ const x=setup(t)
+ const previous={key:a+':saved',userId:a,id:'saved',blob:new Blob(['kept offline'])}
+ await snapshots.replaceOfflineDocuments(a,[previous])
+ const wait=Promise.withResolvers()
+ x.db.heldQueueReads.set('documents',{wait})
+ const result=snapshots.loadOfflineDocuments(a)
+ let settled=false
+ void result.then(()=>{settled=true},()=>{settled=true})
+ const read=await wait.promise
+ read.deliver()
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(settled,false)
+ const failed=assert.rejects(result,/OFFLINE_DOCUMENT_CACHE_UNAVAILABLE/)
+ read.abort()
+ await failed
+ const [fresh]=await snapshots.loadOfflineDocuments(a)
+ assert.equal(fresh.id,previous.id)
+ assert.equal(await fresh.blob.text(),'kept offline')
+})
+
+test('A blocked Original app-shell snapshot releases the device and closes any late handle',async t=>{
+ const x=setup(t), original=x.db.open
+ const input={version:1,userId:a,savedAt:100,events:[],workplaces:[],shifts:[],activeSession:null,activeBreak:null,checkins:[]}
+ let late,closed=0
+ const entered=Promise.withResolvers()
+ x.db.open=name=>{
+  const request={}
+  late=()=>{request.result={close(){closed++}};request.onsuccess()}
+  entered.resolve(name)
+  queueMicrotask(()=>request.onblocked?.())
+  return request
+ }
+ t.mock.timers.enable({apis:['setTimeout']})
+ const old=assert.rejects(snapshots.saveOperationsSnapshot(input),/OFFLINE_SNAPSHOT_DATABASE_BLOCKED/)
+ assert.equal(await entered.promise,'uptilldawn-offline-shell')
+ await new Promise(resolve=>setImmediate(resolve))
+ t.mock.timers.tick(2200)
+ await old
+ late()
+ assert.equal(closed,1)
+ x.db.open=original
+ await snapshots.saveOperationsSnapshot(input)
+ assert.equal(x.db.stores('uptilldawn-offline-shell').get('meta').rows.get('activeUserId').value,a)
+})
