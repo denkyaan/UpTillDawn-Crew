@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/crew-client'
 import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '@/lib/locale-preferences'
 import { requestTimeoutMs } from '@/lib/request-timeout-policy'
 import { setArtistHospitality } from '@/lib/actions/guestlist'
+import {useConfirmedFieldDraft} from './use-confirmed-field-draft'
 
 export type ArtistChecklistRow={
   guestlist_entry_id:string
@@ -66,16 +67,11 @@ function replaceRow<T>(items:T[],value:T,identity:(item:T)=>string):T[]{
 function HospitalityField({id,name,label,help,confirmed}:{
   id:string;name:string;label:string;help:string;confirmed:string|null
 }){
-  const saved=confirmed??''
-  const [draft,setDraft]=useState<string|null>(null)
-  useEffect(()=>{
-    // Once the live row confirms this value, follow later updates again.
-    setDraft(current=>current?.trim()===saved?null:current)
-  },[saved])
+  const field=useConfirmedFieldDraft(confirmed??'')
   return <div data-no-translate className="grid gap-1">
     <label htmlFor={id}>{label}</label>
-    <textarea id={id} name={name} aria-describedby={id+'-help'} maxLength={3000} value={draft??saved}
-      onChange={event=>setDraft(event.currentTarget.value===saved?null:event.currentTarget.value)}
+    <textarea id={id} name={name} aria-describedby={id+'-help'} maxLength={3000} value={field.value}
+      onChange={event=>field.setValue(event.currentTarget.value)}
       className="min-h-20 rounded-lg border bg-background p-2"/>
     <small id={id+'-help'}>{help}</small>
   </div>

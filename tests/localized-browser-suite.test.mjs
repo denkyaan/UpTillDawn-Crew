@@ -130,3 +130,14 @@ test('the Operations locale requires both device workflows and the matching lang
   assert.equal(await executeSuite(suite,10_000),'pass')
  }finally{await rm(folder,{recursive:true,force:true})}
 })
+
+test('backstage and entrance live edits are tested without coliding with the ordinary guestlist fixture',()=>{
+ const byId=new Map(localizedBrowserSuites.map(suite=>[suite.id,suite]))
+ const ordinary=byId.get('qa-backstage-independent-flags-browser.mjs')
+ const liveEdits=byId.get('backstage-guestlist-live-field-recovery')
+ assert.ok(ordinary&&liveEdits)
+ assert.equal(liveEdits.file,ordinary.file)
+ assert.equal(liveEdits.portGroup,ordinary.portGroup)
+ assert.equal(liveEdits.portGroup,'55467')
+ assert.deepEqual(liveEdits.fixtureEnv,{UPT_BACKSTAGE_UNEXPECTED_RECEIPT:'1'})
+})

@@ -132,6 +132,7 @@ const files=[
   'modern/tests/qa-entrance-camera-draft-browser.mjs',
 ]
 const portGroups={
+  'qa-backstage-independent-flags-browser.mjs':'55467',
   'qa-office-transient-access-browser.mjs':'55320',
   'qa-register-event-scope-browser.mjs':'55320',
   'qa-office-overview-retry-browser.mjs':'55415',
@@ -144,6 +145,8 @@ const portGroups={
 const key=file=>file.split('/').at(-1)
 const notificationFixture='modern/tests/qa-notification-inbox-recovery-browser.mjs'
 const targeted=[
+ {id:'backstage-guestlist-live-field-recovery',file:'modern/tests/qa-backstage-independent-flags-browser.mjs',portGroup:'55467',
+  fixtureEnv:{UPT_BACKSTAGE_UNEXPECTED_RECEIPT:'1'}},
  {id:'notification-single-read-staff-and-promotion',file:notificationFixture,portGroup:'55441',
   fixtureEnv:{UPT_INBOX_SINGLE_READ:'1',UPT_INBOX_ADMINISTRATION:'0'}},
  {id:'notification-single-read-administration',file:notificationFixture,portGroup:'55443',

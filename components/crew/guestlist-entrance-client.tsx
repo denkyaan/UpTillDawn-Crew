@@ -6,6 +6,7 @@ import { humanizeAppError } from '@/lib/client-error-message'
 import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '@/lib/locale-preferences'
 import { requestTimeoutMs, type RequestClass } from '@/lib/request-timeout-policy'
 import { removeGuestlistEntry,updateGuestlistEntry } from '@/lib/actions/guestlist'
+import {useConfirmedFieldDraft} from './use-confirmed-field-draft'
 
 import {guestlistCounts as validCounts,guestlistEntryObservation,type GuestlistEntry} from '@/lib/guestlist-entry-observation'
 
@@ -29,6 +30,32 @@ const fields={
  en:['Guest name','Guest type','Number of places','Note (optional)','Search the guest list'],
  de:['Gastname','Gasttyp','Anzahl der Plätze','Notiz (optional)','Gästeliste durchsuchen'],
 } as const
+
+function GuestlistEditForm({entry,locale}:{entry:GuestlistEntry;locale:SupportedUiLocale}){
+  const name=useConfirmedFieldDraft(entry.name)
+  const type=useConfirmedFieldDraft(entry.entry_type)
+  const spots=useConfirmedFieldDraft(String(entry.spots_total))
+  const notes=useConfirmedFieldDraft(entry.notes??'')
+  return <form action={updateGuestlistEntry} className="mt-3 grid gap-2 sm:grid-cols-2">
+    <input type="hidden" name="entry_id" value={entry.id}/>
+    <label className="grid gap-1"><span data-no-translate>{fields[locale][0]}</span>
+      <input name="name" required maxLength={240} value={name.value} onChange={event=>name.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2"/>
+    </label>
+    <label className="grid gap-1"><span data-no-translate>{fields[locale][1]}</span>
+      <select name="entry_type" aria-label={fields[locale][1]} value={type.value} onChange={event=>type.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2">
+        <option value="guest">Guest</option>
+        <option value="artist">Artiest</option>
+      </select>
+    </label>
+    <label className="grid gap-1"><span data-no-translate>{fields[locale][2]}</span>
+      <input name="spots" type="number" min={Math.max(1,entry.spots_checked_in)} max="100" value={spots.value} onChange={event=>spots.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2"/>
+    </label>
+    <label className="grid gap-1"><span data-no-translate>{fields[locale][3]}</span>
+      <input name="notes" maxLength={2000} value={notes.value} onChange={event=>notes.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2"/>
+    </label>
+    <button className="rounded-lg border px-3 py-2 font-bold sm:col-span-2">WIJZIGINGEN OPSLAAN</button>
+  </form>
+}
 
 async function bounded<T>(kind:RequestClass,start:(signal:AbortSignal)=>PromiseLike<T>):Promise<T>{
   const controller=new AbortController()
@@ -317,25 +344,7 @@ export function GuestlistEntranceClient({
 
             {canManage&&<details className="mt-3 rounded-xl border p-3">
               <summary className="cursor-pointer text-sm font-semibold">Beheren</summary>
-              <form action={updateGuestlistEntry} className="mt-3 grid gap-2 sm:grid-cols-2">
-                <input type="hidden" name="entry_id" value={entry.id}/>
-                <label className="grid gap-1"><span data-no-translate>{fields[locale][0]}</span>
-                  <input name="name" required maxLength={240} defaultValue={entry.name} className="min-w-0 rounded-lg border bg-background p-2"/>
-                </label>
-                <label className="grid gap-1"><span data-no-translate>{fields[locale][1]}</span>
-                  <select name="entry_type" aria-label={fields[locale][1]} defaultValue={entry.entry_type} className="min-w-0 rounded-lg border bg-background p-2">
-                    <option value="guest">Guest</option>
-                    <option value="artist">Artiest</option>
-                  </select>
-                </label>
-                <label className="grid gap-1"><span data-no-translate>{fields[locale][2]}</span>
-                  <input name="spots" type="number" min={Math.max(1,entry.spots_checked_in)} max="100" defaultValue={entry.spots_total} className="min-w-0 rounded-lg border bg-background p-2"/>
-                </label>
-                <label className="grid gap-1"><span data-no-translate>{fields[locale][3]}</span>
-                  <input name="notes" maxLength={2000} defaultValue={entry.notes||''} className="min-w-0 rounded-lg border bg-background p-2"/>
-                </label>
-                <button className="rounded-lg border px-3 py-2 font-bold sm:col-span-2">WIJZIGINGEN OPSLAAN</button>
-              </form>
+              <GuestlistEditForm entry={entry} locale={locale}/>
               <form action={removeGuestlistEntry} className="mt-2">
                 <input type="hidden" name="entry_id" value={entry.id}/>
                 <button className="rounded-lg border border-red-500/50 px-3 py-2 text-sm font-bold text-red-500">VERWIJDEREN VAN LIJST</button>

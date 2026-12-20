@@ -15,7 +15,7 @@ const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.m
 
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:malformed?'backstage-unexpected-receipt':stallWrite?'backstage-stalled-write':'backstage-independent-flags',
- tracked:['components/crew/backstage-artist-checklist.tsx'],
+ tracked:['components/crew/backstage-artist-checklist.tsx','components/crew/guestlist-entrance-client.tsx'],
 }):null
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
@@ -44,7 +44,7 @@ try{
   const ctx=await browser.newContext({locale,serviceWorkers:"block",viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:"sb-127-auth-token",value:"base64-"+encode(session),url:origin},{name:"uptilldawn-language",value:locale,url:origin}])
-   let backstageSocket,topic,guestChange,checklistChange,joinRef,tracked=[],updates=[],checklistReads=0
+   let backstageSocket,topic,guestChange,checklistChange,joinRef,entrance,tracked=[],updates=[],checklistReads=0
    const row={id:rowId,event_id:event,name:"Fixture Artist",entry_type:"artist",spots_total:3,spots_checked_in:0,notes:null,source:"manual",source_document_name:null,last_checked_in_at:null,arrival_notified_at:null,is_active:true}
    const checklist={guestlist_entry_id:rowId,event_id:event,drinks:null,hospitality_notes:null,drinks_ready:false,artist_received:false,drinks_ready_at:null,artist_received_at:null}
    await ctx.routeWebSocket('**/*',ws=>{
@@ -57,6 +57,9 @@ try{
       if(m.topic.includes("backstage-artists")){
        backstageSocket=ws;topic=m.topic;joinRef=m.join_ref;guestChange=changes.find(x=>x.table==="event_guestlist_entries")?.id
        checklistChange=changes.find(x=>x.table==="artist_backstage_checklists")?.id
+      }
+      if(m.topic.includes('guestlist:')){
+       entrance={ws,topic:m.topic,joinRef:m.join_ref,change:changes.find(row=>row.table==='event_guestlist_entries')?.id}
       }
       const payload={status:"ok",response:{postgres_changes:changes}}
       ws.send(JSON.stringify(m.array?[m.join_ref,m.ref,m.topic,"phx_reply",payload]:{topic:m.topic,event:"phx_reply",payload,ref:m.ref}))
@@ -165,6 +168,20 @@ try{
     await page.locator('article p').filter({hasText:update.record.hospitality_notes}).waitFor()
     assert.equal(await notesField.inputValue(),update.record.hospitality_notes,'an untouched field must reflect the latest confirmed notes')
     assert.equal(await drinksField.inputValue(),'Fictieve invoer','a live update must not overwrite an in-progress edit')
+    const entry=page.locator('#artist-'+rowId)
+    await tap(entry.locator('details > summary'))
+    const name=entry.locator('input[name=name]'),notes=entry.locator('input[name=notes]'),spots=entry.locator('input[name=spots]')
+    await name.fill('Naam in bewerking')
+    await notes.fill('Gewiste conceptnotitie')
+    await notes.fill('')
+    assert.ok(entrance?.change,'the real entrance route subscribes to this event’s guestlist')
+    const next={...data.record,notes:'Bevestigde notitie van een collega',spots_total:5}
+    Object.assign(row,next)
+    entrance.ws.send(JSON.stringify([entrance.joinRef,null,entrance.topic,'postgres_changes',{ids:[entrance.change],data:{...data,record:next}}]))
+    await entry.locator('p').filter({hasText:next.notes}).waitFor()
+    assert.equal(await notes.inputValue(),next.notes,'a restored guestlist field must follow confirmed live updates')
+    assert.equal(await spots.inputValue(),'5','the untouched seat count must not overwrite another desk’s change')
+    assert.equal(await name.inputValue(),'Naam in bewerking','the guestlist must preserve a locally edited name')
    }
    const readsBefore=checklistReads
    await tap(drinks)
