@@ -70,6 +70,7 @@ try{
     })
     const page=await ctx.newPage()
     page.setDefaultTimeout(7500)
+    await page.clock.setFixedTime(new Date('2026-12-19T23:30:00Z'))
     await evidence?.start(page)
     for(const path of ['/admin/platform','/portals/administration/modules/settings?platform=1']){
      await page.goto(origin+path,{waitUntil:'domcontentloaded'})
@@ -92,6 +93,7 @@ try{
      assert.equal(await articleForm.locator('[name="workplace_id"]').inputValue(),'')
      assert.equal(await articleForm.locator('[name="offline_critical"]').isChecked(),false)
      assert.equal(await rateForm.getByLabel(rateLabel[locale],{exact:true}).inputValue(),'1')
+     assert.equal(await rateForm.locator('[name=effective_from]').inputValue(),'2026-12-20','effective date follows the Belgian business day')
      const threshold=panel.getByLabel(thresholdLabel[locale],{exact:true})
      assert.equal(await threshold.inputValue(),'0','a zero threshold is valid')
 

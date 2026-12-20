@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { EXPECTED_DB_MIGRATION_VERSION } from '@/lib/release-baseline'
 import {eventCommandPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
 import {administrationRoute} from '@/lib/administration/navigation'
-import {operationalClock} from '@/lib/events/operational-clock'
+import {belgianCalendarDay,operationalClock} from '@/lib/events/operational-clock'
 import {platformLiveCenters,unavailablePlatformLiveCenters} from '@/lib/events/platform-live-centers'
 import {AssetMaintenanceField} from '@/components/admin/asset-maintenance-field'
 import {RetryPlatformAssetPage} from '@/components/admin/retry-platform-asset-page'
@@ -264,7 +264,7 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
               {index===0?<select {...common} required><option value="">{payRateCopy[locale][6]}</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.full_name||label}</option>)}</select>:
                index===1?<input {...common} type="number" min="0" step="0.01" required/>:
                index===2?<input {...common} type="number" min="1" max="5" step="0.01" defaultValue="1"/>:
-               index===3?<input {...common} type="date" required defaultValue={new Date().toISOString().slice(0,10)}/>:<input {...common} maxLength={1000}/>}
+               index===3?<input {...common} type="date" required defaultValue={belgianCalendarDay()}/>:<input {...common} maxLength={1000}/>}
               <p id={id+'-help'} className="text-xs text-muted-foreground">{help}</p>
             </div>
           })}
