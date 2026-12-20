@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {archiveEventDocumentAndCleanup,confirmUploadedEventDocument,uploadEventDocumentOnce} from '../lib/crew/event-document-write-confirmation.ts'
+import {archiveEventDocumentAndCleanup,confirmUploadedEventDocument,confirmedDocumentWorkplace,eventDocumentArchiveUnconfirmedResponse,EventDocumentArchiveUnconfirmed,uploadEventDocumentOnce} from '../lib/crew/event-document-write-confirmation.ts'
 
 const id='30000000-0000-4000-8000-000000000001'
 const event='30000000-0000-4000-8000-000000000002'
@@ -83,4 +83,68 @@ test('file cleanup times out after one confirmed archive and never repeats eithe
  receipt.resolve({data:[{name:path}],error:null})
  await new Promise(resolve=>setImmediate(resolve))
  assert.deepEqual([archives,removals],[1,1])
+})
+
+test('document archive announces cleanup only for an exact object receipt, not a contradictory list',async()=>{
+ const path=actor+'/document/'+id+'.txt'
+ const other=actor+'/document/'+event+'.txt'
+ function fixture(archived=path){
+  const calls=[]
+  const archive=()=>{
+   calls.push('archive')
+   const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(signal){
+    assert.equal(signal.aborted,false);return Promise.resolve({data:archived,error:null})
+   }}
+   return query
+  }
+  return {archive,calls,cleanup(receipt){return async selected=>{calls.push(selected);return receipt}}}
+ }
+ for(const archived of [null,'',actor+'/avatars/'+id+'.txt',actor+'/document/'+id+'.mp4']){
+  const f=fixture(archived)
+  await assert.rejects(archiveEventDocumentAndCleanup(f.archive,f.cleanup({data:[{name:path}],error:null})),
+   {name:'EventDocumentArchiveUnconfirmed',phase:'archive'})
+  assert.deepEqual(f.calls,['archive'])
+ }
+ for(const receipt of [
+  {data:null,error:null},{data:[],error:null},{data:[null],error:null},{data:[{}],error:null},
+  {data:[{name:other}],error:null},{data:[{name:path},{name:other}],error:null},
+  {data:[{name:path},{name:path}],error:null},{data:[{name:path}],error:{message:'unconfirmed'}},
+ ]){
+  const f=fixture()
+  await assert.rejects(archiveEventDocumentAndCleanup(f.archive,f.cleanup(receipt)),{name:'EventDocumentArchiveUnconfirmed',phase:'cleanup'})
+  assert.deepEqual(f.calls,['archive',path])
+ }
+ const ok=fixture()
+ await archiveEventDocumentAndCleanup(ok.archive,ok.cleanup({data:[{name:path}],error:null}))
+ assert.deepEqual(ok.calls,['archive',path])
+})
+
+test('document share is blocked by inactive, unavailable or out-of-scope workplace reads',async()=>{
+ for(const data of [null,[],{event_id:actor,is_active:true},{event_id:event},{event_id:event,is_active:false}]){
+  assert.equal(await confirmedDocumentWorkplace(event,async()=>({data,error:null})),false)
+ }
+ assert.equal(await confirmedDocumentWorkplace(event,async()=>({data:{event_id:event,is_active:true}})),false)
+ assert.equal(await confirmedDocumentWorkplace(event,async()=>({data:{event_id:event,is_active:true},error:null})),true)
+ const cancelled=new AbortController()
+ cancelled.abort()
+ assert.equal(await confirmedDocumentWorkplace(event,async()=>assert.fail('cancelled workplace read started'),cancelled.signal),false)
+})
+
+test('document cleanup messages distinguish an already archived document in four languages',async()=>{
+ for(const [lang,archive,cleanup] of [
+  ['nl','niet bevestigd','niet opnieuw'],
+  ['fr','n’est pas confirmé','pas à nouveau'],
+  ['en','could not be confirmed','Do not archive it again'],
+  ['de','nicht bestätigt','nicht erneut'],
+ ]){
+  for(const [phase,phrase] of [['archive',archive],['cleanup',cleanup]]){
+   const req=new Request('https://fixture.invalid/event/documents',{headers:{cookie:'uptilldawn-language='+lang,'accept-language':'en-US'}})
+   const result=eventDocumentArchiveUnconfirmedResponse(req,new EventDocumentArchiveUnconfirmed(phase))
+   const body=await result.json()
+   assert.equal(result.status,409)
+   assert.equal(result.headers.get('Cache-Control'),'private, no-store')
+   assert.equal(body.code,'document_'+phase+'_unconfirmed')
+   assert.ok(body.error.includes(phrase),lang+': '+phase)
+  }
+ }
 })

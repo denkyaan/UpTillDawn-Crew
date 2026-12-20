@@ -317,3 +317,56 @@ test('Native checklist creation distinguishes unavailable and missing workplace 
   }]]:[])
  }
 })
+
+test('Native event copy rejects invalid dates locally and confirms only an independent event before refreshing',async()=>{
+ const selected='lib/actions/uptilldawn.ts#duplicateEvent'
+ const newer=id(55),start='2035-09-10T20:30:00+02:00',end='2035-09-11T03:00:00+02:00'
+ for(const [options,receipt,status,expectedCode] of [
+  [{start_at:' ',end_at:end},null,200,'event_edit_dates'],
+  [{start_at:start,end_at:end},ok(newer),200,undefined],
+  [{start_at:start,end_at:end},ok(event),409,'event_configuration_unconfirmed'],
+  [{start_at:start,end_at:end},ok(event.toUpperCase()),409,'event_configuration_unconfirmed'],
+  [{},ok(null),409,'event_configuration_unconfirmed'],
+  [{}, {data:newer},409,'event_configuration_unconfirmed'],
+  [{}, {data:null,error:{code:'23505'}},200,'event_create_rejected'],
+  [{},()=>{throw Error('Temporary service interruption')},409,'event_configuration_unconfirmed'],
+  [{name:' '},null,200,'event_edit_invalid'],
+  [{start_at:'2035-02-29T20:30:00+02:00',end_at:end},null,200,'event_edit_invalid'],
+  [{start_at:end,end_at:start},null,200,'event_edit_dates'],
+ ]){
+  const desk=fixture({receipt})
+  const input={name:'  Next run  ',start_at:start,end_at:end,...options}
+  const [response,payload]=await runNativeCatalog(selected,input,desk.db)
+  assert.equal(response.status,status,JSON.stringify(options))
+  if(status===409){
+   assert.equal(payload.code,expectedCode)
+   assert.match(payload.error,/Check the event list before trying again/)
+  }else if(expectedCode){
+   assert.deepEqual(decode(payload.value,new FormData()),{code:expectedCode})
+   assert.equal(payload.refresh,false)
+  }else{
+   assert.deepEqual(decode(payload.value,new FormData()),{saved:true})
+   assert.equal(payload.refresh,true)
+  }
+  assert.deepEqual(desk.sends,receipt?[['upt_duplicate_event',{
+   p_event:event,p_name:'Next run',p_start:input.start_at,p_end:input.end_at,
+  }]]:[])
+ }
+})
+
+test('Native direct archive and legacy delete wording both require one confirmed reversible archive',async()=>{
+ for(const operation of ['archiveEvent','deleteEvent'])for(const [receipt,status,code] of [
+  [ok(null),200,undefined],
+  [ok(false),409,'event_configuration_unconfirmed'],
+  [{data:null,error:{code:'23514'}},422,'action_failed'],
+  [{data:null,error:{code:'PGRST000'}},409,'event_configuration_unconfirmed'],
+  [()=>{throw Error('Temporary archive response interruption')},409,'event_configuration_unconfirmed'],
+ ]){
+  const desk=fixture({receipt})
+  const [response,payload]=await runNativeCatalog('lib/actions/uptilldawn.ts#'+operation,{},desk.db)
+  assert.equal(response.status,status,operation)
+  assert.equal(payload.code,code)
+  assert.equal(Boolean(payload.refresh),status===200)
+  assert.deepEqual(desk.sends,[['upt_archive_event',{p_event:event}]])
+ }
+})

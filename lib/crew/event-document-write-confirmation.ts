@@ -130,7 +130,9 @@ export async function archiveEventDocumentAndCleanup(
  try{cleanupResult=await withRequestDeadline(6000,()=>cleanup(path))}
  catch{throw new EventDocumentArchiveUnconfirmed('cleanup')}
  // A successful HTTP status alone does not say which object was removed.
- if(cleanupResult?.error!==null||!Array.isArray(cleanupResult.data)||!cleanupResult.data.some(entry=>entry?.name===path)){
+ const removed=cleanupResult?.data
+ const entry=Array.isArray(removed)&&removed.length===1?removed[0]:null
+ if(cleanupResult?.error!==null||!entry||typeof entry!=='object'||!('name' in entry)||entry.name!==path){
   throw new EventDocumentArchiveUnconfirmed('cleanup')
  }
 }

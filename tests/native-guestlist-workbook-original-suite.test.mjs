@@ -159,3 +159,17 @@ test('Original native spreadsheet import refuses ambiguous counts and accepts on
   assert.deepEqual(f.writes,[{p_event:eventId,p_source_document:'gasten.xlsx',p_entries:[{...blankOptional,name:'Saved guest',spots:'3'}]}])
  }
 })
+
+test('Original native guestlist handles ordinary Office column-width limits without writing until a corrected sheet is selected',async()=>{
+ const basic='<row r="2"><c r="A2" t="inlineStr"><is><t>Jean &amp; Nély</t></is></c><c r="C2"><v>2</v></c>'
+ const extra=column=>'<c r="'+column+'2" t="inlineStr"><is><t>Local team notes</t></is></c></row>'
+ const allowed=await workbook({sheet:worksheet(header+basic+extra('CB'))})
+ const tooWide=await workbook({sheet:worksheet(header+basic+extra('CC'))})
+ const desk=fixture()
+ assert.deepEqual(await submit(desk,tooWide),[400,{error:'Excelbestand bevat te veel kolommen.'}])
+ assert.deepEqual(desk.writes,[])
+ assert.deepEqual(await submit(desk,allowed),[200,{inserted:1,duplicates:0,supplemented:0}])
+ assert.deepEqual(desk.writes,[{p_event:eventId,p_source_document:'gasten.xlsx',p_entries:[
+  {...blankOptional,name:'Jean & Nély',spots:'2'},
+ ]}])
+})

@@ -378,3 +378,57 @@ test('Worker artist communication writes one local history entry and only clears
   }
  }
 })
+
+test('office booking notes cannot save an attachment name or the first of conflicting form values',async()=>{
+ const endpoint='app/(app)/portals/administration/modules/artists/[id]/page.tsx#recordCommunication'
+ for(const destination of ['administration','event']){
+  const reads=[],writes=[]
+  const db={
+   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+   rpc:async name=>name==='upt_current_session_context'?{data:[{id:actor,approved:true,
+    account_blocked:false,is_owner:false,role:'admin',effective_role:'admin'}],error:null}:{data:true,error:null},
+   from(table){
+    let payload
+    const filters=[]
+    const q={select:()=>q,eq:(key,value)=>{filters.push([key,value]);return q},
+     retry(value){assert.equal(value,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     insert(value){payload=value;return q},
+     async maybeSingle(){
+      if(payload){writes.push([table,payload]);return {data:{id:payload.id},error:null}}
+      reads.push([table,filters])
+      return {data:{id:booking,event_id:event,status:'negotiating',follow_up_at:null},error:null}
+     },
+    }
+    return q
+   },
+  }
+  const submit=(mutate=()=>{})=>{
+   const form=new FormData()
+   for(const [key,value] of Object.entries({id:booking,kind:'reply_received',details:'  Agreed to arrival time  ',
+    ...(destination==='event'?{admin_artist_event:event}:{})}))form.set(key,value)
+   mutate(form)
+   const body=new FormData();body.set('_id',endpoint);body.set('_args',JSON.stringify(encode([form],body)))
+   return finalAdminDetailsResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,endpoint)
+  }
+  for(const [field,proper] of [['id',other],['kind','follow_up'],['details','A contradictory note']]){
+   const mixed=await submit(form=>form.append(field,proper))
+   assert.equal(mixed.status,422,field)
+   const file=await submit(form=>form.set(field,new File(['exported office notes'],'notes.txt')))
+   assert.equal(file.status,422,field)
+  }
+  assert.deepEqual(reads,[])
+  assert.deepEqual(writes,[])
+  const accepted=await submit()
+  assert.equal(accepted.status,200)
+  assert.deepEqual(reads,[['admin_artist_bookings',[['id',booking],...(destination==='event'?[['event_id',event]]:[])]]])
+  assert.equal(writes.length,1)
+  const saved=writes[0][1].id
+  assert.deepEqual(writes,[['admin_artist_booking_communications',{id:saved,booking_id:booking,
+   kind:'reply_received',details:'Agreed to arrival time'}]])
+  const landing=destination==='event'?eventArtistWorkspacePath(event,{view:'booking',bookingId:booking})+'&':
+   '/portals/administration/modules/artists/'+booking+'?'
+  assert.deepEqual(await accepted.json(),{redirect:landing+'communicationSaved='+saved})
+ }
+})

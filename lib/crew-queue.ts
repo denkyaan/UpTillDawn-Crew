@@ -72,8 +72,11 @@ async function readQueueRows<T extends QueuedOperation|QueuedUpload>(store:'oper
   const rows=await withRequestDeadline(2200,signal=>new Promise<T[]>((resolve,reject)=>{
    const tx=db.transaction(store),request=tx.objectStore(store).getAll()
    signal.addEventListener('abort',()=>{try{tx.abort()}catch{/* A completed read cannot be aborted. */}},{once:true})
-   request.onsuccess=()=>resolve(request.result)
-   request.onerror=()=>reject(request.error)
+   let result:T[]|undefined
+   request.onsuccess=()=>{result=request.result}
+   request.onerror=()=>reject(request.error??new Error('OFFLINE_QUEUE_READ_FAILED'))
+   tx.onabort=()=>reject(tx.error??new Error('OFFLINE_QUEUE_READ_ABORTED'))
+   tx.oncomplete=()=>{if(Array.isArray(result))resolve(result);else reject(new Error('OFFLINE_QUEUE_READ_FAILED'))}
   }))
   return rows.filter(x=>x.userId===userId).sort((a,b)=>a.createdAt-b.createdAt)
  }finally{db.close()}

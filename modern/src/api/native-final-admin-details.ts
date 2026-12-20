@@ -1,3 +1,4 @@
+import {artistAgreementField} from "../../../lib/administration/artist-agreement-snapshot.ts"
 import {inventoryPurchaseFields} from '../../../lib/administration/inventory-purchase-input.ts'
 import {peppolLineFields,peppolReferenceFields,peppolWriteStatus} from "../../../lib/administration/peppol-write-scope.ts"
 import {confirmInventoryPurchase,type InventoryPurchaseQuery} from "../../../lib/administration/inventory-purchase-receipt.ts"
@@ -130,7 +131,8 @@ export async function finalAdminDetailsResponse(
    case "recordCommunication":{
     const adminEvent=eventArtistFormEvent(fd)
     if(adminEvent)await administrative(client,actor,req.signal,true)
-    const booking=uuid(fd.get("id")).toLowerCase(),kind=str(fd,"kind"),details=str(fd,"details")
+    const booking=uuid(artistAgreementField(fd,"id")).toLowerCase()
+    const kind=artistAgreementField(fd,"kind")?.trim()??"",details=artistAgreementField(fd,"details")?.trim()??""
     if(!["email_sent","reply_received","follow_up"].includes(kind)||details.length<3||details.length>1500)
      throw Error("Invalid communication")
     const bookingQuery=client.from("admin_artist_bookings").select("id,event_id,status,follow_up_at").eq("id",booking)

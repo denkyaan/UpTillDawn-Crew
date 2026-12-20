@@ -53,7 +53,8 @@ function memoryIndexedDB(){
          if(!hold)return read(load)
          heldQueueReads.delete(names)
          const result={}
-         hold.wait.resolve(()=>{result.result=load();result.onsuccess?.()})
+         const deliver=()=>{result.result=load();result.onsuccess?.()}
+         hold.wait.resolve(Object.assign(()=>{deliver();tx.oncomplete?.()},{deliver,abort:()=>tx.onabort?.()}))
          return result
         },
         getAllKeys(){return read(()=>[...rows.keys()])},
@@ -64,7 +65,7 @@ function memoryIndexedDB(){
        queueMicrotask(()=>{result.result=get();result.onsuccess?.()})
        return result
       }
-      setImmediate(()=>tx.oncomplete?.())
+      if(!hold)setImmediate(()=>tx.oncomplete?.())
       return tx
      }
     }
@@ -112,7 +113,7 @@ test('stalled offline queue lookups release same-page retry and late reads never
   const finish=await wait.promise
   t.mock.timers.tick(2500)
   await assert.rejects(pending,{name:'TimeoutError'})
-  finish()
+  finish.deliver()
   assert.equal((await queue.queued(a))[0].id,id)
   assert.deepEqual(x.calls,[])
  }
@@ -1392,4 +1393,28 @@ test('disconnecting before a local queue is ready keeps work untouched without c
   const after=await Promise.all([queue.queued(a),queue.queuedUploads(a)])
   assert.deepEqual(after.map(section=>section.map(row=>[row.id,row.attempts,row.error])),before.map(section=>section.map(row=>[row.id,row.attempts,row.error])))
  })
+})
+
+test('Original queue never exposes a provisional snapshot when the IndexedDB read transaction aborts',async t=>{
+ const x=setup(t)
+ const operation=await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'})
+ const upload=await queue.enqueueIncidentPhoto(a,{message:'Synthetic incident'},new File(['fixture'],'fixture.png',{type:'image/png'}))
+ for(const [store,observe,expected] of [
+  ['operations',()=>queue.queued(a),operation],['uploads',()=>queue.queuedUploads(a),upload],
+ ]){
+  const wait=Promise.withResolvers()
+  x.db.heldQueueReads.set(store,{wait})
+  let settled=false
+  const result=observe()
+  void result.then(()=>{settled=true},()=>{settled=true})
+  const read=await wait.promise
+  read.deliver()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(settled,false)
+  const rejected=assert.rejects(result,/OFFLINE_QUEUE_READ_ABORTED/)
+  read.abort()
+  await rejected
+  assert.deepEqual((await observe()).map(item=>item.id),[expected])
+ }
+ assert.deepEqual(x.calls,[])
 })
