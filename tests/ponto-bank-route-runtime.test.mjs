@@ -32,7 +32,7 @@ const row={id:tx,type:'transaction',relationships:{account:{data:{type:'account'
 
 async function invoke({method='POST',body=JSON.stringify({accountId:account}),headers={},status,
  managed=config,accounts=[{type:'account',id:account,attributes:{iban:'not returned'}}],
- moves=[row],next=null,receipt={inserted:1,skipped:0},rpcError,tokenResponse,accountsResponse,movesResponse,write,signal}={}){
+ moves=[row],next=null,receipt={inserted:1,skipped:0},rpcError=null,tokenResponse,accountsResponse,movesResponse,write,signal}={}){
  const calls=[],writes=[]
  const db={rpc(name,args){writes.push([name,args]);return write?write():Promise.resolve({data:receipt,error:rpcError})}}
  globalThis.pontoRouteFixture={access:status?{ok:false,status}:{ok:true,db},settings:async(client,provider)=>{
@@ -118,6 +118,9 @@ test('Original Ponto fetches one page and only confirms the exact receipt counts
   [{receipt:null},503,{error:'unexpected_import_result'}],
   [{receipt:{inserted:0,skipped:0}},503,{error:'unexpected_import_result'}],
   [{receipt:{inserted:-1,skipped:2}},503,{error:'unexpected_import_result'}],
+  [{rpcError:false},503,{error:'unexpected_import_result'}],
+  [{rpcError:{code:'HTTP_503'}},503,{error:'unexpected_import_result'}],
+  [{rpcError:{code:'22023'}},422,{error:'import_rejected'}],
   [{rpcError:{code:'23505'}},409,{error:'conflicting_transaction'}],
   [{rpcError:{code:'42501'}},403,{error:'access_denied'}]
  ]){
@@ -202,3 +205,17 @@ for(const stop of ['cancel','deadline']){
   }finally{t.mock.timers.reset()}
  })
 }
+
+test('Original Ponto refuses uncertain write receipts and invalid booking times without duplicating writes',async()=>{
+ const unknown=await invoke({write:()=>Promise.resolve({data:{inserted:1,skipped:0}})})
+ assert.deepEqual([unknown.status,unknown.body,unknown.writes.length],
+  [503,{error:'unexpected_import_result'},1])
+ for(const valueDate of ['2026-11-23T24:00:00Z','2026-11-23T10:30:00','2026-11-23T10:30:00+15:00']){
+  const invalid=await invoke({moves:[{...row,attributes:{...row.attributes,valueDate}}]})
+  assert.deepEqual([invalid.status,invalid.body,invalid.writes],[422,{error:'ponto_data_incompatible'},[]])
+ }
+ const local=await invoke({moves:[{...row,attributes:{...row.attributes,valueDate:'2026-11-23T00:00:01.123456+01:00'}}]})
+ assert.equal(local.status,200)
+ assert.equal(local.writes.length,1)
+ assert.equal(local.writes[0][1].p_rows[0].bookedOn,'2026-11-23')
+})

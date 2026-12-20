@@ -32,7 +32,7 @@ function request(body,headers={}){
   body:JSON.stringify(body)
  })
 }
-function network(next=null){
+function network(next=null,valueDate="2026-11-23T10:30:00Z"){
  const seen=[]
  const previous=globalThis.fetch
  globalThis.fetch=async(url,options)=>{
@@ -46,7 +46,7 @@ function network(next=null){
    return Response.json({data:[{type:"transaction",id:transaction,relationships:{
     account:{data:{type:"account",id:account}}
    },attributes:{
-    currency:"EUR",amount:12.50,valueDate:"2026-11-23T10:30:00Z",
+    currency:"EUR",amount:12.50,valueDate,
     description:"Validated transaction",remittanceInformation:"123456"
    }}],links:{next}})
   throw Error("Unrecognized provider target "+target)
@@ -281,7 +281,7 @@ test('Main Ponto releases an interrupted booked page without attempting import',
 
 test('Ponto reports the exact audited import refusal without repeating the request',async()=>{
  for(const [code,status,error] of [
-  ['23505',409,'conflicting_transaction'],['42501',403,'access_denied'],['OTHER',422,'import_rejected'],
+  ['23505',409,'conflicting_transaction'],['42501',403,'access_denied'],['22023',422,'import_rejected'],['OTHER',503,'unexpected_import_result'],
  ]){
   const fixture=await makeFixture({writeError:{code}}),net=network()
   try{
@@ -342,4 +342,81 @@ test("Ponto aborts an unreadable or oversized import request before opening cred
   assert.deepEqual(f.calls.map(x=>x.name),["upt_can_manage_integrations"])
  }
  assert.equal(network.mock.callCount(),0)
+})
+
+for(const valueDate of ['2026-11-23T24:00:00Z','2026-11-23T10:30:00','2026-11-23T10:30:00+15:00']){
+ test('Ponto import cannot create a bank posting for an invalid booking time '+valueDate,async t=>{
+  const f=await makeFixture(),net=network(null,valueDate)
+  t.after(net.restore)
+  const result=await nativePontoPost(f.db,request({accountId:account}),env)
+  assert.equal(result.status,422)
+  assert.deepEqual(await result.json(),{error:'ponto_data_incompatible'})
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_can_manage_integrations','upt_integration_credentials'])
+ })
+}
+
+test('Ponto distinguishes confirmed database rejection from an unknown import result and never repeats it',async t=>{
+ const net=network()
+ t.after(net.restore)
+ for(const [reply,status,error] of [
+  [{data:{inserted:1,skipped:0}},503,'unexpected_import_result'],
+  [{data:{inserted:1,skipped:0},error:false},503,'unexpected_import_result'],
+  [{data:{inserted:1,skipped:0},error:{code:'HTTP_503'}},503,'unexpected_import_result'],
+  [{data:null,error:{code:'23505'}},409,'conflicting_transaction'],
+  [{data:null,error:{code:'42501'}},403,'access_denied'],
+  [{data:null,error:{code:'22023'}},422,'import_rejected'],
+ ]){
+  const f=await makeFixture()
+  const db={rpc(name,args){if(name==='upt_admin_import_bank_statement_transactions'){
+   f.calls.push({name,args})
+   return Promise.resolve(reply)
+  }
+  return f.db.rpc(name,args)}}
+  const result=await nativePontoPost(db,request({accountId:account}),env)
+  assert.equal(result.status,status)
+  assert.deepEqual(await result.json(),{error})
+  assert.equal(f.calls.filter(x=>x.name==='upt_admin_import_bank_statement_transactions').length,1)
+ }
+})
+
+test('Ponto rejects incomplete or malformed booked pages before touching the local bank register',async t=>{
+ const base={type:'transaction',id:transaction,relationships:{account:{data:{type:'account',id:account}}},
+  attributes:{currency:'EUR',amount:12.50,valueDate:'2026-11-23T10:30:00Z'}}
+ const a=base.attributes
+ const input=(change)=>({...base,attributes:{...a,...change}})
+ for(const [label,payload] of [
+  ['absence',null],
+  ['missing data',{}],
+  ['oversized batch',{data:Array(101).fill(base)}],
+  ['non-object row',{data:[[]]}],
+  ['duplicate row',{data:[base,base]}],
+  ['pending instead of booked',{data:[{...base,type:'pendingTransaction'}]}],
+  ['unattributed row',{data:[{...base,relationships:null}]}],
+  ['missing account type',{data:[{...base,relationships:{account:{data:{id:account}}}}]}],
+  ['invalid attributes',{data:[{...base,attributes:[]}]}],
+  ['non-EUR currency',{data:[input({currency:'USD'})]}],
+  ['text amount',{data:[input({amount:'12.50'})]}],
+  ['fractional cents',{data:[input({amount:12.503})]}],
+  ['zero movement',{data:[input({amount:0})]}],
+  ['object remittance',{data:[input({remittanceInformation:{reference:'invoice'}})]}],
+  ['multiline remittance',{data:[input({remittanceInformation:'payment\nfor invoice'})]}],
+  ['oversized description',{data:[input({description:'x'.repeat(401)})]}],
+  ['missing booking date',{data:[input({valueDate:null})]}],
+  ['empty continuation',{data:[],links:{next:'https://fixture.invalid/untrusted'}}],
+ ])await t.test(label,async q=>{
+  const f=await makeFixture()
+  const provider=q.mock.method(globalThis,'fetch',async target=>{
+   const url=new URL(target)
+   assert.equal(url.origin,'https://api.myponto.com','do not follow fixture link URLs')
+   if(url.pathname==='/oauth2/token')return Response.json({access_token:'access-token-1234567',scope:'ai pi'})
+   if(url.pathname==='/accounts')return Response.json({data:[{id:account,type:'account'}]})
+   assert.equal(url.pathname,'/accounts/'+account+'/transactions')
+   return Response.json(payload)
+  })
+  const result=await nativePontoPost(f.db,request({accountId:account}),env)
+  assert.equal(result.status,422)
+  assert.deepEqual(await result.json(),{error:'ponto_data_incompatible'})
+  assert.equal(provider.mock.callCount(),3)
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_can_manage_integrations','upt_integration_credentials'])
+ })
 })

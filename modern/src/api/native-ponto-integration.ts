@@ -109,11 +109,15 @@ export async function nativePontoPost(db:Db,request:Request,env:Env):Promise<Res
   const imported=await withRequestDeadline(importReceiptDeadlineMs,signal=>singleIntegrationRead(
    db.rpc("upt_admin_import_bank_statement_transactions",{p_rows:page.rows}),signal),request.signal)
    .catch(()=>null)
-  if(!imported)return response({error:"unexpected_import_result"},503)
-  const {data:result,error}=imported
-  if(error)return response({error:error.code==="23505"?"conflicting_transaction":
-   error.code==="42501"?"access_denied":"import_rejected"},
-   error.code==="23505"?409:error.code==="42501"?403:422)
+  const error=imported?.error
+  if(error!==null){
+   const code=error?.code
+   if(code==="23505")return response({error:"conflicting_transaction"},409)
+   if(code==="42501")return response({error:"access_denied"},403)
+   if(code==="22023")return response({error:"import_rejected"},422)
+   return response({error:"unexpected_import_result"},503)
+  }
+  const result=imported?.data
   const item=result&&typeof result==="object"&&!Array.isArray(result)?
    result as Record<string,unknown>:null
   const inserted=item?.inserted,skipped=item?.skipped

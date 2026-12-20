@@ -100,3 +100,16 @@ test("Batch continuation and final accounting remain deliberate operator actions
  assert.match(handler,/upt_is_admin/)
  assert.match(handler,/upt_admin_post_bank_statement_payment/)
 })
+
+test('Ponto validates the actual instant and preserves the local booking day rather than the UTC day',()=>{
+ const attributes=movement().attributes
+ for(const valueDate of ['2026-11-13T24:00:00Z','2026-11-13T09:00:00','2026-11-13T09:00:00+15:00',
+  '2026-11-13T09:00:00\nZ','0000-11-13T09:00:00Z']){
+  assert.throws(()=>normalizePontoTransactions(body([movement({attributes:{...attributes,valueDate}})]),account),
+   {message:'invalid_ponto_booking_date'},valueDate)
+ }
+ for(const valueDate of ['2026-11-13T00:03:00.123456+01:00','2026-11-13T23:59:59-05:00']){
+  const result=normalizePontoTransactions(body([movement({attributes:{...attributes,valueDate}})]),account)
+  assert.equal(result.rows[0].bookedOn,'2026-11-13')
+ }
+})

@@ -3,10 +3,10 @@
  * Provider account IDs form part of the deduplication key.
  */
 import type {BankStatementImportRow} from "./bank-statement-import"
+import {normalizeSalesCsvTimestamp} from "./ticket-import.ts"
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const money=/^-?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,2})?$/
-const iso=/^\d{4}-\d{2}-\d{2}T/
 const controls=/[\u0000-\u001f\u007f]/
 const safeText=(raw:unknown,max:number):string=>{
  if(raw===null||raw===undefined)return ""
@@ -14,11 +14,12 @@ const safeText=(raw:unknown,max:number):string=>{
  return raw.trim()
 }
 function bookedOn(value:unknown):string{
- if(typeof value!=="string"||!iso.test(value)||!Number.isFinite(Date.parse(value)))throw Error("invalid_ponto_booking_date")
- const date=value.slice(0,10)
- if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+"T00:00:00Z"))||
-   new Date(date+"T00:00:00Z").toISOString().slice(0,10)!==date)throw Error("invalid_ponto_booking_date")
- return date
+ // The bank register uses the booking date in the timestamp's own timezone.
+ // Validate the instant without replacing that date with the UTC day.
+ if(typeof value!=="string"||value.length>40||
+   !normalizeSalesCsvTimestamp(value.replace(/(\.\d{3})\d+(?=Z|[+-]\d{2}:\d{2}$)/,"$1")))
+  throw Error("invalid_ponto_booking_date")
+ return value.slice(0,10)
 }
 function cents(value:unknown):number{
  if(typeof value!=="number"||!Number.isFinite(value)||!money.test(String(value))||value===0)throw Error("invalid_ponto_amount")

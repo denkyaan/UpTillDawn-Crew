@@ -83,10 +83,15 @@ export async function POST(request:Request){
    const single=query.retry?.(false)??query
    return single.abortSignal?.(signal)??single
   },request.signal).catch(()=>null)
-  if(!imported)return reply({error:"unexpected_import_result"},503)
-  const {data:result,error}=imported
-  if(error)return reply({error:error.code==="23505"?"conflicting_transaction":
-   error.code==="42501"?"access_denied":"import_rejected"},error.code==="23505"?409:error.code==="42501"?403:422)
+  const error=imported?.error
+  if(error!==null){
+   const code=error?.code
+   if(code==="23505")return reply({error:"conflicting_transaction"},409)
+   if(code==="42501")return reply({error:"access_denied"},403)
+   if(code==="22023")return reply({error:"import_rejected"},422)
+   return reply({error:"unexpected_import_result"},503)
+  }
+  const result=imported?.data
   if(!result||typeof result!=="object"||!("inserted" in result)||!("skipped" in result))
    return reply({error:"unexpected_import_result"},503)
   const inserted=typeof result.inserted==="number"?result.inserted:NaN
