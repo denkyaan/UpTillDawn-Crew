@@ -43,6 +43,13 @@ const server=createServer(async(req,res)=>{
  if(url.pathname==='/fixture.js'){res.setHeader('content-type','text/javascript; charset=utf-8');return res.end(bundle)}
  if(url.pathname==='/api/god/sql')return json({connected:false})
  if(url.pathname==='/api/god/source'){
+  if(url.searchParams.get('purpose')==='proposal'){
+   assert.equal(url.searchParams.get('ref'),'a'.repeat(40))
+   if(url.searchParams.get('action')==='file'){
+    assert.equal(url.searchParams.get('path'),'components/fixture-proposal.tsx')
+    return json({content:'export const fixtureValue = 1'})
+   }
+  }
   return json({head:'a'.repeat(40),files:[],connected:true,credentialStored:true,managedReadStatus:'not-configured'})
  }
  if(url.pathname==='/api/god/error-reports'&&req.method==='GET'){
@@ -77,7 +84,9 @@ const server=createServer(async(req,res)=>{
   const chunks=[]
   for await(const part of req)chunks.push(part)
   posts.push(JSON.parse(Buffer.concat(chunks).toString()))
-  return json({base:'a'.repeat(40),selectedFiles:[],title:'Fixture only',answer:'No action outside fixture',changes:[]})
+  return json({base:'a'.repeat(40),selectedFiles:['components/fixture-proposal.tsx'],
+   title:'Fixture only',answer:'No action outside fixture',sourceSelection:'Exact synthetic source',
+   changes:[{path:'components/fixture-proposal.tsx',content:'export const fixtureValue = 2'}]})
  }
  if(url.pathname.startsWith('/api/'))return json({error:'unexpected fixture route'},404)
  const locale=['nl','en','fr','de'].includes(url.searchParams.get('locale'))?url.searchParams.get('locale'):'nl'
