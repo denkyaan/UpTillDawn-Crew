@@ -3,6 +3,7 @@ import { Clock3, ShieldCheck } from 'lucide-react'
 import { createClient } from '@/lib/supabase/crew-server'
 import { signOut } from '@/lib/actions/auth'
 import { requestUiLocale } from '@/lib/server-locale'
+import { requestQueryOnce, withRequestDeadline } from '@/lib/request-deadline'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 
@@ -52,14 +53,29 @@ function ApprovalRecovery({copy}:{copy:(typeof COPY)[keyof typeof COPY]}){
 
 export default async function PendingApprovalPage() {
   const copy = COPY[await requestUiLocale()]
-  const supabase = await createClient()
-  const {data:{user},error:userError} = await supabase.auth.getUser()
-  if(userError?.name==='AuthRetryableFetchError')return <ApprovalRecovery copy={copy}/>
-  if (!user) redirect('/login')
+  const status = await withRequestDeadline(3400, async signal => {
+    const supabase = await createClient()
+    signal.throwIfAborted()
+    const result = await supabase.auth.getUser()
+    signal.throwIfAborted()
+    const user = result?.data?.user
+    if (!user) {
+      const confirmedSignedOut = result?.data?.user === null &&
+        (result.error === null || result.error?.name === 'AuthSessionMissingError')
+      return confirmedSignedOut ? { state: 'signed-out' } as const : null
+    }
+    if (result.error !== null || !user.id) return null
 
-  const { data: rows, error } = await supabase.rpc('upt_current_session_context')
-  const profile = error ? null : rows?.find(row => row.id === user.id)
-  if(!profile)return <ApprovalRecovery copy={copy}/>
+    const { data: rows, error } = await requestQueryOnce(supabase.rpc('upt_current_session_context'), signal)
+    if (error !== null || !Array.isArray(rows)) return null
+    const profile = rows.find(row => row?.id === user.id)
+    if (!profile || typeof profile.account_blocked !== 'boolean' ||
+        typeof profile.approved !== 'boolean' || typeof profile.is_owner !== 'boolean') return null
+    return { state: 'verified', profile } as const
+  }).catch(() => null)
+  if (!status) return <ApprovalRecovery copy={copy}/>
+  if (status.state === 'signed-out') redirect('/login')
+  const { profile } = status
   if (profile.account_blocked && !profile.is_owner) redirect('/disabled')
   if (profile.approved || profile.is_owner) redirect('/')
 
