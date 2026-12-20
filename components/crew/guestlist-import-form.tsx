@@ -30,6 +30,13 @@ const fileUnavailable={
  de:'Die Importdatei konnte nicht gelesen werden. Wähle die Datei erneut aus.',
 } as const
 
+const duplicateColumn={
+ nl:'Dubbele kolom in het importbestand: geef elke kolom een unieke naam.',
+ fr:'Colonne en double : donnez un nom unique à chaque colonne.',
+ en:'Duplicate column: give each column a unique name.',
+ de:'Doppelte Spalte: Gib jeder Spalte einen eindeutigen Namen.',
+} as const
+
 export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale?:SupportedUiLocale}){
   const fields=guestlistFieldCopy[locale],helpId=useId()
   const [busy,setBusy]=useState(false)
@@ -62,6 +69,10 @@ export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale
       }
       if(response.status===503&&payload?.code==='guestlist_file_unreadable'){
         setMessage(fileUnavailable[locale])
+        return
+      }
+      if(response.status===400&&payload?.code==='guestlist_duplicate_column'){
+        setMessage(duplicateColumn[locale])
         return
       }
       const notStarted=response.status===503&&

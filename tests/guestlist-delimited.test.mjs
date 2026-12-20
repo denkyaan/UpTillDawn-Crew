@@ -33,3 +33,11 @@ test('guestlist positional rows do not turn artist or guest types into headers',
   assert.equal(hasGuestlistHeader(first),true)
  }
 })
+
+test('repeated column values never erase or silently replace a confirmed entry',async()=>{
+ const {guestlistCellValues}=await import('../lib/events/guestlist-delimited.ts')
+ assert.equal(guestlistCellValues(['naam','naam'],['Eerste','']).naam,'Eerste')
+ assert.equal(guestlistCellValues(['naam','naam'],['','Tweede']).naam,'Tweede')
+ assert.equal(guestlistCellValues(['naam','naam'],['Eerste',' Eerste ']).naam,'Eerste')
+ assert.throws(()=>guestlistCellValues(['naam','naam'],['Eerste','Tweede']),/Dubbele kolom/)
+})

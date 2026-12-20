@@ -348,3 +348,17 @@ test('structured guestlist extraction defaults absent counts but does not coerce
   ])
  }
 })
+
+test('guestlist rejects conflicting duplicated columns before importing any guest',async()=>{
+ const rows=[['Naam','Naam','Plaatsen'],['Fictieve gast','','1'],['Eerste naam','Andere naam','3']]
+ for(const file of [
+  new File([rows.map(row=>row.join(';')).join('\n')],'guests.csv',{type:'text/csv'}),
+  new File([buildXlsx([{name:'Guestlist',rows}])],'guests.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),
+ ]){
+  const f=db()
+  const response=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)))
+  assert.equal(response.status,400,file.name)
+  assert.match((await response.json()).error,/Dubbele kolom/)
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
+ }
+})

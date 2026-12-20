@@ -2,7 +2,7 @@ import {getCloudflareContext} from '@opennextjs/cloudflare'
 import ExcelJS from 'exceljs'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
-import {hasGuestlistHeader,parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
+import {GuestlistDuplicateColumn,guestlistCellValues,hasGuestlistHeader,parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from '@/lib/events/guestlist-import-receipt'
 import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../../lib/events/guestlist-import-access.ts'
@@ -71,11 +71,7 @@ function rowsFromMatrix(matrix:string[][]){
     ? first.map((value,index)=>value||'column_'+index)
     : ['name','type','spots','drinks','notes','hospitality_notes']
   const data=hasHeader?matrix.slice(1):matrix
-  return data.map(values=>{
-    const row:Record<string,string>={}
-    headers.forEach((header,index)=>{row[header]=values[index]||''})
-    return mapRow(row)
-  }).filter(row=>row.name)
+  return data.map(values=>mapRow(guestlistCellValues(headers,values))).filter(row=>row.name)
 }
 
 function parseAiJson(raw:unknown){
@@ -241,6 +237,7 @@ export async function POST(request:Request){
     return result.kind==='confirmed'?reply(result.receipt):reply({error:missingGuestlistImportReceipt},502)
   }catch(error){
     if(error instanceof GuestlistLocalReadUnavailable)return reply({error:error.message,code:'guestlist_file_unreadable'},503)
-    return reply({error:error instanceof Error?error.message:'Guestlist kon niet worden geïmporteerd.'},error instanceof GuestlistDocumentUnavailable?503:400)
+    if(error instanceof GuestlistDuplicateColumn)return reply({error:error.message,code:'guestlist_duplicate_column'},400)
+ return reply({error:error instanceof Error?error.message:'Guestlist kon niet worden geïmporteerd.'},error instanceof GuestlistDocumentUnavailable?503:400)
   }
 }

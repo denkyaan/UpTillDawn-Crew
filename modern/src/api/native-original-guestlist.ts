@@ -6,7 +6,7 @@ import {inflateRawSync} from "node:zlib"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
 import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from "../../../lib/events/guestlist-document-read.ts"
-import {hasGuestlistHeader,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
+import {GuestlistDuplicateColumn,guestlistCellValues,hasGuestlistHeader,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from "../../../lib/events/guestlist-import-receipt.ts"
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../lib/events/guestlist-import-access.ts'
 import {requestHasSameOrigin} from "../../../lib/request-origin.ts"
@@ -42,11 +42,7 @@ function matrixRows(matrix:string[][]):Entry[]{
   first.map((v,i)=>v||"column_"+i):
   ["name","type","spots","drinks","notes","hospitality_notes"]
  const values=hasHeader?matrix.slice(1):matrix
- return values.map(cols=>{
-  const row:Row={}
-  headers.forEach((header,i)=>{row[header]=cols[i]||""})
-  return mapRow(row)
- }).filter(x=>x.name)
+ return values.map(cols=>mapRow(guestlistCellValues(headers,cols))).filter(x=>x.name)
 }
 type Part={name:string;method:number;compressed:number;uncompressed:number;offset:number}
 function zipFiles(bytes:Buffer):Map<string,Part>{
@@ -254,6 +250,7 @@ export async function nativeGuestlistImport(db:Pick<SupabaseClient,"rpc">,userId
   return result.kind==="confirmed"?reply(result.receipt):reply({error:missingGuestlistImportReceipt},502)
  }catch(error){
   if(error instanceof GuestlistLocalReadUnavailable)return reply({error:error.message,code:"guestlist_file_unreadable"},503)
-  return reply({error:error instanceof Error?error.message:"Guestlist kon niet worden geïmporteerd."},error instanceof GuestlistDocumentUnavailable?503:400)
+  if(error instanceof GuestlistDuplicateColumn)return reply({error:error.message,code:'guestlist_duplicate_column'},400)
+ return reply({error:error instanceof Error?error.message:"Guestlist kon niet worden geïmporteerd."},error instanceof GuestlistDocumentUnavailable?503:400)
  }
 }

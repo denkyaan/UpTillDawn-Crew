@@ -158,6 +158,14 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   assert.match((await malformed.json()).error,/aanhalingstekens/)
   assert.equal(writes.length,2)
   for(const [label,submit] of [['Next',POST],['Main',request=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,request)]]){
+   const beforeHeaders=writes.length
+   const conflict=await submit(request('Naam;Naam;Plaatsen\nEnige gast;;1\nEerste naam;Andere naam;2'))
+   assert.equal(conflict.status,400,label)
+   assert.match((await conflict.json()).error,/Dubbele kolom/)
+   assert.equal(writes.length,beforeHeaders,label)
+   const unambiguous=await submit(request('Naam;Naam;Plaatsen\nFictieve gast;;2'))
+   assert.equal(unambiguous.status,200,label)
+   assert.equal(writes.at(-1).p_entries[0].name,'Fictieve gast',label)
    receipt={inserted:2,duplicates:0,supplemented:0};validated=false
    const headerless=await submit(request('DJ Mira;artist;2;Water;Stage\nCrew Jade;gast;1;Tea;Entrance'))
    assert.equal(headerless.status,200,label)

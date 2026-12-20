@@ -78,7 +78,8 @@ try{
    const view=origin+"/?lang="+locale
    await evidence?.start(page)
    await page.goto(view)
-   const file=page.locator('input[type="file"]'),button=page.getByRole("button",{name:"DOCUMENT IMPORTEREN",exact:true}),startWrites=writes.length,startSubmits=submits.length
+   const file=page.locator('input[type="file"]'),button=page.getByRole("button",{name:"DOCUMENT IMPORTEREN",exact:true}),startWrites=writes.length
+   let startSubmits=submits.length
    await file.setInputFiles({name:"guestlist.csv",mimeType:"text/csv",buffer:Buffer.from('name,spots\nGood,2\n"unclosed,1')})
    await button.click()
    const [uncertain,check]=recovery[locale]
@@ -99,6 +100,21 @@ try{
    await page.getByText(feedback,{exact:true}).waitFor()
    assert.equal(writes.length,startWrites)
    assert.equal(submits.length,startSubmits+1)
+   const duplicateFeedback={
+    nl:"Dubbele kolom in het importbestand: geef elke kolom een unieke naam.",
+    fr:"Colonne en double : donnez un nom unique à chaque colonne.",
+    en:"Duplicate column: give each column a unique name.",
+    de:"Doppelte Spalte: Gib jeder Spalte einen eindeutigen Namen.",
+   }[locale]
+   await file.setInputFiles({name:"duplicate.csv",mimeType:"text/csv",buffer:Buffer.from("naam;naam;plaatsen\nEerste;Tweede;1")})
+   await button.click()
+   await page.getByText(duplicateFeedback,{exact:true}).waitFor()
+   assert.equal(await button.isEnabled(),true)
+   assert.equal(await file.evaluate(input=>input.files[0]?.name),"duplicate.csv")
+   assert.equal(page.url(),view)
+   assert.equal(writes.length,startWrites)
+   assert.equal(submits.length,startSubmits+2)
+   startSubmits++
    const emptyFeedback={
     nl:"Geen bruikbare guestlistregels gevonden.",fr:"Aucune ligne de guestlist exploitable trouvée.",
     en:"No usable guestlist rows found.",de:"Keine brauchbaren Gästelistenzeilen gefunden.",

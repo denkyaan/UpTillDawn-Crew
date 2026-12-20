@@ -50,3 +50,19 @@ export function hasGuestlistHeader(first:readonly string[]):boolean{
  if(name&&defaultGuestlistKinds.has(kind)&&(/^\d+$/.test(spots??'')||(!spots&&!guestlistHeaderNames.has(name))))return false
  return first.some(value=>guestlistHeaderNames.has(value))
 }
+
+export class GuestlistDuplicateColumn extends Error{
+ constructor(){super('Dubbele kolom in het importbestand: geef elke kolom een unieke naam.')}
+}
+
+/** Do not silently replace an earlier named column with a repeated one. */
+export function guestlistCellValues(headers:readonly string[],values:readonly string[]):Record<string,string>{
+ const row=Object.create(null) as Record<string,string>
+ for(const [index,header] of headers.entries()){
+  const value=values[index]??''
+  const previous=row[header]?.trim()
+  if(previous&&value.trim()&&previous!==value.trim())throw new GuestlistDuplicateColumn()
+  if(!previous)row[header]=value
+ }
+ return row
+}
