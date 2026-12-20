@@ -71,6 +71,12 @@ const publicationCopy={
  en:['Publication not confirmed. Refresh the status before publishing again.','Merged into Main. Production is unchanged.'],
  de:['Veröffentlichung nicht bestätigt. Aktualisiere den Status vor einem erneuten Versuch.','In Main zusammengeführt. Produktion bleibt unverändert.'],
 } as const
+const restoreUnconfirmedCopy={
+ nl:'Herstelvoorstel niet bevestigd. Controleer de open voorstellen voordat je opnieuw opslaat.',
+ fr:'Proposition de restauration non confirmée. Vérifiez les propositions ouvertes avant de réessayer.',
+ en:'Restore proposal was not confirmed. Check open proposals before trying again.',
+ de:'Wiederherstellungsvorschlag nicht bestätigt. Prüfe offene Vorschläge, bevor du es erneut versuchst.',
+} as const
 const sourceFileCopy={
  nl:{loading:'Bestand ophalen…',failed:'Het bestand kon niet worden geladen.',retry:'Bestand opnieuw ophalen'},
  en:{loading:'Loading file…',failed:'The file could not be loaded.',retry:'Retry loading file'},
@@ -286,8 +292,8 @@ export function GodStudio(){
   const [history,setHistory]=useState<Commit[]>([])
   const [historyState,setHistoryState]=useState<'idle'|'loading'|'ready'|'failed'>('idle')
   const [pulls,setPulls]=useState<Pull[]>([])
-  const [publicationUnconfirmed,setPublicationUnconfirmed]=useState(false)
-  const publicationInFlight=useRef(false)
+  const [versionUnconfirmed,setVersionUnconfirmed]=useState<"publish"|"restore"|null>(null)
+  const versionWriteInFlight=useRef(false)
   const [pullChecks,setPullChecks]=useState<PullChecks|null>(null)
   const [credential,setCredential]=useState('')
   const [databaseKey,setDatabaseKey]=useState('')
@@ -585,13 +591,13 @@ export function GodStudio(){
       const data=await withRequestDeadline(12_000,signal=>api<unknown>('/api/god/source?action=history',undefined,'GET',signal))
       const verified=readGodStudioHistory(data)
       if(!verified)throw Error('Unconfirmed history')
-      setHistory(verified.commits);setPulls(verified.pulls);setHistoryState('ready');setPublicationUnconfirmed(false)
+      setHistory(verified.commits);setPulls(verified.pulls);setHistoryState('ready');setVersionUnconfirmed(null)
       return true
     }catch{setHistoryState('failed');return false}
   }
   async function publishVersion(pull:Pull){
-    if(publicationInFlight.current||publicationUnconfirmed||!connected||historyState!=='ready')return
-    publicationInFlight.current=true
+    if(versionWriteInFlight.current||versionUnconfirmed||!connected||historyState!=='ready')return
+    versionWriteInFlight.current=true
     try{
       const data=await withRequestDeadline(25_000,signal=>api<{ok?:unknown;sha?:unknown}>(
         '/api/god/source',{action:'publish',number:pull.number,sha:pull.head.sha},'POST',signal))
@@ -601,8 +607,26 @@ export function GodStudio(){
       await Promise.all([loadHistory(),load().catch(()=>{})])
     }catch(error){
       if(error instanceof MakerRequestError&&[400,401,403,409,428].includes(error.status))throw error
-      setPublicationUnconfirmed(true)
-    }finally{publicationInFlight.current=false}
+      setVersionUnconfirmed("publish")
+    }finally{versionWriteInFlight.current=false}
+  }
+  async function createRestoreProposal(){
+    const latest=history[0]?.sha
+    if(versionWriteInFlight.current||versionUnconfirmed||!connected||historyState!=='ready'||
+      !latest||!history.some(commit=>commit.sha===restore))return
+    versionWriteInFlight.current=true
+    try{
+      const data=await withRequestDeadline(25_000,signal=>api<unknown>(
+        '/api/god/source',{action:'restore',target:restore,base:latest},'POST',signal))
+      const receipt=readGodProposalSaveReceipt(data,STUDIO_REPOSITORY)
+      if(!receipt)throw new Error()
+      setProposal(receipt)
+      setRestore('')
+      await loadHistory()
+    }catch(error){
+      if(error instanceof MakerRequestError&&[400,401,403,409,428].includes(error.status))throw error
+      setVersionUnconfirmed("restore")
+    }finally{versionWriteInFlight.current=false}
   }
   async function askAi(){
     if(!fileReady)return
@@ -947,7 +971,7 @@ export function GodStudio(){
     {tab==='sql'&&<GodSqlEditor key={environment} environment={environment}/>}
     {tab==='roles'&&<GodModeEditor/>}
     {tab==='versions'&&<section className="space-y-4"><h2 className="text-xl font-black">{releasePanel.heading}</h2><p className="text-sm text-muted-foreground">{releasePanel.help}</p><button disabled={busy} onClick={()=>void action(loadHistory)} className="rounded-xl border px-4 py-2">{checksCopy.refresh}</button>
-      {publicationUnconfirmed&&<p role="status" className="rounded border border-amber-500/40 p-3 text-sm">{publicationCopy[locale][0]}</p>}
+      {versionUnconfirmed&&<p role="status" className="rounded border border-amber-500/40 p-3 text-sm">{versionUnconfirmed==='restore'?restoreUnconfirmedCopy[locale]:publicationCopy[locale][0]}</p>}
       {historyState==='failed'&&<p role="status" className="rounded border border-amber-500/40 p-3 text-sm">{historyFailureCopy[locale]}</p>}
       {proposal&&<a href={proposal.url} target="_blank" rel="noreferrer" className="block text-violet-400 underline">{releasePanel.last(proposal.number)}</a>}
       {pulls.map(p=>{
@@ -957,7 +981,7 @@ export function GodStudio(){
           <p className="font-mono text-xs">{p.head.sha.slice(0,8)}</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={busy} onClick={()=>void action(()=>loadPullChecks(p))} className="rounded-xl border px-4 py-2">{checksCopy.check}</button>
-            <button disabled={busy||!connected||publicationUnconfirmed||historyState!=='ready'} onClick={()=>void action(()=>publishVersion(p))} className="rounded-xl bg-violet-600 px-4 py-2 font-bold text-white disabled:opacity-50">{releasePanel.publish}</button>
+            <button disabled={busy||!connected||!!versionUnconfirmed||historyState!=='ready'} onClick={()=>void action(()=>publishVersion(p))} className="rounded-xl bg-violet-600 px-4 py-2 font-bold text-white disabled:opacity-50">{releasePanel.publish}</button>
           </div>
           {result&&<div role="status" className="space-y-2 text-sm">
             {result.state==='loading'?checksCopy.loading:result.state==='failed'?checksCopy.failed:
@@ -965,7 +989,7 @@ export function GodStudio(){
           </div>}
         </article>
       })}
-      <h3 className="pt-3 font-black">{releasePanel.history}</h3>{history.map(c=><article key={c.sha} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"><div><a href={c.html_url} target="_blank" rel="noreferrer" className="text-sm font-bold underline">{c.commit.message.split('\n')[0]}</a><p className="text-xs text-muted-foreground">{c.sha.slice(0,8)} · {new Date(c.commit.author.date).toLocaleString(releasePanel.dateLocale)}</p></div><button disabled={busy||!connected||historyState!=='ready'} onClick={()=>setRestore(c.sha)} className="rounded border px-3 py-2 text-xs">{releasePanel.restore}</button></article>)}{restore&&<div className="space-y-2 rounded-xl border border-amber-500 p-4"><p>{releasePanel.restoreHelp(restore.slice(0,8))}</p><button disabled={busy||historyState!=='ready'} onClick={()=>void action(async()=>{const data=await api<{proposal:Proposal}>('/api/god/source',{action:'restore',target:restore,base});setProposal(data.proposal);setRestore('');await loadHistory()})} className="rounded bg-violet-600 px-4 py-2 text-white">{releasePanel.createRestore}</button><button onClick={()=>setRestore('')} className="ml-2 rounded border px-4 py-2">{releasePanel.cancel}</button></div>}</section>}
+      <h3 className="pt-3 font-black">{releasePanel.history}</h3>{history.map(c=><article key={c.sha} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"><div><a href={c.html_url} target="_blank" rel="noreferrer" className="text-sm font-bold underline">{c.commit.message.split('\n')[0]}</a><p className="text-xs text-muted-foreground">{c.sha.slice(0,8)} · {new Date(c.commit.author.date).toLocaleString(releasePanel.dateLocale)}</p></div><button disabled={busy||!connected||!!versionUnconfirmed||historyState!=='ready'} onClick={()=>setRestore(c.sha)} className="rounded border px-3 py-2 text-xs">{releasePanel.restore}</button></article>)}{restore&&<div className="space-y-2 rounded-xl border border-amber-500 p-4"><p>{releasePanel.restoreHelp(restore.slice(0,8))}</p><button disabled={busy||!connected||!!versionUnconfirmed||historyState!=='ready'||!history.some(commit=>commit.sha===restore)} onClick={()=>void action(createRestoreProposal)} className="rounded bg-violet-600 px-4 py-2 text-white">{releasePanel.createRestore}</button><button onClick={()=>setRestore('')} className="ml-2 rounded border px-4 py-2">{releasePanel.cancel}</button></div>}</section>}
     {tab==='connections'&&<section className="space-y-5"><h2 className="text-xl font-black">{tabNames[locale].connections}</h2><p className="text-sm text-muted-foreground">{dbAccess.intro}</p><div className="space-y-3 rounded-xl border p-4"><h3 className="font-bold">GitHub</h3><p className="text-sm">{githubStatusCopy[locale].personal} · {githubChangePending?githubStatusCopy[locale].unknown:connected?githubStatusCopy[locale].linked:githubCredentialStored===false?githubStatusCopy[locale].unlinked:githubStatusCopy[locale].unknown}</p>{githubCredentialStored&&!connected&&<p role="status" className="text-sm text-amber-600 dark:text-amber-400">{githubCredentialDenied?rejectedGitHubKey[locale]:githubStatusCopy[locale].unverified}</p>}{(managedGitHubRead||managedGitHubSetup)&&<p role="status" className="text-sm">{managedGitHubCopy[locale][managedGitHubRead?'on':managedGitHubSetup==='configured'?'pending':managedGitHubSetup==='invalid'?'invalid':'absent']}</p>}{githubReadFailure&&<p role="status" className="text-sm">{managedGitHubCopy[locale][githubReadFailure]}</p>}<button type="button" disabled={githubChecking||busy} onClick={()=>{setMessage('');setGitHubChecking(true);setGitHubChecks(n=>n+1)}} className="rounded border px-3 py-2 text-sm">{managedGitHubCopy[locale].check}</button><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer" className="block text-sm text-violet-400 underline">{githubStatusCopy[locale].setup}</a><input aria-label={translateGodUi('Persoonlijke GitHub-sleutel',locale)} type="password" autoComplete="off" value={credential} onChange={e=>setCredential(e.target.value)} placeholder={translateGodUi('Persoonlijke GitHub-sleutel',locale)} className="w-full rounded-xl border bg-background p-3"/><div className="flex gap-2"><button disabled={busy||githubChecking||githubChangePending||!credential} onClick={()=>void changeGithubConnection(false)} className="rounded-xl bg-violet-600 px-4 py-2 text-white">{githubStatusCopy[locale].link}</button><button disabled={busy||githubChecking||githubChangePending||!githubCredentialStored} onClick={()=>void changeGithubConnection(true)} className="rounded-xl border px-4 py-2">{githubStatusCopy[locale].unlink}</button></div></div>
       <ManagedDatabaseChecks key={environment} locale={locale} environment={environment}/>
       <details className="space-y-3 rounded-xl border p-4">
