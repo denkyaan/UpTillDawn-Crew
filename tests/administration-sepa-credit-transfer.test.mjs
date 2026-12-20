@@ -14,3 +14,28 @@ test('rejects XML forbidden control characters in beneficiary',()=>assert.throws
 test('rejects XML forbidden control characters in remittance',()=>assert.throws(()=>prepareSepaCreditTransfer({...input,transactions:[{...input.transactions[0],remittance:'Invoice\u0000'}]}),/remittance/))
 test('rejects unpaired surrogate in debtor name',()=>assert.throws(()=>prepareSepaCreditTransfer({...input,debtorName:'Company\uD800'}),/debtor/))
 test('rejects whitespace-only beneficiary name',()=>assert.throws(()=>prepareSepaCreditTransfer({...input,transactions:[{...input.transactions[0],name:'  '}]}),/beneficiary/))
+
+test('offline bank drafts require text identifiers and cannot serialize a duplicate numeric/text reference',()=>{
+ for(const field of ['messageId','transactionId']){
+  const transaction=input.transactions[0]
+  const draft=field==='messageId'?{...input,messageId:12}:
+   {...input,transactions:[{...transaction,id:'12'},{...transaction,id:12}]}
+  assert.throws(()=>prepareSepaCreditTransfer(draft),field==='messageId'?/message ID/:/duplicate transaction ID/)
+ }
+})
+
+test('bank drafts handle cent and text boundaries without changing entered amounts',()=>{
+ const transaction=input.transactions[0]
+ const draft=prepareSepaCreditTransfer({...input,transactions:[
+  {...transaction,id:'ONE_CENT',amount:'0.01',remittance:null},
+  {...transaction,id:'MAX_TEST',amount:'999999999.99',remittance:'X'.repeat(140)},
+ ]})
+ assert.equal(draft.totalCents,100000000000)
+ assert.equal(draft.count,2)
+ assert.equal(draft.requiresBankApproval,true)
+ assert.equal((draft.xml.match(/<RmtInf>/g)||[]).length,1)
+ assert.equal((draft.xml.match(/<CtrlSum>1000000000.00<\/CtrlSum>/g)||[]).length,2)
+ for(const [amount,error] of [['0.00',/out of range/],['1000000000.00',/out of range/]])
+  assert.throws(()=>prepareSepaCreditTransfer({...input,transactions:[{...transaction,amount}]}),error)
+ assert.throws(()=>prepareSepaCreditTransfer({...input,transactions:[{...transaction,remittance:'X'.repeat(141)}]}),/too long/)
+})

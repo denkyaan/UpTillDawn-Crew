@@ -450,3 +450,31 @@ test('closing event tasks while checking an uncertain receipt stops the read wit
  await waiting
  assert.deepEqual(f.writes,[[rpc,{p_task:task,p_title:fields.title,p_description:fields.description}]])
 })
+
+test('leaving during the classified promotion assignment write never confirms a late result',async()=>{
+ const action=adminSource+'assignPromotionTask'
+ for(const portal_scope of ['promotion','event_operations']){
+  const parent=new AbortController()
+  const started=Promise.withResolvers(),reply=Promise.withResolvers()
+  const f=administrationFixture()
+  const attempts=[]
+  const db={...f.db,rpc(name,payload){
+   if(name!=='upt_admin_classify_event_task_assignment')return f.db.rpc(name,payload)
+   attempts.push(payload)
+   return {
+    retry(enabled){assert.equal(enabled,false);return this},
+    abortSignal(signal){started.resolve(signal);return reply.promise},
+   }
+  }}
+  const pending=finalOperationsActionResponse(request(action,{operation:'classify',assignment_id:assignment,portal_scope},parent.signal),db,action)
+  const signal=await started.promise
+  assert.ok(signal instanceof AbortSignal)
+  parent.abort()
+  reply.resolve({data:assignment,error:null})
+  const response=await pending
+  assert.equal(response.status,409)
+  assert.equal((await response.json()).refresh,undefined)
+  assert.equal(signal.aborted,true)
+  assert.deepEqual(attempts,[{p_assignment:assignment,p_scope:portal_scope}])
+ }
+})

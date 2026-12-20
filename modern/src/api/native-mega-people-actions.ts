@@ -91,18 +91,18 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
     const users=names.map(uuid)
     const payload={p_request:request,p_title:title.parse(fd.get("title")),
      p_description:z.string().max(4000).parse(String(fd.get("description")||"")),p_users:users}
-    return promotionReturn(fd,await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_create_promotion_task",payload),request))
+    return promotionReturn(fd,await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_create_promotion_task",payload),request,false,req.signal))
    }
    case "assignGeneralPromotionTask":{
     const payload={p_task:uuid(fd.get("task_id")),p_user:uuid(fd.get("user_id"))}
-    return promotionReturn(fd,await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_assign_promotion_task",payload)))
+    return promotionReturn(fd,await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_assign_promotion_task",payload),undefined,false,req.signal))
    }
    case "editPromotionTask":{
     const expected=String(fd.get("expected_updated_at")||"")
     if(!expected||!Number.isFinite(Date.parse(expected)))throw Error("Invalid version")
     const payload={p_task:uuid(fd.get("task_id")),p_title:title.parse(fd.get("title")),
      p_description:z.string().max(4000).parse(String(fd.get("description")||"")),p_expected_updated_at:expected}
-    return promotionReturn(fd,await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_update_promotion_task",payload),payload.p_task,true))
+    return promotionReturn(fd,await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_update_promotion_task",payload),payload.p_task,true,req.signal))
    }
    case "removeGeneralPromotionAssignment":{
     const id=uuid(fd.get("assignment_id"))

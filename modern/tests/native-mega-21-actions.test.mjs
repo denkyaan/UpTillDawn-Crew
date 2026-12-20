@@ -1510,3 +1510,33 @@ for(const [operation,rpc,payload] of [
   }
  })
 }
+
+test('leaving a general promotion edit keeps the originating workspace and never confirms a late write',async()=>{
+ for(const [name,fields,rpc] of people.slice(0,3)){
+  const parent=new AbortController()
+  const started=Promise.withResolvers(),reply=Promise.withResolvers()
+  const f=fixture()
+  const writes=[]
+  const db={...f.db,rpc(operation,args){
+   if(operation!==rpc)return f.db.rpc(operation,args)
+   writes.push(args)
+   return {
+    retry(enabled){assert.equal(enabled,false);return this},
+    abortSignal(signal){started.resolve(signal);return reply.promise},
+   }
+  }}
+  const pending=megaPeopleResponse(request(name,{...fields,return_q:"Fixture assignment"},{signal:parent.signal}),db,id(name))
+  const signal=await started.promise
+  parent.abort()
+  reply.resolve(success(rpc==="upt_admin_create_promotion_task"?receiptRequest:task))
+  const response=await pending
+  assert.equal(response.status,200)
+  const result=new URL((await response.json()).redirect,origin)
+  assert.equal(result.pathname,fields.admin_view==="1"?"/admin/management/promotion-tasks":"/portals/administration/promotion-tasks")
+  assert.equal(result.searchParams.get("q"),"Fixture assignment")
+  assert.equal(result.searchParams.get("action_error"),"unconfirmed")
+  assert.equal(result.searchParams.has("saved"),false)
+  assert.equal(signal.aborted,true)
+  assert.equal(writes.length,1)
+ }
+})

@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
 import {eventConfigurationUnconfirmedResponse} from '../lib/events/event-configuration-receipt.ts'
+import {decode,encode} from '../lib/migration/wire.ts'
+import {nativeCatalogActionResponse} from '../modern/src/api/native-catalog-event-actions.ts'
 import {emergencySaveUnconfirmedResponse} from '../lib/events/emergency-save-confirmation.ts'
 
 const source=new URL('../lib/actions/events.ts',import.meta.url).href
@@ -23,14 +25,14 @@ const actions=await import(source).finally(()=>hook.deregister())
 const id=n=>'d9000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event]=[1,2].map(id)
 const ok=data=>({data,error:null})
-function fixture({receipt=ok(null),transport='builder'}={}){
+function fixture({receipt=ok(null),transport='builder',sync}={}){
  const sends=[],effects=[],signals=[]
  const root={
   auth:{getUser:async()=>ok({user:{id:actor}})},
   rpc(name,args){
    if(name==='upt_is_approved'||name==='upt_is_admin')return Promise.resolve(ok(true))
    sends.push([name,args])
-   const finish=()=>typeof receipt==='function'?receipt():receipt
+   const finish=()=>name==='upt_sync_workplace_catalog_to_event'&&sync!==undefined?(typeof sync==='function'?sync():sync):typeof receipt==='function'?receipt():receipt
    if(transport==='promise')return Promise.resolve().then(finish)
    return {retry(flag){assert.equal(flag,false);return this},async abortSignal(signal){
     assert.equal(signal.aborted,false)
@@ -132,6 +134,73 @@ test('Original event-state and emergency confirmation messages stay in the curre
    const json=await response.json()
    assert.equal(json.code,code)
    assert.match(json.error,trail)
+  }
+ }
+})
+
+test('Event templates capture exact selected sections and synchronize only a confirmed new event in its current portal',async()=>{
+ const template=id(11),created=id(12)
+ const valid={template_id:template,name:' Friday setup ',start_at:'2035-09-10T20:30:00+02:00',end_at:'2035-09-11T03:00:00+02:00'}
+ const scopeFor=origin=>origin==='administration'?'/portals/administration/modules/events?view=management&event='+created:'/events?event='+created
+ const configured=ok({workplaces:2,items:7})
+ const rejected={data:null,error:{code:'23514'}}
+ const unknown='event_configuration_unconfirmed'
+ const writeFor=(mode,patch)=>mode==='capture'?['upt_capture_event_template',{
+  p_event:event,p_name:'Friday template',p_sections:patch.section_briefing==='on'?['briefing']:['workplaces','tasks','checklists','inventory'],
+ }]:['upt_apply_event_template_v2',{p_template:template,p_name:'Friday setup',p_start:valid.start_at,p_end:valid.end_at,
+  p_venue:patch.venue?.trim()||undefined,p_address:patch.address?.trim()||undefined}]
+ for(const row of [
+  {name:'capture public Event desk and choose only selected sections',mode:'capture',patch:{section_workplaces:'on',section_briefing:'off',section_tasks:'on',section_checklists:'on',section_inventory:'on'},receipt:ok(template),saved:true},
+  {name:'capture briefing alone without syncing',mode:'capture',patch:{section_briefing:'on'},receipt:ok(template),saved:true},
+  {name:'reject capture with no selected sections',mode:'capture',patch:{section_workplaces:'off'},code:'event_template_sections'},
+  {name:'reject missing template name',mode:'capture',patch:{template_name:' ',section_tasks:'on'},code:'event_template_invalid'},
+  {name:'empty optional venue is not replacement data',mode:'apply',patch:{venue:'  '},receipt:ok(created),sync:configured,saved:true},
+  {name:'confirmed no-op setup is successful',mode:'apply',patch:{venue:' Local theatre ',address:' Stage entrance 1 '},receipt:ok(created),sync:ok({workplaces:0,items:0}),saved:true},
+  {name:'fall back within Admin event detail if inventory setup false',mode:'apply',patch:{event_workspace:'crew'},receipt:ok(created),sync:ok(false),retry:true},
+  {name:'fall back within Office when catalog setup loses its response',mode:'apply',patch:{event_workspace:'administration'},receipt:ok(created),sync:()=>{throw new Error('Temporary catalog interruption')},retry:true},
+  {name:'partial setup counts do not confirm completion',mode:'apply',patch:{event_workspace:'administration'},receipt:ok(created),sync:ok({workplaces:2}),retry:true},
+  {name:'declined template cannot create or synchronize an event',mode:'apply',patch:{},receipt:rejected,code:'event_template_rejected'},
+  {name:'declined capture never refreshes event lists',mode:'capture',patch:{section_briefing:'on'},receipt:rejected,code:'event_template_rejected'},
+  {name:'missing resulting event cannot authorize synchronization',mode:'apply',patch:{},receipt:ok(null),code:unknown},
+  {name:'ambiguous creation keeps the form unrefreshed',mode:'apply',patch:{},receipt:{data:created},code:unknown},
+  {name:'ambiguous capture does not offer a fake template',mode:'capture',patch:{section_briefing:'on'},receipt:ok({id:template}),code:unknown},
+  {name:'impossible civil date gets a validation result before RPC',mode:'apply',patch:{start_at:'2035-02-29T20:30:00+02:00'},code:'event_template_dates'},
+  {name:'missing timezone is not silently interpreted',mode:'apply',patch:{start_at:'2035-09-10T20:30:00'},code:'event_template_dates'},
+  {name:'end cannot be earlier after converting timezone',mode:'apply',patch:{start_at:'2035-09-10T20:30:00+02:00',end_at:'2035-09-10T19:00:00+01:00'},code:'event_template_dates'},
+  {name:'invalid template selection',mode:'apply',patch:{template_id:'previous draft'},code:'event_template_invalid'},
+ ]){
+  for(const runtime of ['original','native']){
+   const {mode,patch,receipt,sync}=row
+   const operation=mode==='capture'?'captureEventTemplate':'applyEventTemplate'
+   const input={...(mode==='capture'?{template_name:' Friday template '}:valid),...patch}
+   const desk=fixture({receipt,sync})
+   if(runtime==='original'){
+    const care=row.retry||row.code===unknown?fn=>assert.rejects(fn(),row.retry?{message:'REDIRECT:'+scopeFor(patch.event_workspace)+'&workplace_setup=retry'}:{cause:unknown}):call
+    const result=await run(desk,actions[operation],input,care)
+    if(row.saved)assert.deepEqual(result,{saved:true},row.name)
+    else if(row.code&&row.code!==unknown)assert.deepEqual(result,{code:row.code},row.name)
+    assert.deepEqual(desk.effects,row.saved||row.retry?(mode==='capture'?['/events']:['/events','/workplaces','/inventory','/briefings']):[],row.name)
+   }else{
+    const selected='lib/actions/events.ts#'+operation
+    const body=new FormData()
+    body.set('_id',selected)
+    body.set('_args',JSON.stringify(encode([fields(input)],body)))
+    const request=new Request('https://fixture.invalid/api/migration/actions',{method:'POST',
+     headers:{origin:'https://fixture.invalid','accept-language':'en'},body})
+    const response=await nativeCatalogActionResponse(request,desk.db,selected)
+    const payload=await response.json()
+    assert.equal(response.status,row.code===unknown?409:200,row.name)
+    assert.equal(response.headers.get('cache-control'),'private, no-store',row.name)
+    if(row.retry)assert.deepEqual(payload,{redirect:scopeFor(patch.event_workspace)+'&workplace_setup=retry'},row.name)
+    else if(row.code===unknown)assert.equal(payload.code,unknown,row.name)
+    else{
+     assert.equal(payload.refresh,Boolean(row.saved),row.name)
+     assert.deepEqual(decode(payload.value,new FormData()),row.saved?{saved:true}:{code:row.code},row.name)
+    }
+   }
+   const expected=receipt?[writeFor(mode,patch)]:[]
+   if(mode==='apply'&&(row.saved||row.retry))expected.push(['upt_sync_workplace_catalog_to_event',{p_event:created}])
+   assert.deepEqual(desk.sends,expected,row.name+' '+runtime)
   }
  }
 })

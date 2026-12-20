@@ -5,9 +5,9 @@ type Receipt={data:unknown;error:unknown}
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 // These task RPCs return a UUID, unlike the independent void removal RPC.
-export async function promotionTaskWriteFeedback(attempt:()=>Operation,expected?:string,withVersion=false){
+export async function promotionTaskWriteFeedback(attempt:()=>Operation,expected?:string,withVersion=false,parent?:AbortSignal){
  try{
-  const result=await withRequestDeadline(8000,signal=>signedOnce(attempt(),signal))
+  const result=await withRequestDeadline(8000,signal=>signedOnce(attempt(),signal),parent)
   if(result?.error!==null){
    const error=result?.error
    if(!error)return 'unconfirmed'
