@@ -39,9 +39,10 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    events:[20,selectedEvent],incidents:[50,selectedIncident],inventory_items:[100,selectedInventory],
    event_guestlist_entries:[500,selectedArtist],artist_backstage_checklists:[500,selectedBackstage],
   }
-  let modelAnswer='local fixture only',rejectModel=false,failedSource=null,failedWithRows=false,crowdedGuestlist=false,manyArtists=false,ignoreSourceScope=false,unconfirmedSource=null,extraArtist=null
+  let modelAnswer='local fixture only',rejectModel=false,failedSource=null,failedWithRows=false,crowdedGuestlist=false,manyArtists=false,ignoreSourceScope=false,unconfirmedSource=null,extraArtist=null,ignoreArtistScope=false
   const calls=[]
   let adminReceipt={data:true,error:null}
+  let modelBinding=undefined
   const ai={run:async(_model,input)=>{posted=JSON.parse(input.messages[1].content);if(rejectModel)throw Error('local provider failure');return {response:modelAnswer}}}
   const db={
    rpc:name=>({retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal);return Promise.resolve(name==='upt_is_admin'?adminReceipt:failedSource===name?{error:{code:'unavailable'},data:failedWithRows?[{name:'unconfirmed'}]:null}:{error:null,data:name==='upt_recovery_readiness'?{physicalRestoreProof:'pending'}:[]})}}),
@@ -58,7 +59,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
        [...Array.from({length:scopedSource[0]},(_,i)=>({id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer})),scopedSource[1]]:[]
       calls.push({table,event,limit,orders,fields,entryType})
       if(extraArtist&&table==='event_guestlist_entries')fixture.push(extraArtist)
-      const data=error&&!failedWithRows?null:fixture.filter(r=>(!event||r[scopeKey]===event||(selling&&ignoreSalesScope)||(ignoreSourceScope&&['incidents','artist_backstage_checklists'].includes(table)))&&(!entryType||r.entry_type===entryType)).slice(0,limit)
+      const data=error&&!failedWithRows?null:fixture.filter(r=>(!event||r[scopeKey]===event||(selling&&ignoreSalesScope)||(ignoreSourceScope&&['incidents','artist_backstage_checklists'].includes(table))||(ignoreArtistScope&&r===extraArtist))&&(!entryType||r.entry_type===entryType)).slice(0,limit)
       return done(table===unconfirmedSource?{data}:{data,error:error?{code:'unavailable'}:null})
      }}
     return qb
@@ -71,7 +72,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    const req=new Request('https://crew.example.test/api/admin-assistant',{method:'POST',
     headers:{origin:'https://crew.example.test','content-type':'application/json'},
     body:JSON.stringify({eventId:scoped===true?current:scoped||undefined,message:'Cash and tokens?',locale})})
-   const result=runtime==='Next'?await next(req):await native(db,req,ai)
+   const result=runtime==='Next'?await next(req):await native(db,req,modelBinding===undefined?ai:modelBinding)
    assert.equal(result.status,expected)
    if(expected!==200){
     const body=await result.json()
@@ -95,6 +96,15 @@ test('Admin AI scopes operations and validates legacy financial samples before m
     assert.deepEqual(calls,[])
     adminReceipt={data:true,error:null}
    }
+   for(const unavailable of [null,{}]){
+    modelBinding=unavailable
+    globalThis.__operationsFixture.ai=unavailable
+    await read('nl',true,503)
+    assert.equal(posted,undefined)
+    assert.deepEqual(calls,[],'no operational records should be loaded without a usable model')
+   }
+   modelBinding=undefined
+   globalThis.__operationsFixture.ai=ai
    for(const locale of ['nl','fr','en','de']){
     const context=await read(locale)
     assert.deepEqual(context.sales,[{eventId:current,net:350,cash:0,card:350,merch:350,tokens:0}])
@@ -167,6 +177,13 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    const partial=await read()
    assert.deepEqual(partial.artistPresence,[{eventId:current,name:selectedArtist.name,present:true,checkedIn:1,totalSpots:1,backstage:true}])
    assert.ok(partial.unavailableSources.includes('artistPresence'))
+   extraArtist={...selectedArtist,id:'other-event-artist',event_id:newer,name:'Other event fixture artist'}
+   ignoreArtistScope=true
+   const verifiedScope=await read()
+   assert.deepEqual(verifiedScope.artistPresence.map(row=>row.eventId),[current])
+   assert.equal(verifiedScope.unavailableSources.includes('artistPresence'),false)
+   assert.deepEqual((await read('en',false)).artistPresence.map(row=>row.eventId),[current,newer])
+   ignoreArtistScope=false
    extraArtist=null
    contextRows.event_guestlist_entries=[0,{...selectedArtist,spots_checked_in:0}]
    contextRows.artist_backstage_checklists=[0,{...selectedBackstage,artist_received:'true'}]

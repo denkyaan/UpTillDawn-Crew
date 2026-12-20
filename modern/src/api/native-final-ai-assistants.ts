@@ -145,6 +145,8 @@ export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:
   const parsed=operationalSchema.safeParse(body)
   if(!parsed.success)return Response.json({error:'Ongeldige AI-aanvraag.'},{status:400})
 
+  if(typeof ai?.run!=='function')return Response.json({error:'AI is niet beschikbaar op deze omgeving.'},{status:503,headers:{'Cache-Control':'no-store'}})
+
   const eventId=parsed.data.eventId?.toLowerCase()
   // Select the event before applying sample caps, not after fetching unrelated rows.
   const eventsQuery=db.from('events').select('id,name,status,start_at,end_at').neq('status','archived')
@@ -168,7 +170,6 @@ export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:
     readOperationalSource((eventId?registersQuery.eq('event_id',eventId):registersQuery).order('event_id').order('workplace_id').limit(operationalRegisterLimit),request.signal),
   ])
 
-  if(!ai)return Response.json({error:'AI is niet beschikbaar op deze omgeving.'},{status:503})
   if(request.signal.aborted||[eventsError,alertsError,incidentsError,inventoryError,recoveryError,guestlistError,artistsError,backstageError,salesError,registersError].every(Boolean))
     return Response.json({error:'AI-assistent is tijdelijk niet beschikbaar.'},{status:503,headers:{'Cache-Control':'no-store'}})
 

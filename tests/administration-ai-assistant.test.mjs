@@ -62,7 +62,8 @@ test('administration AI responses are private and never cached',()=>{
 test('operational Admin AI isolates events, limits data exposure and avoids false totals',()=>{
  const endpoint=readFileSync('app/api/admin-assistant/route.ts','utf8')
  const client=readFileSync('components/admin/platform-ai-assistant.tsx','utf8')
- assert.match(endpoint,/artistPresence:eventId\?artistPresence\.filter\(row=>row\.eventId===eventId\):artistPresence/)
+ assert.match(endpoint,/operationalArtistSample\(artistsError\?null:artists,confirmedRows\(backstage,backstageError\),eventId\)/)
+ assert.match(endpoint,/artistPresence:artistPresence\.items/)
  assert.doesNotMatch(endpoint,/spots_checked_in,notes/)
  assert.match(endpoint,/dataLimitations:/)
  assert.match(endpoint,/Cache-Control':'no-store'/)
