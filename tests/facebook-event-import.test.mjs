@@ -205,3 +205,16 @@ test('an unconfirmed end time stays empty while the event name and start are pre
  assert.equal(result.endAt,null)
  assert.equal(result.name,'Start-only fixture')
 })
+
+test('import keeps the first usable image in a structured event image list',async t=>{
+ const expected='https://images.example.com/confirmed.jpg'
+ t.mock.method(globalThis,'fetch',async()=>new Response(`
+  <meta property="og:image" content="https://images.example.com/generic.jpg">
+  <script type="application/ld+json">${JSON.stringify({
+    '@type':'Event',image:[null,{'url':' '},'http://images.example.com/unusable.jpg',{url:expected},'https://images.example.com/later.jpg'],
+  })}</script>
+ `,{headers:{'content-type':'text/html'}}))
+ const event=await fetchFacebookEventInfo(url)
+ assert.equal(event.imageUrl,expected)
+ assert.equal(event.sourceUrl,`${url}#upt-image=${expected}`)
+})

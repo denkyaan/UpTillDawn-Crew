@@ -37,7 +37,14 @@ function iso(value:unknown):string|null{
 }
 function findEvent(node:unknown):Record<string,unknown>|null{if(!node)return null;if(Array.isArray(node)){for(const item of node){const found=findEvent(item);if(found)return found}return null}if(typeof node!=="object")return null;const record=node as Record<string,unknown>;const type=record["@type"];if(type==="Event"||(Array.isArray(type)&&type.includes("Event")))return record;for(const value of Object.values(record)){const found=findEvent(value);if(found)return found}return null}
 function locationParts(value:unknown){if(!value||typeof value!=="object")return {venue:null as string|null,address:null as string|null};const location=value as Record<string,unknown>;const venue=typeof location.name==="string"?location.name.trim()||null:null;const raw=location.address;if(typeof raw==="string")return {venue,address:raw.trim()||null};if(raw&&typeof raw==="object"){const a=raw as Record<string,unknown>;const parts=[a.streetAddress,a.postalCode,a.addressLocality,a.addressRegion,a.addressCountry].filter((item):item is string=>typeof item==="string"&&Boolean(item.trim()));return {venue,address:parts.join(", ")||null}}return {venue,address:null}}
-function structuredImage(value:unknown){const raw=Array.isArray(value)?value[0]:value;if(typeof raw==="string")return raw.trim()||null;if(raw&&typeof raw==="object"){const url=(raw as Record<string,unknown>).url;return typeof url==="string"?url.trim()||null:null}return null}
+function structuredImage(value:unknown){
+ for(const entry of Array.isArray(value)?value:[value]){
+  const raw=entry&&typeof entry==="object"?(entry as Record<string,unknown>).url:entry
+  const image=safeImageUrl(typeof raw==="string"?raw.trim():null)
+  if(image)return image
+ }
+ return null
+}
 function safeImageUrl(value:string|null){if(!value)return null;try{const url=new URL(value);return url.protocol==='https:'?url.toString():null}catch{return null}}
 function timestampFromHtml(html:string,keys:string[],after:string|null=null){
  for(const key of keys){
@@ -92,7 +99,7 @@ export async function fetchFacebookEventInfo(raw:string,signal?:AbortSignal):Pro
  const structuredEnd=iso(structured?.endDate)
  const endAt=structuredEnd&&(!startAt||structuredEnd>startAt)?structuredEnd:
   timestampFromHtml(html,["event_end_timestamp","end_timestamp","endTimestamp","end_time"],startAt)
- const imageUrl=safeImageUrl(structuredImage(structured?.image))??safeImageUrl(meta(html,"og:image"))
+ const imageUrl=structuredImage(structured?.image)??safeImageUrl(meta(html,"og:image"))
  const canonical=response.url||url.toString();const sourceUrl=imageUrl?`${canonical}#upt-image=${imageUrl}`:canonical
  return {sourceUrl,name,venue:loc.venue,address:loc.address,startAt,endAt,imageUrl}
  },signal)

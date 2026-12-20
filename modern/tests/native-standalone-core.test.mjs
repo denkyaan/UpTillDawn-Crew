@@ -277,3 +277,24 @@ test('Facebook preview returns only verified event times from the structured or 
   startAt:'2026-12-20T20:00:00.000Z',endAt:null,imageUrl:null,
  })
 })
+
+test('Facebook preview prefers a later valid structured image over a generic page thumbnail',async t=>{
+ const eventUrl='https://www.facebook.com/events/123/'
+ const photo='https://images.example.com/preview.jpg'
+ const db={rpc:addressRpc(async()=>({data:true,error:null}))}
+ const request=new Request(origin+'/api/facebook-event?url='+encodeURIComponent(eventUrl))
+ t.mock.method(globalThis,'fetch',async target=>{
+  assert.equal(target,eventUrl)
+  return new Response(`<meta property="og:image" content="https://images.example.com/generic.jpg">
+   <script type="application/ld+json">${JSON.stringify({'@type':'Event',name:'Fixture event',
+    image:[{url:'not a URL'},'http://images.example.com/old.jpg',photo]})}</script>`,{
+    headers:{'content-type':'text/html'},
+   })
+ })
+ const response=await nativeFacebookEventResponse(db,signed('admin'),request)
+ assert.equal(response.status,200)
+ assert.deepEqual((await response.json()).event,{
+  sourceUrl:`${eventUrl}#upt-image=${photo}`,name:'Fixture event',venue:null,address:null,
+  startAt:null,endAt:null,imageUrl:photo,
+ })
+})
