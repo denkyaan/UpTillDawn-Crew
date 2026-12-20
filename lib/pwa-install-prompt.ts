@@ -25,7 +25,12 @@ function storage(key:string,value?:string|null){
 }
 
 export function readPwaInstallPrompt(){
-  return {pending:storage(PWA_INSTALL_PROMPT_PENDING_KEY)==='1',dismissedAt:Number(storage(dismissedKey))||0}
+  const pending=storage(PWA_INSTALL_PROMPT_PENDING_KEY)==='1'
+  const remembered=Number(storage(dismissedKey))
+  // Invalid values and dismissals from a previously fast device clock must
+  // not hide a pending invitation indefinitely.
+  const dismissedAt=Number.isSafeInteger(remembered)&&remembered>0&&remembered<=Date.now()?remembered:0
+  return {pending,dismissedAt}
 }
 
 export function queuePwaInstallPrompt(){

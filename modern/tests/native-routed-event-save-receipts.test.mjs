@@ -119,6 +119,7 @@ test('Main routes regular crew and office submissions to their own signed receip
  const seed=key(8)
  const src='lib/actions/uptilldawn.ts#'
  const cases=[
+  [src+"completeOperationalChecklistItem",{item_id:other},"upt_set_operational_checklist_item",{p_item:other,p_complete:true},null,409,"checklist_completion_unknown"],
   [src+'markNotificationRead',{notification_id:other},'upt_mark_notification_read',{p_notification:other},null,409,'crew_confirmation_unconfirmed'],
   [src+'confirmShift',{shift_id:workplace},'upt_confirm_shift',{p_shift:workplace},null,409,'shift_plan_unconfirmed'],
   [src+'restockInventoryItem',{item_id:other,quantity:'2',notes:'Fixture restock'},'upt_restock_inventory_item',
@@ -181,6 +182,45 @@ test('Main routes regular crew and office submissions to their own signed receip
    assert.equal(result.redirect,undefined)
    if(!confirmed&&code)assert.equal(result.code,code,id)
    assert.equal(writes.length,1,id)
+  }
+ }
+})
+
+test('Main routes Promotion edits with optimistic version and retains the current list on every outcome',async t=>{
+ const id='lib/actions/promotion-tasks.ts#editPromotionTask',version='2026-12-19T20:00:00Z'
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const adminView of ['0','1']){
+  for(const [mode,expected] of [['saved','saved'],['different','unconfirmed'],['changed','conflict'],['rejected','save'],['invalid','invalid']]){
+   const writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(url.pathname.endsWith('/upt_current_session_context'))return Response.json([
+     {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+    ])
+    assert.equal(url.pathname,'/rest/v1/rpc/upt_admin_update_promotion_task')
+    assert.equal(req.method,'POST')
+    writes.push(await req.json())
+    if(mode==='changed'||mode==='rejected')return Response.json({code:mode==='changed'?'40001':'23514'},{status:409})
+    return Response.json(mode==='different'?other:workplace)
+   }
+   const fields={task_id:workplace,title:'Fixture production meeting',description:'Confirm the schedule',
+    expected_updated_at:mode==='invalid'?'':version,admin_view:adminView,return_q:'Fixture crew',return_scope:'event',return_page:'3'}
+   const fd=new FormData(),body=new FormData()
+   for(const [k,v] of Object.entries(fields))fd.set(k,v)
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json()
+   assert.equal(res.status,200,mode+' '+JSON.stringify(result))
+   const redirect=new URL(result.redirect,MAIN_ORIGIN)
+   assert.equal(redirect.pathname,adminView==='1'?'/admin/management/promotion-tasks':'/portals/administration/promotion-tasks')
+   assert.deepEqual(Object.fromEntries(redirect.searchParams),
+    {q:'Fixture crew',scope:'event',page:'3',...(expected==='saved'?{saved:'1'}:{action_error:expected})})
+   assert.deepEqual(writes,mode==='invalid'?[]:[{p_task:workplace,p_title:fields.title,p_description:fields.description,p_expected_updated_at:version}])
   }
  }
 })

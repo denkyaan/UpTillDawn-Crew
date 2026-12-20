@@ -147,3 +147,26 @@ test('a temporary storage outage does not undo a user’s install choice after r
  assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
  assert.deepEqual((await load('new-page-after-request')).readPwaInstallPrompt(),{pending:true,dismissedAt:0})
 })
+
+test('install reminder recovers from malformed persisted dismissals and a restored device clock without changing pending choice',async t=>{
+ const {state,events}=fixture(t)
+ const pwa=await import('../lib/pwa-install-prompt.ts')
+ const dismissed='upt-pwa-install-dismissed'
+ const now=Date.now()
+ state.set(pwa.PWA_INSTALL_PROMPT_PENDING_KEY,'1')
+ for(const raw of ['Infinity','1e400','-1','1.5','9007199254740992',String(now+24*60*60*1000),'	 ']){
+  state.set(dismissed,raw)
+  assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0},raw)
+ }
+ for(const time of [1,now-1,now]){
+  state.set(dismissed,String(time))
+  assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:time})
+ }
+ assert.deepEqual(events,[],'reading recovered state does not request installation')
+ pwa.dismissPwaInstallPrompt(now)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:now})
+ pwa.queuePwaInstallPrompt()
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ assert.deepEqual(events,[pwa.PWA_INSTALL_PROMPT_EVENT])
+ pwa.clearQueuedPwaInstallPrompt(true)
+})

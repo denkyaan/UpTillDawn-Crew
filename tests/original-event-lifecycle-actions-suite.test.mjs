@@ -385,10 +385,12 @@ test('Original and native event templates retain the draft when the editor submi
   for(const [key,value] of Object.entries(fieldsToRepeat)){
    const input=fieldsForTemplate()
    input.append(key,value)
+   const code=key.startsWith('section_')?'event_template_sections':
+    key==='start_at'||key==='end_at'?'event_template_dates':'event_template_invalid'
    const original=fixture({receipt:ok(template),sync:ok({workplaces:0,items:0})})
    globalThis[slot]=original
    try{
-    assert.deepEqual(await actions[operation](input),{code:'event_template_invalid'},key)
+    assert.deepEqual(await actions[operation](input),{code},key)
    }finally{delete globalThis[slot]}
    assert.deepEqual(original.sends,[],key)
    assert.deepEqual(original.effects,[],key)
@@ -401,7 +403,7 @@ test('Original and native event templates retain the draft when the editor submi
    assert.equal(response.status,200,key)
    const reply=await response.json()
    assert.equal(reply.refresh,false,key)
-   assert.deepEqual(decode(reply.value,new FormData()),{code:'event_template_invalid'},key)
+   assert.deepEqual(decode(reply.value,new FormData()),{code},key)
    assert.deepEqual(native.sends,[],key)
    assert.equal([...input.getAll(key)].length,2)
   }

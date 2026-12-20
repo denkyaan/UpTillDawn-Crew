@@ -121,13 +121,8 @@ export function originalCatalogCommand(id:NativeCatalogActionId,fd:FormData):Com
     p_is_active:checklistFormCheckbox(fd,"is_active")
    }}
   case "lib/actions/events.ts#captureEventTemplate":
-   validateEventControls(fd,["event_id","template_name"],()=>new EventTemplateFormError("event_template_invalid"))
-   validateEventControls(fd,["section_workplaces","section_briefing","section_tasks","section_checklists","section_inventory"],
-    ()=>new EventTemplateFormError("event_template_sections"))
    return {rpc:"upt_capture_event_template",args:parseTemplateCapture(fd)}
   case "lib/actions/events.ts#applyEventTemplate":
-   validateEventControls(fd,["template_id","name","venue","address"],()=>new EventTemplateFormError("event_template_invalid"))
-   validateEventControls(fd,["start_at","end_at"],()=>new EventTemplateFormError("event_template_dates"))
    return {rpc:"upt_apply_event_template_v2",post:"sync-created",args:parseTemplateApply(fd)}
   case "lib/actions/uptilldawn.ts#duplicateEvent":
    validateEventControls(fd,["event_id","name"],()=>new EventCreateFormError("event_edit_invalid"))
