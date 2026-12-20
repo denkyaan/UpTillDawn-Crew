@@ -33,7 +33,7 @@ function post(id,fields={},opts={}){
    "X-UpTillDawn-Action-Hint":id},body,signal:opts.signal
  })
 }
-function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead,driverCleanup,taskWrite,taskRead,taskCreate,taskRecipients=[],billingRead,briefingWrite}={}){
+function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead,driverCleanup,taskWrite,taskRead,taskCreate,taskRecipients=[],billingRead,briefingWrite,workAttachmentRead,workAttachmentUpload,workAttachmentLink}={}){
  const calls=[]
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
@@ -62,7 +62,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
     if(table==="driver_task_details"){calls.push(["read",table]);return driverDetailsRead?.()??{data:null,error:null}}
     return {data:table==="admin_roster_proposals"&&roster?roster:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}
    },
-   then:(resolve,reject)=>Promise.resolve(attachmentCount?{count:0,error:null}:{data:taskRecipients.length&&["event_members","event_availability"].includes(table)?taskRecipients.map(user_id=>({user_id})):table==="admin_billing_profile"&&billingRead?[{singleton:true}]:[{id:financeLineId??subject}],error:null}).then(resolve,reject)
+   then:(resolve,reject)=>Promise.resolve().then(()=>attachmentCount?(workAttachmentRead?.(billingSignal)??{count:0,error:null}):table==="work_attachments"&&workAttachmentLink?workAttachmentLink(billingSignal):{data:taskRecipients.length&&["event_members","event_availability"].includes(table)?taskRecipients.map(user_id=>({user_id})):table==="admin_billing_profile"&&billingRead?[{singleton:true}]:[{id:financeLineId??subject}],error:null}).then(resolve,reject)
   }
   return q
  }
@@ -90,7 +90,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
   },
   from:table=>{calls.push(["from",table]);return query(table)},
   storage:{from:bucket=>({
-   upload:async()=>{calls.push(["upload",bucket]);return {error:null}},
+   upload:async()=>{calls.push(["upload",bucket]);return workAttachmentUpload?.()??{error:null}},
    remove:async()=>{calls.push(["remove",bucket]);return {error:null}}
   })}
  }
@@ -857,5 +857,33 @@ test('leaving a briefing or personal instruction cancels the submitted parent wr
   await new Promise(setImmediate)
   assert.deepEqual(f.calls.filter(call=>['insert','update','delete','upload'].includes(call[0])).map(call=>call.slice(0,2)),[[stage,table]])
   assert.ok(!f.calls.some(call=>call.includes('work_attachments')))
+ }
+})
+
+test('leaving during an attachment read, upload or link never advances a Worker briefing edit',async()=>{
+ const key='lib/actions/uptilldawn.ts#updateBriefing'
+ for(const phase of ['capacity','upload','link']){
+  const reached=Promise.withResolvers(),pending=Promise.withResolvers(),controller=new AbortController()
+  const delay=signal=>{reached.resolve(signal);return pending.promise}
+  const f=fixture({workAttachmentRead:phase==='capacity'?delay:undefined,
+   workAttachmentUpload:phase==='upload'?delay:undefined,workAttachmentLink:phase==='link'?delay:undefined})
+  const action=finalCrewActionResponse(post(key,{id:subject,title:'Fixture briefing update',
+   body:'Use the marked entrance.',briefing_document:new File(['Fixture room instructions'],'staff.txt',{type:'text/plain'})},
+  {signal:controller.signal}),f.db,key)
+  const {signal,early}=await Promise.race([reached.promise.then(signal=>({signal})),action.then(early=>({early}))])
+  assert.equal(early,undefined,'attachment stage should start: '+phase)
+  controller.abort()
+  const resultPromise=phase==='capacity'
+   ?Promise.resolve().then(()=>pending.resolve({count:0,error:null}))
+   :Promise.resolve().then(()=>pending.resolve({error:null}))
+  const result=await action
+  await resultPromise
+  assert.equal(result.status,409,phase)
+  assert.equal((await result.json()).code,'work_attachment_unconfirmed')
+  if(phase!=='upload')assert.equal(signal?.aborted,true,phase)
+  await new Promise(setImmediate)
+  assert.equal(f.calls.filter(call=>call[0]==='upload').length,phase==='capacity'?0:1,phase)
+  assert.equal(f.calls.filter(call=>call[0]==='insert'&&call[1]==='work_attachments').length,phase==='link'?1:0,phase)
+  assert.ok(!f.calls.some(call=>['update','delete','remove'].includes(call[0])),phase)
  }
 })

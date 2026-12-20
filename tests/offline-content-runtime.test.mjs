@@ -404,3 +404,31 @@ for(const stallRead of ['content','documents']){
   assert.deepEqual(f.writes,[])
  })
 }
+
+for(const locale of ['nl-BE','fr-BE','en-GB','de-BE']){
+ test(`one stale offline list or blank row does not hide other cached work (${locale})`,async()=>{
+  const f=offlineFixture({locale,content:{
+   events:{legacy:true,length:1},
+   workplaces:[null,{id:'workplace',name:'Front door'}],
+   shifts:{length:1},
+   tasks:[null,{title:'Keep this valid shift task',status:'open'}],
+   emergency:[{event_name:'Night shift',emergency_number:'112'}],
+   incidents:['legacy string'],
+   inventoryItems:[{id:'item',name:'Radio',workplace_id:'workplace'}],
+   inventoryIssues:[null],
+   checklists:[{title:'Start shift',items:[null,1,{id:'today',label:'Ready'}]}],
+   guestlist:[null],
+   saleItems:{legacy:true,length:1},
+  },documents:[ownDoc(new Blob(['fixture']),'Keep this saved map')]})
+  await f.flush()
+  assert.match(f.markup(),/Keep this valid shift task/)
+  assert.match(f.markup(),/Night shift · 112/)
+  assert.match(f.markup(),/Front door/)
+  assert.match(f.markup(),/Radio/)
+  assert.match(f.markup(),/Keep this saved map/)
+  assert.match(f.markup(),/Start shift/)
+  assert.match(f.markup(),/Ready/)
+  assert.doesNotMatch(f.markup(),/undefined|legacy string/)
+  assert.deepEqual(f.writes,[])
+ })
+}

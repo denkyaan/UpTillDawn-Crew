@@ -17,9 +17,9 @@ export class WorkAttachmentCountUnavailable extends Error{
  constructor(){super(countUnavailableCopy.nl);this.name='WorkAttachmentCountUnavailable'}
 }
 export async function requireWorkAttachmentCapacity(
- files:number,load:(signal:AbortSignal)=>PromiseLike<{count:number|null;error:unknown}>,
+ files:number,load:(signal:AbortSignal)=>PromiseLike<{count:number|null;error:unknown}>,parent?:AbortSignal,
 ){
- const result=await withRequestDeadline(3500,load).catch(()=>null)
+ const result=await withRequestDeadline(3500,load,parent).catch(()=>null)
  const count=result?.count
  if(result?.error!==null||typeof count!=='number'||!Number.isSafeInteger(count)||count<0)
   throw new WorkAttachmentCountUnavailable()
@@ -55,10 +55,10 @@ const idPattern=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 /** A write may have committed even if the response did not arrive. Never
  * destroy an uploaded object based on an absent or unverified lookup. */
 export async function confirmWorkAttachment(
- db:WorkAttachmentDb,proof:Proof,insert:()=>PromiseLike<{error:unknown}>,
+ db:WorkAttachmentDb,proof:Proof,insert:(signal:AbortSignal)=>PromiseLike<{error:unknown}>,parent?:AbortSignal,
 ):Promise<'saved'|'rejected'>{
  try{
-  const result=await withRequestDeadline(8000,insert)
+  const result=await withRequestDeadline(8000,insert,parent)
   if(result.error===null)return 'saved'
   if(confirmedRejection(result.error))return 'rejected'
  }catch{/* The transaction may have committed. */}
@@ -66,7 +66,7 @@ export async function confirmWorkAttachment(
   const {data,error}=await withRequestDeadline(6000,signal=>db.from('work_attachments')
    .select('id,'+proof.scope+',storage_path,uploaded_by,mime_type')
    .eq(proof.scope,proof.parent).eq('storage_path',proof.path).eq('uploaded_by',proof.actor)
-   .retry(false).abortSignal(signal).maybeSingle())
+   .retry(false).abortSignal(signal).maybeSingle(),parent)
   const row=typeof data==='object'&&data!==null?data as Record<string,unknown>:null
   if(error===null&&row&&typeof row.id==='string'&&idPattern.test(row.id)&&
    row[proof.scope]===proof.parent&&row.storage_path===proof.path&&

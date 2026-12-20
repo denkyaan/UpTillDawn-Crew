@@ -114,20 +114,24 @@ async function cleanup(db:MegaDb,paths:string[]){
   if(removed.length)await db.storage.from("work-media").remove(removed)
  }catch{/* Preserve files unless metadata deletion was confirmed. */}
 }
-async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:File[]){
+async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:File[],parent:AbortSignal){
  if(!files.length)return [] as string[]
  const key=target.type==="briefing"?"briefing_id":target.type==="instruction"?"personal_instruction_id":"task_id"
- await requireWorkAttachmentCapacity(files.length,signal=>db.from("work_attachments")
-  .select("id",{count:"exact",head:true}).eq(key,target.id).retry(false).abortSignal(signal))
  const uploaded:string[]=[]
  try{
+  await requireWorkAttachmentCapacity(files.length,signal=>db.from("work_attachments")
+   .select("id",{count:"exact",head:true}).eq(key,target.id).retry(false).abortSignal(signal),parent)
   for(const file of files){
    const path=user+"/"+target.type+"/"+target.id+"/"+crypto.randomUUID()+"."+fileExtension[file.type]
-   check(await db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}))
+   // The storage client cannot abort upload itself. Do not register an attachment after
+   // an abandoned or timed-out transfer, and do not delete an ambiguously uploaded object.
+   const receipt=await withRequestDeadline(30_000,()=>db.storage.from("work-media")
+    .upload(path,file,{contentType:file.type,upsert:false}),parent).catch(()=>{throw new WorkAttachmentUnconfirmed()})
+   check(receipt)
    const proof={scope:key,parent:target.id,path,actor:user,mime:file.type} as const
-   const status=await confirmWorkAttachment(db,proof,()=>db.from("work_attachments").insert({
+   const status=await confirmWorkAttachment(db,proof,signal=>db.from("work_attachments").insert({
     [key]:target.id,storage_path:path,mime_type:file.type,uploaded_by:user
-   }))
+   }).retry(false).abortSignal(signal),parent)
    if(status==="rejected"){
     try{await db.storage.from("work-media").remove([path])}catch{/* Fresh unlinked object only. */}
     throw Error("Attachment metadata rejected")
@@ -135,7 +139,11 @@ async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:Fil
    uploaded.push(path)
   }
   return uploaded
- }catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await cleanup(db,uploaded);throw e}
+ }catch(e){
+  if(parent.aborted)throw new WorkAttachmentUnconfirmed()
+  if(!(e instanceof WorkAttachmentUnconfirmed))await cleanup(db,uploaded)
+  throw e
+ }
 }
 async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string,signal:AbortSignal){
  const personal=action.includes("PersonalInstruction")
@@ -173,10 +181,10 @@ async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string,signal
    id:parentId,event_id:event,workplace_id:workplace,...changes,created_by:a.id,
    ...(personal?{user_id:target}:{})
   }).select("id").retry(false).abortSignal(signal).single(),signal)
-  try{await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:parentId},files)}
+  try{await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:parentId},files,signal)}
   catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await db.from(table).delete().eq("id",parentId);throw e}
  }else{
-  const paths=await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:id!},files)
+  const paths=await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:id!},files,signal)
   await editWorkWithAttachments(paths,{id:id!,...changes},signal=>db.from(table).update(changes)
    .eq("id",id).select("id,title,body").retry(false).abortSignal(signal).maybeSingle(),()=>cleanup(db,paths),signal)
  }
@@ -221,7 +229,7 @@ async function task(fd:FormData,db:MegaDb,a:AuthContext,signal:AbortSignal){
   assign:(task,recipient,active)=>platformRpcOnce(db,"upt_assign_task",{p_task:task,p_user:recipient},active),
   read:(task,recipient,signal)=>db.from("task_assignments").select("id,task_id,user_id")
    .eq("task_id",task).eq("user_id",recipient).retry(false).abortSignal(signal).maybeSingle(),
-  attach:async task=>{await uploadWorkFiles(db,a.id,{type:"task",id:task},files)},
+  attach:async task=>{await uploadWorkFiles(db,a.id,{type:"task",id:task},files,signal)},
   remove:(task,signal)=>db.from("tasks").delete().eq("id",task).select("id")
    .retry(false).abortSignal(signal).maybeSingle(),
   retainOnAttachmentError:error=>error instanceof WorkAttachmentUnconfirmed,

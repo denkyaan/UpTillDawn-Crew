@@ -54,6 +54,7 @@
   r.onsuccess=()=>{clearTimeout(timer);if(abandoned)r.result.close();else resolve(r.result)}
   r.onerror=()=>stop(r.error)
  })}
+ function rows(value){return Array.isArray(value)?value.filter(row=>row&&typeof row==='object'&&!Array.isArray(row)):[]}
  function escape(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
  function empty(key){return '<p class="empty">'+escape(C[key])+'</p>'}
  function section(title,html){const el=document.createElement('section');el.className='card';el.innerHTML='<h2>'+escape(title)+'</h2>'+html;return el}
@@ -110,12 +111,24 @@
   }finally{db.close()}
   if(!data&&!documents.length)return
   data=data??{}
+  const events=rows(data.events)
+  const workplaces=rows(data.workplaces)
+  const shifts=rows(data.shifts)
+  const emergency=rows(data.emergency)
+  const briefings=rows(data.briefings)
+  const tasks=rows(data.tasks)
+  const incidents=rows(data.incidents)
+  const inventoryItems=rows(data.inventoryItems)
+  const inventoryIssues=rows(data.inventoryIssues)
+  const checklists=rows(data.checklists)
+  const guestlist=rows(data.guestlist)
+  const saleItems=rows(data.saleItems)
 
   const main=document.querySelector('main')
   if(!main)return
   const queue=document.getElementById('queue')
-  const eventName=id=>(data.events||[]).find(e=>e.id===id)?.name||T.event
-  const workplaceName=id=>(data.workplaces||[]).find(w=>w.id===id)?.name||T.workplace
+  const eventName=id=>events.find(e=>e.id===id)?.name||T.event
+  const workplaceName=id=>workplaces.find(w=>w.id===id)?.name||T.workplace
 
   const stamp=document.createElement('section')
   stamp.className='card'
@@ -124,14 +137,14 @@
   stamp.innerHTML='<h2>'+escape(T.operations)+'</h2>'+updated+'<p id="offlineActionStatus" class="ok" role="status"></p>'
   if(queue)main.insertBefore(stamp,queue);else main.append(stamp)
 
-  const eventHtml=(data.events||[]).length?(data.events||[]).map(item=>'<article class="row" style="display:block"><strong>'+escape(item.name)+'</strong>'+(item.address?'<p>'+escape(item.address)+'</p>':'')+'<small>'+new Date(item.start_at).toLocaleString(localeTag)+' → '+new Date(item.end_at).toLocaleString(localeTag)+' · '+escape(item.status)+'</small></article>').join(''):empty('noEvents')
-  const workplaceHtml=(data.workplaces||[]).length?(data.workplaces||[]).map(item=>'<article class="row" style="display:block"><strong>'+escape(item.name)+'</strong>'+(item.description?'<p>'+escape(item.description)+'</p>':'')+'</article>').join(''):empty('noWorkplaces')
-  const shiftHtml=(data.shifts||[]).length?(data.shifts||[]).map(item=>'<article class="row" style="display:block"><strong>'+escape(item.role_name)+'</strong><small>'+new Date(item.scheduled_start).toLocaleString(localeTag)+' → '+new Date(item.scheduled_end).toLocaleString(localeTag)+' · '+escape(item.response_status||item.status)+'</small></article>').join(''):empty('noShifts')
-  const emergencyHtml=(data.emergency||[]).length?(data.emergency||[]).map(item=>'<article class="row" style="display:block"><strong>'+escape(item.event_name)+' · '+escape(item.emergency_number)+'</strong>'+(item.event_address?'<p>'+escape(item.event_address)+'</p>':'')+(item.first_aid_contact?'<small>'+escape(C.firstAid)+': '+escape(item.first_aid_contact)+'</small>':'')+(item.security_contact?'<small>'+escape(C.security)+': '+escape(item.security_contact)+'</small>':'')+(item.assembly_point?'<p><strong>'+escape(C.assembly)+':</strong> '+escape(item.assembly_point)+'</p>':'')+(item.procedure?'<p style="white-space:pre-wrap">'+escape(item.procedure)+'</p>':'')+'</article>').join(''):empty('noEmergency')
-  const briefingHtml=(data.briefings||[]).length?(data.briefings||[]).map(item=>'<article class="row" style="display:block"><strong>'+(item.kind==='personal'?escape(C.personal)+' · ':'')+escape(item.title)+' · v'+escape(item.version)+'</strong><p style="white-space:pre-wrap">'+escape(item.body)+'</p></article>').join(''):empty('noInstructions')
-  const taskHtml=(data.tasks||[]).length?(data.tasks||[]).map(item=>'<article class="row" style="display:block"><strong>'+escape(item.title)+'</strong><small>'+escape(item.status)+'</small>'+(item.description?'<p style="white-space:pre-wrap">'+escape(item.description)+'</p>':'')+'</article>').join(''):empty('noTasks')
-  const incidentHtml=(data.incidents||[]).length?(data.incidents||[]).map(item=>'<article class="row" style="display:block"><strong>'+escape(item.status)+(item.escalated_at&&!item.resolved_at?' · '+escape(C.escalated):'')+'</strong><p style="white-space:pre-wrap">'+escape(item.message)+'</p><small>'+new Date(item.created_at).toLocaleString(localeTag)+'</small></article>').join(''):empty('noHelp')
-  const inventoryHtml=(data.inventoryItems||[]).length?(data.inventoryItems||[]).map(item=>{const outstanding=(data.inventoryIssues||[]).filter(issue=>issue.item_id===item.id).reduce((sum,issue)=>sum+Number(issue.outstanding_quantity||0),0);return '<article class="row" style="display:block"><strong>'+escape(item.name)+'</strong><small>'+escape(workplaceName(item.workplace_id))+' · '+escape(C.available)+' '+escape(item.available_quantity)+' · '+escape(C.issued)+' '+escape(item.issued_quantity)+' · '+escape(C.damaged)+' '+escape(item.damaged_quantity)+' · '+escape(C.missing)+' '+escape(item.missing_quantity)+(outstanding?' · '+escape(C.outstanding)+' '+escape(outstanding):'')+'</small></article>'}).join(''):empty('noInventory')
+  const eventHtml=events.length?events.map(item=>'<article class="row" style="display:block"><strong>'+escape(item.name)+'</strong>'+(item.address?'<p>'+escape(item.address)+'</p>':'')+'<small>'+new Date(item.start_at).toLocaleString(localeTag)+' → '+new Date(item.end_at).toLocaleString(localeTag)+' · '+escape(item.status)+'</small></article>').join(''):empty('noEvents')
+  const workplaceHtml=workplaces.length?workplaces.map(item=>'<article class="row" style="display:block"><strong>'+escape(item.name)+'</strong>'+(item.description?'<p>'+escape(item.description)+'</p>':'')+'</article>').join(''):empty('noWorkplaces')
+  const shiftHtml=shifts.length?shifts.map(item=>'<article class="row" style="display:block"><strong>'+escape(item.role_name)+'</strong><small>'+new Date(item.scheduled_start).toLocaleString(localeTag)+' → '+new Date(item.scheduled_end).toLocaleString(localeTag)+' · '+escape(item.response_status||item.status)+'</small></article>').join(''):empty('noShifts')
+  const emergencyHtml=emergency.length?emergency.map(item=>'<article class="row" style="display:block"><strong>'+escape(item.event_name)+' · '+escape(item.emergency_number)+'</strong>'+(item.event_address?'<p>'+escape(item.event_address)+'</p>':'')+(item.first_aid_contact?'<small>'+escape(C.firstAid)+': '+escape(item.first_aid_contact)+'</small>':'')+(item.security_contact?'<small>'+escape(C.security)+': '+escape(item.security_contact)+'</small>':'')+(item.assembly_point?'<p><strong>'+escape(C.assembly)+':</strong> '+escape(item.assembly_point)+'</p>':'')+(item.procedure?'<p style="white-space:pre-wrap">'+escape(item.procedure)+'</p>':'')+'</article>').join(''):empty('noEmergency')
+  const briefingHtml=briefings.length?briefings.map(item=>'<article class="row" style="display:block"><strong>'+(item.kind==='personal'?escape(C.personal)+' · ':'')+escape(item.title)+' · v'+escape(item.version)+'</strong><p style="white-space:pre-wrap">'+escape(item.body)+'</p></article>').join(''):empty('noInstructions')
+  const taskHtml=tasks.length?tasks.map(item=>'<article class="row" style="display:block"><strong>'+escape(item.title)+'</strong><small>'+escape(item.status)+'</small>'+(item.description?'<p style="white-space:pre-wrap">'+escape(item.description)+'</p>':'')+'</article>').join(''):empty('noTasks')
+  const incidentHtml=incidents.length?incidents.map(item=>'<article class="row" style="display:block"><strong>'+escape(item.status)+(item.escalated_at&&!item.resolved_at?' · '+escape(C.escalated):'')+'</strong><p style="white-space:pre-wrap">'+escape(item.message)+'</p><small>'+new Date(item.created_at).toLocaleString(localeTag)+'</small></article>').join(''):empty('noHelp')
+  const inventoryHtml=inventoryItems.length?inventoryItems.map(item=>{const outstanding=inventoryIssues.filter(issue=>issue.item_id===item.id).reduce((sum,issue)=>sum+Number(issue.outstanding_quantity||0),0);return '<article class="row" style="display:block"><strong>'+escape(item.name)+'</strong><small>'+escape(workplaceName(item.workplace_id))+' · '+escape(C.available)+' '+escape(item.available_quantity)+' · '+escape(C.issued)+' '+escape(item.issued_quantity)+' · '+escape(C.damaged)+' '+escape(item.damaged_quantity)+' · '+escape(C.missing)+' '+escape(item.missing_quantity)+(outstanding?' · '+escape(C.outstanding)+' '+escape(outstanding):'')+'</small></article>'}).join(''):empty('noInventory')
 
   const documentHtml=documents.map(item=>{
    let url
@@ -155,13 +168,13 @@
   const checklistSection=section(T.checklists,'')
   const checklistHost=document.createElement('div')
   checklistSection.append(checklistHost)
-  if(!(data.checklists||[]).length)checklistHost.innerHTML=empty('noChecklists')
-  for(const checklist of data.checklists||[]){
+  if(!checklists.length)checklistHost.innerHTML=empty('noChecklists')
+  for(const checklist of checklists){
    const article=document.createElement('article');article.className='row';article.style.display='block'
    const title=document.createElement('strong');title.textContent=checklist.title+' · '+workplaceName(checklist.workplace_id)
    article.append(title)
    if(checklist.description){const p=document.createElement('p');p.textContent=checklist.description;article.append(p)}
-   for(const point of checklist.items||[]){
+   for(const point of rows(checklist.items)){
     const row=document.createElement('div');row.className='row'
     const label=document.createElement('span');label.textContent=(point.completed_at?'✓ ':'')+point.label
     const action=queuedButton(point.completed_at?A.reopen:A.complete,
@@ -175,8 +188,8 @@
 
   const guestSection=section(T.guestlist,'')
   const guestHost=document.createElement('div');guestSection.append(guestHost)
-  if(!(data.guestlist||[]).length)guestHost.innerHTML=empty('noGuestlist')
-  for(const entry of data.guestlist||[]){
+  if(!guestlist.length)guestHost.innerHTML=empty('noGuestlist')
+  for(const entry of guestlist){
    const row=document.createElement('div');row.className='row'
    const left=document.createElement('div')
    left.innerHTML='<strong>'+escape(entry.name)+'</strong><small>'+escape(eventName(entry.event_id))+' · '+escape(entry.entry_type)+' · '+escape(entry.spots_checked_in)+'/'+escape(entry.spots_total)+' '+escape(C.checkedIn)+'</small>'
@@ -188,8 +201,8 @@
 
   const saleSection=section(T.sales,'')
   const saleHost=document.createElement('div');saleSection.append(saleHost)
-  if(!(data.saleItems||[]).length)saleHost.innerHTML=empty('noSales')
-  for(const item of data.saleItems||[]){
+  if(!saleItems.length)saleHost.innerHTML=empty('noSales')
+  for(const item of saleItems){
    const article=document.createElement('article');article.className='row';article.style.display='block'
    const title=document.createElement('strong');title.textContent=item.name+' · '+euro(item.sale_price_cents)
    const meta=document.createElement('small');meta.textContent=eventName(item.event_id)+' · '+workplaceName(item.workplace_id)+' · '+item.available_quantity+' '+C.available
