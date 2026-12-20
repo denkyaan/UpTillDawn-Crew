@@ -167,3 +167,64 @@ test('declared oversize or malformed scanner receipts are cancelled before inter
   assert.equal(response.body.locked,false)
  }
 })
+
+test('reconnecting the entrance device never replays an offline scan; a fresh complete receipt is needed',async t=>{
+ fixture(t,()=>Response.json({ok:true,code:'admitted'}),{online:false})
+ let sessionChecks=0
+ const actual=globalThis[slot].db.auth.getSession
+ globalThis[slot].db.auth.getSession=()=>{sessionChecks++;return actual()}
+ await assert.rejects(scanOwnWeeztixTicket(input),{message:'ticket_scanning_requires_online'})
+ assert.equal(sessionChecks,0)
+ assert.equal(fetch.mock.callCount(),0)
+ navigator.onLine=true
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(fetch.mock.callCount(),0,'connectivity alone cannot consume a paper ticket')
+ const fresh=await scanOwnWeeztixTicket(input)
+ assert.deepEqual(fresh,{ok:true,code:'admitted'})
+ assert.equal(sessionChecks,1)
+ assert.equal(fetch.mock.callCount(),1)
+ assert.deepEqual(JSON.parse(fetch.mock.calls[0].arguments[1].body),input)
+})
+
+test('temporary scanner outcomes remain distinct from refusal, configuration and a confirmed entrance across four locales',async t=>{
+ const cases=[
+  ['invalid_request',400,'invalid'],
+  ['forbidden',403,'denied'],['unauthorized',401,'denied'],
+  ['not_configured',503,'noConfig'],['scanner_disabled',503,'noConfig'],
+  ['ticket_not_found',404,'rejected'],['provider_rejected',409,'rejected'],['provider_denied',403,'rejected'],
+  ['provider_busy',429,'unknown'],['provider_auth_expired',503,'unknown'],['provider_auth_refreshing',503,'unknown'],
+  ['provider_unavailable',503,'unknown'],['authorization_unavailable',503,'unknown'],
+ ]
+ let reply
+ fixture(t,()=>reply)
+ for(const [code,status,notice] of cases){
+  reply=Response.json({code,ok:false},{status})
+  const result=await scanOwnWeeztixTicket(input)
+  assert.deepEqual(result,{ok:false,code})
+  for(const locale of ['nl','en','fr','de']){
+   assert.equal(scanNotice(result,locale),scanCopy[locale][notice],locale+' '+code)
+   assert.notEqual(scanNotice(result,locale),scanCopy[locale].accepted)
+  }
+ }
+ assert.equal(fetch.mock.callCount(),cases.length)
+})
+
+test('truncated characters and a torn local receipt do not admit or automatically retry the current ticket',async t=>{
+ let answer
+ fixture(t,()=>answer())
+ for(const bytes of [
+  Uint8Array.of(...new TextEncoder().encode('{"ok":true,"code":"admitted","label":"'),0xc3),
+  new TextEncoder().encode('{"ok":true,"code":"admitted"'),
+ ]){
+  answer=()=>new Response(new ReadableStream({
+   start(controller){controller.enqueue(bytes.slice(0,12));controller.enqueue(bytes.slice(12));controller.close()},
+  }))
+  const before=fetch.mock.callCount()
+  await assert.rejects(scanOwnWeeztixTicket(input),{message:'invalid_provider_reply'})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(fetch.mock.callCount(),before+1)
+ }
+ answer=()=>Response.json({ok:false,code:'provider_busy'},{status:429})
+ assert.deepEqual(await scanOwnWeeztixTicket(input),{ok:false,code:'provider_busy'})
+ assert.equal(fetch.mock.callCount(),3)
+})

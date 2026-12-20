@@ -140,6 +140,21 @@ try{
    assert.equal(writes.length,startWrites)
    assert.equal(submits.length,startSubmits+2)
    startSubmits++
+   const mismatchedFeedback={
+    nl:"De kolommen Naam en Artiest/Gast bevatten verschillende namen op dezelfde rij. Er is niets geïmporteerd.",
+    fr:"Les colonnes Nom et Artiste/Invité contiennent des noms différents sur la même ligne. Rien n’a été importé.",
+    en:"The Name and Artist/Guest columns contain different names on the same row. Nothing was imported.",
+    de:"Die Spalten Name und Künstler/Gast enthalten in derselben Zeile unterschiedliche Namen. Es wurde nichts importiert.",
+   }[locale]
+   await file.setInputFiles({name:"mismatched.csv",mimeType:"text/csv",buffer:Buffer.from("naam;artiest;plaatsen\nFictieve gast;Fictieve artiest;2")})
+   await button.click()
+   await page.getByText(mismatchedFeedback,{exact:true}).waitFor()
+   assert.equal(await button.isEnabled(),true)
+   assert.equal(await file.evaluate(input=>input.files[0]?.name),"mismatched.csv")
+   assert.equal(page.url(),view)
+   assert.equal(writes.length,startWrites)
+   assert.equal(submits.length,startSubmits+2)
+   startSubmits++
    const worksheetFeedback={
     nl:"Ongeldig Excel-werkblad. Exporteer het bestand opnieuw en probeer nog eens. Er is niets geïmporteerd.",
     fr:"Feuille Excel invalide. Exportez de nouveau le fichier, puis réessayez. Rien n’a été importé.",

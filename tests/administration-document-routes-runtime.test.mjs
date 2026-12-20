@@ -228,3 +228,50 @@ test('original briefing retains image order, cap and localized recovery for real
  await assertBriefingMediaBehavior(media)
  assert.deepEqual(calls,[])
 })
+
+test('both briefing analysis routes guide ordinary file-selection mistakes back to a safe local retry',async t=>{
+ const calls=fixture(t)
+ const path='/api/briefing-analyze'
+ const client=await globalThis[slot].createClient()
+ const oldEnabled=process.env.UPT_ENABLE_EXTERNAL_BRIEFING_AI,oldKey=process.env.OPENAI_API_KEY
+ t.after(()=>{
+  if(oldEnabled===undefined)delete process.env.UPT_ENABLE_EXTERNAL_BRIEFING_AI
+  else process.env.UPT_ENABLE_EXTERNAL_BRIEFING_AI=oldEnabled
+  if(oldKey===undefined)delete process.env.OPENAI_API_KEY
+  else process.env.OPENAI_API_KEY=oldKey
+ })
+ delete process.env.UPT_ENABLE_EXTERNAL_BRIEFING_AI
+ delete process.env.OPENAI_API_KEY
+ const invalid=[
+  [()=>request(path,'not a form'),400,'Ongeldig briefingbestand.'],
+  [()=>request(path,new FormData()),400,'Geen bestand ontvangen.'],
+  [()=>request(path,file('notes.txt','','text/plain')),400,'Bestand is leeg of groter dan 20 MB.'],
+  [()=>request(path,file('notes.txt',Buffer.alloc(20*1024*1024+1,32),'text/plain')),400,'Bestand is leeg of groter dan 20 MB.'],
+  [()=>request(path,file('schedule.ics','BEGIN:VCALENDAR\nEND:VCALENDAR','text/calendar')),415,'Dit bestandstype wordt niet ondersteund.'],
+  [()=>request(path,file('schedule.xlsx','Workbook download was incomplete',sheetType)),400,'Ongeldig of onveilig briefingbestand.'],
+  [()=>request(path,'',{'Content-Type':'multipart/form-data; boundary=fixture-notes','Content-Length':String(21*1024*1024)}),413,'Bestand is leeg of groter dan 20 MB.'],
+ ]
+ for(const invoke of [analysis,req=>nativeOriginalBriefingAnalyze(req,client,user,{})]){
+  for(const [input,status,error] of invalid)await expectJson(await invoke(input()),status,{error})
+  await expectJson(await invoke(request(path,file('notes.txt','Crew meeting at 19:00.','text/plain'))),503,
+   {error:'Externe AI-analyse staat uit. Gebruik de lokale briefingimport.'})
+ }
+ process.env.UPT_ENABLE_EXTERNAL_BRIEFING_AI='true'
+ for(const invoke of [analysis,req=>nativeOriginalBriefingAnalyze(req,client,user,{UPT_ENABLE_EXTERNAL_BRIEFING_AI:'true'})]){
+  await expectJson(await invoke(request(path,file('notes.txt','Crew meeting at 19:00.','text/plain'))),503,
+   {error:'Documentanalyse is niet geconfigureerd.'})
+ }
+ assert.deepEqual(calls,[])
+ assert.equal(globalThis.fetch.mock.callCount(),0)
+})
+
+test('both briefing analysis routes leave documents unopened for a signed worker without an event lead role',async t=>{
+ const calls=fixture(t,{session:[{id:user,approved:true,account_blocked:false,effective_role:'staff'}]})
+ const client=await globalThis[slot].createClient()
+ for(const invoke of [analysis,req=>nativeOriginalBriefingAnalyze(req,client,user,{})]){
+  const upload=request('/api/briefing-analyze',file('notes.txt','Crew meeting at 19:00.','text/plain'))
+  await expectJson(await invoke(upload),403,{error:'Geen toegang.'})
+  assert.equal(upload.bodyUsed,false)
+ }
+ assert.deepEqual(calls,[])
+})
