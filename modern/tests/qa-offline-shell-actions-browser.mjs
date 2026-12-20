@@ -8,6 +8,7 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 const root=resolve(import.meta.dirname,'../..'),origin='http://127.0.0.1:39597'
 const sourcePath='public/offline-content.js',bundleUrl=origin+'/offline-content.js'
 const source=readFileSync(resolve(root,sourcePath),'utf8')
+assert.equal(readFileSync(resolve(root,'modern',sourcePath),'utf8'),source,'Main and the original app must serve the same offline renderer')
 const plan=browserEvidencePlan({root,fixture:'offline-shell-actions',tracked:[sourcePath],bundleUrl})
 const output=plan.buildOptions.outfile
 const evidence=output?(()=>{

@@ -15,7 +15,7 @@ function fixture(){
   match:async()=>ocrCached,put:async(request,response)=>{history.push(['put',request.url,response.status])}}
  const caches={
   open:async name=>{history.push(['open',name]);return cache},
-  keys:async()=>['uptilldawn-public-v12','uptilldawn-ocr-v1',cacheName,'uptilldawn-push-preference-v1','unrelated'],
+  keys:async()=>['uptilldawn-public-v16','uptilldawn-ocr-v1',cacheName,'uptilldawn-push-preference-v1','unrelated'],
   delete:async key=>{history.push(['delete',key]);return true},
   match:async (input,options)=>options?.cacheName==='uptilldawn-push-preference-v1'?(pushPaused?new Response('1'):undefined):typeof input!=='string'?null:new Response(input==='/offline.html'?'<main>Private fixture</main></body>':'<main>Public fixture</main>',{headers:{'content-type':'text/html'}}),
  }
@@ -44,7 +44,7 @@ test('offline Worker waits for activation and removes only replaced app cache',a
  assert.equal(history.some(([action])=>action==='skip'),false)
  await dispatch('message',{data:{type:'UPT_ACTIVATE_UPDATE'}}).pending
  await dispatch('activate').pending
- assert.deepEqual(history.slice(2),[['skip'],['delete','uptilldawn-public-v12'],['claim']])
+ assert.deepEqual(history.slice(2),[['skip'],['delete','uptilldawn-public-v16'],['claim']])
 })
 
 test('offline Worker keeps public fallback separate and injects operational content for private navigation',async()=>{

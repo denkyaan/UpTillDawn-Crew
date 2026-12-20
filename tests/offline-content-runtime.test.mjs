@@ -17,7 +17,7 @@ class Element {
  *walk(){yield this;for(const child of this.children)yield*child.walk()}
 }
 
-function offlineFixture({locale='nl-BE',activeUser=actor,content,documents=[],failRead,failedBlob,queuePanel=true,mainExists=true}={}){
+function offlineFixture({locale='nl-BE',navigatorLanguage,activeUser=actor,content,documents=[],failRead,failedBlob,queuePanel=true,mainExists=true}={}){
  const main=new Element('main'),queue=queuePanel?new Element('section'):null
  const status=new Element('p'),opened=[],closed=[],writes=[],events=[],documentBlobs=[],contentKeys=[]
  if(queue)main.append(queue)
@@ -76,7 +76,7 @@ function offlineFixture({locale='nl-BE',activeUser=actor,content,documents=[],fa
   return resultAsync(db)
  }}
  renderer.runInContext(createContext({
-  indexedDB,navigator:{languages:[locale]},
+  indexedDB,navigator:{languages:[locale],language:navigatorLanguage},
   document:{querySelector:selector=>selector==='main'&&mainExists?main:null,
    getElementById:name=>name==='queue'?queue:name==='offlineActionStatus'?status:null,
    createElement:tag=>new Element(tag)},
@@ -163,6 +163,29 @@ for(const failRead of ['content','documents']){
   assert.deepEqual(f.writes,[])
  })
 }
+
+test('minimal and complete cached entries retain their own fallback labels and optional instructions',async()=>{
+ const f=offlineFixture({locale:null,navigatorLanguage:'de-DE',content:{
+  savedAt:'unknown time',
+  events:[{id:'e',name:'Wiederaufbau',start_at:eventDate,end_at:eventDate,status:'open'}],
+  workplaces:[{id:'w',name:'Toog'}],
+  shifts:[{role_name:'Crew',scheduled_start:eventDate,scheduled_end:eventDate,status:'open',response_status:'accepted'}],
+  emergency:[
+   {event_name:'Fixture A',emergency_number:'112'},
+   {event_name:'Fixture B',emergency_number:'112',security_contact:'Crew reference',assembly_point:'West gate',procedure:'Use alternate exit'},
+  ],
+  briefings:[{kind:'shared',title:'Shared notes',version:2,body:'Read before start'}],
+  tasks:[{title:'Short task',status:'open'}],
+  incidents:[{status:'closed',message:'All clear',escalated_at:eventDate,resolved_at:eventDate,created_at:eventDate}],
+  inventoryItems:[{id:'a',workplace_id:'w',name:'Torch'}],inventoryIssues:[{item_id:'other',outstanding_quantity:1},{item_id:'a'}],
+  checklists:[{title:'Checklist without items',workplace_id:'w'}],
+ },documents:[{...ownDoc(new Blob(['briefing'])),description:'Read the briefing first'}]})
+ await f.flush()
+ for(const value of ['Veranstaltungen offline','Wiederaufbau','accepted','Sicherheitsdienst: Crew reference','West gate','Use alternate exit','Shared notes','Short task','All clear','Torch','Checklist without items · Toog','Read the briefing first'])
+  assert.ok(f.markup().includes(value),value)
+ assert.doesNotMatch(f.markup(),/Invalid Date|Zuletzt online aktualisiert|ESKALIERT|Persönlich · Shared notes|ausstehend [01]/)
+ assert.deepEqual(f.writes,[])
+})
 
 const copy={
  'nl-BE':['Afvinken','Heropenen','Inchecken +1','WACHT OP SYNC','Actie kon niet lokaal worden bewaard. Probeer opnieuw.'],

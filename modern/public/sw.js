@@ -1,4 +1,4 @@
-const CACHE='uptilldawn-public-v16'
+const CACHE='uptilldawn-public-v17'
 const LOCAL_OCR_CACHE='uptilldawn-ocr-v1'
 const PUSH_PREFERENCE_CACHE='uptilldawn-push-preference-v1'
 function pushPaused(){return caches.match('/__local_push_paused',{cacheName:PUSH_PREFERENCE_CACHE}).then(Boolean,()=>true)}
