@@ -40,19 +40,21 @@ async function recordCommunication(form:FormData){
  const {data:booking,error}=await withRequestDeadline(3500,signal=>(adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).maybeSingle())
  if(error!==null)throw new Error("Booking could not be loaded")
  if(booking?.id!==id||adminEvent&&booking.event_id!==adminEvent)notFound()
- await confirmPlatformInsert((noteId,signal)=>db.from("admin_artist_booking_communications").insert({
+ const receipt=await confirmPlatformInsert((noteId,signal)=>db.from("admin_artist_booking_communications").insert({
   id:noteId,booking_id:id,kind,details
  }).select("id").retry(false).abortSignal(signal).maybeSingle())
+ const returnTo=adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:id}):`${base}/${id}`
+ let reminderUnconfirmed=false
  // Do not clear a newly scheduled reminder from another editor.
  if(kind==="follow_up"&&booking.follow_up_at&&["enquiry","negotiating"].includes(booking.status)){
   const clear=db.from("admin_artist_bookings").update({follow_up_at:null,updated_at:new Date().toISOString()})
    .eq("id",id).eq("follow_up_at",booking.follow_up_at).in("status",["enquiry","negotiating"])
-  const clearReply=await withRequestDeadline(3500,signal=>(adminEvent?clear.eq("event_id",adminEvent):clear).retry(false).abortSignal(signal))
-  if(clearReply?.error!==null)throw new Error("Follow-up was recorded, but its reminder could not be cleared")
+  const clearReply=await withRequestDeadline(3500,signal=>(adminEvent?clear.eq("event_id",adminEvent):clear).retry(false).abortSignal(signal)).catch(()=>null)
+  reminderUnconfirmed=clearReply?.error!==null
  }
  revalidatePath(base)
  revalidatePath(`${base}/${id}`)
- redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:id}):`${base}/${id}`)
+ redirect(returnTo+(adminEvent?"&":"?")+"communicationSaved="+receipt+(reminderUnconfirmed?"&reminderUnconfirmed=1":""))
 }
 async function updateBooking(form:FormData){
  "use server"
@@ -97,7 +99,7 @@ async function updateBooking(form:FormData){
  redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:id}):edit?`${base}/${id}`:base)
 }
 export const dynamic="force-dynamic"
-export default async function BookingDetail({params,searchParams}:{params:Promise<{id:string;adminArtistEvent?:string}>;searchParams?:Promise<{historyPage?:string}>}){
+export default async function BookingDetail({params,searchParams}:{params:Promise<{id:string;adminArtistEvent?:string}>;searchParams?:Promise<{historyPage?:string;communicationSaved?:string;reminderUnconfirmed?:string}>}){
  const {id:requestedBookingId,adminArtistEvent}=await params
  const id=eventArtistId(requestedBookingId),adminEvent=eventArtistId(adminArtistEvent)
  if(!id)notFound()
@@ -125,7 +127,9 @@ export default async function BookingDetail({params,searchParams}:{params:Promis
  const event=eventResult.error?null:eventResult.data
  const agency=agencyResult.error?null:agencyResult.data
  const communicationUnavailable=Boolean(eventResult.error||agencyResult.error)
- const historyPage=bookingCommunicationPage((await searchParams)?.historyPage)
+ const query=await searchParams
+ const historyPage=bookingCommunicationPage(query?.historyPage)
+ const communicationReceipt=eventArtistId(query?.communicationSaved)
  const historyRoot=adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:id}):base+"/"+id
  const locale=await requestUiLocale()
  const agencyOptions=new Map((availableAgencies?.data??[]).map(row=>[row.id,row.name]))
@@ -167,7 +171,13 @@ export default async function BookingDetail({params,searchParams}:{params:Promis
   </section>
   <form action={recordCommunication} className="grid gap-3 rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{labels.history}</h2>
-   <BookingCommunicationHistory key={booking.id+":"+historyPage} id={booking.id} locale={locale}
+   {communicationReceipt&&query?.reminderUnconfirmed==="1"&&<p role="status" className="rounded-lg border border-amber-500 p-3 text-sm">{({
+    nl:"De opvolging staat in de historiek. Controleer de bestaande herinnering voordat je die aanpast. Registreer deze opvolging niet opnieuw.",
+    fr:"Le suivi figure dans l’historique. Vérifiez le rappel existant avant de le modifier. Ne réenregistrez pas ce suivi.",
+    en:"The follow-up is in the history. Check the existing reminder before changing it. Do not record this follow-up again.",
+    de:"Die Nachverfolgung steht im Verlauf. Prüfe die vorhandene Erinnerung vor einer Änderung. Erfasse diese Nachverfolgung nicht erneut.",
+   } as const)[locale]}</p>}
+   <BookingCommunicationHistory key={booking.id+":"+historyPage+":"+communicationReceipt} id={booking.id} locale={locale}
     page={historyPage} root={historyRoot} legacy={logEntries}
     kinds={{email_sent:labels.sent,reply_received:labels.reply,follow_up:labels.followup}}/>
    <input type="hidden" name="id" value={booking.id}/>

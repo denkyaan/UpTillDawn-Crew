@@ -169,6 +169,8 @@ const targeted=[
   fixtureEnv:{UPT_PEPPOL_PAGE_READ_ONLY:'1'}},
  {id:'artist-agreement-draft-transport-recovery',file:'modern/tests/qa-admin-artist-workspace-browser.mjs',portGroup:'55431',
   fixtureEnv:{UPT_AGREEMENT_DRAFT_RECOVERY_ONLY:'1',UPT_AGREEMENT_STALLED_TRANSPORT:'1'}},
+ {id:'artist-communication-confirmed-reminder-recovery',file:'modern/tests/qa-admin-artist-workspace-browser.mjs',portGroup:'55431',
+  fixtureEnv:{UPT_ARTIST_REMINDER_RECEIPT_ONLY:'1'}},
  {id:'artist-booking-read-recovery',file:'modern/tests/qa-admin-artist-workspace-browser.mjs',portGroup:'55431',
   fixtureEnv:{UPT_ARTIST_BOOKING_READ_ONLY:'1'}},
  {id:'artist-booking-options-recovery',file:'modern/tests/qa-admin-artist-workspace-browser.mjs',portGroup:'55431',

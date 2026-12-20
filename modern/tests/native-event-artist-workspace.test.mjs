@@ -126,6 +126,7 @@ for(const [action,formValues,fromExpected,success] of [
  test('Admin event scope for '+action+' ('+(valid?'allowed':'denied')+')',async()=>{
   const uid=valid?event:other
   const tables=[]
+  let confirmedNote
   const db={
    auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
    rpc:async name=>name==='upt_current_session_context'?{data:[{id:actor,approved:true,account_blocked:false,is_owner:false,role:'admin',effective_role:'admin'}],error:null}:{data:true,error:null},
@@ -141,6 +142,7 @@ for(const [action,formValues,fromExpected,success] of [
      }
      if(table==='admin_artist_booking_communications'){
       assert.match(insertedId,/^[a-f0-9-]{36}$/)
+      confirmedNote=insertedId
       return {data:{id:insertedId},error:null}
      }
      assert.equal(table,'admin_counterparties')
@@ -166,7 +168,7 @@ for(const [action,formValues,fromExpected,success] of [
   assert.equal(result.status,valid?200:422)
   assert.deepEqual(tables,valid?fromExpected:['admin_artist_bookings'])
   if(valid)assert.deepEqual(await result.json(),{redirect:'/events/'+event+'/command?artists='+success+'&booking='+booking+
-   (action==='updateCounterparty'?'&q=QA+contact&kind=supplier&page=2':'')})
+   (action==='updateCounterparty'?'&q=QA+contact&kind=supplier&page=2':action==='recordCommunication'?'&communicationSaved='+confirmedNote:'')})
  })
 }
 
@@ -241,10 +243,11 @@ test('native artist follow-up acknowledges exactly one note and protects a remin
   const body=new FormData();body.set('_id',endpoint);body.set('_args',JSON.stringify(encode([fd],body)))
   const result=await finalAdminDetailsResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
    headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,endpoint)
-  const success=['follow-up','rescheduled'].includes(mode)
+  const reminderUnavailable=['clear-error','unconfirmed-reminder'].includes(mode)
+  const success=reminderUnavailable||['follow-up','rescheduled'].includes(mode)
   const rejected=['wrong-event','unconfirmed-read'].includes(mode)
   assert.equal(result.status,success?200:rejected?422:409)
-  if(success)assert.deepEqual(await result.json(),{redirect:'/events/'+event+'/command?artists=booking&booking='+booking})
+  if(success)assert.deepEqual(await result.json(),{redirect:'/events/'+event+'/command?artists=booking&booking='+booking+'&communicationSaved='+note.id+(reminderUnavailable?'&reminderUnconfirmed=1':'')})
   else if(!rejected)assert.equal((await result.json()).code,'platform_operation_unknown')
   if(!rejected){
    assert.match(note.id,/^[a-f0-9-]{36}$/)

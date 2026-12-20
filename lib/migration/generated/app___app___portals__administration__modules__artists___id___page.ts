@@ -35,20 +35,21 @@ export async function recordCommunication(form: FormData) {
         throw new Error("Booking could not be loaded");
     if (booking?.id !== id || adminEvent && booking.event_id !== adminEvent)
         notFound();
-    await confirmPlatformInsert((noteId, signal) => db.from("admin_artist_booking_communications").insert({
+    const receipt = await confirmPlatformInsert((noteId, signal) => db.from("admin_artist_booking_communications").insert({
         id: noteId, booking_id: id, kind, details
     }).select("id").retry(false).abortSignal(signal).maybeSingle());
+    const returnTo = adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "booking", bookingId: id }) : `${base}/${id}`;
+    let reminderUnconfirmed = false;
     // Do not clear a newly scheduled reminder from another editor.
     if (kind === "follow_up" && booking.follow_up_at && ["enquiry", "negotiating"].includes(booking.status)) {
         const clear = db.from("admin_artist_bookings").update({ follow_up_at: null, updated_at: new Date().toISOString() })
             .eq("id", id).eq("follow_up_at", booking.follow_up_at).in("status", ["enquiry", "negotiating"]);
-        const clearReply = await withRequestDeadline(3500, signal => (adminEvent ? clear.eq("event_id", adminEvent) : clear).retry(false).abortSignal(signal));
-        if (clearReply?.error !== null)
-            throw new Error("Follow-up was recorded, but its reminder could not be cleared");
+        const clearReply = await withRequestDeadline(3500, signal => (adminEvent ? clear.eq("event_id", adminEvent) : clear).retry(false).abortSignal(signal)).catch(() => null);
+        reminderUnconfirmed = clearReply?.error !== null;
     }
     revalidatePath(base);
     revalidatePath(`${base}/${id}`);
-    redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "booking", bookingId: id }) : `${base}/${id}`);
+    redirect(returnTo + (adminEvent ? "&" : "?") + "communicationSaved=" + receipt + (reminderUnconfirmed ? "&reminderUnconfirmed=1" : ""));
 }
 export async function updateBooking(form: FormData) {
     "use server";

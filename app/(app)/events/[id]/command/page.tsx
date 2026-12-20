@@ -10,7 +10,7 @@ import {requestUiLocale} from '@/lib/server-locale'
 
 export const dynamic='force-dynamic'
 
-export default async function EventCommandPage({params,searchParams}:{params:Promise<{id:string}>;searchParams?:Promise<{artists?:unknown;booking?:unknown;version?:unknown;error?:string;edit?:string;q?:string;kind?:string;page?:string;historyPage?:string}>}){
+export default async function EventCommandPage({params,searchParams}:{params:Promise<{id:string}>;searchParams?:Promise<{artists?:unknown;booking?:unknown;version?:unknown;error?:string;edit?:string;q?:string;kind?:string;page?:string;historyPage?:string;communicationSaved?:string;reminderUnconfirmed?:string}>}){
  const query=await searchParams
  const selection=eventArtistWorkspaceSelection(query)
  if(selection===null)return <EventCommand params={params}/>
@@ -28,7 +28,7 @@ export default async function EventCommandPage({params,searchParams}:{params:Pro
   const scope={id:selection.bookingId,adminArtistEvent:event}
   if(selection.view==='booking'){
    const {default:ArtistBookingDetail}=await import('@/app/(app)/portals/administration/modules/artists/[id]/page')
-   return <ArtistBookingDetail params={Promise.resolve(scope)} searchParams={Promise.resolve({historyPage:query?.historyPage})}/>
+   return <ArtistBookingDetail params={Promise.resolve(scope)} searchParams={Promise.resolve({historyPage:query?.historyPage,communicationSaved:query?.communicationSaved,reminderUnconfirmed:query?.reminderUnconfirmed})}/>
   }
   if(selection.view==='agreement'){
    const {default:ArtistAgreementDraft}=await import('@/app/(app)/portals/administration/modules/artists/[id]/agreement/page')

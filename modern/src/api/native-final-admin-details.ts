@@ -125,16 +125,17 @@ export async function finalAdminDetailsResponse(
     const bookingQuery=client.from("admin_artist_bookings").select("id,event_id,status,follow_up_at").eq("id",booking)
     const {data,error}=await withRequestDeadline(3500,signal=>(adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).maybeSingle(),req.signal)
     if(error!==null||data?.id!==booking||adminEvent&&data.event_id!==adminEvent)throw Error("Booking not found")
-    await confirmPlatformInsert((noteId,signal)=>client.from("admin_artist_booking_communications").insert({
+    const receipt=await confirmPlatformInsert((noteId,signal)=>client.from("admin_artist_booking_communications").insert({
      id:noteId,booking_id:booking,kind,details
     }).select("id").retry(false).abortSignal(signal).maybeSingle())
+    const returnTo=(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:booking}):artists+"/"+booking)+(adminEvent?"&":"?")+"communicationSaved="+receipt
     if(kind==="follow_up"&&data.follow_up_at&&["enquiry","negotiating"].includes(data.status)){
      const clear=client.from("admin_artist_bookings").update({follow_up_at:null,updated_at:new Date().toISOString()})
       .eq("id",booking).eq("follow_up_at",data.follow_up_at).in("status",["enquiry","negotiating"])
      const clearReply=await withRequestDeadline(3500,signal=>(adminEvent?clear.eq("event_id",adminEvent):clear).retry(false).abortSignal(signal),req.signal).catch(()=>null)
-     if(clearReply?.error!==null)throw new PlatformOperationFailure("unknown")
+     if(clearReply?.error!==null)return redirect(returnTo+"&reminderUnconfirmed=1")
     }
-    return redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:booking}):artists+"/"+booking)
+    return redirect(returnTo)
    }
    case "createBooking":{
     const adminEvent=eventArtistFormEvent(fd),event=eventArtistId(fd.get("event_id"))

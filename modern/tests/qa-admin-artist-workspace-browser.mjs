@@ -90,6 +90,14 @@ const optionsCopy={
 }
 const malformedHistoryBefore=process.env.UPT_MALFORMED_BOOKING_HISTORY_BEFORE==='1'
 const historyOnly=malformedHistoryBefore||process.env.UPT_ARTIST_HISTORY_ONLY==='1'
+const reminderOnly=process.env.UPT_ARTIST_REMINDER_RECEIPT_ONLY==='1'
+const reminderAction='app/(app)/portals/administration/modules/artists/[id]/page.tsx#recordCommunication'
+const reminderWarning={
+ nl:'De opvolging staat in de historiek. Controleer de bestaande herinnering voordat je die aanpast. Registreer deze opvolging niet opnieuw.',
+ fr:'Le suivi figure dans l’historique. Vérifiez le rappel existant avant de le modifier. Ne réenregistrez pas ce suivi.',
+ en:'The follow-up is in the history. Check the existing reminder before changing it. Do not record this follow-up again.',
+ de:'Die Nachverfolgung steht im Verlauf. Prüfe die vorhandene Erinnerung vor einer Änderung. Erfasse diese Nachverfolgung nicht erneut.',
+}
 const historyCopy={
  nl:['Communicatiegeschiedenis kon niet worden geladen.','Geschiedenis opnieuw laden','Oudere berichten','Nieuwere berichten'],
  fr:['Impossible de charger l’historique des communications.','Recharger l’historique','Messages plus anciens','Messages plus récents'],
@@ -164,10 +172,40 @@ try {
    let draftAction=fixtureAgreementAction(termsOnly?'saveTerms':approvalOnly?'approveAgreement':'snapshotAgreement')
    const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:contactOptionsOnly?version:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z',
     ...(draftOnly?{agency_contact_id:version,fee_amount:75,performance_at:record.startAt,status:'negotiating',rider_notes:'Fixture rider',agreement_payment_terms:'After show',agreement_cancellation_terms:'Two weeks',agreement_liability_terms:'Applies',agreement_governing_law:'BE'}:{})}
+   let reminderNotes=[],reminderClears=0
+   const reminderDate='2035-09-10T10:00:00Z'
+   if(reminderOnly)book.follow_up_at=reminderDate
    const fakeDb={
     auth:{getUser:async()=>({data:{user:actor},error:null})},
     rpc:async key=>key==='upt_current_session_context'?{data:[profile],error:null}:key==='upt_is_admin'?{data:true,error:null}:{data:[],error:null},
     from(table){
+     if(reminderOnly){
+      const filters={}
+      let kind='read',input
+      const result=async()=>{
+       if(kind==='insert'){
+        assert.equal(table,'admin_artist_booking_communications')
+        assert.equal(input.booking_id,bookingId)
+        assert.equal(input.kind,'follow_up')
+        reminderNotes.push({...input,actor_id:actorId,created_at:'2035-01-03T10:00:00Z'})
+        return {data:{id:input.id},error:null}
+       }
+       assert.equal(table,'admin_artist_bookings');assert.equal(filters.id,bookingId)
+       assert.ok(!filters.event_id||filters.event_id===eventId)
+       if(kind==='read')return {data:book,error:null}
+       assert.equal(filters.follow_up_at,reminderDate)
+       assert.equal(input.follow_up_at,null)
+       reminderClears++
+       return {data:null,error:{code:'unavailable'}}
+      }
+      const q={
+       select:()=>q,eq:(key,v)=>{filters[key]=v;return q},in:()=>q,
+       retry:v=>{assert.equal(v,false);return q},abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q},
+       insert:value=>{input=value;kind='insert';return q},update:value=>{input=value;kind='clear';return q},
+       maybeSingle:result,then:(resolve,reject)=>result().then(resolve,reject),
+      }
+      return q
+     }
      const conditions={}
      const q={
       select(){return q},
@@ -207,6 +245,11 @@ try {
     }
     if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&method==='POST'){
      const action=r.request().headers()['x-uptilldawn-action-hint']
+     if(reminderOnly&&action===reminderAction){
+      const req=new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()})
+      const reply=await finalAdminDetailsResponse(req,fakeDb,action)
+      return r.fulfill({status:reply.status,body:await reply.text(),headers:{'content-type':reply.headers.get('content-type')}})
+     }
      if(draftOnly&&action===draftAction){
       draftRequests++
       const req=new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()})
@@ -299,6 +342,8 @@ try {
      catalogueReads++
      return
     }
+    if(reminderOnly&&key==='admin_artist_booking_communications')return r.fulfill({status:200,json:reminderNotes,
+     headers:{...headers,'content-range':reminderNotes.length?'0-0/1':'*/0','access-control-expose-headers':'Content-Range'}})
     if(historyOnly&&key==='admin_artist_booking_communications'){
      assert.equal(loc.searchParams.get('booking_id'),'eq.'+bookingId)
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||100)
@@ -649,7 +694,7 @@ try {
     console.log('PASS booking note receipt, isolated refresh retry and uncertain write lock',locale,mobile?'mobile':'desktop')
     continue
    }
-   if(!historyOnly&&!clockOnly){
+   if(!historyOnly&&!clockOnly&&!reminderOnly){
     registerActive=true
     const [next,previous,retry]=registerWords[locale]
     for(const target of ['/admin/management/artists','/portals/administration/modules/artists']){
@@ -712,6 +757,24 @@ try {
     registerActive=false
     outsideNavigations=0
     if(registerOnly||registerBefore||malformedRegisterBefore)continue
+   }
+   if(reminderOnly){
+    for(const target of [view('booking'),'/portals/administration/modules/artists/'+bookingId]){
+     reminderNotes=[];reminderClears=0
+     await page.goto(origin+target,{waitUntil:'domcontentloaded'})
+     await page.getByRole('heading',{name:'QA Artist',exact:true}).waitFor()
+     const form=page.locator('form').filter({has:page.locator('textarea[name=details]')})
+     await form.locator('select[name=kind]').selectOption('follow_up')
+     await form.locator('textarea[name=details]').fill('Fixture confirmed follow-up note')
+     await click(form.locator('button:not([type=button])'))
+     await form.getByRole('status').getByText(reminderWarning[locale],{exact:true}).waitFor()
+     await page.locator('[data-booking-communication-history]').getByText('Fixture confirmed follow-up note',{exact:true}).waitFor()
+     assert.equal(page.url(),origin+target+(target.includes('?')?'&':'?')+'communicationSaved='+reminderNotes[0].id+'&reminderUnconfirmed=1')
+     assert.equal(reminderNotes.length,1);assert.equal(reminderClears,1)
+     assert.equal(await page.locator('input[name=follow_up_at]').inputValue(),'2035-09-10T10:00')
+     console.log('PASS saved follow-up with unavailable reminder update',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
    }
    if(historyOnly){
     const [warn,retry,older,newer]=historyCopy[locale]

@@ -137,8 +137,11 @@ test('original follow-up logging confirms the note before conditionally clearing
   }
   const fd=new FormData()
   for(const [k,v] of Object.entries({id,admin_artist_event:event,kind:mode==='normal'?'email_sent':'follow_up',details:'Fixture note only'}))fd.set(k,v)
-  const success=['follow-up','normal','newer-reminder','closed'].includes(mode)
-  if(success)await assert.rejects(recordCommunication(fd),{location:'/events/'+event+'/command?artists=booking&booking='+id})
+  const success=['follow-up','normal','newer-reminder','closed','unconfirmed-reminder'].includes(mode)
+  if(success)await assert.rejects(recordCommunication(fd),error=>{
+   assert.equal(error.location,'/events/'+event+'/command?artists=booking&booking='+id+'&communicationSaved='+inserted.id+(mode==='unconfirmed-reminder'?'&reminderUnconfirmed=1':''))
+   return true
+  })
   else await assert.rejects(recordCommunication(fd),err=>!('location' in err))
   const beganInsert=!['wrong-source','wrong-event','unconfirmed-read'].includes(mode)
   if(beganInsert){
