@@ -97,19 +97,27 @@ export async function ownAcknowledgements(uid:string,signal:AbortSignal):Promise
  failed(error,"briefing_state_unavailable")
  return (data||[]) as Acknowledgement[]
 }
+function confirmedResponsibleRows<T>(data:unknown,error:unknown,scope:"user_id"|"event_id",expected:string,code:string):T[]{
+ if(error!==null||!Array.isArray(data))throw new Error(code)
+ const ids=new Set<string>()
+ for(const row of data){
+  if(!row||typeof row!=="object"||Array.isArray(row)||typeof row.id!=="string"||
+   !row.id||row[scope]!==expected||ids.has(row.id))throw new Error(code)
+  ids.add(row.id)
+ }
+ return data as T[]
+}
 export async function responsibleAssignments(uid:string,signal:AbortSignal):Promise<ResponsibleAssignment[]>{
  const {data,error}=await supabase().from("responsible_assignments").select("id,event_id,workplace_id,user_id")
   .eq("user_id",uid).limit(90).abortSignal(signal)
- failed(error,"responsible_assignments_unavailable")
- return (data||[]) as ResponsibleAssignment[]
+ return confirmedResponsibleRows<ResponsibleAssignment>(data,error,"user_id",uid,"responsible_assignments_unavailable")
 }
 export async function responsibleShifts(eventId:string,signal:AbortSignal):Promise<Shift[]>{
  // Event ID is selected from the verified responsibility assignments; RLS
  // independently enforces responsible/admin scope.
  const {data,error}=await supabase().from("shifts").select("id,event_id,workplace_id,role_name,scheduled_start,scheduled_end,status,response_status,shift_kind,confirmed_at")
   .eq("event_id",eventId).order("scheduled_start").limit(100).abortSignal(signal)
- failed(error,"responsible_shifts_unavailable")
- return (data||[]) as Shift[]
+ return confirmedResponsibleRows<Shift>(data,error,"event_id",eventId,"responsible_shifts_unavailable")
 }
 export async function administrationDocuments(signal:AbortSignal):Promise<FinancialDocument[]>{
  const {data,error}=await supabase().from("admin_financial_documents").select("id,kind,document_number,issue_date,due_date,currency,gross_amount,status,peppol_status,event_id")

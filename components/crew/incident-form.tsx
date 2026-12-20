@@ -77,7 +77,8 @@ export function IncidentForm({
     const form=e.currentTarget
     const fd=new FormData(form)
     const selectedEvent=String(fd.get('event')||'')
-    const selectedWorkplace=String(fd.get('workplace')||'')
+    const workplaceValue=String(fd.get('workplace')||'')
+    const selectedWorkplace=contexts.find(context=>context.event_id===selectedEvent&&context.workplace_id===workplaceValue)?.workplace_id
     const message=String(fd.get('message')||'').trim()
     const category=String(fd.get('category')||'general')
     const urgency=String(fd.get('urgency')||'normal')
@@ -104,6 +105,7 @@ export function IncidentForm({
       return
     }finally{submitting.current=false;setBusy(false)}
     form.reset()
+    if(workplaceValue&&!selectedWorkplace)setWorkplaceId('')
     setFile(null)
     setStatus(labels.saved)
     router.refresh()

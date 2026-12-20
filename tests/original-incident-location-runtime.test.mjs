@@ -8,7 +8,7 @@ const source=new URL('../components/crew/incident-form.tsx',import.meta.url)
 const slot=Symbol.for('upt.original.incident-ui.fixture')
 const state='globalThis[Symbol.for("upt.original.incident-ui.fixture")]'
 const aliases={
- react:'export const useRef=current=>({current}); export const useState=value=>[value,next=>'+state+'.effects.push(next)]',
+ react:'export const useRef=current=>({current}); export const useState=value=>{const f='+state+', index=f.hookIndex++; return [f.hookValues.has(index)?f.hookValues.get(index):value,next=>f.effects.push(next)]}',
  'next/navigation':'export const useRouter=()=>({refresh:()=>'+state+'.refresh++})',
  '@/lib/crew-queue':'export const enqueue=(...args)=>'+state+'.enqueue(...args);export const enqueueIncidentPhoto=(...args)=>'+state+'.enqueue(...args)',
 }
@@ -29,7 +29,8 @@ const event='93000000-0000-4000-8000-000000000001',desk='93000000-0000-4000-8000
 const realForm=globalThis.FormData
 const coords={latitude:0,longitude:0,accuracy:0}
 function setup(t,option){
- const f={calls:[],effects:[],refresh:0,resets:0,gps:0,starts:Promise.withResolvers(),selections:[]}
+ const f={calls:[],effects:[],refresh:0,resets:0,gps:0,starts:Promise.withResolvers(),hookIndex:0,hookValues:new Map()}
+ if(option.file)f.hookValues.set(4,option.file)
  f.enqueue=async(...args)=>{f.calls.push(args);if(option.failQueue)throw new Error('Temporary local storage interruption')}
  globalThis[slot]=f
  const oldNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator')
@@ -50,10 +51,10 @@ function setup(t,option){
  f.current={values:new realForm(),reset(){f.resets++}}
  for(const [key,value] of Object.entries({event,workplace:desk,message:'  Synthetic incident  ',category:'technical',
   urgency:'urgent',people_involved:'  Fixture crew  ',...option.fields}))f.current.values.set(key,value)
- const tree=IncidentForm({userId:user,events:[{id:event,name:'Fixture event'}],contexts:[{
+ f.tree=IncidentForm({userId:user,events:[{id:event,name:'Fixture event'},...(option.otherEvent?[{id:option.otherEvent,name:'Next event'}]:[])],contexts:[{
   event_id:event,workplace_id:desk,event_name:'Fixture event',workplace_name:'Fixture desk',
  }],locale:'en',defaultEventId:event,defaultWorkplaceId:desk})
- f.submit=()=>tree.props.onSubmit({preventDefault(){},currentTarget:f.current})
+ f.submit=()=>f.tree.props.onSubmit({preventDefault(){},currentTarget:f.current})
  f.done=()=>{form.mock.restore();Object.defineProperty(globalThis,'navigator',oldNavigator);delete globalThis[slot]}
  return f
 }
@@ -121,5 +122,73 @@ test('Original incident form keeps text on a local-save failure and confirms onl
   assert.equal(f.resets,1)
   assert.equal(f.refresh,1)
   assert.deepEqual(f.calls,[[user,'incident',payload],[user,'incident',payload]])
+ }finally{f.done()}
+})
+
+function* elements(node){
+ if(Array.isArray(node)){for(const child of node)yield* elements(child);return}
+ if(!node||typeof node!=='object')return
+ yield node
+ yield* elements(node.props?.children)
+}
+
+test('Original urgent report never files against a previous event workplace',async t=>{
+ const otherEvent='93000000-0000-4000-8000-000000000004'
+ const file=new File(['synthetic image'],'incident.webp',{type:'image/webp'})
+ const f=setup(t,{offline:true,file,otherEvent,fields:{event:otherEvent}})
+ try{
+  const select=[...elements(f.tree)].find(node=>node.props.name==='event')
+  const workplace=[...elements(f.tree)].find(node=>node.props.name==='workplace')
+  assert.deepEqual([...elements(workplace)].filter(node=>node.type==='option').map(node=>node.props.value),['',desk])
+  select.props.onChange({target:{value:otherEvent}})
+  assert.deepEqual(f.effects,[otherEvent,''])
+  await f.submit()
+  assert.deepEqual(f.calls,[[user,{event_id:otherEvent,message:payload.message,category:payload.category,
+   urgency:payload.urgency,people_involved:payload.people_involved},file]])
+  assert.equal(f.refresh,1)
+  assert.equal(f.resets,1)
+ }finally{f.done()}
+})
+
+test('Original urgent report can be sent without selecting any workplace',async t=>{
+ const f=setup(t,{offline:true,fields:{workplace:''}})
+ try{
+  await f.submit()
+  assert.equal(f.calls[0][1],'incident')
+  assert.ok(!Object.hasOwn(f.calls[0][2],'workplace_id'))
+  assert.equal(f.refresh,1)
+ }finally{f.done()}
+})
+
+test('Original incident validation keeps the draft and never starts location or queues an incomplete report',async t=>{
+ for(const [fields,text] of [[{event:''},'Select an event'],[{message:'  '},'Describe what is happening first.']]){
+  const f=setup(t,{fields})
+  try{
+   await f.submit()
+   assert.equal(f.gps,0)
+   assert.deepEqual(f.calls,[])
+   assert.equal(f.resets,0)
+   assert.equal(f.refresh,0)
+   assert.deepEqual(f.effects,[text])
+  }finally{f.done()}
+ }
+})
+
+test('Removing a selected incident attachment clears the native input without discarding report text',async t=>{
+ const f=setup(t,{file:new File(['test'],'fixture.webp',{type:'image/webp'})})
+ try{
+  const elementsInForm=[...elements(f.tree)]
+  const attachment=elementsInForm.find(node=>node.props.type==='file')
+  const remove=elementsInForm.find(node=>node.type==='button'&&node.props.type==='button')
+  remove.props.onClick()
+  assert.deepEqual(f.effects,[])
+  let focused=0
+  attachment.props.ref.current={value:'fixture.webp',focus(){focused++}}
+  remove.props.onClick()
+  assert.equal(attachment.props.ref.current.value,'')
+  assert.equal(focused,1)
+  assert.deepEqual(f.effects,[null])
+  assert.equal(f.current.values.get('message'),'  Synthetic incident  ')
+  assert.deepEqual(f.calls,[])
  }finally{f.done()}
 })

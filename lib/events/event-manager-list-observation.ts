@@ -26,3 +26,9 @@ export function observeManagerEventList<T>(read:Read<T>){
 export function observeManagerTemplateList<T>(read:Read<T>){
  return observe(read)
 }
+
+export function observeManagerWorkplaceList<T>(read:Read<T>){
+ return observe(read,row=>
+  typeof row.event_id==='string'&&uuid.test(row.event_id)&&typeof row.is_active==='boolean'&&
+  (row.catalog_workplace_id===null||(typeof row.catalog_workplace_id==='string'&&uuid.test(row.catalog_workplace_id))))
+}

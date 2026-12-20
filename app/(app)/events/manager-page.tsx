@@ -15,7 +15,7 @@ import { ArchiveEventButton } from '@/components/events/archive-event-button'
 import { ArchiveCenter } from '@/components/events/archive-center'
 import { ContextLink } from '@/components/admin/context-link'
 import {eventCommandPath,eventCommandDestination,eventWorkplaceRecoveryPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
-import {observeManagerEventList,observeManagerTemplateList} from '@/lib/events/event-manager-list-observation'
+import {observeManagerEventList,observeManagerTemplateList,observeManagerWorkplaceList} from '@/lib/events/event-manager-list-observation'
 import {observeEventMembership,observeEventAvailability,observeEventStaffingRoster,observeEventStaffingShifts} from '@/lib/events/event-staffing-observation'
 import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import { EmergencyInformationPanel } from '@/components/crew/emergency-information-panel'
@@ -117,8 +117,9 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
   const people=peopleRead??[]
   const activeEvents=events.filter(event=>event.status!=='archived')
   const archivedEvents=events.filter(event=>event.status==='archived').sort((a,b)=>Number(b.id===params.event)-Number(a.id===params.event)||Date.parse(b.archived_at||b.end_at)-Date.parse(a.archived_at||a.end_at))
-  const workplaceListKnown=!workplacesResult.error
-  const workplaces=workplaceListKnown?(workplacesResult.data||[]):[]
+  const workplaceRead=observeManagerWorkplaceList(workplacesResult)
+  const workplaceListKnown=workplaceRead!==null
+  const workplaces=workplaceRead??[]
   const workplaceCopy=workplaceSetupCopy[locale]
   const adminShiftsRead=observeEventStaffingShifts(adminShiftsResult)
   const adminShifts=adminShiftsRead??[]

@@ -46,7 +46,7 @@ const operationalCases=[
  ['ownIncidents','incidents',[uid],{...ownerProjection,order:desc,limit:'60'},'incidents_unavailable',{id:'incident',message:'Materiaal ontbreekt',status:'open'}],
  ['allowedBriefings','briefings',[],{order:'updated_at.desc',limit:'80'},'briefings_unavailable',{id:'briefing',version:3,required:true}],
  ['ownAcknowledgements','briefing_acknowledgements',[uid],{...user,limit:'100'},'briefing_state_unavailable',{briefing_id:'briefing',version:2}],
- ['responsibleAssignments','responsible_assignments',[uid],{...user,limit:'90'},'responsible_assignments_unavailable',{id:'scope',event_id:'event',workplace_id:'bar'}],
+ ['responsibleAssignments','responsible_assignments',[uid],{...user,limit:'90'},'responsible_assignments_unavailable',{id:'scope',event_id:'event',workplace_id:'bar',user_id:uid}],
  ['responsibleShifts','shifts',['event'],{event_id:'eq.event',order:'scheduled_start.asc',limit:'100'},'responsible_shifts_unavailable',{id:'assigned',event_id:'event',workplace_id:'bar'}],
  ['administrationDocuments','admin_financial_documents',[],{order:desc,limit:'100'},'financial_documents_unavailable',{id:'invoice',kind:'invoice',gross_amount:0,currency:'EUR'}],
  ['administrationPayments','admin_financial_payments',[],{order:desc,limit:'100'},'financial_payments_unavailable',{id:'payment',document_id:'invoice',amount:125}],
@@ -57,7 +57,7 @@ for(const [name,path,args,params,error,row] of operationalCases)test(name+' keep
  const requestSignal=signal()
  const read=()=>operational[name](...args,requestSignal)
  assert.deepEqual(await read(),[row])
- response=()=>new Response(null,{status:204})
+ response=()=>name.startsWith('responsible')?reply([]):new Response(null,{status:204})
  assert.deepEqual(await read(),[])
  response=()=>reply({message:'Temporary service failure'},500)
  await assert.rejects(read(),{message:error})
@@ -178,4 +178,28 @@ test('leaving the screen aborts the same read and does not resolve as an empty l
  await ready
  controller.abort()
  await assert.rejects(request,{message:'checkouts_unavailable'})
+})
+
+test('responsible roster distinguishes unavailable and stale scope reads from confirmed empty and current rows',async t=>{
+ const expectedAssignment={id:'assignment-1',event_id:'event-current',workplace_id:'bar',user_id:uid}
+ const expectedShift={id:'shift-1',event_id:'event-current',workplace_id:'bar'}
+ let response
+ const calls=fixture(t,()=>response)
+ for(const [name,scope,row,stale,error] of [
+  ['responsibleAssignments',uid,expectedAssignment,{...expectedAssignment,user_id:'previous'},'responsible_assignments_unavailable'],
+  ['responsibleShifts','event-current',expectedShift,{...expectedShift,event_id:'event-previous'},'responsible_shifts_unavailable'],
+ ]){
+  const readSignal=signal()
+  const load=()=>operational[name](scope,readSignal)
+  for(const body of [null,{data:[]},[null],[row,stale],[row,{...row}]]){
+   response=reply(body)
+   await assert.rejects(load(),{message:error})
+   assert.equal(calls.at(-1).signal,readSignal)
+  }
+  response=reply([])
+  assert.deepEqual(await load(),[])
+  response=reply([row])
+  assert.deepEqual(await load(),[row])
+ }
+ assert.equal(calls.length,14)
 })
