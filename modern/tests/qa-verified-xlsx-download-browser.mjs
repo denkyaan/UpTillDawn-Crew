@@ -3,6 +3,10 @@ import {resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {build} from 'esbuild'
 import {buildXlsx} from '../src/api/worker-xlsx.ts'
+import {nativeWorkSessionsXlsx} from '../src/api/native-original-xlsx-exports.ts'
+import {createClient} from '@supabase/supabase-js'
+import {readFile} from 'node:fs/promises'
+import ExcelJS from 'exceljs'
 import {XLSX_CONTENT_TYPE} from '../../lib/administration/export-download.ts'
 import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
@@ -62,6 +66,27 @@ const csvCopy={
  en:['This event has no approved hours to export.','This report contains too many records for one export.','Payroll export temporarily unavailable.'],
  de:['Für diese Veranstaltung gibt es keine genehmigten Stunden zum Exportieren.','Dieser Bericht enthält zu viele Datensätze für einen einzigen Export.','Lohnexport vorübergehend nicht verfügbar.'],
 }
+const nativeHours=process.env.UPT_HOURS_NATIVE_DOWNLOAD_ONLY==='1'
+function fixtureHours(audits,invalid){
+ const endpoint='http://127.0.0.1:55323'
+ const worker='f7b10000-0000-4000-8000-000000000001',event='f7b10000-0000-4000-8000-000000000002',shift='f7b10000-0000-4000-8000-000000000003'
+ const fetch=async(raw,_options)=>{
+  const loc=new URL(raw)
+  assert.equal(loc.origin,endpoint,'only local fixture requests')
+  const table=loc.pathname.split('/rest/v1/')[1]
+  assert.ok(table)
+  if(['rpc/upt_is_admin','rpc/upt_is_approved'].includes(table))return Response.json(true)
+  if(table==='rpc/upt_audit_export'){audits.push('confirmed');return Response.json(null)}
+  const start='2026-12-05T12:00:00Z',end='2026-12-05T14:00:00Z'
+  const rows=table==='work_sessions'?[{id:shift,user_id:worker,event_id:event,started_at:start,ended_at:invalid?'':end,shift_id:null}]:
+   table==='events'?[{id:event,name:'Isolated hours fixture',timezone:'Europe/Brussels'}]:
+   table==='rpc/upt_visible_operational_profiles'?[{id:worker,full_name:'Fictitious worker'}]:
+   table==='break_sessions'?[{id:'one-break',work_session_id:shift,started_at:'2026-12-05T12:30:00Z',ended_at:'2026-12-05T13:45:00Z'}]:[]
+  return Response.json(rows,{headers:{'content-range':rows.length?'0-0/1':'*/0'}})
+ }
+ const db=createClient(endpoint,'fixture-only',{global:{fetch},auth:{persistSession:false,autoRefreshToken:false}})
+ return nativeWorkSessionsXlsx(db,worker)
+}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,message] of Object.entries(messages))for(const mobile of [false,true]){
@@ -70,9 +95,9 @@ try{
   const errors=[]
   page.on('pageerror',error=>errors.push(error.message))
   try{
-   for(const hours of [false,true]){
+   for(const hours of nativeHours?[true]:[false,true]){
     const target=origin+(hours?'/exports':'/portals/administration/sales')
-    const requests=[],downloads=[]
+    const requests=[],downloads=[],audits=[]
     let releaseOld
     const holdOld=new Promise(resolve=>{releaseOld=resolve})
     const downloadListener=download=>downloads.push(download.suggestedFilename())
@@ -86,6 +111,8 @@ try{
      const filename=hours?'uptilldawn-uren.xlsx':'uptilldawn-sales-'+url.searchParams.get('event')+'-workplace-'+url.searchParams.get('workplace')+'.xlsx'
      const n=requests.push(url.href)
      if(n===1)return route.fulfill({status:503,body:'Fixture temporarily unavailable'})
+     if(hours&&nativeHours&&n>=3)return fixtureHours(audits,n===3).then(async response=>
+      route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())}))
      if(hours&&n===3)return route.fulfill({status:409,body:'Fixture time records need correction'})
      const respond=()=>route.fulfill({contentType:XLSX_CONTENT_TYPE,headers:{'content-disposition':'attachment; filename="'+filename+'"'},
       body:n===2?Buffer.from('<html>Unusable export payload</html>'):bytes})
@@ -108,11 +135,20 @@ try{
      await link.click()
      await page.getByRole('alert').getByText(correctionMessages[locale],{exact:true}).waitFor({timeout:1500})
      assert.equal(requests.length,3)
+     assert.deepEqual(audits,[],'invalid data must not audit or download')
      assert.equal(page.url(),target)
      assert.deepEqual(downloads,[])
     }
     const [download]=await Promise.all([page.waitForEvent('download'),link.click()])
     assert.match(download.suggestedFilename(),hours?/^uptilldawn-uren\.xlsx$/:new RegExp('^uptilldawn-sales-'+selected+'-workplace-.*\\.xlsx$'))
+    if(nativeHours){
+     assert.deepEqual(audits,['confirmed'])
+     const workbook=new ExcelJS.Workbook()
+     await workbook.xlsx.load(await readFile(await download.path()))
+     const sheet=workbook.getWorksheet('Werkpleksegmenten')
+     assert.equal(sheet.getCell('C2').value,'Fictitious worker')
+     assert.deepEqual(['I2','J2','K2','L2'].map(cell=>sheet.getCell(cell).value),[2,1,0.25,1.75])
+    }
     assert.equal(requests.length,hours?4:3)
     assert.equal(new Set(requests).size,1)
     assert.equal(page.url(),target)
@@ -139,7 +175,7 @@ try{
     page.off('download',downloadListener)
     await page.unrouteAll({behavior:'wait'})
    }
-   for(const kind of ['payroll','finance']){
+   for(const kind of nativeHours?[]:['payroll','finance']){
     const payroll=kind==='payroll'
     const target=origin+'/fixture-'+kind
     const event='ab123456-f32a-456a-af31-128748fa26f1'
@@ -180,7 +216,7 @@ try{
     await page.unrouteAll({behavior:'wait'})
    }
    assert.deepEqual(errors,[])
-   console.log('PASS payroll/finance CSV and workhours/sales XLSX with verified recovery',locale,mobile?'mobile':'desktop')
+   console.log(nativeHours?'PASS actual hours export blocks incomplete records and retries exact audited workbook':'PASS payroll/finance CSV and workhours/sales XLSX with verified recovery',locale,mobile?'mobile':'desktop')
   }finally{await context.close()}
  }
  evidence?.write()

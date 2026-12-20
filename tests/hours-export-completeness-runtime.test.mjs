@@ -82,6 +82,12 @@ function fixture(mode){
    :(mode==='scope'?scopedRows()[name]:undefined)??tables[name]??[]
   let values=rows.slice(offset,offset+limit),count=rows.length
   if(name==='work_sessions'&&mode==='short')values=[]
+  if(name==='work_sessions'&&mode==='missing-end')values=values.map(row=>({...row,ended_at:''}))
+  if(name==='work_sessions'&&mode==='broken-break')values=values.map(row=>({...row,ended_at:null}))
+  if(name==='break_sessions'&&mode==='broken-break'){
+   values=[{id:'one-break',work_session_id:'one',started_at:'2026-12-05T12:15:00Z',ended_at:''}]
+   count=values.length
+  }
   if(name==='work_sessions'&&mode==='inverted-shift')values=values.map(row=>({...row,ended_at:'2026-12-05T11:00:00Z'}))
   if(name==='events'&&mode==='invalid-zone')values=values.map(row=>({...row,timezone:'Fixture/Invalid-zone'}))
   if(name==='briefings'&&offset>0){
@@ -124,7 +130,7 @@ test('both hours export runtime paths refuse incomplete payroll source data and 
  })
 })
 
-for(const runtime of ['Main','Next'])for(const [mode,description] of [['inverted-shift','an inverted work interval'],['invalid-zone','an invalid event timezone']])test(runtime+' hours export requires correction of '+description+' before download',async()=>{
+for(const runtime of ['Main','Next'])for(const [mode,description] of [['inverted-shift','an inverted work interval'],['invalid-zone','an invalid event timezone'],['missing-end','an empty work end time'],['broken-break','an empty pause end time']])test(runtime+' hours export requires correction of '+description+' before download',async()=>{
  const {db,calls}=fixture(mode)
  globalThis.__hoursExportDB=db
  try{
