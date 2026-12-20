@@ -41,7 +41,7 @@ const server=createServer(async(req,res)=>{
   assert.equal(args.p_workplace,null)
   if(temporarilyFailList){
    const failure=temporarilyFailList;temporarilyFailList=false
-   if(failure==='stall'){const snapshot=[...active];setTimeout(()=>output({status:'listed',...scope,windows:snapshot,hasOrphans:true,desks}),420);return}
+   if(failure==='stall'){const snapshot=[...active];setTimeout(()=>output({status:'listed',...scope,windows:snapshot,hasOrphans:true,desks}),2500);return}
    return output(null,{code:'transport'})
   }
   return output({status:'listed',...scope,windows:mode==='missing'?[]:active,hasOrphans:true,desks})
@@ -108,7 +108,7 @@ try{
    await evidence?.start(page)
    await page.addInitScript(()=>{
     const schedule=window.setTimeout.bind(window)
-    window.setTimeout=(fn,milliseconds,...args)=>schedule(fn,[7000,12000].includes(milliseconds)?100:milliseconds,...args)
+    window.setTimeout=(fn,milliseconds,...args)=>schedule(fn,[7000,12000].includes(milliseconds)?500:milliseconds,...args)
    })
    mode='missing';saved=null;writes=[];planCalls=[];changeCalls=[];active=[...windows]
    const route=url+(mobile?'/portals/administration/sales':'/sales')+'?locale='+locale
