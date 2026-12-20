@@ -28,17 +28,17 @@ test('admin creates tasks through existing authorized server action with eligibl
  assert.match(form,/const result=await .*createAction\(data\)/)
  assert.ok(form.includes('blocked.current'))
  assert.ok(page.includes('name="event_id" value={selectedEvent}'))
- assert.ok(page.includes('name="user_id" required'))
+ assert.match(page,/<select[^>]* name="user_id"[^>]* required\b/)
  assert.ok(page.includes('.eq("response","can")'))
  assert.ok(page.includes('.eq("approved",true)'))
  assert.ok(page.includes('directoryIncomplete'))
 })
 
 test('multi-assignment uses repeated user_id fields and invalid event does not select another event',()=>{
- assert.ok(page.includes('name="user_id" required multiple'))
+ assert.match(page,/<select[^>]* name="user_id"[^>]* required multiple\b/)
  assert.match(page,/const selectedEvent=requestedEvent\?event:\(upcomingError\?null:/)
  assert.ok(page.indexOf('if(requestedEvent&&!event)')<page.indexOf('const selectedEvent='))
- assert.ok(page.includes('!selectedEvent||!eligible.length'))
+ assert.match(page,/:!selectedEvent\?<p[^>]*>\{guide\.noEvent\}<\/p>:!eligible\.length\?<p>\{t\.unavailable\}/)
 })
 
 test('admin task assignment changes require authorization and audited RPCs',()=>{

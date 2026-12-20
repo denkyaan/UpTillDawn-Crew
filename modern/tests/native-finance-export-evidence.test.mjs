@@ -117,3 +117,73 @@ test('a fully paid invoice is marked settled without fabricating a balance',asyn
  assert.equal(response.status,200)
  assert.match(await response.text(),/"20\.00";"20\.00";"0\.00";"0\.00";"0\.00";"settled";""/)
 })
+
+test('delegated Administration exports continue across exact 500-row document and payment boundaries',async()=>{
+ const later={...invoice,id:'0500',kind:'purchase_invoice',status:'draft',due_date:null}
+ const ordinary={...invoice,id:'0501',kind:'quote',status:'draft'}
+ const earlierPayments=documents.map(doc=>({...payment,id:doc.id,document_id:doc.id,amount:'1.00'}))
+ const {db,calls}=database({
+  assignment:result([{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]),
+  docs:offset=>result(offset?[later,ordinary]:documents,502),
+  pay:offset=>result(offset?[{...payment,id:'0500',document_id:'0500',amount:'7.50'}]:earlierPayments,501),
+ })
+ const response=await nativeFinanceExportResponse(db,{...signed,role:'staff'})
+ assert.equal(response.status,200)
+ const rows=(await response.text()).trim().split(/\r?\n/)
+ assert.equal(rows.length,503)
+ assert.match(rows[1],/"0000".*"20\.00";"1\.00";"0\.00";"19\.00"/)
+ assert.match(rows[501],/"0500".*"7\.50";"0\.00";"12\.50";"0\.00";"needs_review";"unapproved_document_has_settlement"/)
+ assert.match(rows[502],/"0501".*"not_applicable";""$/)
+ assert.deepEqual(calls,[['upt_my_portal_assignments'],[docTable,0,499],[docTable,500,999],[paymentTable,0,499],[paymentTable,500,999]])
+})
+
+test('finance export does not continue reading after cancellation races a document response',async()=>{
+ const abort=new AbortController()
+ const cause=new Error('Cashier closed the export')
+ let queries=0
+ const db={
+  from(table){
+   assert.equal(++queries,1)
+   assert.equal(table,docTable)
+   return this
+  },
+  select(){return this},order(){return this},range(){return this},
+  retry(value){assert.equal(value,false);return this},
+  async abortSignal(signal){
+   assert.equal(signal,abort.signal)
+   assert.equal(signal.aborted,false)
+   abort.abort(cause)
+   return result([invoice])
+  },
+ }
+ await assert.rejects(nativeFinanceExportResponse(db,signed,abort.signal),error=>error===cause)
+ assert.equal(queries,1)
+})
+
+test('same-sized but reordered export pages do not provide a CSV or fetch payments',async()=>{
+ const {db,calls}=database({
+  docs:offset=>result(offset?[{...invoice,id:'0042-replaced'}]:documents,501),
+  pay:()=>{throw new Error('inconsistent snapshot must stop before payment reads')},
+ })
+ const response=await nativeFinanceExportResponse(db,signed)
+ assert.equal(response.status,409)
+ assert.equal(response.headers.get('content-disposition'),null)
+ assert.deepEqual(await response.json(),{error:'Document pagination changed during export'})
+ assert.deepEqual(calls,[[docTable,0,499],[docTable,500,999]])
+})
+
+test('multiple credits are exact, and an unapproved credit cannot reduce the balance',async()=>{
+ const {db}=database({
+  docs:()=>result([
+   {...credit,id:'credit-a',gross_amount:'1.25'},
+   {...credit,id:'credit-b',gross_amount:'2.25',status:'issued'},
+   {...credit,id:'credit-c',gross_amount:'6.25',status:'draft'},
+   {...invoice,due_date:null},
+  ]),
+  pay:()=>result([payment]),
+ })
+ const response=await nativeFinanceExportResponse(db,signed)
+ assert.equal(response.status,200)
+ const row=(await response.text()).trim().split(/\r?\n/).at(-1)
+ assert.match(row,/"20\.00";"7\.50";"3\.50";"9\.00";"0\.00";"no_due_date";""$/)
+})

@@ -26,6 +26,12 @@ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvi
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'older-event-task-pagination',
  tracked:['app/(app)/admin/management/event-tasks/page.tsx','lib/event-tasks-workspace.ts'],
 }):null
+const createEventCopy={
+ nl:["Maak eerst een evenement aan voordat je een evenementtaak toevoegt.","Geen beschikbare medewerkers gevonden."],
+ fr:["Créez d’abord un événement avant d’ajouter une tâche événementielle.","Aucun membre disponible."],
+ en:["Create an event before adding an event task.","No available members found."],
+ de:["Erstelle zuerst ein Event, bevor du eine Eventaufgabe hinzufügst.","Keine verfügbaren Mitarbeiter gefunden."],
+}
 const errors={nl:['Filter','Evenementen konden niet geladen worden.','Taken konden niet geladen worden.'],fr:['Filtrer','Chargement des événements impossible.','Chargement des tâches impossible.'],en:['Filter','Unable to load events.','Unable to load tasks.'],de:['Filtern','Events konnten nicht geladen werden.','Aufgaben konnten nicht geladen werden.']}
 const dependentErrors={
  nl:['Medewerkers konden niet geladen worden.','Toewijzingen konden niet geladen worden.'],
@@ -61,6 +67,7 @@ try{
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let unavailable=false,taskReads=0,allAssigned=true,catalogOffline=false,tasksOffline=false,assignmentSaved=false,directoryFailure=null,assignmentsOffline=false
     const writes=[]
+    let defaultEvent=false, noEvents=false, noEligibleCrew=false
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -107,12 +114,15 @@ try{
       ['upt_is_admin','upt_can_manage_administration'].includes(key)?true:
       key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:[]
-     if(key==='events'&&loc.searchParams.get('select')==='id,name'){
+     if(defaultEvent&&key==='events'&&loc.searchParams.has('start_at')&&/^id(?:,name)?$/.test(loc.searchParams.get('select')||'')){
+      json=noEvents?null:{id:oldEvent,name:'Fixture upcoming event outside catalogue'}
+     }else if(key==='events'&&loc.searchParams.get('select')==='id,name'){
       if(loc.searchParams.get('id')==='eq.'+oldEvent){
        assert.equal(method,'GET')
        if(unavailable)return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
        json=[{id:oldEvent,name:'Selected legacy fixture'}]
       }else if(catalogOffline)return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
+      else if(noEvents)json=[]
       else json=Array.from({length:200},(_,i)=>({id:'other-'+i,name:'Fixture newer event '+i}))
      }
      if(key==='tasks'&&loc.searchParams.get('select')?.includes('title,description,event_id,created_at')){
@@ -126,7 +136,7 @@ try{
      if(key==='event_members'||key==='event_availability'){
       if(key==='event_members'&&directoryFailure==='stall')return
       if(key==='event_members'&&directoryFailure==='denied')return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
-      json=(allAssigned?[actorId]:[actorId,extraCrew]).map(user_id=>({user_id}))
+      json=noEligibleCrew?[]:(allAssigned?[actorId]:[actorId,extraCrew]).map(user_id=>({user_id}))
      }
      if(key==='upt_visible_operational_profiles')
       json=(allAssigned?[actorId]:[actorId,extraCrew]).map(id=>({id,full_name:id===actorId?'Fixture assigned crew':'Fixture extra crew'}))
@@ -143,6 +153,36 @@ try{
     const touch=l=>mobile?l.tap():l.click()
     for(const path of paths){
      const isOffice=path.includes('/portals/')
+     if(process.env.UPT_EVENT_TASK_DEFAULT_ONLY==='1'){
+      defaultEvent=true
+      noEvents=false
+      noEligibleCrew=false
+      const defaultTarget=origin+path+(isOffice?'?view=event-management':'')
+      await evidence?.start(page)
+      await page.goto(defaultTarget,{waitUntil:'domcontentloaded'})
+      const create=page.locator('section').filter({has:page.locator('input[name=event_id]')}).last()
+      await create.locator('input[name=event_id]').waitFor({state:'attached'})
+      assert.equal(await create.locator('input[name=event_id]').inputValue(),oldEvent)
+      assert.match(await create.innerText(),/Fixture upcoming event outside catalogue/,'creation names the verified upcoming event, not its UUID')
+      assert.doesNotMatch(await create.innerText(),new RegExp(oldEvent))
+      assert.equal(await page.locator('select[name=event] option[value="'+oldEvent+'"]').textContent(),'Fixture upcoming event outside catalogue')
+      assert.equal(await page.locator('select[name=event]').inputValue(),'','the all-events filter is not changed by the creation default')
+      await page.getByText('Fixture unrelated task 0',{exact:true}).waitFor()
+      await evidence?.finish(page)
+      const [empty,unavailableCrew]=createEventCopy[locale]
+      noEligibleCrew=true
+      await page.reload({waitUntil:'domcontentloaded'})
+      await page.getByText(unavailableCrew,{exact:false}).waitFor()
+      assert.equal(await page.locator('input[name=event_id]').count(),0)
+      noEvents=true
+      await page.reload({waitUntil:'domcontentloaded'})
+      await page.getByText(empty,{exact:true}).waitFor()
+      assert.equal(await page.locator('input[name=event_id]').count(),0)
+      assert.equal(page.url(),defaultTarget)
+      assert.deepEqual(writes,[])
+      console.log('PASS confirmed upcoming event, no staff and no event remain distinct',path,locale,mobile?'mobile':'desktop')
+      continue
+     }
      const target=origin+path+'?event='+oldEvent+(isOffice?'&view=event-management':'')
      allAssigned=true
      assignmentSaved=false
@@ -152,6 +192,28 @@ try{
      await page.getByText('Fixture scoped task 0',{exact:true}).waitFor()
      const [addMember,allAssignedHint,assigneeLabel]=allAssignedCopy[locale]
      const task=page.getByText('Fixture scoped task 0',{exact:true}).locator('..')
+     {
+      await touch(task.locator('summary'))
+      const fields=await page.locator('select[name=event], select[name=user_id][multiple], input[name=title]:visible, textarea[name=description]:visible').evaluateAll(elements=>elements.map(el=>{
+       const id=el.getAttribute('aria-describedby')
+       const hint=id&&document.getElementById(id)
+       return {id,text:hint?.textContent?.trim(),visible:Boolean(hint?.getClientRects().length),matches:id?Array.from(document.querySelectorAll('[id]')).filter(item=>item.id===id).length:0}
+      }))
+      assert.equal(fields.length,6,'event filter, staff selection and both sets of task fields appear')
+      assert.equal(new Set(fields.map(field=>field.id)).size,6,'each visible field has its own help ID')
+      for(const field of fields)assert.ok(field.text&&field.visible&&field.matches===1,'field needs a visible and unique description')
+      const limits=await page.locator('input[name=title]:visible, textarea[name=description]:visible').evaluateAll(elements=>elements.map(el=>document.getElementById(el.getAttribute('aria-describedby'))?.textContent))
+      assert.match(limits[0],/200/)
+      assert.match(limits[1],/4[. ]?000/)
+      assert.deepEqual(limits.slice(0,2),limits.slice(2))
+      assert.equal(page.url(),target)
+      assert.equal(writes.length,baselineWrites)
+      console.log('PASS event task creation and editing field guides',path,locale,mobile?'mobile':'desktop')
+      if(process.env.UPT_EVENT_TASK_FIELDS_ONLY==='1'){
+       await evidence?.finish(page)
+       continue
+      }
+     }
      assert.equal(await task.getByRole('button',{name:addMember,exact:true}).count(),0,'avoid offering an action with no possible choice')
      await task.getByText(allAssignedHint,{exact:true}).waitFor()
      assert.equal(await task.getByText('Fixture assigned crew',{exact:false}).count(),1)
