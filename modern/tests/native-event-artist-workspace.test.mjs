@@ -309,3 +309,72 @@ for(const action of ['addCounterparty','updateCounterparty'])for(const cancel of
   }finally{late.resolve();t.mock.timers.reset()}
  })
 }
+
+test('Worker artist communication writes one local history entry and only clears a due reminder when the booking still needs follow-up',async()=>{
+ const endpoint='app/(app)/portals/administration/modules/artists/[id]/page.tsx#recordCommunication'
+ const reminder='2028-07-14T13:00:00Z'
+ for(const kind of ['email_sent','reply_received','follow_up']){
+  for(const status of ['enquiry','negotiating','confirmed','cancelled']){
+   for(const scheduled of [null,reminder]){
+    const writes=[],reads=[]
+    const row={id:booking,event_id:event,status,follow_up_at:scheduled}
+    const db={
+     auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+     rpc:async name=>{
+      if(name==='upt_current_session_context')return {data:[{
+       id:actor,approved:true,account_blocked:false,is_owner:false,role:'admin',effective_role:'admin',
+      }],error:null}
+      assert.equal(name,'upt_is_admin')
+      return {data:true,error:null}
+     },
+     from(table){
+      let payload,operation='read'
+      const filters=[]
+      const q={
+       select(){return q},
+       eq(key,value){filters.push([key,value]);return q},
+       in(key,values){filters.push([key,values]);return q},
+       insert(value){operation='insert';payload=value;return q},
+       update(value){operation='clear';payload=value;return q},
+       retry(value){assert.equal(value,false);return q},
+       abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+       async maybeSingle(){
+        if(operation==='read'){
+         reads.push([table,filters])
+         return {data:row,error:null}
+        }
+        writes.push([operation,table,payload,filters])
+        return {data:operation==='insert'?{id:payload.id}:{id:booking,follow_up_at:null},error:null}
+       },
+      }
+      return q
+     },
+    }
+    const form=new FormData()
+    for(const [key,value] of Object.entries({id:booking,admin_artist_event:event,kind,details:'  Fictional contact note  '}))form.set(key,value)
+    const body=new FormData()
+    body.set('_id',endpoint)
+    body.set('_args',JSON.stringify(encode([form],body)))
+    const request=new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+     headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body})
+    const response=await finalAdminDetailsResponse(request,db,endpoint)
+    assert.equal(response.status,200,JSON.stringify([kind,status,scheduled]))
+    const shouldClear=kind==='follow_up'&&scheduled!==null&&['enquiry','negotiating'].includes(status)
+    assert.deepEqual(reads,[['admin_artist_bookings',[['id',booking],['event_id',event]]]])
+    assert.equal(writes.length,shouldClear?2:1)
+    const [note]=writes
+    const saved=note[2].id
+    assert.match(saved,/^[a-f0-9-]{36}$/)
+    assert.deepEqual(note,['insert','admin_artist_booking_communications',{id:saved,booking_id:booking,kind,details:'Fictional contact note'},[]])
+    assert.deepEqual(await response.json(),{redirect:eventArtistWorkspacePath(event,{view:'booking',bookingId:booking})+'&communicationSaved='+saved})
+    if(shouldClear){
+     const [operation,table,payload,filters]=writes[1]
+     assert.equal(operation,'clear')
+     assert.equal(table,'admin_artist_bookings')
+     assert.equal(payload.follow_up_at,null)
+     assert.deepEqual(filters,[['id',booking],['follow_up_at',scheduled],['status',['enquiry','negotiating']],['event_id',event]])
+    }
+   }
+  }
+ }
+})

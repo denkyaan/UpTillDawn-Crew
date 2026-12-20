@@ -302,3 +302,6 @@ test('verified rollout steps cannot finish ahead of their exact start or overlap
  completed.steps[1].completed_at='2026-11-12T10:24:00.000001Z'
  assert.deepEqual((await query([completed])).runs,[])
 })
+
+import {releaseIncidentDecisionCases} from './support/release-incident-decision-cases.mjs'
+releaseIncidentDecisionCases()
