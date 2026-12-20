@@ -822,6 +822,42 @@ test('unreadable offline photos remain queued until the stored bytes are usable'
  assert.deepEqual(await queue.queuedUploads(a),[])
 })
 
+test('a stalled offline chat photo read releases the queue and ignores late bytes',async t=>{
+ const x=setup(t)
+ const {id}=await queue.enqueueChatPhoto(a,'general','Foto',new File(['fixture'],'photo.png',{type:'image/png'}))
+ const original=x.db.stores('uptilldawn-operations').get('uploads').rows.get(id)
+ const stalled=Promise.withResolvers(),started=Promise.withResolvers()
+ let reads=0
+ const read=Blob.prototype.arrayBuffer
+ t.mock.method(Blob.prototype,'arrayBuffer',function(){
+  if(++reads===1){started.resolve();return stalled.promise}
+  return read.call(this)
+ })
+ const uploads=[]
+ client.storage.from=bucket=>({
+  upload:async(path,bytes,options)=>{uploads.push({path,bytes,options});return {...x.ok,data:{path,fullPath:bucket+'/'+path}}},
+ })
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);return {...x.ok,data:receipt}}
+ x.net.onLine=true
+ t.mock.timers.enable({apis:['setTimeout']})
+ const first=assert.rejects(queue.synchronizeUploads(a),/UPLOAD_SYNC_FAILED:Request timed out/)
+ await started.promise
+ assert.deepEqual(uploads,[])
+ t.mock.timers.tick(4100)
+ try{
+  const stalledTooLong=(async()=>{for(let turn=0;turn<20;turn++)await new Promise(resolve=>setImmediate(resolve));return 'still waiting'})()
+  assert.notEqual(await Promise.race([first,stalledTooLong]),'still waiting')
+ }finally{stalled.resolve(new Uint8Array([0]).buffer)}
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(uploads,[])
+ assert.deepEqual(x.calls,[])
+ assert.deepEqual((await queue.queuedUploads(a)).map(row=>[row.id,row.attempts,row.storagePath]),[[id,1,original.storagePath]])
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(uploads.map(upload=>[upload.path,Buffer.from(upload.bytes).toString(),upload.options.upsert]),[[original.storagePath,'fixture',false]])
+ assert.deepEqual(x.calls.map(([name,args])=>[name,args.p_operation]),[['upt_send_chat_photo_message_operation_v2',id]])
+ assert.deepEqual(await queue.queuedUploads(a),[])
+})
+
 for(const [kind,authIndex] of [['task',1],['task',2],['photo',2],['photo',3]]){
  test(`stalled session read ${authIndex} for queued ${kind} releases retry and cannot write later`,async t=>{
   const x=setup(t)

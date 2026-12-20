@@ -92,7 +92,7 @@ async function ensureUploaded(upload:QueuedUpload,s:ReturnType<typeof createClie
  const bucket=upload.kind==='incident_photo'?'incident-photos':'chat-attachments'
  const body=upload.blob
  if(!(body instanceof Blob)||body.size===0)throw new Error('UPLOAD_LOCAL_FILE_EMPTY')
- const bytes=new Uint8Array(await body.arrayBuffer())
+ const bytes=new Uint8Array(await withRequestDeadline(4000,()=>body.arrayBuffer()))
  await verifyUploadOwner(s,userId)
  // The storage SDK does not expose a cancellation option for this upload.
  // Drop late receipts; retries keep the identical path and cannot overwrite it.

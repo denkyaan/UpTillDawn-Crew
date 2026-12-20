@@ -20,8 +20,9 @@ const {saveCase}=await import(url).finally(()=>hook.deregister())
 const actor='635fed14-00f9-4add-ae55-000000000201',selected='635fed14-00f9-4add-ae55-000000000202'
 const revision='2030-06-01T12:34:56.123456+00:00'
 const origin='https://fixture.invalid',operation='components/administration/operational-work-queue.tsx#saveCase'
-function fixture({admin=false,receipt=id=>({data:{id},error:null})}={}){
- const calls=[],refresh=[],transport=[]
+function fixture({admin=false,receipt=id=>({data:{id},error:null}),accessStatus,
+ lookup={data:{created_by:actor},error:null}}={}){
+ const calls=[],refresh=[],transport=[],reads=[]
  const user={id:actor,role:admin?'admin':'staff',approved:true,account_blocked:false,is_owner:false,realIsAdmin:admin}
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
@@ -44,8 +45,11 @@ function fixture({admin=false,receipt=id=>({data:{id},error:null})}={}){
     abortSignal(signal){transport.push(signal);return this},
     async maybeSingle(){
      if(requestedFields==='created_by'){
-      assert.deepEqual(conditions,{id:selected,kind:'permits',status:'submitted'})
-      return {data:{created_by:actor},error:null}
+      assert.equal(conditions.id,selected)
+      assert.equal(conditions.status,'submitted')
+      assert.ok(['logistics','permits','tasks'].includes(conditions.kind))
+      reads.push(conditions)
+      return lookup
      }
      assert.equal(requestedFields,'id')
      calls.push({payload,conditions})
@@ -54,7 +58,7 @@ function fixture({admin=false,receipt=id=>({data:{id},error:null})}={}){
    }
   },
  }
- return {db,access:{ok:true,user,db},calls,refresh,transport}
+ return {db,access:accessStatus?{ok:false,status:accessStatus}:{ok:true,user,db},calls,refresh,transport,reads}
 }
 async function run(runtime,f,fields,status){
  const form=new FormData()
@@ -107,3 +111,128 @@ for(const runtime of ['Next','Main']){
   assert.deepEqual(f.calls,[]);assert.deepEqual(f.refresh,[])
  })
 }
+
+const event='635fed14-00f9-4add-ae55-000000000209'
+const site=kind=>'/portals/administration/modules/'+kind
+const adminSite=kind=>'/admin/management/'+kind
+const formatCase=(fields={})=>{
+ const fd=new FormData()
+ for(const [key,value]of Object.entries({
+  kind:'permits',title:' Fixture permit ',deadline:'2030-01-03',updated_at:revision,...fields,
+ }))if(value!==undefined)fd.set(key,value)
+ return fd
+}
+async function original(f,fields,expected){
+ const fd=formatCase(fields),entries=[...fd]
+ globalThis.queueReceipt=f
+ try{
+  if(expected)await assert.rejects(saveCase(fd),expected)
+  else await saveCase(fd)
+  assert.deepEqual([...fd],entries,'The input can remain in the same form after a failed action')
+ }finally{delete globalThis.queueReceipt}
+}
+const noEffects=f=>{
+ assert.deepEqual(f.calls,[])
+ assert.deepEqual(f.refresh,[])
+}
+for(const [status,expected]of [
+ [401,'REDIRECT:/portals'],[403,'REDIRECT:/portals'],[503,'Administration access temporarily unavailable'],
+])test('original operations queue does not select or mutate case records on access status '+status,async()=>{
+ const f=fixture({accessStatus:status})
+ await original(f,{}, {message:expected})
+ assert.deepEqual(f.reads,[])
+ noEffects(f)
+})
+for(const [label,fields,expected]of [
+ ['unknown work item type',{kind:'archived'},'Invalid case type'],
+ ['empty title',{title:undefined},'Invalid case'],
+ ['short title',{title:' ! '},'Invalid case'],
+ ['long title',{title:'T'.repeat(181)},'Invalid case'],
+ ['overlong description',{details:'D'.repeat(4001)},'Invalid case'],
+ ['invalid selected event',{event:'Not a valid selected event'},'Invalid case'],
+ ['missing due date',{deadline:undefined},'Invalid deadline'],
+ ['impossible deadline',{deadline:'2030-02-29'},'Invalid deadline'],
+ ['issued case cannot be edited',{id:selected,action:'edit',status:'approved'},'Invalid case edit'],
+ ['missing edit title',{id:selected,action:'edit',status:'open',title:undefined},'Invalid case edit'],
+ ['missing edit status',{id:selected,action:'edit',status:undefined},'Invalid case edit'],
+ ['missing edit deadline',{id:selected,action:'edit',status:'open',deadline:undefined},'Invalid deadline'],
+ ['missing transition record',{action:'completed',status:'approved'},'Invalid case transition'],
+ ['unsupported transition',{id:selected,action:'archived',status:'approved'},'Invalid case transition'],
+ ['completion note above the limit',{id:selected,action:'completed',status:'approved',note:'N'.repeat(2001)},'Rejection reason required'],
+])test('original operations queue rejects '+label+' before any write',async()=>{
+ const f=fixture()
+ await original(f,fields,{message:expected})
+ assert.deepEqual(f.reads,[])
+ noEffects(f)
+})
+for(const [label,opt,fields,expected]of [
+ ['approval of a missing submitted case',{admin:true,lookup:{data:null,error:null}},{action:'approved'},'Submitted case not found'],
+ ['approval while the case lookup fails',{admin:true,lookup:{data:{created_by:actor},error:{code:'57014'}}},{action:'approved'},'Submitted case not found'],
+ ['rejection without a stated reason',{admin:true},{action:'rejected',note:' '},'Rejection reason required'],
+ ['rejection by a non-Admin',{}, {action:'rejected',note:'Fixture reason'},'Admin required'],
+])test('original operators get an exact decision on '+label,async()=>{
+ const f=fixture(opt)
+ await original(f,{id:selected,status:'submitted',...fields},{message:expected})
+ assert.deepEqual(f.reads,opt.admin?[{id:selected,kind:'permits',status:'submitted'}]:[])
+ noEffects(f)
+})
+
+for(const [kind,eventValue,date,utc]of [
+ ['logistics',event,'2030-01-03','2030-01-03T22:59:59.000Z'],
+ ['permits',null,'2030-06-03','2030-06-03T21:59:59.000Z'],
+ ['tasks',event,'2032-02-29','2032-02-29T22:59:59.000Z'],
+])test('original '+kind+' planning keeps the exact Brussels end-of-day and scope',async()=>{
+ const f=fixture()
+ await original(f,{kind,event:eventValue??undefined,deadline:date,details:'  Fixture descriptions  '})
+ const [{payload,conditions}]=f.calls
+ assert.match(payload.id,/^[a-f0-9-]{36}$/)
+ assert.deepEqual({ ...payload,id:undefined },{
+  id:undefined,kind,title:'Fixture permit',details:'Fixture descriptions',event_id:eventValue,due_at:utc,created_by:actor,
+ })
+ assert.deepEqual(conditions,{})
+ assert.deepEqual(f.reads,[])
+ assert.deepEqual(f.refresh,kind==='tasks'?[site(kind)]:[site(kind),adminSite(kind)])
+})
+for(const [kind,action,status,options,payload]of [
+ ['logistics','edit','rejected',{},{
+  title:'Fixture permit',details:'',due_at:'2030-01-03T22:59:59.000Z',
+ }],
+ ['tasks','submitted','open',{}, {status:'submitted'}],
+ ['logistics','approved','submitted',{admin:true},{status:'approved'}],
+ ['permits','completed','approved',{}, {status:'completed'}],
+])test('original '+kind+' confirms '+action+' against the seen status and exact revision',async()=>{
+ const f=fixture(options)
+ await original(f,{id:selected,kind,action,status})
+ assert.deepEqual(f.calls,[{payload,conditions:{id:selected,kind,status,updated_at:revision}}])
+ assert.deepEqual(f.refresh,kind==='tasks'?[site(kind)]:[site(kind),adminSite(kind)])
+ assert.equal(f.transport[0],false)
+ assert.ok(f.transport[1] instanceof AbortSignal)
+})
+
+for(const action of ['edit','completed']){
+ test('original '+action+' refuses a case revision that was not present when the operator submitted',async()=>{
+  const f=fixture({receipt:()=>({data:null,error:{code:'22023'}})})
+  await original(f,{kind:'logistics',id:selected,action,status:action==='edit'?'open':undefined,updated_at:undefined},
+   {cause:'platform_operation_rejected'})
+  assert.equal(f.calls.length,1)
+  assert.equal(f.calls[0].conditions.updated_at,'')
+  if(action==='completed')assert.equal(f.calls[0].conditions.status,'')
+  assert.deepEqual(f.refresh,[])
+ })
+}
+
+test('original case editor can explicitly retry after an uncertain receipt using the new revision',async()=>{
+ const create={kind:'tasks',id:selected,action:'edit',status:'rejected',title:'Fixture corrected',details:'Updated after reread'}
+ const empty=fixture({receipt:()=>({data:null,error:null})})
+ await original(empty,create,{cause:'platform_operation_unknown'})
+ assert.equal(empty.calls.length,1)
+ assert.equal(empty.calls[0].conditions.updated_at,revision)
+ assert.deepEqual(empty.refresh,[])
+ const newer='2030-06-01T12:34:57.123456+00:00'
+ const next=fixture()
+ await original(next,{...create,updated_at:newer})
+ assert.equal(next.calls.length,1)
+ assert.equal(next.calls[0].conditions.updated_at,newer)
+ assert.equal(next.calls[0].payload.details,create.details)
+ assert.deepEqual(next.refresh,[site('tasks')])
+})

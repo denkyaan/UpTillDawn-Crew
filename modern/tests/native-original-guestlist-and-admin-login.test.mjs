@@ -522,3 +522,86 @@ test('temporary document conversion failure never submits an empty guestlist or 
  assert.match((await response.json()).error,/geen geldige guestlist/)
  assert.deepEqual(writeNames(store),['upt_is_approved','upt_is_admin'])
 })
+
+test('office spreadsheet imports cached cell values but never evaluates an uncalculated note or propagates a spreadsheet error',async()=>{
+ // Static ExcelJS fixture, deflated ZIP with an absolute OOXML relationship,
+ // decimal/hex Unicode references, French headers, sparse cells and one
+ // cached numeric and one cached string formula. No ExcelJS needed at runtime.
+ const workbook=Buffer.from(readFileSync(new URL('./fixtures/guestlist-office-cached-xlsx.base64',import.meta.url),'utf8'),'base64')
+ const file=new File([workbook],'guest list from office.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+ const store=db()
+ const response=await nativeGuestlistImport(store,event,request('/api/guestlist/import',form(file)))
+ assert.equal(response.status,200)
+ assert.deepEqual(await response.json(),{inserted:3,duplicates:0,supplemented:0})
+ const writes=store.calls.filter(x=>x.name==='upt_guestlist_import')
+ assert.equal(writes.length,1)
+ assert.deepEqual(writes[0].args,{p_event:event,p_source_document:file.name,p_entries:[
+  {name:'Zoé Łukasz',type:'artist',spots:'2',notes:'',drinks:'Eau',hospitality_notes:'Préparation café'},
+  {name:'Renée Example',type:'artist',spots:'1',notes:'',drinks:'Eau',hospitality_notes:'Montée à gauche'},
+  {name:'Frank Example',type:'artist',spots:'3',notes:'Café',drinks:'Thé',hospitality_notes:''},
+ ]})
+})
+
+test('guestlist import reconciles added, existing and supplemented rows without resending the atomic batch',async()=>{
+ const names=['Fictional existing','Fictional added','Fictional supplemented']
+ const upload=()=>new File(['Naam,Plaatsen\n'+names.map(x=>x+',2').join('\n')],'three guests.csv',{type:'text/csv'})
+ for(const [data,status] of [
+  [{inserted:1,duplicates:2,supplemented:1},200],
+  [{inserted:0,duplicates:3,supplemented:3},200],
+  [{inserted:1,duplicates:1,supplemented:1},502],
+  [{inserted:2,duplicates:1,supplemented:2},502],
+  [{inserted:1,duplicates:2,supplemented:'1'},502],
+  [{inserted:1,duplicates:2,supplemented:-1},502],
+  [{inserted:1,duplicates:2,supplemented:0.5},502],
+  [[{inserted:1,duplicates:2,supplemented:1}],502],
+ ]){
+  const store=db();let writes=0
+  const fixture={rpc(procedure,args){
+   if(procedure!=='upt_guestlist_import')return store.rpc(procedure,args)
+   const op={retry(enabled){assert.equal(enabled,false);return op},
+    abortSignal(signal){
+     assert.ok(signal instanceof AbortSignal)
+     assert.equal(signal.aborted,false)
+     writes++
+     assert.equal(args.p_event,event)
+     assert.deepEqual(args.p_entries.map(row=>row.name),names)
+     return Promise.resolve({error:null,data})
+    },
+   }
+   return op
+  }}
+  const response=await nativeGuestlistImport(fixture,event,request('/api/guestlist/import',form(upload())))
+  assert.equal(response.status,status,JSON.stringify(data))
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  const body=await response.json()
+  if(status===200)assert.deepEqual(body,data)
+  else assert.match(body.error,/Controleer de guestlist vóór je het bestand opnieuw importeert/)
+  assert.equal(writes,1)
+ }
+})
+
+test('office spreadsheet accepts exactly 1000 guest records and refuses a longer or over-wide list before saving',async()=>{
+ const type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+ const label=['Naam','Plaatsen']
+ const guests=Array.from({length:1002},(_,i)=>['Fictional guest '+(i+1),'1'])
+ const sheets=[
+  [[label,...guests.slice(0,1000)],200,null],
+  [[label,...guests],400,/Maximaal 1000 regels/],
+  [[label,['First guest','1',...Array(79).fill('extra form column')]],400,/te veel kolommen/],
+ ]
+ for(const [rows,status,error] of sheets){
+  const store=db()
+  const file=new File([buildXlsx([{name:'Guestlist',rows}])],'guest list.xlsx',{type})
+  const response=await nativeGuestlistImport(store,event,request('/api/guestlist/import',form(file)))
+  assert.equal(response.status,status)
+  const writes=store.calls.filter(x=>x.name==='upt_guestlist_import')
+  if(error){
+   assert.match((await response.json()).error,error)
+   assert.deepEqual(writes,[])
+  }else{
+   assert.deepEqual(await response.json(),{inserted:1000,duplicates:0,supplemented:0})
+   assert.equal(writes.length,1)
+   assert.equal(writes[0].args.p_entries.at(-1).name,'Fictional guest 1000')
+  }
+ }
+})
