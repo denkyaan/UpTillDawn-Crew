@@ -117,6 +117,16 @@ try{
      console.log('PASS invalid shell membership does not block a verified shift',locale,mobile?'mobile':'desktop')
      return
     }
+    if(!old){
+     // An impossible calendar date must not look like a different, usable day.
+     for(const path of paths){
+      await corruptedScope(origin+path+'?event='+two,'events',[
+       {...events[1],start_at:'2034-02-29T10:00:00Z',end_at:'2034-03-01T12:00:00Z'},
+      ])
+     }
+     console.log('PASS invalid event calendar data is rejected and retry stays in the same portal',locale,mobile?'mobile':'desktop')
+     if(process.env.UPT_GUESTLIST_CALENDAR_ONLY==='1')return
+    }
     if(process.env.UPT_GUESTLIST_MALFORMED_ONLY==='1'){
      for(const path of paths)await corruptedScope(origin+path+'?event='+two,'events',[events[1],null])
      role='staff'

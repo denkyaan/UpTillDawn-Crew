@@ -35,12 +35,27 @@ export function parseGuestlistDelimited(text:string):string[][] {
  }
 }
 
-const countHeaders=new Set(['spots','guest spots','guest_spots','plaatsen','aantal','qty','quantity'])
-const guestlistHeaderNames=new Set([
- 'name','naam','artist','artiest','guest','gast','type','soort',...countHeaders,
- 'drank','drinks','hospitality','notes','notitie',
-])
-const defaultGuestlistKinds=new Set(['artist','artiest','performer','guest','gast'])
+const guestlistFields={
+ name:['name','naam','nom','nom complet','vollstandiger name'],
+ artist:['artist','artiest','artiste','kunstler'],
+ guest:['guest','gast','invite','invitee'],
+ type:['type','soort','category','categorie','kategorie','typ','art'],
+ spots:['spots','guest spots','guest_spots','plaatsen','aantal','qty','quantity',
+  'places','nombre de places','anzahl','platze','anzahl der platze'],
+ notes:['notes','note','notitie','opmerking','remarks','remarques','notizen','bemerkungen'],
+ drinks:['drinks','drink','drank','beverage','hospitality','boissons','getranke'],
+ hospitality_notes:['hospitality notes','hospitality_notes','backstage notes','backstage_notes',
+  'backstage','notes coulisses','notes en coulisses','backstage-notizen'],
+} as const
+const guestlistHeaderAliases=new Map(
+ Object.entries(guestlistFields).flatMap(([field,aliases])=>aliases.map(alias=>[alias,field] as const)),
+)
+const artistKinds=new Set([...guestlistFields.artist,'performer'])
+const defaultGuestlistKinds=new Set([...artistKinds,...guestlistFields.guest])
+
+function normalizeGuestlistValue(text:string|null|undefined){
+ return (text??'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+}
 
 /** A positional import can start with an ordinary artist/guest data row. Its
  * type looks like a column label, but a name, type and optional number of
@@ -49,8 +64,8 @@ const defaultGuestlistKinds=new Set(['artist','artiest','performer','guest','gas
 export function hasGuestlistHeader(first:readonly string[]):boolean{
  const [name,kind,spots]=first
  if(name&&defaultGuestlistKinds.has(kind)&&(/^\d+$/.test(spots??'')||
-  (!guestlistHeaderNames.has(name)&&!guestlistHeaderNames.has(spots??''))))return false
- return first.some(value=>guestlistHeaderNames.has(value))
+  (!guestlistHeaderAliases.has(name)&&!guestlistHeaderAliases.has(spots??''))))return false
+ return first.some(value=>guestlistHeaderAliases.has(value))
 }
 
 export const invalidGuestlistSpots={
@@ -72,7 +87,7 @@ export class GuestlistDuplicateColumn extends Error{
 export function guestlistCellValues(headers:readonly string[],values:readonly (string|null)[]):Record<string,string>{
  const row=Object.create(null) as Record<string,string>
  for(const [index,header] of headers.entries()){
-  const key=countHeaders.has(header)?'spots':header
+  const key=guestlistHeaderAliases.get(header)??header
   const raw=values[index]
   // null denotes an Excel calculation/error cell without a usable result;
   // distinguish it from a genuinely blank input before defaulting counts.
@@ -82,4 +97,24 @@ export function guestlistCellValues(headers:readonly string[],values:readonly (s
   if(!previous)row[key]=value
  }
  return row
+}
+
+
+const positionalGuestlistHeaders=['name','type','spots','drinks','notes','hospitality_notes']
+
+/** Keep the same localized columns and classification in both app runtimes. */
+export function guestlistEntriesFromMatrix(matrix:readonly (readonly (string|null)[])[]){
+ if(!matrix.length)return []
+ const first=matrix[0].map(normalizeGuestlistValue)
+ const hasHeader=hasGuestlistHeader(first)
+ const headers=hasHeader?first.map((value,index)=>value||'column_'+index):positionalGuestlistHeaders
+ const records=hasHeader?matrix.slice(1):matrix
+ return records.map(values=>{
+  const row=guestlistCellValues(headers,values)
+  const artist=row.artist?.trim(),guest=row.guest?.trim()
+  const name=row.name?.trim()||artist||guest||''
+  const type:'artist'|'guest'=artist||(!guest&&artistKinds.has(normalizeGuestlistValue(row.type)))?'artist':'guest'
+  return {name,type,spots:row.spots?.trim()||'1',notes:row.notes?.trim()||'',
+   drinks:row.drinks?.trim()||'',hospitality_notes:row.hospitality_notes?.trim()||''}
+ }).filter(row=>row.name)
 }

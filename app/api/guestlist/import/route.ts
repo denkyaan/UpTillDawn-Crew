@@ -2,7 +2,7 @@ import {getCloudflareContext} from '@opennextjs/cloudflare'
 import ExcelJS from 'exceljs'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
-import {GuestlistDuplicateColumn,guestlistCellValues,hasGuestlistHeader,hasInvalidGuestlistSpots,invalidGuestlistSpots,parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
+import {GuestlistDuplicateColumn,guestlistEntriesFromMatrix,hasInvalidGuestlistSpots,invalidGuestlistSpots,parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from '@/lib/events/guestlist-import-receipt'
 import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../../lib/events/guestlist-import-access.ts'
@@ -36,42 +36,6 @@ type AiBinding={
     file:{name:string;blob:Blob},
     options?:{conversionOptions?:{output?:{format?:'markdown'|'text'};pdf?:{metadata?:boolean}}}
   )=>Promise<ConversionResult|ConversionResult[]>
-}
-
-function normalize(value:unknown){
-  return String(value??'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
-}
-
-function pick(row:Record<string,string>,keys:string[]){
-  for(const key of keys){
-    const value=row[key]
-    if(value?.trim())return value.trim()
-  }
-  return ''
-}
-
-function mapRow(row:Record<string,string>){
-  const artistName=pick(row,['artist','artiest'])
-  const guestName=pick(row,['guest','gast'])
-  const name=pick(row,['name','naam'])||artistName||guestName
-  const typeRaw=normalize(pick(row,['type','soort','category','categorie']))
-  const type=artistName?'artist':guestName?'guest':['artist','artiest','performer'].includes(typeRaw)?'artist':'guest'
-  const spots=row.spots?.trim()||'1'
-  const notes=pick(row,['notes','note','notitie','opmerking','remarks'])
-  const drinks=pick(row,['drinks','drink','drank','beverage','hospitality'])
-  const hospitalityNotes=pick(row,['hospitality notes','hospitality_notes','backstage notes','backstage_notes','backstage'])
-  return {name,type,spots,notes,drinks,hospitality_notes:hospitalityNotes}
-}
-
-function rowsFromMatrix(matrix:(string|null)[][]){
-  if(!matrix.length)return []
-  const first=matrix[0].map(normalize)
-  const hasHeader=hasGuestlistHeader(first)
-  const headers=hasHeader
-    ? first.map((value,index)=>value||'column_'+index)
-    : ['name','type','spots','drinks','notes','hospitality_notes']
-  const data=hasHeader?matrix.slice(1):matrix
-  return data.map(values=>mapRow(guestlistCellValues(headers,values))).filter(row=>row.name)
 }
 
 function parseAiJson(raw:unknown){
@@ -169,11 +133,11 @@ async function parseUpload(file:File,signal:AbortSignal){
       const display=values.slice(1).map(guestlistCellText)
       if(display.some(value=>value!==null&&value.trim()!==''))matrix.push(display)
     })
-    return rowsFromMatrix(matrix)
+    return guestlistEntriesFromMatrix(matrix)
   }
 
   if(name.endsWith('.csv')||name.endsWith('.txt')){
-    return rowsFromMatrix(parseGuestlistDelimited(await readGuestlistLocal(()=>file.text(),signal)))
+    return guestlistEntriesFromMatrix(parseGuestlistDelimited(await readGuestlistLocal(()=>file.text(),signal)))
   }
 
   const richExtensions=['.pdf','.docx','.xls','.xlsm','.xlsb','.ods','.odt','.numbers','.jpg','.jpeg','.png','.webp']

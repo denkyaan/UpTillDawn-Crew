@@ -422,6 +422,32 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
     assert.equal(writes.length,baseline,label+', no write after a late read')
    }
   }
+  // The actual import must preserve the columns an operator sees in each locale.
+  receipt={inserted:1,duplicates:0,supplemented:0}
+  const submitters=[POST,req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]
+  const localized=[
+   [['Naam','Soort','Aantal','Drank','Notitie','Backstage'],['Test Écho','Artiest',3,'Water','Note','Rust']],
+   [['Name','Category','Quantity','Beverage','Remarks','Backstage notes'],['Test Écho','Performer',3,'Water','Note','Rust']],
+   [['Nom','Catégorie','Nombre de places','Boissons','Remarques','Notes coulisses'],['Test Écho','Artiste',3,'Water','Note','Rust']],
+   [['Name','Kategorie','Anzahl der Plätze','Getränke','Bemerkungen','Backstage-Notizen'],['Test Écho','Künstler',3,'Water','Note','Rust']],
+  ]
+  for(const [header,values] of localized){
+   const book=new ExcelJS.Workbook()
+   const sheet=book.addWorksheet('Fictief')
+   sheet.addRow(header);sheet.addRow(values)
+   const excel=await book.xlsx.writeBuffer()
+   for(const [name,type,data] of [
+    ['fixtures.csv','text/csv',header.join(';')+'\n'+values.join(';')],
+    [fileName,mime,excel],
+   ]){
+    expectedFileName=name;expectedMime=type
+    for(const submit of submitters){
+     const result=await submit(request(data))
+     assert.equal(result.status,200,header[0]+': '+await result.text())
+     assert.deepEqual(writes.at(-1).p_entries,[{name:'Test Écho',type:'artist',spots:'3',drinks:'Water',notes:'Note',hospitality_notes:'Rust'}])
+    }
+   }
+  }
   const knownWrites=writes.length
   approved=false;validated=false
   assert.equal((await POST(request())).status,403)

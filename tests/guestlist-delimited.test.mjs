@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {hasGuestlistHeader,parseGuestlistDelimited} from '../lib/events/guestlist-delimited.ts'
+import {guestlistEntriesFromMatrix,hasGuestlistHeader,parseGuestlistDelimited} from '../lib/events/guestlist-delimited.ts'
 import {parseCsv} from '../lib/administration/ticket-import.ts'
 
 test('guestlist detects comma, semicolon and tab outside quotes in the first nonempty record',()=>{
@@ -36,8 +36,22 @@ test('guestlist positional rows do not turn artist or guest types into headers',
 
 test('repeated column values never erase or silently replace a confirmed entry',async()=>{
  const {guestlistCellValues}=await import('../lib/events/guestlist-delimited.ts')
- assert.equal(guestlistCellValues(['naam','naam'],['Eerste','']).naam,'Eerste')
- assert.equal(guestlistCellValues(['naam','naam'],['','Tweede']).naam,'Tweede')
- assert.equal(guestlistCellValues(['naam','naam'],['Eerste',' Eerste ']).naam,'Eerste')
+ assert.equal(guestlistCellValues(['naam','naam'],['Eerste','']).name,'Eerste')
+ assert.equal(guestlistCellValues(['naam','naam'],['','Tweede']).name,'Tweede')
+ assert.equal(guestlistCellValues(['naam','naam'],['Eerste',' Eerste ']).name,'Eerste')
  assert.throws(()=>guestlistCellValues(['naam','naam'],['Eerste','Tweede']),/Dubbele kolom/)
+})
+
+
+test('localized aliases retain positional rows and reject conflicting values for one field',()=>{
+ const rows=guestlistEntriesFromMatrix([['Fictief Écho','Artiste','3'],['Fictieve gast','Gast','2'],['Kunst Duo','Künstler','1']])
+ assert.deepEqual(rows.map(({name,type,spots})=>[name,type,spots]),[
+  ['Fictief Écho','artist','3'],['Fictieve gast','guest','2'],['Kunst Duo','artist','1'],
+ ])
+ assert.deepEqual(guestlistEntriesFromMatrix([['Nom','Nom complet','Nombre de places','Anzahl der Plätze'],['Pivot','Pivot','','3']]),[
+  {name:'Pivot',type:'guest',spots:'3',drinks:'',notes:'',hospitality_notes:''},
+ ])
+ for(const values of [['Pivot','Anders','1','1'],['Pivot','Pivot','1','2']]){
+  assert.throws(()=>guestlistEntriesFromMatrix([['Nom','Nom complet','Nombre de places','Anzahl der Plätze'],values]),/Dubbele kolom/)
+ }
 })

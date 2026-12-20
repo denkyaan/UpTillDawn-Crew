@@ -6,12 +6,11 @@ import {inflateRawSync} from "node:zlib"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
 import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from "../../../lib/events/guestlist-document-read.ts"
-import {GuestlistDuplicateColumn,guestlistCellValues,hasGuestlistHeader,hasInvalidGuestlistSpots,invalidGuestlistSpots,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
+import {GuestlistDuplicateColumn,guestlistEntriesFromMatrix,hasInvalidGuestlistSpots,invalidGuestlistSpots,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from "../../../lib/events/guestlist-import-receipt.ts"
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../lib/events/guestlist-import-access.ts'
 import {requestHasSameOrigin} from "../../../lib/request-origin.ts"
 
-type Row=Record<string,string>
 type Entry={name:string;type:"artist"|"guest";spots:string;notes:string;drinks:string;hospitality_notes:string}
 export type GuestlistAI={
  run:(model:string,input:Record<string,unknown>)=>Promise<unknown>
@@ -23,27 +22,6 @@ const MAX_FILE=10_000_000,MAX_REQUEST=MAX_FILE+262_144,MAX_XML=6_000_000
 const reply=(payload:unknown,status=200)=>Response.json(payload,{status,headers:{
  "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"
 }})
-const normalize=(s:string)=>s.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")
-function pick(row:Row,keys:string[]){for(const key of keys){const val=row[key];if(val?.trim())return val.trim()}return ""}
-function mapRow(row:Row):Entry{
- const artist=pick(row,["artist","artiest"]),guest=pick(row,["guest","gast"])
- const name=pick(row,["name","naam"])||artist||guest
- const kind=normalize(pick(row,["type","soort","category","categorie"]))
- const type:Entry["type"]=artist?"artist":guest?"guest":["artist","artiest","performer"].includes(kind)?"artist":"guest"
- return {name,type,spots:row.spots?.trim()||"1",
-  notes:pick(row,["notes","note","notitie","opmerking","remarks"]),
-  drinks:pick(row,["drinks","drink","drank","beverage","hospitality"]),
-  hospitality_notes:pick(row,["hospitality notes","hospitality_notes","backstage notes","backstage_notes","backstage"])}
-}
-function matrixRows(matrix:(string|null)[][]):Entry[]{
- if(!matrix.length)return []
- const first=matrix[0].map(value=>normalize(value??""))
- const hasHeader=hasGuestlistHeader(first),headers=hasHeader?
-  first.map((v,i)=>v||"column_"+i):
-  ["name","type","spots","drinks","notes","hospitality_notes"]
- const values=hasHeader?matrix.slice(1):matrix
- return values.map(cols=>mapRow(guestlistCellValues(headers,cols))).filter(x=>x.name)
-}
 type Part={name:string;method:number;compressed:number;uncompressed:number;offset:number}
 function zipFiles(bytes:Buffer):Map<string,Part>{
  let end=-1
@@ -151,7 +129,7 @@ export async function nativeGuestlistXlsx(file:File,signal?:AbortSignal):Promise
   }
   if(cols.some(value=>value!==null&&value.trim()!==""))matrix.push(cols)
  }
- return matrixRows(matrix)
+ return guestlistEntriesFromMatrix(matrix)
 }
 const richExt=[".pdf",".docx",".xls",".xlsm",".xlsb",".ods",".odt",".numbers",".jpg",".jpeg",".png",".webp"]
 function checkedAIEntry(value:unknown):Entry|null{
@@ -213,7 +191,7 @@ async function uploadRows(file:File,ai:GuestlistAI|undefined,signal:AbortSignal)
  const ext=file.name.toLowerCase()
  if(file.size>MAX_FILE)throw Error("Bestand is groter dan 10 MB.")
  if(ext.endsWith(".xlsx"))return nativeGuestlistXlsx(file,signal)
- if(ext.endsWith(".csv")||ext.endsWith(".txt"))return matrixRows(parseGuestlistDelimited(await readGuestlistLocal(()=>file.text(),signal)))
+ if(ext.endsWith(".csv")||ext.endsWith(".txt"))return guestlistEntriesFromMatrix(parseGuestlistDelimited(await readGuestlistLocal(()=>file.text(),signal)))
  if(richExt.some(extension=>ext.endsWith(extension))){
   if(!ai)throw new GuestlistDocumentUnavailable()
   return withGuestlistDocumentDeadline(deadline=>richDocument(file,ai,deadline),signal)
