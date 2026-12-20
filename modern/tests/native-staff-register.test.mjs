@@ -140,3 +140,24 @@ test('ordinary cashier cancellation reaches signed transport and leaves exact re
   assert.deepEqual(commands,['checkout','receipt'])
  })
 })
+
+test('ordinary cashier cannot confirm a rolled-over receipt date and can recheck without replay',async()=>{
+ const commands=[]
+ let recordedAt='2034-02-29T23:59:49Z'
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  commands.push(args.p_command)
+  const saved={...receipt,recordedAt}
+  if(args.p_command==='checkout')return saved
+  if(args.p_command==='receipt')return {receipt:saved,closure:null}
+  assert.fail('Unexpected register command')
+ }},async({call})=>{
+  const first=await call('checkout',{body:order})
+  assert.equal(first.status,503)
+  assert.deepEqual(await first.json(),{status:'unavailable'})
+  recordedAt='2032-02-29T23:59:49.123456+01:00'
+  const recovered=await call('receipt?'+new URLSearchParams(ref))
+  assert.equal(recovered.status,200)
+  assert.deepEqual(await recovered.json(),{status:'found',receipt:{...receipt,recordedAt}})
+  assert.deepEqual(commands,['checkout','receipt'])
+ })
+})

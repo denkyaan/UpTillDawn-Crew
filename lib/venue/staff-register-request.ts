@@ -1,4 +1,5 @@
 import {withRequestDeadline} from '../request-deadline.ts'
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 import {readStaffRegisterShift} from './staff-register-shift.ts'
 import {readStrictJson} from '../strict-json-body.ts'
 import {readOperatorPhoto,type OperatorPhotoScope} from './staff-register-photo.ts'
@@ -59,8 +60,7 @@ function replyFor(result:unknown,ref:CheckoutReference,operation:'receipt'|'chec
  if(result.status==='absent'&&operation==='receipt'&&exact(result,['status']))return json({status:'absent'})
  if(result.status==='found'&&exact(result,['status','receipt'])&&record(result.receipt)&&validRegisterReceipt(result.receipt,ref)){
   const receipt=pick(result.receipt,receiptKeys)
-  if(Object.hasOwn(receipt,'recordedAt')&&(typeof receipt.recordedAt!=='string'||receipt.recordedAt.length>40||
-     !Number.isFinite(Date.parse(receipt.recordedAt))))return failure(503)
+  if(Object.hasOwn(receipt,'recordedAt')&&!postgresJsonTimestamp(receipt.recordedAt))return failure(503)
   // Besides the validated lines, the public DTO contains only scalar fields.
   if(Object.entries(receipt).some(([field,value])=>field!=='lines'&&
      ((referenceKeys as readonly string[]).includes(field)||['receiptId','recordedAt'].includes(field)

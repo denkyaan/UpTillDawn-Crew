@@ -733,3 +733,56 @@ test('earlier workplace release times out and late physical or checkout locks ca
   assert.equal(storage.getItem(marker),null)
  }
 })
+
+test('earlier bar and merch receipts render separated physical totals, including valid historical bar slips',()=>{
+ const bar=ref('bar'),merch=ref('merch')
+ const barLine={tileId:id(6),label:'Fixture soft drink',quantity:1,unitHalfUnits:3}
+ const item={tileId:id(7),label:'Fixture hoodie',quantity:1,unitCents:1238}
+ for(const testCase of [
+  {reference:bar,receipt:{...receipt('bar'),redeemedHalfUnits:3,lines:[barLine]},
+   summary:{barSummary:{receivedHalfUnits:3,lines:[barLine]}}},
+  {reference:merch,receipt:{...receipt('merch'),originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,lines:[item]},
+   summary:{merchSummary:{grossCents:1238,cashCents:1240,lines:[item]}}},
+ ]){
+  const attempt={v:1,reference:testCase.reference,receiptId:id(5)}
+  assert.equal(validRegisterReceipt(testCase.receipt,testCase.reference),true)
+  const result=inspectEarlierRegisterReply(attempt,{status:'found',receipt:testCase.receipt})
+  assert.equal(result.status,'confirmed')
+  assert.equal(result.receiptId,id(5))
+  for(const key of ['tokenSummary','barSummary','merchSummary'])assert.deepEqual(result[key],testCase.summary[key],key)
+ }
+})
+
+test('inconsistent register lines and token strips retain the waiting checkout reference',()=>{
+ const line={tileId:id(7),label:'Fixture hoodie',quantity:1,unitCents:1500}
+ const merch={...receipt('merch'),originalCents:1500,cashCents:1500,issuedVouchers:0,redeemedHalfUnits:0,lines:[line]}
+ const tokenLine={amountCents:500,quantity:2}
+ const tokens={...receipt('tokens'),originalCents:1000,cashCents:1000,issuedVouchers:5,vouchersPerStrip:5,
+  strips:1,looseVouchers:0,tariffRevision:2,redeemedHalfUnits:0,lines:[tokenLine]}
+ const barLine={tileId:id(8),label:'Fixture soda',quantity:1,unitHalfUnits:2}
+ const bar={...receipt('bar'),redeemedHalfUnits:2,lines:[barLine]}
+ for(const [role,valid,variants] of [
+  ['tokens',tokens,[
+   ['not a till line',{lines:[null]}],['invalid denomination',{lines:[{...tokenLine,amountCents:0}]}],
+   ['subtotal differs',{lines:[{...tokenLine,quantity:1}]}],['duplicate denomination',{lines:[{amountCents:500,quantity:1},{amountCents:500,quantity:1}]}],
+   ['strip division differs',{strips:2}],['cash amount differs',{cashCents:995}],['tariff revision missing',{tariffRevision:undefined}],
+  ]],
+  ['merch',merch,[
+   ['not an item row',{lines:['Shirt']}],['blank label',{lines:[{...line,label:' '}]}],
+   ['zero quantity',{lines:[{...line,quantity:0}]}],['duplicate tile',{originalCents:3000,cashCents:3000,lines:[line,line]}],
+   ['nonzero vouchers',{redeemedHalfUnits:2}],
+  ]],
+  ['bar',bar,[
+   ['no line detail',{lines:[]}],['not a drink row',{lines:[null]}],['impossible half-voucher split',{receivedHalfPieces:1}],
+   ['if present, cup tariff must be positive',{cupEligible:1,cupReturned:1,cupUnitHalfUnits:0,originalCents:0,cashCents:0,issuedVouchers:0}],
+  ]],
+ ]){
+  assert.equal(validRegisterReceipt(valid,ref(role)),true,role)
+  const attempt={v:1,reference:ref(role),receiptId:null}
+  for(const [label,change] of variants){
+   const candidate={...valid,...change}
+   assert.equal(validRegisterReceipt(candidate,attempt.reference),false,role+' '+label)
+   assert.deepEqual(inspectEarlierRegisterReply(attempt,{status:'found',receipt:candidate}),{status:'unverified'})
+  }
+ }
+})

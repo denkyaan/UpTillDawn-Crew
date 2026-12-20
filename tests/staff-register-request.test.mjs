@@ -251,3 +251,30 @@ test('unconfirmed checkout is never replayed; a separate exact receipt read can 
  assert.equal(settlements,1)
  assert.deepEqual(f.calls,[['receipt',ref]])
 })
+
+test('cashier receipt dates cannot roll over to a different calendar day',async()=>{
+ const cases=[
+  ['2032-02-29T23:59:49.123456+01:00',200],
+  ['2034-01-03T08:30:09Z',200],
+  ['2034-02-29T23:59:49Z',503],
+  ['2034-04-31T08:30:09+02:00',503],
+  ['2034-01-03T08:30:09',503],
+  ['2034-01-03',503],
+  ['2',503],
+  [null,503],
+ ]
+ for(const [recordedAt,expected] of cases){
+  let reads=0
+  const body={...receipt,recordedAt}
+  const f=fixture({override:{receipt:async r=>{
+   reads++
+   assert.deepEqual(r,ref)
+   return {status:'found',receipt:body}
+  }}})
+  const res=await f.handler(request('/receipt'+query(ref)))
+  assert.equal(res.status,expected,String(recordedAt))
+  assert.deepEqual(await res.json(),expected===200?{status:'found',receipt:body}:{status:'unavailable'})
+  assert.equal(reads,1)
+  assert.deepEqual(f.calls,[],'reading a receipt never starts another sale')
+ }
+})
