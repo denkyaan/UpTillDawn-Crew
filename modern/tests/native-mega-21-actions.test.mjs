@@ -1396,3 +1396,42 @@ test('native QR setup distinguishes a rejected save from an incomplete result in
   }
  }
 })
+
+const approvalQueueCases=[
+ ["singleton",{id:workplace},workplace],
+ ["confirmed empty",null,undefined],
+ ["already processed",{id:target.toUpperCase()},undefined],
+ ["first distinct after stale entries",[{id:target.toUpperCase()},false,{},[],{id:workplace.toUpperCase()},{id:event}],workplace.toUpperCase()],
+ ["unfinished queue result",[{id:"fixture pending"},{id:target}],undefined],
+]
+for(const [queueCase,data,next] of approvalQueueCases){
+ for(const [workspace,path,view] of [["admin","/personnel",null],["administration","/portals/administration/personnel","approvals"]]){
+  for(const [role,expectedRole] of [[undefined,"staff"],["responsible_lead","responsible_lead"]]){
+   test(`Worker approval ${workspace} uses ${expectedRole} and preserves confirmed result with ${queueCase}`,async()=>{
+    const [name,fields,rpc]=people[9]
+    const reads=[]
+    const {status,body,calls}=await peopleResult(name,{
+     user_id:fields.user_id,personnel_origin:workspace,...(role?{role}:{})
+    },{
+     rpcResults:{upt_admin_pending_profiles:signal=>{
+      assert.ok(signal instanceof AbortSignal)
+      assert.equal(signal.aborted,false)
+      reads.push(signal)
+      return Promise.resolve(success(data))
+     }}
+    })
+    assert.equal(status,200)
+    const result=new URL(body.redirect,origin)
+    assert.equal(result.pathname,path)
+    assert.deepEqual(Object.fromEntries(result.searchParams),{
+     ...(view?{view}:{}),feedback:"approved",...(next?{user:next,focus:"approval"}:{})
+    })
+    assert.equal(reads.length,1)
+    assert.deepEqual(calls,[
+     ["rpc","upt_is_admin",{uid:user}],["rpc",rpc,{p_user:target,p_approved:true,p_role:expectedRole}],
+     ["rpc","upt_require_first_profile",{p_user:target}],["rpc","upt_admin_pending_profiles",undefined]
+    ])
+   })
+  }
+ }
+}

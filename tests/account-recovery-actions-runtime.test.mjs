@@ -665,3 +665,65 @@ test('Original Maker lands in every confirmed normal workspace with the matching
   assert.deepEqual(log.slice(3),[['upt_set_admin_role_mode',{p_role:mode}],['cookies'],['set','uptilldawn-last-workspace',user.id+':'+workspace]])
  }
 })
+
+test('signup validates a complete form before creating an auth client',async t=>{
+ const log=fixture(t)
+ for(const [input,error] of [
+  [emailForm(),'E-mail en wachtwoord zijn verplicht.'],
+  [passwordForm(),'E-mail en wachtwoord zijn verplicht.'],
+  [emailForm({password,full_name:'x'.repeat(201)}),'Volledige naam moet tussen 1 en 200 tekens bevatten.'],
+  [emailForm({password,confirm_password:'Other-Fixture-Password!42'}),'Wachtwoorden komen niet overeen.'],
+ ]){
+  assert.deepEqual(await signUp(input),{error})
+ }
+ assert.match((await signUp(emailForm({password:'a'}))).error,/wachtwoord/i)
+ assert.deepEqual(log,[])
+})
+
+test('signup without a callback cannot dispatch verification for a valid form',async t=>{
+ const log=fixture(t,{unconfigured:true})
+ assert.deepEqual(await signUp(emailForm({password})),{error:'De applicatieconfiguratie is onvolledig. Neem contact op met de beheerder.'})
+ assert.deepEqual(log,[])
+})
+
+test('signup with a valid signed-in registration receipt opens pending approval, not email verification',async t=>{
+ const log=fixture(t,{signUp:{data:{user,session:{user}},error:null}})
+ assert.deepEqual(await signUp(emailForm({password,full_name:'  Nieuwe Medewerker  '})),{success:true,redirectTo:'/pending-approval',userId:user.id})
+ assert.equal(log[1][1].options.data.full_name,'Nieuwe Medewerker')
+})
+
+for(const [error,expected] of [
+ [{message:'This email has already been registered'},'account_exists'],
+ [{code:'EMAIL_EXISTS'},'account_exists'],
+ [{status:429},'email_rate_limit'],
+ [{message:'Email rate limit exceeded'},'email_rate_limit'],
+ [{code:'unexpected_failure',message:'Please verify a domain first'},'email_delivery_test_mode'],
+ [{code:'validation_failed'},'invalid_email'],
+ [{message:'Invalid email value'},'invalid_email'],
+ [{message:'Password needs more length'},'weak_password'],
+ [{message:'Signups not allowed'},'signup_disabled'],
+ [{message:'New signup is disabled'},'signup_disabled'],
+ [{message:'Captcha verification is required'},'captcha_failed'],
+ [{},'signup_auth_error'],
+])test('signup shows '+expected+' from a legacy service receipt without replay',async t=>{
+ const log=fixture(t,{signUp:{data:null,error}})
+ const result=await signUp(emailForm({password}))
+ assert.equal(result.code,expected)
+ assert.equal(result.success,undefined)
+ assert.deepEqual(log.map(([step])=>step),['create','signUp'])
+})
+
+test('normal sign-in does not replace the selected portal on incomplete local input',async t=>{
+ const log=fixture(t)
+ for(const [input,code] of [
+  [loginForm('unknown'),'invalid_portal'],
+  [passwordForm({portal:'administration'}),undefined],
+  [emailForm({portal:'promotion'}),undefined],
+ ]){
+  const result=await signIn(input)
+  assert.equal(result.code,code)
+  assert.equal(typeof result.error,'string')
+  assert.equal(result.redirectTo,undefined)
+ }
+ assert.deepEqual(log,[])
+})

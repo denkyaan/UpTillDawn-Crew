@@ -9,6 +9,7 @@ const key=n=>'91000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,agency,booking]=[1,2,3,4].map(key)
 const base='/portals/administration/modules/artists'
 const create= 'app/(app)/portals/administration/modules/artists/new/page.tsx#createBooking'
+const update= 'app/(app)/portals/administration/modules/artists/[id]/page.tsx#updateBooking'
 const communication= 'app/(app)/portals/administration/modules/artists/[id]/page.tsx#recordCommunication'
 const due='2026-04-04T09:00:00Z'
 function request(action,fields){
@@ -136,5 +137,63 @@ test('invalid communication input or a booking removed before save starts no mut
   const result=await finalAdminDetailsResponse(request(communication,{id:booking,kind:'follow_up',details:'Fixture note',...patch}),desk.db,communication)
   assert.equal(result.status,422)
   assert.deepEqual(desk.calls.map(c=>c.method),reads)
+ }
+})
+
+test('existing booking status, notes, reminder and draft revision stay consistent through saves and refused transitions',async()=>{
+ const revision='2026-04-04T08:00:00Z'
+ const performance='2035-09-10T20:30:00+02:00'
+ const old={...record,updated_at:revision,agency_contact_id:agency,performance_at:performance,fee_amount:0,internal_notes:null}
+ const newAgency=key(5),history='[2026-04-04T08:00:00Z] [email_sent] ['+booking+'] Reminder sent'
+ const details={booking_revision:revision,agency_contact_id:agency,performance_at:performance,fee_amount:'0'}
+ const contact=[{id:agency,kind:'both',email:'booking@example.test'}]
+ const form={id:booking,status:'negotiating'}
+ for(const row of [
+  {name:'no fields erased by older client',write:{},absent:['internal_notes','follow_up_at','agency_contact_id']},
+  {name:'clearing a visible note preserves history',patch:{internal_notes:' '},source:{internal_notes:'Old note\n'+history},write:{internal_notes:history}},
+  {name:'adding an internal note preserves history',patch:{internal_notes:' Staff follow-up '},source:{internal_notes:history},write:{internal_notes:'Staff follow-up\n'+history}},
+  {name:'keep reminder with an unchanged minute',write:{},patch:{follow_up_at:due.slice(0,16)},absent:['follow_up_at']},
+  {name:'empty reminder clears existing date',patch:{follow_up_at:' '},write:{follow_up_at:null},filters:{follow_up_at:'eq.'+due}},
+  {name:'empty reminder is no-op when already clear',write:{},patch:{follow_up_at:' '},source:{follow_up_at:null},absent:['follow_up_at']},
+  {name:'new reminder uses an empty-date guard',patch:{follow_up_at:'2099-12-31T21:15'},source:{follow_up_at:null},write:{follow_up_at:'2099-12-31T21:15:00.000Z'},filters:{follow_up_at:'is.null'}},
+  {name:'new reminder uses an existing-date guard',patch:{follow_up_at:'2099-12-31T21:15'},write:{follow_up_at:'2099-12-31T21:15:00.000Z'},filters:{follow_up_at:'eq.'+due}},
+  {name:'confirm a free booking in the event workspace',patch:{status:'confirmed',admin_artist_event:event},write:{status:'confirmed',follow_up_at:null},filters:{updated_at:'eq.'+revision,event_id:'eq.'+event},reads:['admin_counterparties'],location:'/events/'+event+'/command?artists=booking&booking='+booking},
+  {name:'close enquiry and remove the reminder',patch:{status:'cancelled'},source:{status:'enquiry'},write:{status:'cancelled',follow_up_at:null},filters:{status:'eq.enquiry'}},
+  {name:'edit the draft and clear optional fields',patch:{...details,agency_contact_id:'',performance_at:'',fee_amount:''},write:{agency_contact_id:null,performance_at:null,fee_amount:null},location:base+'/'+booking,filters:{updated_at:'eq.'+revision}},
+  {name:'switch to a verified supplier',patch:{...details,agency_contact_id:newAgency},contact:[{id:newAgency,kind:'supplier'}],write:{agency_contact_id:newAgency,performance_at:'2035-09-10T18:30:00.000Z',fee_amount:0},location:base+'/'+booking,reads:['admin_counterparties']},
+  {name:'invalid status',patch:{status:'done'},beforeRead:true},
+  {name:'partial form',patch:{performance_at:performance},beforeRead:true},
+  {name:'invalid notes',patch:{rider_notes:'x'.repeat(5001)},beforeRead:true},
+  {name:'outdated revision',patch:{...details,booking_revision:'2026-04-04T07:59:00Z'}},
+  {name:'already closed cannot be reopened',source:{status:'cancelled'}},
+  {name:'confirmed booking is no longer a draft',source:{status:'confirmed'},patch:{...details,status:'confirmed'}},
+  {name:'unavailable lookup',missing:true},
+  {name:'booking belongs to a different event',patch:{admin_artist_event:event},source:{event_id:key(6)}},
+  {name:'new reminder cannot be in the past',patch:{follow_up_at:'2000-12-31T12:30'}},
+  {name:'invalid calendar date',patch:{follow_up_at:'2099-02-29T12:30'}},
+  {name:'confirmation requires selected agency',patch:{status:'confirmed'},source:{agency_contact_id:null}},
+  {name:'confirmation requires scheduled performance',patch:{status:'confirmed'},source:{performance_at:null}},
+  {name:'confirmation requires fee to be stated',patch:{status:'confirmed'},source:{fee_amount:null}},
+  {name:'confirmation requires a current revision',patch:{status:'confirmed'},source:{updated_at:null}},
+  {name:'confirmation requires verified contact email',patch:{status:'confirmed'},contact:[{id:agency,kind:'supplier',email:null}],reads:['admin_counterparties']},
+  {name:'confirmation rejects invalid contact email',patch:{status:'confirmed'},contact:[{id:agency,kind:'supplier',email:'not an email'}],reads:['admin_counterparties']},
+  {name:'agency removed between edits',patch:{...details,agency_contact_id:newAgency},contact:[],reads:['admin_counterparties']},
+  {name:'customer cannot serve as selected agency',patch:{...details,agency_contact_id:newAgency},contact:[{id:newAgency,kind:'customer'}],reads:['admin_counterparties']},
+ ]){
+  const desk=fixture({source:row.missing?null:{...old,...row.source},contact:row.contact??contact})
+  const response=await finalAdminDetailsResponse(request(update,{...form,...row.patch}),desk.db,update)
+  assert.equal(response.status,row.write?200:422,row.name)
+  assert.deepEqual(desk.calls.filter(c=>c.method==='GET').map(c=>c.table),
+   row.beforeRead?[]:['admin_artist_bookings',...row.reads??[]],row.name)
+  const writes=desk.calls.filter(c=>c.method==='PATCH')
+  assert.equal(writes.length,row.write?1:0,row.name)
+  if(row.write){
+   const [{data,params}]=writes
+   for(const [key,value] of Object.entries(row.write))assert.deepEqual(data[key],value,row.name+': '+key)
+   for(const key of row.absent??[])assert.equal(Object.hasOwn(data,key),false,row.name+': '+key)
+   for(const [key,value] of Object.entries(row.filters??{}))assert.equal(params[key],value,row.name+': '+key)
+   assert.equal(params.internal_notes,row.source?.internal_notes?'eq.'+row.source.internal_notes:'is.null',row.name)
+   assert.deepEqual(await response.json(),{redirect:row.location??base},row.name)
+  }
  }
 })
