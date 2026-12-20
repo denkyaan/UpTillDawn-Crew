@@ -233,7 +233,7 @@ test('a stalled profile attachment read never starts an update; an explicit retr
  const x=setup(t),started=Promise.withResolvers(),late=Promise.withResolvers()
  const photo=new File([await png.arrayBuffer()],'fixture.png',{type:'image/png'})
  const slice=photo.slice.bind(photo)
- t.mock.method(photo,'slice',(...args)=>{started.resolve();return {arrayBuffer:()=>late.promise}})
+ t.mock.method(photo,'slice',()=>{started.resolve();return {arrayBuffer:()=>late.promise}})
  t.mock.timers.enable({apis:['setTimeout']})
  try{
   const first=assert.rejects(profile.saveOwnProfile(uid,staff,photo,false),{name:'TimeoutError'})
@@ -263,4 +263,49 @@ test('photo link falls back after a stalled signing request and can be requested
   assert.equal(await profile.signedOwnPhoto(uid+'/fixture.png'),expected.data.signedUrl)
   assert.deepEqual(x.names(),['sign','sign'])
  }finally{late.resolve(expected)}
+})
+
+test('after reloading a saved profile, completion already confirmed by the server is never marked again',async t=>{
+ const x=setup(t)
+ const started=Promise.withResolvers(),pending=Promise.withResolvers()
+ x.state.replies[mark]=signal=>{started.resolve(signal);return pending.promise}
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const first=profile.saveOwnProfile(uid,staff,png,false)
+  const signal=await started.promise
+  t.mock.timers.tick(5000)
+  await assert.rejects(first,{message:'profile_partially_saved'})
+  assert.equal(signal.aborted,true)
+  assert.deepEqual(x.names(),['verify','upload',update,preference,completion,mark])
+  pending.resolve({data:true,error:null})
+  await new Promise(setImmediate)
+  x.state.replies[completion]={data:[{required:false,completed:true}],error:null}
+  const edited={...staff,fullName:'Updated fictional profile'}
+  await profile.saveOwnProfile(uid,edited,null,true)
+  assert.deepEqual(x.names(),['verify','upload',update,preference,completion,mark,'verify',update,preference,completion])
+  assert.equal(x.calls.filter(call=>call.name===update).at(-1).args.p_full_name,'Updated fictional profile')
+  assert.equal(x.calls.filter(call=>call.name===update).at(-1).args.p_profile_photo_path,undefined)
+ }finally{pending.resolve();t.mock.timers.reset()}
+})
+
+test('personal workplace lookup distinguishes incomplete reads from a confirmed empty list and a refreshed choice',async t=>{
+ const x=setup(t)
+ const pref='upt_own_workplace_preference',options='upt_profile_workplace_options'
+ const preferred={data:locationId,error:null}
+ const available={data:[{id:locationId,name:'Bar'}],error:null}
+ for(const [a,b] of [
+  [{data:null,error:{message:'Preference lookup unavailable'}},available],
+  [preferred,{data:[],error:{message:'Workplaces lookup unavailable'}}],
+  [preferred,{data:null,error:null}],
+ ]){
+  x.state.replies[pref]=a
+  x.state.replies[options]=b
+  await assert.rejects(profile.ownWorkplacePreferences(new AbortController().signal),{message:'workplace_preference_unavailable'})
+ }
+ x.state.replies[pref]=preferred
+ x.state.replies[options]={data:[],error:null}
+ assert.deepEqual(await profile.ownWorkplacePreferences(new AbortController().signal),{preferred:null,options:[]})
+ x.state.replies[options]=available
+ assert.deepEqual(await profile.ownWorkplacePreferences(new AbortController().signal),{preferred:locationId,options:available.data})
+ assert.deepEqual(x.names(),Array.from({length:5},()=>[pref,options]).flat())
 })

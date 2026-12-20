@@ -322,3 +322,58 @@ test('old register sessions only expose resolution controls when the backend can
  }
  assert.deepEqual(notAvailable.calls,[])
 })
+
+test('cashier viewing keeps incomplete active shifts distinct from a confirmed inactive shift',async()=>{
+ let active=scope
+ const f=fixture({override:{discover:async()=>active}})
+ for(const incomplete of [
+  {},[],{...scope,workSessionId:null},{...scope,workplaceId:null},{...scope,eventId:null},
+  {...scope,station:'entrance'},
+ ]){
+  active=incomplete
+  const res=await f.handler(request('/active-register'))
+  assert.equal(res.status,503)
+  assert.deepEqual(await res.json(),{status:'unavailable'})
+ }
+ active=null
+ assert.deepEqual(await (await f.handler(request('/active-register'))).json(),null)
+ active={...scope,station:'bar'}
+ assert.deepEqual(await (await f.handler(request('/active-register'))).json(),active)
+ assert.deepEqual(f.calls,[])
+})
+
+test('cashier history distinguishes a confirmed absent or closed attempt from a temporarily incomplete read',async()=>{
+ const closed={status:'closed-unbooked',closure:{...ref,status:'closed-unbooked'}}
+ let read=null
+ const f=fixture({override:{receipt:async selected=>{assert.deepEqual(selected,ref);return read}}})
+ for(const [result,status,body] of [
+  [null,503,{status:'unavailable'}], [[],503,{status:'unavailable'}],
+  [{status:'absent',morePages:true},503,{status:'unavailable'}],
+  [{status:'closed-unbooked',closure:{...ref}},503,{status:'unavailable'}],
+  [{status:'absent'},200,{status:'absent'}],[closed,200,closed],
+  [{status:'found',receipt},200,{status:'found',receipt}],
+ ]){
+  read=result
+  const reply=await f.handler(request('/receipt'+query(ref)))
+  assert.equal(reply.status,status)
+  assert.deepEqual(await reply.json(),body)
+ }
+ assert.deepEqual(f.calls,[])
+})
+
+test('missing optional cashier capabilities do not prevent normal catalogue and receipt reads',async()=>{
+ const f=fixture({override:{shiftSummary:undefined,photo:undefined,closeUnbooked:undefined}})
+ const bar={...scope,station:'bar'}
+ for(const req of [
+  request('/shift-summary'+query(scope)),
+  request('/tile-photo'+query({...bar,tileId:id(7)})),
+  request('/close-unbooked',{body:{ref,tenderClear:true}}),
+ ]){
+  const res=await f.handler(req)
+  assert.equal(res.status,404)
+  assert.deepEqual(await res.json(),{status:'unavailable'})
+ }
+ assert.deepEqual(await (await f.handler(request('/catalogue'+query(scope)))).json(),catalogue)
+ assert.deepEqual(await (await f.handler(request('/receipt'+query(ref)))).json(),{status:'found',receipt})
+ assert.deepEqual(f.calls,[['catalogue',scope],['receipt',ref]])
+})
