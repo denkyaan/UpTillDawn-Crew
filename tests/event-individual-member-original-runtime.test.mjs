@@ -22,7 +22,7 @@ const actor='10000000-0000-4000-8000-000000000001'
 const event='10000000-0000-4000-8000-000000000002'
 const member='10000000-0000-4000-8000-000000000003'
 const success=data=>({data,error:null})
-function fixture(t,{signed=actor,allow=true,profile=success({approved:true,role:'staff'}),availability=success({response:'can'}),save=success(null)}={}){
+function fixture(t,{signed=actor,allow=true,profile=success({approved:true,role:'staff'}),availability=success({response:'can'}),save}={}){
  const effects=[],reads=[],writes=[]
  const db={
   auth:{getUser:async()=>success({user:signed?{id:signed}:null})},
@@ -39,7 +39,15 @@ function fixture(t,{signed=actor,allow=true,profile=success({approved:true,role:
    }}
   },
   from(table){
-   if(table==='event_members')return {async upsert(row,options){writes.push([row,options]);return save}}
+   if(table==='event_members')return {upsert(row,options){
+    writes.push([row,options])
+    const reply=save??success([row])
+    const q={select(fields){assert.equal(fields,'event_id,user_id,event_role');return q},
+     retry(value){assert.equal(value,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     then(ok,bad){return Promise.resolve(reply).then(ok,bad)}}
+    return q
+   }}
    assert.equal(table,'event_availability')
    const filters=[]
    const query={eq(key,value){filters.push([key,value]);return query},
@@ -96,4 +104,14 @@ test('incomplete administrator session performs no member lookups or writes',asy
  assert.deepEqual(f.reads,[])
  assert.deepEqual(f.writes,[])
  assert.deepEqual(f.effects,[])
+})
+
+test('individual participation never refreshes after an empty, unrelated or ambiguous write receipt',async t=>{
+ const expected={event_id:event,user_id:member,event_role:'employee'}
+ for(const data of [null,[],[{...expected,event_id:actor}],[{...expected,user_id:actor}],[{...expected,event_role:'admin'}],[expected,expected]]){
+  const f=fixture(t,{save:success(data)})
+  await assert.rejects(addEventMember(f.fd),{cause:'platform_operation_unknown'})
+  assert.equal(f.writes.length,1)
+  assert.deepEqual(f.effects,[])
+ }
 })

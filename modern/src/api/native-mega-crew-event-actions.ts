@@ -10,7 +10,8 @@ import {confirmResponsibleAssignment,ResponsibleAssignmentFailure,responsibleAss
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {confirmShiftPlan,ShiftPlanUnconfirmed,shiftPlanUnconfirmedResponse} from '../../../lib/crew/shift-change-request-receipt.ts'
-import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {confirmEventMemberWrite,eventMemberReceiptFields,eventMemberRole} from '../../../lib/crew/event-member-receipt.ts'
+import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
 import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {hasAdminRole,parseMegaRequest,uuid,done,failure,redirect,capacityActionFailure} from "./native-mega-helpers.ts"
@@ -40,9 +41,6 @@ function dates(fd:FormData,from:string,to:string){
  if(Date.parse(end)<=Date.parse(start))throw Error("End must follow start")
  return [start,end] as const
 }
-function memberRole(role:string){
- return role==="responsible_lead"?"responsible_lead":role==="admin"?"admin":"employee"
-}
 async function makeEvent(fd:FormData,db:any,actor:string,variant:"events"|"uptilldawn",signal:AbortSignal){
  const fb=String(fd.get("facebook_event_url")||"").trim()
  let imported:Awaited<ReturnType<typeof fetchFacebookEventInfo>>|null
@@ -64,35 +62,42 @@ async function makeEvent(fd:FormData,db:any,actor:string,variant:"events"|"uptil
  if(!setupComplete)return redirect(eventWorkplaceRecoveryPath(fd.get("event_workspace"),eventId,true))
  return done({saved:true})
 }
-async function addMember(fd:FormData,db:any,bulk:boolean){
+class EventAvailabilityUnavailable extends Error {}
+function eventAvailability<T>(load:(signal:AbortSignal)=>PromiseLike<T>,parent:AbortSignal){
+ return withRequestDeadline(3500,load,parent).catch(()=>{throw new EventAvailabilityUnavailable()})
+}
+async function addMember(fd:FormData,db:any,bulk:boolean,parent:AbortSignal){
  const event=uuid(fd.get("event_id"))
  const ids=[...new Set((bulk?fd.getAll("user_id"):[fd.get("user_id")]).map(uuid))]
  if(!ids.length)throw Error("No staff selected")
  if(!bulk){
   const target=ids[0]
-  const [{data:p,error:profileError},{data:a,error:availabilityError}]=await Promise.all([
-   db.rpc("upt_admin_profiles").select("approved,role").eq("id",target).single(),
-   db.from("event_availability").select("response").eq("event_id",event)
-    .eq("user_id",target).maybeSingle()
-  ])
-  if(profileError||availabilityError||!p?.approved||a?.response!=="can")
+  const [{data:p,error:profileError},{data:a,error:availabilityError}]=await eventAvailability(signal=>Promise.all([
+   requestQueryOnce<{data:{approved:boolean;role:string}|null;error:unknown}>(db.rpc("upt_admin_profiles")
+    .select("approved,role").eq("id",target).single(),signal),
+   requestQueryOnce<{data:{response:string}|null;error:unknown}>(db.from("event_availability")
+    .select("response").eq("event_id",event).eq("user_id",target).maybeSingle(),signal),
+  ]),parent)
+  if(profileError||availabilityError)throw new EventAvailabilityUnavailable()
+  if(p?.approved!==true||a?.response!=="can")
    throw Error("Staff not available")
-  requireValid(await db.from("event_members").upsert({
-   event_id:event,user_id:target,event_role:memberRole(p.role)
-  },{onConflict:"event_id,user_id"}))
+  const row={event_id:event,user_id:target,event_role:eventMemberRole(p.role)}
+  await confirmEventMemberWrite([row],signal=>requestQueryOnce(db.from("event_members")
+   .upsert(row,{onConflict:"event_id,user_id"}).select(eventMemberReceiptFields),signal),parent)
  }else{
-  const [{data:available,error:avError},{data:approved,error:pError}]=await Promise.all([
-   db.from("event_availability").select("user_id").eq("event_id",event)
-    .eq("response","can").in("user_id",ids),
-   db.rpc("upt_admin_profiles").select("id,role").eq("approved",true).in("id",ids)
-  ])
-  if(avError||pError)throw Error("Availability lookup failed")
+  const [{data:available,error:avError},{data:approved,error:pError}]=await eventAvailability(signal=>Promise.all([
+   requestQueryOnce<{data:{user_id:string}[]|null;error:unknown}>(db.from("event_availability")
+    .select("user_id").eq("event_id",event).eq("response","can").in("user_id",ids),signal),
+   requestQueryOnce<{data:{id:string;role:string}[]|null;error:unknown}>(db.rpc("upt_admin_profiles")
+    .select("id,role").eq("approved",true).in("id",ids),signal),
+  ]),parent)
+  if(avError||pError)throw new EventAvailabilityUnavailable()
   const allowed=new Set((available||[]).map((row:{user_id:string})=>row.user_id))
   const roles=new Map((approved||[]).map((row:{id:string;role:string})=>[row.id,row.role]))
   if(ids.some(id=>!allowed.has(id)||!roles.has(id)))throw Error("Staff selection stale")
-  requireValid(await db.from("event_members").upsert(ids.map(user_id=>({
-   event_id:event,user_id,event_role:memberRole(roles.get(user_id) as string)
-  })),{onConflict:"event_id,user_id"}))
+  const rows=ids.map(user_id=>({event_id:event,user_id,event_role:eventMemberRole(roles.get(user_id))}))
+  await confirmEventMemberWrite(rows,signal=>requestQueryOnce(db.from("event_members")
+   .upsert(rows,{onConflict:"event_id,user_id"}).select(eventMemberReceiptFields),signal),parent)
  }
 }
 async function assignCrewShift(fd:FormData,db:NativeAdminActionDb,signal:AbortSignal){
@@ -175,8 +180,8 @@ export async function megaCrewEventResponse(
       .select("id").retry(false).abortSignal(signal).maybeSingle(),req.signal)
     return done(result,"saved" in result)
    }
-   case "addEventMember":await addMember(fd,client,false);break
-   case "addAvailableEventMembers":await addMember(fd,client,true);break
+   case "addEventMember":await addMember(fd,client,false,req.signal);break
+   case "addAvailableEventMembers":await addMember(fd,client,true,req.signal);break
    case "assignAvailableCrewShift":{
     const result=await assignCrewShift(fd,client,req.signal)
     if(!result.confirmed)return capacityActionFailure(result.error)??fail()
@@ -190,6 +195,7 @@ export async function megaCrewEventResponse(
  }catch(error){
   if(error instanceof EventCreateFormError)
    return selected==="lib/actions/events.ts#createEvent"?done({code:error.code},false):fail()
+  if(error instanceof EventAvailabilityUnavailable)return failure(503,"action_unavailable")
   if(error instanceof EventConfigurationUnconfirmed)return eventConfigurationUnconfirmedResponse(req)
   if(error instanceof PlatformOperationFailure)return platformOperationFailure(req,error)
   if(error instanceof ShiftPlanUnconfirmed)return shiftPlanUnconfirmedResponse(req)

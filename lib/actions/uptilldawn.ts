@@ -28,6 +28,7 @@ import {ADMINISTRATION_PERSONNEL_PATH,confirmPersonnelApproval,isAdministrationP
 import {confirmedNotificationInboxCount,notificationInboxIntent,NotificationInboxWriteUnconfirmed,requestNotificationInboxUpdate} from '@/lib/notification-inbox-intent'
 import { createClient } from '@/lib/supabase/crew-server'
 import {requireConfirmedAdminAction} from '../administration/confirmed-action-admin.ts'
+import {confirmEventMemberWrite,eventMemberReceiptFields,eventMemberRole} from '../crew/event-member-receipt.ts'
 import {availabilityUnconfirmed,confirmEventAvailability} from '../crew/event-availability-receipt.ts'
 import {qrSignedSession} from '../qr-entry-read.ts'
 import {requestQueryOnce,withRequestDeadline} from '../request-deadline.ts'
@@ -303,16 +304,16 @@ export async function addEventMember(fd:FormData){
  const {s}=await adminClient()
  const eventId=uuid.parse(fd.get('event_id'))
  const userId=uuid.parse(fd.get('user_id'))
- const [{data:p,error:profileError},{data:availability,error:availabilityError}]=await Promise.all([
-  s.rpc('upt_admin_profiles').select('approved,role').eq('id',userId).single(),
-  s.from('event_availability').select('response').eq('event_id',eventId).eq('user_id',userId).maybeSingle(),
- ])
+ const [{data:p,error:profileError},{data:availability,error:availabilityError}]=await crewPreflight(signal=>Promise.all([
+  requestQueryOnce(s.rpc('upt_admin_profiles').select('approved,role').eq('id',userId).single(),signal),
+  requestQueryOnce(s.from('event_availability').select('response').eq('event_id',eventId).eq('user_id',userId).maybeSingle(),signal),
+ ]))
  if(profileError||availabilityError)throw new Error('De aanvraag kon niet worden verwerkt. Probeer opnieuw.')
  if(p?.approved!==true)throw new Error('Account niet goedgekeurd.')
- if(availability?.response!=='can')throw new Error('Selecteer iemand die heeft aangeduid dat die kan.')
- const eventRole=p.role==='responsible_lead'?'responsible_lead':p.role==='admin'?'admin':'employee'
- const {error}=await s.from('event_members').upsert({event_id:eventId,user_id:userId,event_role:eventRole},{onConflict:'event_id,user_id'})
- check(error)
+ if(availability?.response!=='can')throw new Error('Selecteer iemand die heeft aangeduid dat die kan.')
+ const row={event_id:eventId,user_id:userId,event_role:eventMemberRole(p.role)}
+ await confirmEventMemberWrite([row],signal=>requestQueryOnce(s.from('event_members')
+  .upsert(row,{onConflict:'event_id,user_id'}).select(eventMemberReceiptFields),signal))
  await revalidatePath('/events');await revalidatePath('/tasks');await revalidatePath('/briefings');await revalidatePath('/shifts');await revalidatePath('/workplaces')
 }
 export async function addAvailableEventMembers(fd:FormData){
@@ -320,24 +321,18 @@ export async function addAvailableEventMembers(fd:FormData){
  const eventId=uuid.parse(fd.get('event_id'))
  const userIds=[...new Set(fd.getAll('user_id').map(value=>uuid.parse(value)))]
  if(!userIds.length)throw new Error('Selecteer minstens één persoon.')
- const [{data:available,error:availabilityError},{data:approved,error:profileError}]=await Promise.all([
-  s.from('event_availability').select('user_id').eq('event_id',eventId).eq('response','can').in('user_id',userIds),
-  s.rpc('upt_admin_profiles').select('id,role').eq('approved',true).in('id',userIds),
- ])
+ const [{data:available,error:availabilityError},{data:approved,error:profileError}]=await crewPreflight(signal=>Promise.all([
+  requestQueryOnce(s.from('event_availability').select('user_id').eq('event_id',eventId).eq('response','can').in('user_id',userIds),signal),
+  requestQueryOnce(s.rpc('upt_admin_profiles').select('id,role').eq('approved',true).in('id',userIds),signal),
+ ]))
  check(availabilityError);check(profileError)
  const allowed=new Set((available||[]).map(row=>row.user_id))
  const approvedById=new Map((approved||[]).map(row=>[row.id,row.role]))
  const valid=userIds.filter(id=>allowed.has(id)&&approvedById.has(id))
  if(valid.length!==userIds.length)throw new Error('Een selectie is niet langer beschikbaar voor dit evenement.')
- const {error}=await s.from('event_members').upsert(
-  valid.map(user_id=>({
-   event_id:eventId,
-   user_id,
-   event_role:approvedById.get(user_id)==='responsible_lead'?'responsible_lead':approvedById.get(user_id)==='admin'?'admin':'employee',
-  })),
-  {onConflict:'event_id,user_id'}
- )
- check(error)
+ const rows=valid.map(user_id=>({event_id:eventId,user_id,event_role:eventMemberRole(approvedById.get(user_id))}))
+ await confirmEventMemberWrite(rows,signal=>requestQueryOnce(s.from('event_members')
+  .upsert(rows,{onConflict:'event_id,user_id'}).select(eventMemberReceiptFields),signal))
  await revalidatePath('/events');await revalidatePath('/tasks');await revalidatePath('/briefings');await revalidatePath('/shifts');await revalidatePath('/workplaces')
 }
 export async function assignAvailableCrewShift(fd:FormData){

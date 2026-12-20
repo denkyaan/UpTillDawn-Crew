@@ -312,7 +312,14 @@ test('Next event participation is all-or-nothing for stale selections, deduplica
   const writes=[]
   setup({role:'admin',profiles:selection(ids.map((id,i)=>({id,role:i===0?'responsible_lead':'staff'}))),
    from:table=>table==='event_availability'?selection((stale?ids.slice(0,1):ids).map(user_id=>({user_id}))):
-    {upsert:async(rows,opts)=>{assert.equal(table,'event_members');writes.push([rows,opts]);return {error:null}}}})
+    {upsert(rows,opts){
+     assert.equal(table,'event_members');writes.push([rows,opts])
+     const q={select(fields){assert.equal(fields,'event_id,user_id,event_role');return q},
+      retry(value){assert.equal(value,false);return q},
+      abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+      then(ok,bad){return Promise.resolve({data:rows,error:null}).then(ok,bad)}}
+     return q
+    }}})
   const pending=actions.addAvailableEventMembers(f)
   if(stale){
    await assert.rejects(pending,/niet langer beschikbaar/)

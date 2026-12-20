@@ -55,17 +55,18 @@ function post(name,values={},opts={}){
   },body,signal:opts.signal
  })
 }
-function fixture({owner=false,admin=true,approved=true,blocked=false,verified=true,rpcError=null,setupReceipt={workplaces:0,items:0},workplaceReceipt={id:workplace},lifecycleReply,responsibleReply}={}){
+function fixture({owner=false,admin=true,approved=true,blocked=false,verified=true,rpcError=null,setupReceipt={workplaces:0,items:0},workplaceReceipt={id:workplace},lifecycleReply,responsibleReply,eventMemberReply}={}){
  const calls=[]
  const actor={id:user,role:"admin",approved,account_blocked:blocked,is_owner:owner,effective_role:"admin"}
  let deleted=false
  let insertedWorkplace=null
+ let writtenMembers=null
  const queries=(name)=>{
   const q={
    select:()=>q,eq:()=>q,neq:()=>q,in:()=>q,order:()=>q,limit:()=>q,
    retry(enabled){assert.equal(enabled,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
    insert:payload=>{calls.push(["insert",name,payload]);if(name==="workplaces")insertedWorkplace=payload.id;return q},
-   upsert:payload=>{calls.push(["upsert",name,payload]);return q},
+   upsert:payload=>{calls.push(["upsert",name,payload]);if(name==="event_members")writtenMembers=Array.isArray(payload)?payload:[payload];return q},
    update:payload=>{calls.push(["update",name,payload]);return q},
    delete:()=>{deleted=true;calls.push(["delete",name]);return q},
    single:async()=>({data:
@@ -81,6 +82,7 @@ function fixture({owner=false,admin=true,approved=true,blocked=false,verified=tr
    then:(ok,no)=>{
     let data=null
     if(name==="event_availability")data=[{user_id:target}]
+    else if(name==="event_members"&&writtenMembers)data=eventMemberReply===undefined?writtenMembers:eventMemberReply
     else if(name==="profiles")data=[{id:target,role:"staff"}]
     else if(name==="shifts")data=deleted?[]:[{workplace_id:workplace,scheduled_start:start,scheduled_end:end}]
     else if(name==="responsible_assignments")data=[]
@@ -766,3 +768,47 @@ for(const [name,fields] of [cases[0],cases[4],cases[8]]) {
   assert.deepEqual(state.calls.filter(([kind,resource])=>['insert','update','upsert'].includes(kind)||resource==='upt_assign_available_crew_shift'),[])
  })
 }
+
+for(const action of ['addEventMember','addAvailableEventMembers'])test(action+' never reports an unconfirmed event membership as added',async()=>{
+ const name='uptilldawn.ts#'+action
+ const row={event_id:event,user_id:target,event_role:'employee'}
+ for(const delivered of [null,[],[{...row,event_id:workplace}],[{...row,event_role:'admin'}],[row,row],[row]]){
+  const f=fixture({eventMemberReply:delivered})
+  const response=await megaCrewEventResponse(post(name,{event_id:event,user_id:target}),f.db,id(name))
+  const payload=await response.json()
+  assert.equal(f.calls.filter(entry=>entry[0]==='upsert'&&entry[1]==='event_members').length,1)
+  if(delivered?.length===1&&delivered[0]===row){
+   assert.equal(response.status,200)
+  }else{
+   assert.equal(response.status,409)
+   assert.equal(payload.code,'platform_operation_unknown')
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+  }
+ }
+})
+
+for(const action of ['addEventMember','addAvailableEventMembers'])test(action+' cancels an abandoned availability read before writing',async()=>{
+ const name='uptilldawn.ts#'+action,f=fixture(),original=f.db.from
+ const controller=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+ let active,attempts=0
+ f.db.from=(resource)=>{
+  if(resource!=='event_availability')return original(resource)
+  const q={
+   select(){return q},eq(){return q},maybeSingle(){return q},in(){return q},
+   retry(enabled){assert.equal(enabled,false);return q},
+   abortSignal(signal){active=signal;return q},
+   then(resolve,reject){attempts++;started.resolve();return reply.promise.then(resolve,reject)},
+  }
+  return q
+ }
+ const pending=megaCrewEventResponse(post(name,{event_id:event,user_id:target},{signal:controller.signal}),f.db,id(name))
+ await started.promise
+ controller.abort()
+ const outcome=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+ reply.resolve({data:action==='addEventMember'?{response:'can'}:[{user_id:target}],error:null})
+ await pending
+ assert.ok(active?.aborted)
+ assert.equal(outcome?.status,503)
+ assert.equal(attempts,1)
+ assert.equal(f.calls.some(([kind,resource])=>kind==='upsert'&&resource==='event_members'),false)
+})
