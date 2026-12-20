@@ -1,12 +1,13 @@
 'use client'
 
-import { useCallback,useEffect,useMemo,useRef,useState } from 'react'
+import { useCallback,useEffect,useMemo,useRef,useState,type FormEvent } from 'react'
 import { createClient } from '@/lib/supabase/crew-client'
 import { humanizeAppError } from '@/lib/client-error-message'
 import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '@/lib/locale-preferences'
 import { requestTimeoutMs } from '@/lib/request-timeout-policy'
 import { withRequestDeadline } from '@/lib/request-deadline'
 import { removeGuestlistEntry,updateGuestlistEntry } from '@/lib/actions/guestlist'
+import {GUESTLIST_CHANGE_UNCONFIRMED,GUESTLIST_CREATE_FORM_MS} from '@/lib/guestlist-create-receipt-copy'
 import {useConfirmedFieldDraft} from './use-confirmed-field-draft'
 
 import {guestlistCounts as validCounts,guestlistDisplayRows,guestlistEntryObservation,guestlistSnapshot,guestlistTypeLabel,type GuestlistEntry,type GuestlistFilter} from '@/lib/guestlist-entry-observation'
@@ -38,13 +39,38 @@ const editSpotsHelp={
   de:'Gib die Gesamtzahl der Plätze an, auch für bereits eingecheckte Personen.',
 } as const
 
-function GuestlistEditForm({entry,locale}:{entry:GuestlistEntry;locale:SupportedUiLocale}){
+function GuestlistManageForms({entry,locale,reload}:{entry:GuestlistEntry;locale:SupportedUiLocale;reload:()=>Promise<boolean|undefined>}){
+  const [status,setManagePhase]=useState<'ready'|'busy'|'unconfirmed'|'checking'|'unavailable'>('ready')
+  const active=useRef(false)
+  const recovery=recoveryCopy[locale]
+  async function submit(event:FormEvent<HTMLFormElement>,action:(data:FormData)=>Promise<void>){
+    event.preventDefault()
+    if(active.current||status!=='ready')return
+    const data=new FormData(event.currentTarget)
+    active.current=true
+    setManagePhase('busy')
+    try{
+      await withRequestDeadline(GUESTLIST_CREATE_FORM_MS,()=>action(data))
+      setManagePhase(await reload()?'ready':'unavailable')
+    }catch{setManagePhase('unconfirmed')}
+    finally{active.current=false}
+  }
+  async function check(){
+    if(active.current||status==='ready')return
+    active.current=true
+    setManagePhase('checking')
+    try{setManagePhase(await reload()?'ready':'unavailable')}
+    finally{active.current=false}
+  }
+  const locked=status!=='ready'
   const name=useConfirmedFieldDraft(entry.name)
   const type=useConfirmedFieldDraft(entry.entry_type)
   const spots=useConfirmedFieldDraft(String(entry.spots_total))
   const notes=useConfirmedFieldDraft(entry.notes??'')
   const helpId='guestlist-spots-help-'+entry.id
-  return <form action={updateGuestlistEntry} className="mt-3 grid gap-2 sm:grid-cols-2">
+  return <>
+  <form action={updateGuestlistEntry} onSubmit={event=>void submit(event,updateGuestlistEntry)} className="mt-3 grid gap-2 sm:grid-cols-2">
+    <fieldset disabled={locked} className="contents">
     <input type="hidden" name="entry_id" value={entry.id}/>
     <label className="grid gap-1"><span data-no-translate>{fields[locale][0]}</span>
       <input name="name" required maxLength={240} value={name.value} onChange={event=>name.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2"/>
@@ -63,7 +89,19 @@ function GuestlistEditForm({entry,locale}:{entry:GuestlistEntry;locale:Supported
       <input name="notes" maxLength={2000} value={notes.value} onChange={event=>notes.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2"/>
     </label>
     <button className="rounded-lg border px-3 py-2 font-bold sm:col-span-2">WIJZIGINGEN OPSLAAN</button>
+    </fieldset>
   </form>
+  <form action={removeGuestlistEntry} onSubmit={event=>void submit(event,removeGuestlistEntry)} className="mt-2">
+    <input type="hidden" name="entry_id" value={entry.id}/>
+    <button disabled={locked} className="rounded-lg border border-red-500/50 px-3 py-2 text-sm font-bold text-red-500">VERWIJDEREN VAN LIJST</button>
+  </form>
+  {(status==='unconfirmed'||status==='unavailable'||status==='checking')&&<div data-no-translate className="mt-2 space-y-2">
+    <p role="alert">{status==='unavailable'?listNotConfirmed[locale]:GUESTLIST_CHANGE_UNCONFIRMED[locale]}</p>
+    <button type="button" disabled={status==='checking'} onClick={()=>void check()} className="rounded-lg border px-3 py-2">
+      {status==='checking'?recovery.busy:recovery.retry}
+    </button>
+  </div>}
+  </>
 }
 
 const listNotConfirmed={
@@ -135,6 +173,7 @@ export function GuestlistEntranceClient({
           [id,{...entry,state:'concurrent',verified:undefined}]))}:current
       })
       setListStatus('ready')
+      return true
     }catch{
       if(snapshotRef.current===request)setListStatus('unavailable')
     }finally{
@@ -404,11 +443,7 @@ export function GuestlistEntranceClient({
 
             {canManage&&<details className="mt-3 rounded-xl border p-3" onToggle={event=>toggleEditor(entry.id,event.currentTarget.open)}>
               <summary className="cursor-pointer text-sm font-semibold">Beheren</summary>
-              <GuestlistEditForm entry={entry} locale={locale}/>
-              <form action={removeGuestlistEntry} className="mt-2">
-                <input type="hidden" name="entry_id" value={entry.id}/>
-                <button className="rounded-lg border border-red-500/50 px-3 py-2 text-sm font-bold text-red-500">VERWIJDEREN VAN LIJST</button>
-              </form>
+              <GuestlistManageForms entry={entry} locale={locale} reload={reloadList}/>
             </details>}
           </article>
         })}</div>

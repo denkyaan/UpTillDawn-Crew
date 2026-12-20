@@ -90,7 +90,9 @@ try{
     await loading.waitFor()
     for(let i=0;!attempts&&i<50;i++)await page.waitForTimeout(20)
     assert.ok(attempts)
-    const recovery=page.locator('[data-protected-route-recovery]')
+    // The verified profile timeout may resolve first and replace the generic
+    // loading timeout. Both must keep the original route private and recoverable.
+    const recovery=page.locator('[data-protected-route-recovery], [data-session-profile-recovery]')
     await page.clock.fastForward(9800)
     await recovery.getByRole('heading',{name:message,exact:true}).waitFor()
     assert.equal(await recovery.locator('[data-startup-recovery]').getAttribute('lang'),locale)
