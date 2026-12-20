@@ -63,3 +63,30 @@ test('a blank structured title does not discard the confirmed metadata title',as
  html(t,script(JSON.stringify({'@type':'Event',name:'   '}) )+"<meta name='og:title' content='Visible name | Facebook'>")
  assert.equal((await fetchFacebookEventInfo(url)).name,'Visible name')
 })
+
+test('fallback reads correctly quoted seconds and milliseconds without inventing timestamps from partial numbers',async t=>{
+ html(t,`<meta property="og:title" content="Fictional gig">
+  <script>const item={"event_start_timestamp": 17977968000000,
+   "start_timestamp": 1797796800, 'event_end_timestamp' : "1797800400000"}</script>`)
+ const event=await fetchFacebookEventInfo(url)
+ assert.equal(event.name,'Fictional gig')
+ assert.equal(event.startAt,new Date(1797796800000).toISOString())
+ assert.equal(event.endAt,new Date(1797800400000).toISOString())
+})
+test('unconfirmed calendar days or absent timezones cannot pre-fill a different event time', async t=>{
+ html(t,script(JSON.stringify({'@type':'Event',name:'Fictional gig',
+  startDate:'2026-02-31T21:00:00+01:00',endDate:'2026-12-21T04:30:00',
+ })))
+ const event=await fetchFacebookEventInfo(url)
+ assert.equal(event.startAt,null)
+ assert.equal(event.endAt,null)
+ assert.equal(event.name,'Fictional gig')
+})
+test('metadata fallback remains usable when structured dates are not confirmed',async t=>{
+ html(t,script(JSON.stringify({'@type':'Event',name:'Fictional gig',
+  startDate:'2026-12-20',endDate:'2026-12-20T24:00:00Z',
+ }))+ `<script>const fallback={"startTimestamp":"1797796800","end_time":1797800400000}</script>`)
+ const event=await fetchFacebookEventInfo(url)
+ assert.equal(event.startAt,'2026-12-20T20:00:00.000Z')
+ assert.equal(event.endAt,'2026-12-20T21:00:00.000Z')
+})

@@ -17,12 +17,35 @@ function meta(html:string,key:string){
  }
  return null
 }
-function iso(value:unknown){if(typeof value==="number"&&Number.isFinite(value)){const ms=value<10_000_000_000?value*1000:value;const date=new Date(ms);return Number.isNaN(date.getTime())?null:date.toISOString()}if(typeof value!=="string"||!value.trim())return null;const numeric=Number(value);if(/^\d{10,13}$/.test(value.trim())&&Number.isFinite(numeric))return iso(numeric);const date=new Date(value);return Number.isNaN(date.getTime())?null:date.toISOString()}
+function iso(value:unknown):string|null{
+ if(typeof value==="number"&&Number.isSafeInteger(value)){
+  const timestamp=new Date(value<10_000_000_000?value*1000:value)
+  const year=timestamp.getUTCFullYear()
+  return year>=1&&year<=9999?timestamp.toISOString():null
+ }
+ if(typeof value!=="string")return null
+ const text=value.trim()
+ if(/^\d{10,13}$/.test(text))return iso(Number(text))
+ const match=/^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-](?:(?:0\d|1[0-3]):?[0-5]\d|14:?00))$/i.exec(text)
+ if(!match||match[1].startsWith('0000-'))return null
+ const localDay=new Date(match[1]+'T00:00:00Z'),instant=new Date(text)
+ if(!Number.isFinite(localDay.valueOf())||localDay.toISOString().slice(0,10)!==match[1])return null
+ const year=instant.getUTCFullYear()
+ return year>=1&&year<=9999?instant.toISOString():null
+}
 function findEvent(node:unknown):Record<string,unknown>|null{if(!node)return null;if(Array.isArray(node)){for(const item of node){const found=findEvent(item);if(found)return found}return null}if(typeof node!=="object")return null;const record=node as Record<string,unknown>;const type=record["@type"];if(type==="Event"||(Array.isArray(type)&&type.includes("Event")))return record;for(const value of Object.values(record)){const found=findEvent(value);if(found)return found}return null}
 function locationParts(value:unknown){if(!value||typeof value!=="object")return {venue:null as string|null,address:null as string|null};const location=value as Record<string,unknown>;const venue=typeof location.name==="string"?location.name.trim()||null:null;const raw=location.address;if(typeof raw==="string")return {venue,address:raw.trim()||null};if(raw&&typeof raw==="object"){const a=raw as Record<string,unknown>;const parts=[a.streetAddress,a.postalCode,a.addressLocality,a.addressRegion,a.addressCountry].filter((item):item is string=>typeof item==="string"&&Boolean(item.trim()));return {venue,address:parts.join(", ")||null}}return {venue,address:null}}
 function structuredImage(value:unknown){const raw=Array.isArray(value)?value[0]:value;if(typeof raw==="string")return raw.trim()||null;if(raw&&typeof raw==="object"){const url=(raw as Record<string,unknown>).url;return typeof url==="string"?url.trim()||null:null}return null}
 function safeImageUrl(value:string|null){if(!value)return null;try{const url=new URL(value);return url.protocol==='https:'?url.toString():null}catch{return null}}
-function timestampFromHtml(html:string,keys:string[]){for(const key of keys){const escaped=escapeRegex(key);const match=html.match(new RegExp("[\\\"']"+escaped+"[\\\"']\\\\s*:\\\\s*[\\\"']?(\\\\d{10,13})[\\\"']?","i"));if(match?.[1]){const parsed=iso(match[1]);if(parsed)return parsed}}return null}
+function timestampFromHtml(html:string,keys:string[]){
+ for(const key of keys){
+  const escaped=escapeRegex(key)
+  const match=html.match(new RegExp(String.raw`["']${escaped}["']\s*:\s*(?:(["'])(\d{10,13})\1|(\d{10,13})(?![\d.eE]))`,'i'))
+  const raw=match?.[2]??match?.[3]
+  if(raw){const parsed=iso(raw);if(parsed)return parsed}
+ }
+ return null
+}
 export function isFacebookEventUrl(raw:string){try{const url=new URL(raw);const host=url.hostname.toLowerCase();const facebook=host==="facebook.com"||host.endsWith(".facebook.com")||host==="fb.me";return url.protocol==="https:"&&facebook&&(url.pathname.includes("/events/")||host==="fb.me")}catch{return false}}
 async function facebookFetch(raw:string,signal?:AbortSignal){let current=new URL(raw);for(let redirectCount=0;redirectCount<=5;redirectCount++){signal?.throwIfAborted();if(!isFacebookEventUrl(current.toString()))throw new Error("Facebook-redirect werd om veiligheidsredenen geweigerd.");const response=await fetch(current.toString(),{redirect:"manual",cache:"no-store",signal:signal??AbortSignal.timeout(15_000),headers:{"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36","Accept":"text/html,application/xhtml+xml","Accept-Language":"nl-BE,nl;q=0.9,en;q=0.8"}});signal?.throwIfAborted();if(response.status>=300&&response.status<400){const location=response.headers.get("location");if(!location)throw new Error("Facebook-evenement kon niet worden geopend.");current=new URL(location,current);continue}return response}throw new Error("Facebook-evenement bevat te veel redirects.")}
 async function readLimitedText(response:Response,maxBytes=4_000_000){if(!response.body)return "";const reader=response.body.getReader();const decoder=new TextDecoder();let size=0;let text="";try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>maxBytes){await reader.cancel();throw new Error("Facebook-evenement is te groot om veilig te verwerken.")}text+=decoder.decode(value,{stream:true})}text+=decoder.decode();return text}finally{reader.releaseLock()}}

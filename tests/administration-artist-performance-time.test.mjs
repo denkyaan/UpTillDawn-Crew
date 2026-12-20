@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {bookingCreationFee as creationFee,bookingFollowUpUpdate as followUp,bookingPerformanceTime as time} from '../lib/administration/booking-performance-time.ts'
+import {bookingDraftDetails as draft,bookingCreationFee as creationFee,bookingFollowUpUpdate as followUp,bookingPerformanceTime as time} from '../lib/administration/booking-performance-time.ts'
 
 test('artist performance time requires an explicit timezone and distinguishes repeated local hours',()=>{
  assert.equal(time(''),null)
@@ -30,4 +30,29 @@ test('artist fees keep zero distinct from a missing amount and reject sub-cent o
   ['999999999.01',undefined],['0.001',undefined],['1e2',undefined],['0x20',undefined],
   ['-0.01',undefined],[new File(['125.50'],'fee.txt'),undefined],
  ])assert.equal(creationFee(value),expected,String(value))
+})
+
+test('draft edit and creation share the exact fee bound; an agency uses the canonical UUID',()=>{
+ const agency='abcdefab-0000-4000-8000-000000000003'
+ const revision='2026-03-01T10:00:00.123456+00:00'
+ const form=(fee,performance='',id=agency.toUpperCase())=>{
+  const result=new FormData()
+  for(const [key,value] of Object.entries({agency_contact_id:id,performance_at:performance,fee_amount:fee,booking_revision:revision}))
+   result.set(key,value)
+  return result
+ }
+ assert.equal(draft(new FormData()),null)
+ assert.deepEqual(draft(form('0.00','2027-07-14T20:30:00+02:00')),{
+  revision,values:{agency_contact_id:agency,performance_at:'2027-07-14T18:30:00.000Z',fee_amount:0},
+ })
+ assert.deepEqual(draft(form('','', '')),{revision,values:{agency_contact_id:null,performance_at:null,fee_amount:null}})
+ assert.equal(draft(form('999999999.00')).values.fee_amount,999999999)
+ for(const fee of ['999999999.01','0.001','1e2',new File(['8.00'],'fee.txt')])assert.equal(draft(form(fee)),undefined)
+ assert.equal(draft(form('15.00','2026-02-29T12:00Z')),undefined)
+ assert.equal(draft(form('15.00','','not-an-agency')),undefined)
+ const repeated=form('15.00')
+ repeated.append('fee_amount','20.00')
+ assert.equal(draft(repeated),undefined)
+ repeated.delete('performance_at')
+ assert.equal(draft(repeated),undefined)
 })

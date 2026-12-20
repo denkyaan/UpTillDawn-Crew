@@ -256,3 +256,24 @@ test("unconfigured online address lookup reports its state without forwarding th
   assert.equal(calls,0)
  }finally{globalThis.fetch=original}
 })
+
+test('Facebook preview returns only verified event times from the structured or HTML fallback',async t=>{
+ const eventUrl='https://www.facebook.com/events/123/'
+ const db={rpc:addressRpc(async()=>({data:true,error:null}))}
+ const request=new Request(origin+'/api/facebook-event?url='+encodeURIComponent(eventUrl))
+ const provider=t.mock.method(globalThis,'fetch',async target=>{
+  assert.equal(target,eventUrl)
+  return new Response(`<script type="application/ld+json">
+    {"@type":"Event","name":"Fixture event","startDate":"2026-02-31T12:00:00Z","endDate":"2026-12-20T21:00:00"}
+   </script><script>const event={ "event_start_timestamp" : '1797796800', "endTimestamp": 1797800400000.5 }</script>`,{
+    headers:{'content-type':'text/html'},
+   })
+ })
+ const response=await nativeFacebookEventResponse(db,signed('admin'),request)
+ assert.equal(response.status,200)
+ assert.equal(provider.mock.callCount(),1)
+ assert.deepEqual((await response.json()).event,{
+  sourceUrl:eventUrl,name:'Fixture event',venue:null,address:null,
+  startAt:'2026-12-20T20:00:00.000Z',endAt:null,imageUrl:null,
+ })
+})

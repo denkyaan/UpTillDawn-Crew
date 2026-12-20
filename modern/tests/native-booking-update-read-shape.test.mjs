@@ -73,7 +73,7 @@ for(const shape of ['wrong','missing'])test('booking write acknowledgement must 
 const revision='2026-12-05T10:00:00.123456+00:00'
 const overdue='2001-02-02T13:34:12.123456+00:00'
 const selectedAgency='40000000-0000-4000-8000-000000000003'
-for(const scenario of ['complete','confirm','admin-required','agency-unavailable','not-a-supplier','stale','finalized','partial','overdue-unchanged','overdue-moved','overdue-cleared','overdue-omitted','overdue-moved-to-future']){
+for(const scenario of ['complete','confirm','admin-required','agency-unavailable','not-a-supplier','stale','finalized','partial','too-large-fee','overdue-unchanged','overdue-moved','overdue-cleared','overdue-omitted','overdue-moved-to-future']){
  test('draft booking details: '+scenario, async()=>{
   const methods=[]
   const status=scenario==='finalized'?'confirmed':'negotiating'
@@ -115,6 +115,7 @@ for(const scenario of ['complete','confirm','admin-required','agency-unavailable
   const input={id,status:['confirm','admin-required','finalized'].includes(scenario)?'confirmed':status,agency_contact_id:selectedAgency,
    performance_at:'2027-07-14T21:30:00+02:00',fee_amount:'150.25',booking_revision:scenario==='stale'?revision.replace('10:00','09:59'):revision}
   if(scenario==='partial')delete input.performance_at
+  if(scenario==='too-large-fee')input.fee_amount='999999999.01'
   if(scenario==='overdue-unchanged')input.follow_up_at='2001-02-02T13:34'
   if(scenario==='overdue-moved')input.follow_up_at='2001-02-03T13:34'
   if(scenario==='overdue-cleared')input.follow_up_at=''
@@ -128,7 +129,7 @@ for(const scenario of ['complete','confirm','admin-required','agency-unavailable
    headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,action)
   const valid=['complete','confirm','overdue-unchanged','overdue-cleared','overdue-omitted','overdue-moved-to-future'].includes(scenario)
   assert.equal(result.status===200,valid)
-  assert.deepEqual(methods,scenario==='partial'?[]:[
+  assert.deepEqual(methods,['partial','too-large-fee'].includes(scenario)?[]:[
    'admin_artist_bookings:GET',
    ...(valid||['agency-unavailable','not-a-supplier'].includes(scenario))?['admin_counterparties:GET']:[],
    ...valid?['admin_artist_bookings:PATCH']:[]

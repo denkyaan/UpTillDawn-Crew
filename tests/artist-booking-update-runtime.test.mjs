@@ -101,7 +101,7 @@ test('original artist confirmation uses current agency classification and exact 
 
 test('original follow-up logging confirms the note before conditionally clearing the previously seen reminder',async t=>{
  const scheduled='2027-01-02T13:00:00Z'
- for(const mode of ['follow-up','normal','wrong-source','wrong-event','missing-receipt','wrong-receipt','newer-reminder','closed'])await t.test(mode,async sub=>{
+ for(const mode of ['follow-up','normal','wrong-source','wrong-event','missing-receipt','wrong-receipt','newer-reminder','closed','unconfirmed-read','unconfirmed-reminder'])await t.test(mode,async sub=>{
   const reminder=mode==='closed'?null:scheduled
   const calls=[]
   let inserted
@@ -123,9 +123,9 @@ test('original follow-up logging confirms the note before conditionally clearing
       async single(){
        calls.push([action,table,filters])
        if(action==='read')return {data:{id:mode==='wrong-source'?other:id,event_id:mode==='wrong-event'?other:event,
-        status:mode==='closed'?'confirmed':'enquiry',follow_up_at:reminder},error:null}
+        status:mode==='closed'?'confirmed':'enquiry',follow_up_at:reminder},error:mode==='unconfirmed-read'?undefined:null}
        if(action==='insert')return {data:mode==='missing-receipt'?null:{id:mode==='wrong-receipt'?other:inserted.id},error:null}
-       return {data:mode==='newer-reminder'?null:{id},error:null}
+       return {data:mode==='newer-reminder'?null:{id},error:mode==='unconfirmed-reminder'?undefined:null}
       },
       maybeSingle(){return q.single()},
       then(onValue,onError){return q.single().then(onValue,onError)},
@@ -140,12 +140,12 @@ test('original follow-up logging confirms the note before conditionally clearing
   const success=['follow-up','normal','newer-reminder','closed'].includes(mode)
   if(success)await assert.rejects(recordCommunication(fd),{location:'/events/'+event+'/command?artists=booking&booking='+id})
   else await assert.rejects(recordCommunication(fd),err=>!('location' in err))
-  const beganInsert=!['wrong-source','wrong-event'].includes(mode)
+  const beganInsert=!['wrong-source','wrong-event','unconfirmed-read'].includes(mode)
   if(beganInsert){
    assert.match(inserted.id,/^[a-f0-9-]{36}$/)
    assert.equal(inserted.booking_id,id)
   }
-  const cleared=['follow-up','newer-reminder'].includes(mode)
+  const cleared=['follow-up','newer-reminder','unconfirmed-reminder'].includes(mode)
   assert.deepEqual(calls,[
    ['read','admin_artist_bookings',[['id',id],['event_id',event]]],
    ...(beganInsert?[['insert','admin_artist_booking_communications',[]]]:[]),

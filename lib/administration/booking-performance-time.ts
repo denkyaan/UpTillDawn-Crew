@@ -24,13 +24,14 @@ export function bookingCreationFee(raw:FormDataEntryValue|null):number|null|unde
 export function bookingDraftDetails(form:FormData){
  const names=['agency_contact_id','performance_at','fee_amount','booking_revision'] as const
  if(names.every(name=>!form.has(name)))return null
+ if(names.some(name=>form.getAll(name).length!==1))return undefined
  const [agency,performance,fee,revision]=names.map(name=>form.get(name))
- if(typeof agency!=='string'||typeof performance!=='string'||typeof fee!=='string'||typeof revision!=='string')return undefined
+ if(typeof agency!=='string'||typeof performance!=='string'||typeof revision!=='string')return undefined
  const performanceAt=bookingPerformanceTime(performance)
- const amount=fee.trim()
+ const amount=bookingCreationFee(fee)
  if(agency&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(agency)||
-    performanceAt===undefined||amount&&!/^\d{1,9}(?:\.\d{1,2})?$/.test(amount)||!bookingPerformanceTime(revision))return undefined
- return {revision,values:{agency_contact_id:agency||null,performance_at:performanceAt,fee_amount:amount?Number(amount):null}}
+    performanceAt===undefined||amount===undefined||!bookingPerformanceTime(revision))return undefined
+ return {revision,values:{agency_contact_id:agency.toLowerCase()||null,performance_at:performanceAt,fee_amount:amount}}
 }
 
 /** The existing follow-up field displays UTC to the minute. Do not rewrite an unchanged timestamp. */

@@ -37,8 +37,8 @@ async function recordCommunication(form:FormData){
  const details=String(form.get("details")??"").trim()
  if(!id||!["email_sent","reply_received","follow_up"].includes(kind)||details.length<3||details.length>1500)throw new Error("Invalid communication record")
  const bookingQuery=db.from("admin_artist_bookings").select("id,event_id,status,follow_up_at").eq("id",id)
- const {data:booking,error}=await withRequestDeadline(3500,signal=>(adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).abortSignal(signal).maybeSingle())
- if(error)throw new Error("Booking could not be loaded")
+ const {data:booking,error}=await withRequestDeadline(3500,signal=>(adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).maybeSingle())
+ if(error!==null)throw new Error("Booking could not be loaded")
  if(booking?.id!==id||adminEvent&&booking.event_id!==adminEvent)notFound()
  await confirmPlatformInsert((noteId,signal)=>db.from("admin_artist_booking_communications").insert({
   id:noteId,booking_id:id,kind,details
@@ -47,8 +47,8 @@ async function recordCommunication(form:FormData){
  if(kind==="follow_up"&&booking.follow_up_at&&["enquiry","negotiating"].includes(booking.status)){
   const clear=db.from("admin_artist_bookings").update({follow_up_at:null,updated_at:new Date().toISOString()})
    .eq("id",id).eq("follow_up_at",booking.follow_up_at).in("status",["enquiry","negotiating"])
-  const {error:clearError}=await withRequestDeadline(3500,signal=>(adminEvent?clear.eq("event_id",adminEvent):clear).retry(false).abortSignal(signal))
-  if(clearError)throw new Error("Follow-up was recorded, but its reminder could not be cleared")
+  const clearReply=await withRequestDeadline(3500,signal=>(adminEvent?clear.eq("event_id",adminEvent):clear).retry(false).abortSignal(signal))
+  if(clearReply?.error!==null)throw new Error("Follow-up was recorded, but its reminder could not be cleared")
  }
  revalidatePath(base)
  revalidatePath(`${base}/${id}`)

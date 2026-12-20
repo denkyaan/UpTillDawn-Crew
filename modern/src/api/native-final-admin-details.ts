@@ -31,7 +31,6 @@ const names=new Set<string>(finalAdminDetailsActionIds)
 export const finalAdminDetailsAllowed=(id:string|null):id is FinalAdminDetailsActionId=>
  typeof id==="string"&&names.has(id)
 const str=(f:FormData,k:string)=>String(f.get(k)??"").trim()
-const chk=(r:{error?:unknown})=>{if(r.error)throw Error("Database operation rejected")}
 const emailValid=(s:string)=>!s||s.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)
 async function administrative(db:MegaDb,a:AuthContext,requireAdmin=false){
  if((!a.approved||a.account_blocked)&&!a.is_owner)throw Error("Account unavailable")
@@ -125,15 +124,15 @@ export async function finalAdminDetailsResponse(
      throw Error("Invalid communication")
     const bookingQuery=client.from("admin_artist_bookings").select("id,event_id,status,follow_up_at").eq("id",booking)
     const {data,error}=await withRequestDeadline(3500,signal=>(adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).maybeSingle(),req.signal)
-    if(error||data?.id!==booking||adminEvent&&data.event_id!==adminEvent)throw Error("Booking not found")
+    if(error!==null||data?.id!==booking||adminEvent&&data.event_id!==adminEvent)throw Error("Booking not found")
     await confirmPlatformInsert((noteId,signal)=>client.from("admin_artist_booking_communications").insert({
      id:noteId,booking_id:booking,kind,details
     }).select("id").retry(false).abortSignal(signal).maybeSingle())
     if(kind==="follow_up"&&data.follow_up_at&&["enquiry","negotiating"].includes(data.status)){
      const clear=client.from("admin_artist_bookings").update({follow_up_at:null,updated_at:new Date().toISOString()})
       .eq("id",booking).eq("follow_up_at",data.follow_up_at).in("status",["enquiry","negotiating"])
-     try{chk(await withRequestDeadline(3500,signal=>(adminEvent?clear.eq("event_id",adminEvent):clear).retry(false).abortSignal(signal)))}
-     catch{throw new PlatformOperationFailure("unknown")}
+     const clearReply=await withRequestDeadline(3500,signal=>(adminEvent?clear.eq("event_id",adminEvent):clear).retry(false).abortSignal(signal),req.signal).catch(()=>null)
+     if(clearReply?.error!==null)throw new PlatformOperationFailure("unknown")
     }
     return redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:booking}):artists+"/"+booking)
    }
