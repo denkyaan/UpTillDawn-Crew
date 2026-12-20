@@ -60,6 +60,9 @@ test('event dossier requires exact scope and complete typed proof, including sig
   readiness:{responsiblesReady:true,staffingReady:true,briefingReady:true,openingReady:true,inventoryReady:true,noOpenIncidents:true},
  }
  assert.deepEqual(parseEventCommandSnapshot(snapshot,eventId),snapshot)
+ const registration={...snapshot,event:{...snapshot.event,registrationDeadline:'2026-01-01T09:30:00Z',maxJoiners:25}}
+ assert.deepEqual(parseEventCommandSnapshot(registration,eventId),registration)
+ assert.equal(parseEventCommandSnapshot({...registration,event:{...registration.event,registrationDeadline:'on Friday'}},eventId),null)
  assert.equal(parseEventCommandSnapshot(snapshot,'other-event'),null)
  for(const invalid of [null,[],{...snapshot,staffing:{...snapshot.staffing,workplaces:'0'}},
   {...snapshot,event:{...snapshot.event,ended:'true'}},{...snapshot,operations:{}},
@@ -69,6 +72,8 @@ test('event dossier requires exact scope and complete typed proof, including sig
  assert.deepEqual(parseEventReadinessDetails(details),details)
  assert.equal(parseEventReadinessDetails({...details,missingBriefings:[null]}),null)
  assert.equal(parseEventReadinessDetails({missingResponsibles:[]}),null)
+ assert.equal(parseEventReadinessDetails(null),null)
+ assert.equal(parseEventReadinessDetails({...details,missingBriefings:[{workplaceId:'post',name:' '}]}),null)
 })
 
 
@@ -90,4 +95,46 @@ test('post-event staffing shows only complete, event-scoped staffing and session
  assert.deepEqual(exactWorkedCrewSummary(read(closed,open),event),{attendedCrew:1,grossMinutes:null,hasOpenSession:true})
  for(const invalid of [{...open,started_at:'invalid'},{...closed,ended_at:undefined},{...closed,ended_at:'invalid'},{...closed,ended_at:'2026-01-01T09:00:00Z'}])
   assert.equal(exactWorkedCrewSummary(read(invalid),event),null)
+})
+
+
+test('event dossier keeps retry available when a temporary read has no error code or message',()=>{
+ assert.equal(mayRetryEventDossier({}),true)
+ assert.equal(mayRetryEventDossier({code:'P0001'}),true)
+})
+
+import {
+ eventArtistWorkspacePath,eventArtistWorkspaceSelection,eventArtistFormEvent,eventArtistContactFormScope,
+ eventArtistContextField,adminArtistRegisterField,wantsAdminArtistRegister,
+} from '../lib/events/event-artist-workspace.ts'
+
+test('artist event workspace preserves a normal direct-entry/edit/back workflow without redirecting between portals',()=>{
+ const event='77aa86bc-306a-4f69-be21-2fcff741642d'
+ const booking='77aa86bc-306a-4f69-be21-2fcff741643e'
+ const version='77aa86bc-306a-4f69-be21-2fcff741644f'
+ assert.equal(eventArtistWorkspaceSelection(undefined),null)
+ const empty=new FormData()
+ assert.equal(eventArtistFormEvent(empty),null)
+ assert.equal(eventArtistContactFormScope(empty),null)
+ assert.equal(wantsAdminArtistRegister(empty),false)
+ empty.set(adminArtistRegisterField,'admin')
+ assert.equal(wantsAdminArtistRegister(empty),true)
+ assert.equal(eventArtistWorkspaceSelection({artists:'booking'}),false)
+ assert.equal(eventArtistWorkspaceSelection({artists:'signing',booking}),false)
+ assert.throws(()=>eventArtistWorkspacePath('',{view:'list'}),{message:'Invalid artist workspace event'})
+ for(const selection of [{view:'list'},{view:'new'},{view:'contacts',bookingId:booking},{view:'signing',bookingId:booking,versionId:version}]){
+  const href=eventArtistWorkspacePath(event.toUpperCase(),selection)
+  const url=new URL(href,'https://crew.fixture.invalid')
+  assert.equal(url.pathname,'/events/'+event+'/command')
+  assert.deepEqual(eventArtistWorkspaceSelection(Object.fromEntries(url.searchParams)),selection)
+ }
+ assert.throws(()=>eventArtistWorkspacePath(event,{view:'booking',bookingId:''}),{message:'Invalid artist workspace booking'})
+ assert.throws(()=>eventArtistWorkspacePath(event,{view:'signing',bookingId:booking,versionId:''}),{message:'Invalid artist workspace version'})
+ const form=new FormData()
+ form.set(eventArtistContextField,event)
+ assert.throws(()=>eventArtistContactFormScope(form),{message:'Invalid artist contacts workspace'})
+ form.set('admin_artist_booking',booking)
+ assert.deepEqual(eventArtistContactFormScope(form),{eventId:event,bookingId:booking})
+ form.append(eventArtistContextField,event)
+ assert.throws(()=>eventArtistFormEvent(form),{message:'Invalid artist workspace'})
 })

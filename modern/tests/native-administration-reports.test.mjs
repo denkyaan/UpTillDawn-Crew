@@ -10,6 +10,7 @@ import {salesReconciliationCsv,salesReconciliationExceptionsCsv} from "../../lib
 // data and reconciliation boundaries that the Worker imports without a shim.
 import "../../tests/eventpay-cashless-reconciliation.test.mjs"
 import "../../tests/provider-transaction-overview.test.mjs"
+import "../../tests/own-register-admin-report.test.mjs"
 
 const origin="https://uptilldawn-modern-main.uptilldawn.workers.dev"
 const qa="https://npbjrtiolqperdgljnhi.supabase.co"
@@ -329,4 +330,57 @@ test('EventPay reports retain precise signed per-event freshness and never inven
   assert.deepEqual(await check.json(),{error:'invalid_reconciliation_data'})
  }
  assert.equal(network.mock.callCount(),0)
+})
+
+test('read-only report separates accepted refund, top-up liability and each manual exception from booked revenue',async()=>{
+ const row=(n,changes)=>({...payments[0],id:'aaaabbbb-cccc-dddd-eeee-'+String(n).padStart(12,'0'),
+  transaction_id:'fixture-'+n,sale_reference:'sale-'+n,...changes})
+ const rows=[
+  row(30,{amount_cents:900,sale_reference:'same-ticket'}),
+  row(29,{amount_cents:300,status:'refunded',sale_reference:'same-ticket'}),
+  row(28,{provider:'eventix',amount_cents:900,sale_reference:'same-ticket'}),
+  row(27,{provider:'eventix',amount_cents:1000,sale_reference:'same-ticket'}),
+  row(26,{amount_cents:600,sale_reference:null}),
+  row(25,{amount_cents:700,status:'pending'}),
+  row(24,{provider:'eventpay',category:'topups',amount_cents:1000,imported_at:'2026-11-22T11:10:00Z'}),
+ ]
+ const f=dbFixture({paymentsResult:rows})
+ const json=await administrationReportResponse(f.db,'provider-transactions',origin)
+ assert.equal(json.status,200)
+ const dto=await json.json()
+ assert.equal(dto.transactionCount,7)
+ assert.deepEqual(dto.report.totals,{tickets:600,merch:0,tokens:0,bar:0,topups:1000})
+ assert.deepEqual(dto.report.exceptions,{
+  conflicts:['eventix:fixture-27'],unmatched:['sumup:fixture-26'],duplicates:['eventix:fixture-28'],
+  pending:[JSON.stringify(['sumup','fixture-25'])],
+ })
+ assert.equal(dto.report.acceptedCount,3)
+ const statement=await administrationReportResponse(f.db,'provider-transactions',origin+'?export=net')
+ const net=await bodyBytes(statement)
+ assert.match(net,/"tickets";"900";"300";"600";"3";"sale"/)
+ assert.match(net,/"topups";"1000";"0";"1000";"3";"prepaid-liability"/)
+ assert.doesNotMatch(net,/fixture-2[5-8]/)
+ const breaks=await administrationReportResponse(f.db,'provider-transactions',origin+'?export=exceptions')
+ const exceptions=await bodyBytes(breaks)
+ assert.match(exceptions,/"conflicts";"eventix:fixture-27"/)
+ assert.match(exceptions,/"unmatched";"sumup:fixture-26"/)
+ assert.match(exceptions,/"duplicates";"eventix:fixture-28"/)
+ assert.match(exceptions,/"pending";.*sumup.*fixture-25/)
+ assert.ok(f.calls.every(call=>call[0]!=='rpc'||call[1]==='upt_can_manage_administration'))
+})
+
+test('temporary transaction snapshot interruptions do not look like a zero-value report',async()=>{
+ const f=dbFixture()
+ const abort=new AbortController()
+ abort.abort()
+ const response=await administrationReportResponse(f.db,'provider-transactions',origin+'?export=net',abort.signal)
+ assert.equal(response.status,503)
+ assert.equal(response.headers.get('content-disposition'),null)
+ assert.ok(f.calls.every(call=>call[0]!=='from'))
+ const confirmedEmpty=dbFixture({paymentsResult:[]})
+ const recovered=await administrationReportResponse(confirmedEmpty.db,'provider-transactions',origin)
+ assert.equal(recovered.status,200)
+ const body=await recovered.json()
+ assert.equal(body.transactionCount,0)
+ assert.deepEqual(body.report.totals,{tickets:0,merch:0,tokens:0,bar:0,topups:0})
 })

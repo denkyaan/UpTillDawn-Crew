@@ -30,3 +30,15 @@ test('timesheet review rejects self-approval and invalid chronology',()=>{
  assert.throws(()=>submitTimesheet(initial,-1),/cannot be submitted/)
  assert.throws(()=>submitTimesheet(initial,1.5),/cannot be submitted/)
 })
+
+test('a stale correction cannot replace a later submission, and payroll cannot lock a sheet still awaiting review',()=>{
+ const submitted=submitTimesheet(initial,100)
+ const rejected=reviewTimesheet(submitted,'rejected','manager',160,'  Wrong end time  ')
+ assert.equal(rejected.rejectionReason,'Wrong end time')
+ assert.throws(()=>submitTimesheet(rejected,99),{message:'Submission timestamp precedes previous submission'})
+ assert.throws(()=>lockTimesheet(submitted),{message:'Timesheet cannot be locked'})
+ const fixed=submitTimesheet(rejected,161)
+ const approved=reviewTimesheet(fixed,'approved','manager',162)
+ assert.equal(lockTimesheet(approved).submittedAt,161)
+ assert.equal(lockTimesheet(approved).rejectionReason,null)
+})

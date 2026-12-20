@@ -443,3 +443,64 @@ test('a malformed revision or old local signing ledger never initiates provider 
  }
  assert.equal(provider.mock.callCount(),0)
 })
+
+test('signature preparation only shows a saved local draft for a complete acknowledged preparation',async t=>{
+ const fetch=t.mock.method(globalThis,'fetch',async()=>assert.fail('preparation must not contact a signing provider'))
+ const verified={id:versionId,version_number:3,approved_at:signedAt}
+ const reads=[
+  ['admin_artist_agreement_versions','id,version_number,approved_at',verified],
+  ['admin_artist_agreement_versions','id,version_number,approved_at',verified],
+  ['admin_artist_bookings','id,event_id,agency_contact_id,status',{id:booking,event_id:event,agency_contact_id:agency,status:'confirmed'}],
+  ['admin_counterparties','id,email',{id:agency,email}],
+ ]
+ const exact={id:requestId,agreement_version_id:versionId,recipient_email:email,status:'prepared'}
+ for(const [result,status,code] of [
+  [new Error('fixture connection lost'),503,'signature_preparation_unavailable'],
+  [{data:exact},503,'signature_preparation_unavailable'],
+  [{data:{...exact,id:null},error:null},503,'signature_preparation_unavailable'],
+  [{data:{...exact,agreement_version_id:requestId},error:null},503,'signature_preparation_unavailable'],
+  [{data:{...exact,status:'pending'},error:null},503,'signature_preparation_unavailable'],
+  [{data:{...exact,recipient_email:'old-contact@example.invalid'},error:null},503,'signature_preparation_unavailable'],
+  [{data:null,error:{code:'23514',message:'fixture rejected'}},422,'action_failed'],
+  [{data:exact,error:null},200,null],
+ ]){
+  const f=fixture({reads,results:[result]})
+  const response=await run(f,'prepareSignature',{id:booking,version_id:versionId,recipient_email:email},status)
+  if(code)assert.deepEqual([response.code,response.redirect],[code,undefined])
+  else assert.deepEqual(response,{redirect})
+  assert.deepEqual(f.changes,[{action:'insert',table:'admin_artist_agreement_signature_requests',
+   patch:{agreement_version_id:versionId,recipient_email:email},filters:[]}])
+ }
+ assert.equal(fetch.mock.callCount(),0)
+})
+
+test('incomplete or excess agreement data is rejected without creating a statement',async()=>{
+ const good=[agreement,agencyData,eventData,{booking_id:booking,version_number:4}]
+ for(const [index,patch] of [
+  [0,{status:'cancelled'}],[0,{fee_amount:null}],
+  [1,{name:' '}],[1,{email:'unset'}],
+  [2,{name:' '}],[2,{start_at:''}],
+  [3,{booking_id:event}],[3,{version_number:1.5}],[3,{version_number:Number.MAX_SAFE_INTEGER}],
+ ]){
+  const fixtures=good.map((value,i)=>i===index?{...value,...patch}:value)
+  const reads=[['admin_artist_bookings',bookingColumns,fixtures[0]]]
+  if(index!==0)reads.push(['admin_counterparties','id,name,email',fixtures[1]],
+   ['events','id,name,start_at',fixtures[2]],['admin_artist_agreement_versions','booking_id,version_number',fixtures[3]])
+  const f=fixture({reads})
+  const response=await run(f,'snapshotAgreement',{id:booking},422)
+  assert.equal(response.code,'action_failed')
+  assert.deepEqual(f.changes,[])
+ }
+ const [a,b,c]=good
+ for(const result of [
+  {data:null,error:null},{data:{id:versionId,booking_id:booking,version_number:4},error:null},
+  {data:{id:versionId,booking_id:event,version_number:5},error:null},
+ ]){
+  const f=fixture({reads:[['admin_artist_bookings',bookingColumns,a],['admin_counterparties','id,name,email',b],
+   ['events','id,name,start_at',c],['admin_artist_agreement_versions','booking_id,version_number',good[3]]],
+   results:[result]})
+  assert.equal((await run(f,'snapshotAgreement',{id:booking},422)).code,'action_failed')
+  assert.equal(f.changes.length,1)
+  assert.equal(f.changes[0].patch.version_number,5)
+ }
+})

@@ -70,7 +70,9 @@ export async function POST(request:Request){
   return NextResponse.json(briefingMediaError(request,'form'),{
   status:error instanceof Error&&error.message==='too_large'?413:400
  })}
- const file=form.get('file');if(!(file instanceof File))return NextResponse.json(briefingMediaError(request,'missing'),{status:400})
+ const files=form.getAll('file')
+ if(files.length>1)return NextResponse.json(briefingMediaError(request,'multiple'),{status:400})
+ const [file]=files;if(!(file instanceof File))return NextResponse.json(briefingMediaError(request,'missing'),{status:400})
  const prefix=OFFICE_TYPES.get(file.type);if(!prefix)return NextResponse.json({images:[]})
  if(file.size<=0||file.size>MAX_FILE_SIZE)return NextResponse.json(briefingMediaError(request,'size'),{status:400})
  try{await validateUploadSecurity(file)}catch{return NextResponse.json(briefingMediaError(request,'format'),{status:400})}

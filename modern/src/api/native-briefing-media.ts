@@ -62,7 +62,9 @@ export async function nativeBriefingMediaExtract(request:Request){
   return Response.json(briefingMediaError(request,'form'),{
   status:e instanceof Error&&e.message==="too_large"?413:400
  })}
- const file=form.get("file");if(!(file instanceof File))return Response.json(briefingMediaError(request,'missing'),{status:400})
+ const files=form.getAll('file')
+ if(files.length>1)return Response.json(briefingMediaError(request,'multiple'),{status:400})
+ const [file]=files;if(!(file instanceof File))return Response.json(briefingMediaError(request,'missing'),{status:400})
  const prefix=OFFICE_TYPES.get(file.type);if(!prefix)return Response.json({images:[]})
  if(file.size<=0||file.size>MAX_FILE_SIZE)return Response.json(briefingMediaError(request,'size'),{status:400})
  try{await validateUploadSecurity(file)}catch{return Response.json(briefingMediaError(request,'format'),{status:400})}

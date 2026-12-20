@@ -11,6 +11,12 @@ const documents=[
   media:[['image1.jpg','image/jpeg']]},
 ]
 const localizedMissing={nl:'Geen bestand ontvangen.',en:'No file received.',fr:'Aucun fichier reçu.',de:'Keine Datei empfangen.'}
+const localizedMultiple={
+ nl:'Kies één briefingbestand per upload.',
+ en:'Choose one briefing file per upload.',
+ fr:'Choisissez un seul fichier de briefing par envoi.',
+ de:'Wähle pro Upload eine Briefingdatei aus.',
+}
 const localizedRead={
  nl:'Ingesloten afbeeldingen konden niet betrouwbaar worden uitgelezen.',
  en:'Embedded images could not be read reliably.',
@@ -33,6 +39,11 @@ export async function assertBriefingMediaBehavior(handler){
    const absent=await handler(request(new FormData(),locale))
    assert.equal(absent.status,400,locale)
    assert.deepEqual(await absent.json(),{error:localizedMissing[locale]},locale)
+   const combined=form(doc,bytes)
+   combined.append('file',new File(['other selected briefing'],'notes.txt',{type:'text/plain'}))
+   const mixed=await handler(request(combined,locale))
+   assert.equal(mixed.status,400,locale)
+   assert.deepEqual(await mixed.json(),{error:localizedMultiple[locale]},locale)
    const interruptedExport=await handler(request(form(doc,bytes.subarray(0,-22)),locale))
    assert.equal(interruptedExport.status,422,locale)
    assert.deepEqual(await interruptedExport.json(),{error:localizedRead[locale]},locale)

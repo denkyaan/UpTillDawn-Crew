@@ -55,6 +55,7 @@ const payable={
  'invoice-K':'20.00','invoice-G':'20.00','invoice-O':'20.00','credit-standard':'24.20',
  'credit-no-due-date':'24.20','invoice-prepaid':'14.20','invoice-paid':'0.00',
  'invoice-mixed-rates':'34.80','invoice-fractional':'0.81','invoice-group-rounding':'0.07',
+ 'invoice-optional-registrations':'24.20','credit-prepaid-to-recipient':'20.00',
 }
 for(const [name,input] of Object.entries(peppolSamples()))test('Worker prepares correct local invoice or credit XML: '+name,async()=>{
  const preview=fixture(input)

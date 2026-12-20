@@ -20,6 +20,16 @@ export function peppolSamples(){
  const noDue=structuredClone(credit);noDue.document.due_date=null;samples['credit-no-due-date']=noDue
  const prepaid=peppolInput();prepaid.payments=['10.00'];samples['invoice-prepaid']=prepaid
  const paid=peppolInput();paid.document.status='paid';paid.payments=['24.20'];samples['invoice-paid']=paid
+ const buyerWithoutRegistration=peppolInput()
+ Object.assign(buyerWithoutRegistration.buyer,{name:"Fictional customer's crew",country_code:'NL',peppol_endpoint:'0106:01234567',enterprise_number:'',vat_number:''})
+ Object.assign(buyerWithoutRegistration.seller,{vat_number:'',iban:undefined,tax_registration:'LOCAL-TEST-TAX'})
+ Object.assign(buyerWithoutRegistration.document,{notes:"Synthetic buyer's desk",buyer_reference:undefined,order_reference:'LOCAL-ORDER'})
+ samples['invoice-optional-registrations']=buyerWithoutRegistration
+ const creditedCustomer=structuredClone(credit)
+ creditedCustomer.buyer.iban=credit.seller.iban
+ creditedCustomer.seller.iban=undefined
+ creditedCustomer.payments=['4.20']
+ samples['credit-prepaid-to-recipient']=creditedCustomer
  const mixed=peppolInput();mixed.lines.push({...mixed.lines[0],id:'line-2',quantity:'1',vat_rate:'6'});Object.assign(mixed.document,{net_amount:'30.00',tax_amount:'4.80',gross_amount:'34.80'});samples['invoice-mixed-rates']=mixed
  const rounded=peppolInput();rounded.lines=[{...rounded.lines[0],quantity:'2.001',unit_price:'0.3333'}];Object.assign(rounded.document,{net_amount:'0.67',tax_amount:'0.14',gross_amount:'0.81'});samples['invoice-fractional']=rounded
  const grouped=peppolInput();grouped.lines=[{...grouped.lines[0],quantity:'1',unit_price:'0.03'},{...grouped.lines[0],id:'line-2',quantity:'1',unit_price:'0.03'}];Object.assign(grouped.document,{net_amount:'0.06',tax_amount:'0.01',gross_amount:'0.07'});samples['invoice-group-rounding']=grouped

@@ -110,3 +110,21 @@ test('Peppol does not duplicate invalid payment and delivery fields',()=>{
  for(const path of ['document.delivery_date','document.delivery_country','seller.iban'])
   assert.deepEqual(result.issues.filter(issue=>issue.path===path),[{path,code:'invalid'}])
 })
+
+test('optional company registration remains distinct from VAT and never adds an unset payee',()=>{
+ const {xml,issues}=preparePeppol(peppolSamples()['invoice-optional-registrations'])
+ assert.deepEqual(issues,[])
+ assert.match(xml,/<cbc:EndpointID schemeID="0106">01234567<\/cbc:EndpointID>/)
+ assert.match(xml,/<cbc:CompanyID>LOCAL-TEST-TAX<\/cbc:CompanyID><cac:TaxScheme><cbc:ID>TAX<\/cbc:ID>/)
+ assert.match(xml,/<cbc:Note>Synthetic buyer&apos;s desk<\/cbc:Note>/)
+ assert.doesNotMatch(xml,/<cac:PaymentMeans>|<cbc:BuyerReference>|<cac:TaxScheme><cbc:ID>VAT<\/cbc:ID><\/cac:TaxScheme><\/cac:PartyTaxScheme>/)
+})
+
+test('credit notes use the intended payee, retain the original reference and reduce the balance once',()=>{
+ const {xml,issues}=preparePeppol(peppolSamples()['credit-prepaid-to-recipient'])
+ assert.deepEqual(issues,[])
+ assert.match(xml,/<cac:InvoiceDocumentReference><cbc:ID>TEST-2026-ORIGINAL<\/cbc:ID>/)
+ assert.match(xml,/<cbc:PrepaidAmount currencyID="EUR">4\.20/)
+ assert.match(xml,/<cbc:PayableAmount currencyID="EUR">20\.00/)
+ assert.match(xml,/<cac:PayeeFinancialAccount><cbc:ID>BE68539007547034<\/cbc:ID>/)
+})

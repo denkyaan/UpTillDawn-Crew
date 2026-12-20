@@ -73,3 +73,21 @@ test('counted reads reject a repeated identity across pages without returning a 
  },row=>row.id),/rows_unavailable/)
  assert.deepEqual(offsets,[0,500])
 })
+
+test('a same-second driving marker sorts before the measured interval independent of row order',()=>{
+ const measured=drive('measured','w1',20,35,3.25)
+ const marker=drive('stop-start','w1',20,20,null)
+ for(const rows of [[measured,marker],[marker,measured]]){
+  assert.deepEqual(compute([work()],rows),[
+   {userId:'driver',eventSeconds:75,drivingSeconds:15,recordedKmCents:325,unmeasured:1,rides:2},
+  ])
+ }
+})
+
+test('a driving list without its selected parent page must not report zero hours',()=>{
+ assert.equal(compute([], [drive()]),null)
+ assert.equal(compute([{...work(),started_at:null}], []),null)
+ const recovered=compute([work()],[drive()])
+ assert.equal(recovered[0].drivingSeconds,20)
+ assert.equal(recovered[0].eventSeconds,70)
+})
