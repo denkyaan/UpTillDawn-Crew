@@ -52,7 +52,7 @@ export async function finalAgreementsResponse(
   : await finalAgreementsAction(req,db,selected,config)
  if(typeof action!=="function")return action
  if(req.signal.aborted)return failure(503,unavailable)
- // The deadline applies only before the write; never race or replay the insert.
+ // Writes control their own deadlines and must never be replayed automatically.
  return action()
 }
 async function finalAgreementsAction(
@@ -194,14 +194,15 @@ async function finalAgreementsAction(
    if(agencyError||agency?.id!==target.agency_contact_id||typeof agency.email!=="string"||agency.email.trim().toLowerCase()!==recipient)
     throw Error("Signer mismatch")
    return async()=>{
-    try{
-     const {data:created,error:insertError}=await client.from("admin_artist_agreement_signature_requests")
-      .insert({agreement_version_id:version,recipient_email:recipient})
-      .select("id,agreement_version_id,recipient_email,status").maybeSingle()
-     if(insertError||!eventArtistId(created?.id)||created?.agreement_version_id!==version||created.recipient_email!==recipient||created.status!=="prepared")
-      throw Error("Signature preparation failed")
-     return updated(booking)
-    }catch{return failure(422,"action_failed")}
+    const r=await withRequestDeadline(7000,writeSignal=>client.from("admin_artist_agreement_signature_requests")
+     .insert({agreement_version_id:version,recipient_email:recipient})
+     .select("id,agreement_version_id,recipient_email,status").retry(false).abortSignal(writeSignal).maybeSingle(),req.signal)
+     .catch(()=>null)
+    if(!r)return failure(503,"signature_preparation_unavailable")
+    const {data:created,error:insertError}=r
+    if(insertError||!eventArtistId(created?.id)||created?.agreement_version_id!==version||created.recipient_email!==recipient||created.status!=="prepared")
+     return failure(422,"action_failed")
+    return updated(booking)
    }
   }
   if(name==="cancelSignaturePreparation"){

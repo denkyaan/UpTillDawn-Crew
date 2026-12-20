@@ -301,6 +301,36 @@ for(const runtime of ['original','Main']){
    }finally{delete globalThis.artistAgreementFixture}
   }
  })
+ test(runtime+' returns unknown confirmation after a stalled signature insert without replay',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  const draft={id:request,agreement_version_id:version,recipient_email:recipient,status:'prepared'}
+  const inserted={...row(requests,draft),resolve(signal){started.resolve(signal);return release.promise}}
+  const preflight=[row(versions,approved),...(runtime==='Main'?[row(versions,approved)]:[]),
+   row(bookingTable,bookingRow),row(counterparty,{id:agency,email:recipient})]
+  const f=fixture([...preflight,inserted])
+  globalThis.artistAgreementFixture=f
+  try{
+   const action=source+'#prepareSignature',wire=new FormData()
+   wire.set('_id',action)
+   wire.set('_args',JSON.stringify(encode([form()],wire)))
+   const result=(runtime==='original'?actions.prepareSignature(form()):finalAgreementsResponse(new Request(endpoint,{
+    method:'POST',headers:{origin:'https://fixture.invalid'},body:wire,
+   }),f.db,action)).then(async value=>({status:value.status,code:(await value.json()).code}),error=>({name:error.name}))
+   const signal=await started.promise
+   try{
+    assert.equal(signal?.aborted,false)
+    t.mock.timers.tick(7000)
+    const early=await Promise.race([result,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+    assert.equal(signal.aborted,true)
+    assert.deepEqual(early,runtime==='original'?{name:'TimeoutError'}:
+     {status:503,code:'signature_preparation_unavailable'})
+   }finally{release.resolve(response(draft));await result}
+   assert.deepEqual(f.seen,[['insert',requests,{agreement_version_id:version,recipient_email:recipient}]])
+   assert.equal(f.queries(),preflight.length+1)
+   assert.deepEqual(f.refresh,[])
+  }finally{delete globalThis.artistAgreementFixture}
+ })
  test(runtime+' signature cancellation requires matching records and an actual boolean receipt',async()=>{
   for(const [record,belonging,receipt,expectedCancel] of [
    [other,version,true,false],[request,other,true,false],[request,version,'false',true],

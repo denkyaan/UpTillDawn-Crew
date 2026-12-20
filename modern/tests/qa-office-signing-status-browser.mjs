@@ -52,6 +52,13 @@ const draftCopies={
 const bookingId='2398592a-cb8d-4c43-b2b7-bb070754d5cf',versionId='39b5abdd-744e-44cf-afb5-027a14cabf7e'
 const path=origin+'/portals/administration/modules/artists/'+bookingId+'/agreement'
 const signingAction='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#refreshSigning'
+const prepareAction=signingAction.replace('#refreshSigning','#prepareSignature')
+const preparationCopies={
+ nl:['Wijziging niet bevestigd.','Contractversies herladen'],
+ fr:['Modification non confirmée.','Recharger les versions du contrat'],
+ en:['Change not confirmed.','Reload agreement versions'],
+ de:['Änderung nicht bestätigt.','Vertragsversionen neu laden'],
+}
 const preparationId='faf03940-debf-475a-bf10-8c3bc76929a9', brokenId='543e7bbf-b86e-4167-9e4c-f956a799c1ce', agencyId='d5edce64-7525-4afe-b2a6-66eea3ab2dda'
 const stamp='2028-07-14T20:00:00Z'
 let browser
@@ -62,7 +69,7 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let reads=0,writes=0,broken=!providerCheckOnly,holdBooking=bookingDeadlineOnly,held=0,providerChecks=0
+   let reads=0,writes=0,broken=!providerCheckOnly,holdBooking=bookingDeadlineOnly,held=0,providerChecks=0,preparations=0,preparationObserved=false
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -76,10 +83,18 @@ try{
      return r.fulfill({json:{value:{configured:true,healthy:true,certificateReady:reason==='ready',reason}}})
     }
     if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&method==='POST'){
-     assert.equal(r.request().headers()['x-uptilldawn-action-hint'],signingAction)
+     const action=r.request().headers()['x-uptilldawn-action-hint']
      const raw=await new Response(r.request().postDataBuffer(),{headers:{'content-type':r.request().headers()['content-type']}}).formData()
-     assert.equal(raw.get('_id'),signingAction)
+     assert.equal(raw.get('_id'),action)
      const [form]=decode(JSON.parse(raw.get('_args')),raw)
+     if(action===prepareAction){
+      preparations++
+      assert.equal(form.get('id'),bookingId)
+      assert.equal(form.get('version_id'),versionId)
+      assert.equal(form.get('recipient_email'),'artist@example.invalid')
+      return r.fulfill({status:503,json:{code:'signature_preparation_unavailable'}})
+     }
+     assert.equal(action,signingAction)
      assert.deepEqual(Object.fromEntries(form),{booking_id:bookingId,version_id:versionId,version:'1'})
      if(++reads===1)return // Synthetic provider status request whose transport never replies.
      return r.fulfill({json:{refresh:false,value:encodeWire({bookingId,versionId:reads===2?actorId:versionId,version:1,
@@ -90,6 +105,7 @@ try{
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     if(method!=='GET'&&!loc.pathname.includes('/rpc/'))writes++
     if(holdBooking&&key==='admin_artist_bookings'&&loc.searchParams.get('select')?.includes('agreement_payment_terms')){held++;return}
+    if(preparations>0&&key==='admin_artist_agreement_signature_requests')preparationObserved=true
     if(!broken&&key==='admin_artist_agreement_signature_requests')return r.fulfill({status:503,headers,json:{message:'fixture unavailable'}})
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?false:key==='upt_can_manage_administration'?true:
@@ -196,9 +212,25 @@ try{
    assert.equal(await recipient.getAttribute('readonly'),'')
    assert.equal(await stored.getAttribute('data-signing-ledger-state'),'sent')
    assert.equal(page.url(),path)
+   const [signatureAlert,reloadLabel]=preparationCopies[locale]
+   const prepareButton=page.getByRole('button',{name:prepare,exact:true})
+   await prepareButton.click()
+   await page.getByRole('alert').filter({hasText:signatureAlert}).waitFor()
+   assert.equal(await prepareButton.isDisabled(),true)
+   assert.equal(preparations,1)
+   assert.equal(preparationObserved,false)
+   const reload=prepareButton.locator('xpath=ancestor::form').getByRole('link',{name:reloadLabel,exact:true})
+   await Promise.all([
+    page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/admin_artist_agreement_signature_requests')),
+    reload.click(),
+   ])
+   await page.getByRole('heading',{name:heading,exact:true}).waitFor()
+   assert.equal(preparationObserved,true)
+   assert.equal(page.url(),path)
+   assert.equal(preparations,1)
    assert.equal(writes,0)
    await evidence?.finish(page)
-   console.log(JSON.stringify({locale,mobile,providerRead:true,wrongVersionIgnored:true,invalidDraftDataHandled:true,temporaryHistoryFailureIsolated:true,samePortal:true,savedLedgerUnchanged:true}))
+   console.log(JSON.stringify({locale,mobile,providerRead:true,wrongVersionIgnored:true,invalidDraftDataHandled:true,temporaryHistoryFailureIsolated:true,samePortal:true,savedLedgerUnchanged:true,unknownPreparationNotReplayed:true}))
   }finally{await ctx.close()}
  }
  evidence?.write()

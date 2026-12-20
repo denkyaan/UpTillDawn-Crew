@@ -207,9 +207,9 @@ export async function prepareSignature(form: FormData) {
             throw new Error("Agency email mismatch");
         return { db, adminEvent };
     });
-    const { data: created, error } = await db.from("admin_artist_agreement_signature_requests")
+    const { data: created, error } = await withRequestDeadline(7000, signal => db.from("admin_artist_agreement_signature_requests")
         .insert({ agreement_version_id: versionId, recipient_email: email })
-        .select("id,agreement_version_id,recipient_email,status").maybeSingle();
+        .select("id,agreement_version_id,recipient_email,status").retry(false).abortSignal(signal).maybeSingle());
     if (error || !eventArtistId(created?.id) || created?.agreement_version_id !== versionId || created.recipient_email !== email || created.status !== "prepared")
         throw new Error("Unable to prepare signature");
     revalidatePath(base + "/" + id + "/agreement");
