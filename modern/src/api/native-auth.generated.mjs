@@ -797,15 +797,18 @@ async function signIn(formData) {
     if (status === 429 || authCode.includes("rate_limit")) {
       return { error: "De aanmeldservice ontvangt tijdelijk te veel aanvragen. Probeer over enkele minuten opnieuw.", code: "auth_rate_limited" };
     }
-    if (status >= 500 || /network|fetch failed|timed? out|connection|context canceled/i.test(error?.message || "")) {
+    const message = typeof error.message === "string" ? error.message : "";
+    if (!message.trim() || status >= 500 || /network|fetch failed|timed? out|connection|context canceled/i.test(message)) {
       return unavailable;
     }
-    await notifySecurity("failure", error?.message.includes("Email not confirmed") ? "email_not_confirmed" : error?.message.includes("Invalid login credentials") ? "invalid_credentials" : "auth_failure");
+    const unverifiedEmail = message.includes("Email not confirmed");
+    const invalidCredentials = message.includes("Invalid login credentials");
+    await notifySecurity("failure", unverifiedEmail ? "email_not_confirmed" : invalidCredentials ? "invalid_credentials" : "auth_failure");
     if (requestedPortal === "admin" || requestedPortal === "responsible")
       return { error: "Foute logingegevens of u heeft geen toegang tot deze rol.", code: "invalid_credentials_or_role" };
-    if (error?.message.includes("Email not confirmed"))
+    if (unverifiedEmail)
       return { error: "Verifieer eerst je e-mailadres.", code: "email_not_confirmed" };
-    if (error?.message.includes("Invalid login credentials"))
+    if (invalidCredentials)
       return { error: "Onjuist e-mailadres of wachtwoord.", code: "invalid_credentials" };
     return { error: "Aanmelden mislukt. Probeer opnieuw." };
   }

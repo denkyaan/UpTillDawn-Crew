@@ -597,3 +597,31 @@ test('a late sign-in receipt cannot resume a timed-out form or set a workspace p
  for(let i=0;i<8;i++)await Promise.resolve()
  assert.deepEqual(log.map(([op])=>op),['create','signIn'])
 })
+
+test('sign-in keeps the form retryable when the service omits ordinary rejection details',async t=>{
+ const log=fixture(t,{loginAudit:true,signIn:{data:{user:null},error:{status:400}}})
+ assert.equal((await signIn(loginForm('staff'))).code,'auth_temporarily_unavailable')
+ assert.deepEqual(log.map(([action])=>action),['create','signIn'])
+ assert.equal(fetch.mock.callCount(),0)
+})
+
+for(const [label,details] of [
+ ['a verified provider code',{code:'over_email_send_rate_limit'}],
+ ['the ordinary provider response text',{message:'Email rate limit exceeded'}],
+])test('recovery gives wait instructions without replay for '+label,async t=>{
+ const log=fixture(t,{reset:{error:details}})
+ assert.match((await forgotPassword(emailForm())).error,/Wacht even/)
+ assert.deepEqual(log.map(([op])=>op),['create','reset'])
+})
+
+test('verified account recovery distinguishes an expired link from unavailable verification',async t=>{
+ const log=fixture(t,{getUser:{data:{user:null},error:{status:401}}})
+ assert.match((await updatePassword(passwordForm())).error,/ongeldig of verlopen/)
+ assert.deepEqual(log.map(([op])=>op),['create','getUser'])
+})
+
+test('password update retains the existing session when the provider says the password is unchanged',async t=>{
+ const log=fixture(t,{update:{error:{message:'New password should be different from the old password.'}}})
+ assert.match((await updatePassword(passwordForm())).error,/moet verschillen/)
+ assert.deepEqual(log.map(([op])=>op),['create','getUser','update'])
+})
