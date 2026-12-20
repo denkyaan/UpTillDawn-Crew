@@ -57,3 +57,18 @@ test('server rendering has no installation state or side effect',async()=>{
  assert.doesNotThrow(clearQueuedPwaInstallPrompt)
  assert.deepEqual(readPwaInstallPrompt(),{pending:false,dismissedAt:0})
 })
+
+test('installed-app detection distinguishes browser tabs, display mode, and iOS',async t=>{
+ const {isInstalledPwa}=await load('display-mode')
+ assert.equal(isInstalledPwa(),false,'server rendering')
+ fixture(t)
+ window.navigator={}
+ assert.equal(isInstalledPwa(),false,'browser without matchMedia')
+ window.matchMedia=query=>{assert.equal(query,'(display-mode: standalone)');return {matches:false}}
+ assert.equal(isInstalledPwa(),false,'ordinary browser tab')
+ window.navigator.standalone=true
+ assert.equal(isInstalledPwa(),true,'iOS home-screen app')
+ window.navigator.standalone=false
+ window.matchMedia=()=>({matches:true})
+ assert.equal(isInstalledPwa(),true,'standalone display mode')
+})

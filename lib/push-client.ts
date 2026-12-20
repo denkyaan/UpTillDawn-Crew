@@ -1,6 +1,8 @@
 "use client"
 
 import { activeUiLocale } from "@/lib/locale-preferences"
+import {isInstalledPwa} from "./pwa-install-prompt.ts"
+export {isInstalledPwa} from "./pwa-install-prompt.ts"
 import {pushRuntime,pushStep,pushTimeout} from "./push-request-deadline"
 import {confirmedPushUnreadCount,validPushSubscriptionId} from "./push-security.ts"
 
@@ -31,13 +33,6 @@ function base64UrlToUint8Array(value:string){
   const output=new Uint8Array(raw.length)
   for(let i=0;i<raw.length;i++)output[i]=raw.charCodeAt(i)
   return output
-}
-
-export function isInstalledPwa(){
-  if(typeof window==="undefined")return false
-  const standalone=window.matchMedia?.("(display-mode: standalone)")?.matches===true
-  const iosStandalone=(window.navigator as Navigator&{standalone?:boolean}).standalone===true
-  return standalone||iosStandalone
 }
 
 function isIosDevice(){

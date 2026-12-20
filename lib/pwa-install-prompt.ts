@@ -37,3 +37,10 @@ export function dismissPwaInstallPrompt(now=Date.now()){
   storage(dismissedKey,String(now))
   clearQueuedPwaInstallPrompt()
 }
+
+export function isInstalledPwa(){
+  if(typeof window==="undefined")return false
+  const standalone=window.matchMedia?.("(display-mode: standalone)")?.matches===true
+  const iosStandalone=(window.navigator as Navigator&{standalone?:boolean}).standalone===true
+  return standalone||iosStandalone
+}

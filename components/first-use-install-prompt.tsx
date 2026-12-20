@@ -4,7 +4,6 @@ import {lazy,Suspense,useCallback,useEffect,useRef,useState} from "react"
 import type {InstallMessage} from "./first-use-install-dialog"
 import {createClient} from "@/lib/supabase/crew-client"
 import {useAuth} from "@/lib/providers"
-import {isInstalledPwa} from "@/lib/push-client"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {
   LANGUAGE_APPLIED_EVENT,
@@ -13,6 +12,7 @@ import {
 } from "@/lib/locale-preferences"
 import {
   PWA_INSTALL_PROMPT_EVENT,
+  isInstalledPwa,
   readPwaInstallPrompt,
   dismissPwaInstallPrompt,
   clearQueuedPwaInstallPrompt,

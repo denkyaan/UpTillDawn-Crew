@@ -8,7 +8,6 @@ import {AdminSelectionProvider} from 'main-source/lib/admin-selection-context.ts
 import {LazyPwaRegister} from 'main-source/components/lazy-client-bootstraps.tsx'
 import {WorkspaceContinuity} from 'main-source/components/auth/workspace-continuity.tsx'
 import {Toaster} from 'main-source/components/ui/sonner.tsx'
-import {PushPermissionPrompt} from 'main-source/components/push-permission-prompt.tsx'
 import {FirstUseInstallPrompt} from 'main-source/components/first-use-install-prompt.tsx'
 import {LocaleSync} from '@/components/locale-sync'
 import AppLayout from 'main-source/app/(app)/layout.tsx'
@@ -30,6 +29,8 @@ const AdministrationLayout=lazy(()=>import('main-source/app/(app)/portals/admini
 const PromotionLayout=lazy(()=>import('main-source/app/(app)/portals/promotion/layout.tsx'))
 
 // Save notices are persisted in a cookie until the toaster reads them.
+const PushPermissionPrompt=lazy(()=>import('main-source/components/push-permission-prompt.tsx')
+ .then(module=>({default:module.PushPermissionPrompt})).catch(()=>({default:()=>null})))
 const SaveSuccessToaster=lazy(()=>import('main-source/components/save-success-toaster.tsx').then(module=>({default:module.SaveSuccessToaster})))
 const pages=routes.map(r=>({...r,Page:lazy(r.load)}))
 class Boundary extends Component<{children:ReactNode;reset:()=>void;revision:string},{error:Error|null;revision:string}>{
@@ -116,7 +117,7 @@ function AuthenticatedRoutes(){
 }
 export default function OriginalApplication(){
  return <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange><style>{styles}</style>
-  <AuthProvider><AdminSelectionProvider><WorkspaceContinuity/><LazyPwaRegister/><FirstUseInstallPrompt/><PushPermissionPrompt/><Suspense fallback={null}><SaveSuccessToaster/></Suspense><AuthenticatedRoutes/><Toaster richColors position="top-right"/></AdminSelectionProvider></AuthProvider>
+  <AuthProvider><AdminSelectionProvider><WorkspaceContinuity/><LazyPwaRegister/><FirstUseInstallPrompt/><Suspense fallback={null}><PushPermissionPrompt/></Suspense><Suspense fallback={null}><SaveSuccessToaster/></Suspense><AuthenticatedRoutes/><Toaster richColors position="top-right"/></AdminSelectionProvider></AuthProvider>
   <LocaleSync clientRendered/>
  </ThemeProvider>
 }
