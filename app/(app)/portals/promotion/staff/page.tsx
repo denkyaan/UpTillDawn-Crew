@@ -5,33 +5,47 @@ import {createClient} from "@/lib/supabase/crew-server"
 import {requestUiLocale} from "@/lib/server-locale"
 import {Users} from "lucide-react"
 import {signedDirectoryPhotoUrls} from "@/lib/crew/signed-directory-photo-urls"
+import {requestQueryOnce,withRequestDeadline} from "@/lib/request-deadline"
 
 export const dynamic="force-dynamic"
 type Member={id:string;full_name:string;profile_photo_url:string|null;portal_label:string}
 const copy={
- nl:{heading:"Promotiepersoneel",promotion:"Promotie",events:"Evenementenpersoneel",empty:"Geen goedgekeurde teamleden gevonden.",other:"Andere personeelsleden (ook evenementenrol)",status:"Activiteitsstatus is nog niet beschikbaar."},
- fr:{heading:"Équipe promotion",promotion:"Promotion",events:"Équipe événements",empty:"Aucun membre approuvé.",other:"Autres membres (rôle événementiel)",status:"Le statut de présence n'est pas encore disponible."},
- en:{heading:"Promotion team",promotion:"Promotion",events:"Event staff",empty:"No approved team members found.",other:"Other staff (event role)",status:"Presence status is not available yet."},
- de:{heading:"Promotionsteam",promotion:"Promotion",events:"Eventpersonal",empty:"Keine genehmigten Teammitglieder gefunden.",other:"Weitere Mitarbeitende (Eventrolle)",status:"Anwesenheitsstatus ist noch nicht verfügbar."}
+ nl:{heading:"Promotiepersoneel",promotion:"Promotie",empty:"Geen goedgekeurde teamleden gevonden.",other:"Andere personeelsleden (ook evenementenrol)",unavailable:"Het promotiepersoneel kon niet worden geladen.",retry:"Opnieuw proberen"},
+ fr:{heading:"Équipe promotion",promotion:"Promotion",empty:"Aucun membre approuvé.",other:"Autres membres (rôle événementiel)",unavailable:"Impossible de charger l’équipe promotion.",retry:"Réessayer"},
+ en:{heading:"Promotion team",promotion:"Promotion",empty:"No approved team members found.",other:"Other staff (event role)",unavailable:"The promotion team could not be loaded.",retry:"Try again"},
+ de:{heading:"Promotionsteam",promotion:"Promotion",empty:"Keine genehmigten Teammitglieder gefunden.",other:"Weitere Mitarbeitende (Eventrolle)",unavailable:"Das Promotionsteam konnte nicht geladen werden.",retry:"Erneut versuchen"}
 } as const
+function confirmedMember(value:unknown):value is Member{
+ if(!value||typeof value!=="object")return false
+ const row=value as Partial<Member>
+ return typeof row.id==="string"&&row.id.length>0&&typeof row.full_name==="string"&&
+  (row.portal_label==="promotion"||row.portal_label==="events")&&
+  (row.profile_photo_url===null||typeof row.profile_photo_url==="string")
+}
 export default async function PromotionStaff(){
  const current=await getCurrentUser()
  if(!current)redirect("/login")
  const locale=await requestUiLocale()
  const db=await createClient()
- const {data,error}=await db.rpc("upt_promotion_directory" as never)
- const rows=(error?[]:(data??[])) as Member[]
- // Respect the Workers Free 6-outgoing-connection/50-subrequest caps.
- // Only RLS-authorized promotion-directory photos may be signed; one bounded
- // batch replaces a burst of per-person storage requests on every SSR load.
- const photos=await signedDirectoryPhotoUrls(
+ const rows=await withRequestDeadline(3400,async signal=>{
+  const result=await requestQueryOnce(db.rpc("upt_promotion_directory" as never),signal)
+  signal.throwIfAborted()
+  return result?.error===null&&Array.isArray(result.data)&&result.data.every(confirmedMember)?result.data:null
+ }).catch(()=>null)
+ // Optional RLS-scoped photo batches must not hide a confirmed directory.
+ const photos=rows?await withRequestDeadline(2000,signal=>signedDirectoryPhotoUrls(
   rows,
   (paths,expiresIn)=>db.storage.from("profile-photos").createSignedUrls(paths,expiresIn),
- )
- const groups=[{label:copy[locale].promotion,items:rows.filter(x=>x.portal_label==="promotion")},{label:copy[locale].other,items:rows.filter(x=>x.portal_label==="events")}]
+  signal,
+ )).catch(():Record<string,string>=>({})):{}
+ const text=copy[locale]
+ const groups=rows?.length?[{label:text.promotion,items:rows.filter(x=>x.portal_label==="promotion")},{label:text.other,items:rows.filter(x=>x.portal_label==="events")}]:null
  return <main className="mx-auto max-w-4xl space-y-6 p-4 sm:p-8">
- <header data-no-translate className="space-y-2"><h1 className="flex items-center gap-3 text-2xl font-bold"><Users className="h-6 w-6 text-violet-400"/>{copy[locale].heading}</h1></header>
- {error&&<p role="alert" className="rounded-xl border border-amber-500/50 p-4 text-sm">{copy[locale].empty}</p>}
- <PromotionStaffDirectory key={current.id} groups={groups} photos={photos} locale={locale} empty={copy[locale].empty} userId={current.id}/>
+ <header data-no-translate className="space-y-2"><h1 className="flex items-center gap-3 text-2xl font-bold"><Users className="h-6 w-6 text-violet-400"/>{text.heading}</h1></header>
+ {rows===null?<div className="space-y-2 rounded-xl border border-amber-500/50 p-4 text-sm" data-no-translate>
+  <p role="alert">{text.unavailable}</p>
+  <a className="font-semibold underline" href="/portals/promotion/staff">{text.retry}</a>
+ </div>:groups?<PromotionStaffDirectory key={current.id} groups={groups} photos={photos} locale={locale} empty={text.empty} userId={current.id}/>
+ :<p className="text-sm text-muted-foreground" data-no-translate>{text.empty}</p>}
  </main>
 }

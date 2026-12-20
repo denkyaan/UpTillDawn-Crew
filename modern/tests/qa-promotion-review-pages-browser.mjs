@@ -19,7 +19,7 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,'http://127.0.0.1')
  const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
- const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ const types={js:'application/javascript; charset=utf-8',css:'text/css; charset=utf-8',html:'text/html; charset=utf-8',json:'application/json'}
  try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(resolve(root,'.'+asset)))}
  catch{res.statusCode=404;res.end()}
 })
@@ -123,6 +123,8 @@ try{
      return r.fulfill({status:200,json:mode==='proof'?[null]:[item(1)],headers:{...headers,'content-range':'0-0/1'}})
     if(malformedOnly&&key==='task_assignments')
      return r.fulfill({status:200,json:mode==='assignment'?null:[{id:eventId,task_id:eventId}],headers})
+    if(malformedOnly&&key==='tasks'&&loc.searchParams.get('id')?.startsWith('in.'))
+     return r.fulfill({status:200,json:mode==='title'?{}:[{id:eventId,title:'Verified fixture campaign'}],headers})
     if(malformedOnly&&key==='promotion_reference_media')
      return r.fulfill({status:200,json:mode==='reference'?[null]:[],headers})
     if(malformedOnly&&key==='upt_admin_promotion_discipline_list')
@@ -153,22 +155,25 @@ try{
       nl:'Gegevens konden niet worden geladen.',fr:'Impossible de charger les données.',
       en:'Unable to load records.',de:'Datensätze konnten nicht geladen werden.',
      })[locale]
-     for(const invalid of ['proof','assignment','reference','restriction']){
+     const missingTitle=({nl:'Niet alle taaknamen konden worden geladen.',fr:'Certains noms de tâches n’ont pas pu être chargés.',en:'Some task names could not be loaded.',de:'Einige Aufgabennamen konnten nicht geladen werden.'})[locale]
+     for(const invalid of ['proof','assignment','reference','restriction','title']){
       mode=invalid
       await page.goto(current)
-      const alert=page.getByRole('alert').filter({hasText:warning})
+      const alert=page.getByRole('alert').filter({hasText:invalid==='title'?missingTitle:warning}).first()
       await alert.waitFor()
       if(invalid!=='proof')await page.getByText('Fictional evidence 1',{exact:true}).waitFor()
       if(invalid!=='restriction')await page.getByText(/^(Strikes|Avertissements|Verwarnungen): 1\b/).waitFor()
-      const retryList=alert.locator('xpath=..').getByRole('link',{name:retry,exact:true})
+      const retryList=page.locator('main').getByRole('link',{name:retry,exact:true})
+      assert.equal(await retryList.count(),1)
       assert.equal(await retryList.getAttribute('href'),path+'?reviewPage=2')
       mode='ready'
       await tap(retryList)
       await alert.waitFor({state:'hidden'})
+      if(invalid==='title')await page.getByText('Verified fixture campaign',{exact:true}).waitFor()
       await page.getByText('Fictional evidence 1',{exact:true}).waitFor()
       assert.equal(page.url(),current)
      }
-     console.log('PASS malformed evidence, assignment, reference and restriction recovery',path,locale,mobile?'mobile':'desktop')
+     console.log('PASS malformed evidence, assignment, reference, restriction and title recovery',path,locale,mobile?'mobile':'desktop')
      continue
     }
     if(visualOnly){
@@ -191,7 +196,7 @@ try{
      if(signingOnly){
       const row=page.getByText('Fictional evidence 1',{exact:true})
       const note=page.getByRole('alert').filter({hasText:signingCopy[locale]})
-      const retryMedia=note.locator('xpath=..').getByRole('link',{name:retry,exact:true})
+      const retryMedia=page.locator('main').getByRole('link',{name:retry,exact:true})
       const proofLink=page.locator('a[href*="'+proof+'"]')
       const healthyReference=row.locator('xpath=ancestor::li[1]').locator('a[href*="'+fast+'"]')
       await row.waitFor()
@@ -288,7 +293,9 @@ try{
     await queue.getByRole('alert').waitFor()
     assert.equal(await queue.getByText('PRIVATE diagnostic').count(),0)
     mode='ready'
-    await tap(queue.getByRole('link',{name:retry,exact:true}))
+    const retryQueue=page.locator('main').getByRole('link',{name:retry,exact:true})
+    assert.equal(await retryQueue.count(),1)
+    await tap(retryQueue)
     await queue.getByText('Fictional evidence 51',{exact:true}).waitFor()
     assert.equal(page.url(),origin+pageTwo)
     assert.equal(await queue.getByText('Fictional evidence 1',{exact:true}).count(),0)
