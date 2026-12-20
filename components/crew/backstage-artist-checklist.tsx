@@ -63,6 +63,24 @@ function replaceRow<T>(items:T[],value:T,identity:(item:T)=>string):T[]{
     ?items.map(item=>identity(item)===identity(value)?value:item):[...items,value]
 }
 
+function HospitalityField({id,name,label,help,confirmed}:{
+  id:string;name:string;label:string;help:string;confirmed:string|null
+}){
+  const saved=confirmed??''
+  const [draft,setDraft]=useState<string|null>(null)
+  useEffect(()=>{
+    // Once the live row confirms this value, follow later updates again.
+    setDraft(current=>current?.trim()===saved?null:current)
+  },[saved])
+  return <div data-no-translate className="grid gap-1">
+    <label htmlFor={id}>{label}</label>
+    <textarea id={id} name={name} aria-describedby={id+'-help'} maxLength={3000} value={draft??saved}
+      onChange={event=>setDraft(event.currentTarget.value===saved?null:event.currentTarget.value)}
+      className="min-h-20 rounded-lg border bg-background p-2"/>
+    <small id={id+'-help'}>{help}</small>
+  </div>
+}
+
 export function BackstageArtistChecklist({
   eventId,
   artists,
@@ -299,16 +317,10 @@ export function BackstageArtistChecklist({
           <summary className="cursor-pointer text-sm font-semibold">Hospitality aanpassen</summary>
           <form action={setArtistHospitality} className="mt-3 grid gap-2">
             <input type="hidden" name="entry_id" value={artist.id}/>
-            <div data-no-translate className="grid gap-1">
-              <label htmlFor={artist.id+'-drinks'}>{hospitalityFields[locale][0]}</label>
-              <textarea id={artist.id+'-drinks'} name="drinks" aria-describedby={artist.id+'-drinks-help'} maxLength={3000} defaultValue={row.drinks||''} className="min-h-20 rounded-lg border bg-background p-2"/>
-              <small id={artist.id+'-drinks-help'}>{hospitalityFields[locale][1]}</small>
-            </div>
-            <div data-no-translate className="grid gap-1">
-              <label htmlFor={artist.id+'-notes'}>{hospitalityFields[locale][2]}</label>
-              <textarea id={artist.id+'-notes'} name="hospitality_notes" aria-describedby={artist.id+'-notes-help'} maxLength={3000} defaultValue={row.hospitality_notes||''} className="min-h-20 rounded-lg border bg-background p-2"/>
-              <small id={artist.id+'-notes-help'}>{hospitalityFields[locale][3]}</small>
-            </div>
+            <HospitalityField id={artist.id+'-drinks'} name="drinks" label={hospitalityFields[locale][0]}
+              help={hospitalityFields[locale][1]} confirmed={row.drinks}/>
+            <HospitalityField id={artist.id+'-notes'} name="hospitality_notes" label={hospitalityFields[locale][2]}
+              help={hospitalityFields[locale][3]} confirmed={row.hospitality_notes}/>
             <button className="rounded-lg border px-3 py-2 font-bold">HOSPITALITY OPSLAAN</button>
           </form>
         </details>}

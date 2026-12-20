@@ -38,13 +38,13 @@ try{
 
  const fieldNames={nl:['Drank voor artiest','Backstage- en hospitalitynotities'],fr:['Boissons pour l’artiste','Notes d’accueil en coulisses'],en:['Drinks for the artist','Backstage hospitality notes'],de:['Getränke für den Künstler','Notizen zur Backstage-Betreuung']}
  const words={nl:"Artiestenstatus opnieuw ophalen",en:"Refresh artist status",fr:"Actualiser le statut des artistes",de:"Künstlerstatus aktualisieren"}
- const event="7daecb13-45cc-4689-a306-3fcf7152c9e6",rowId="c4ca44da-88b6-44d5-aa60-57ab23577d99"
+ const event="7daecb13-45cc-4689-a306-3fcf7152c9e6",rowId="c4ca44da-88b6-44d5-aa60-57ab23577d99",workplaceId="829d120d-7f6a-4b2d-8fe1-0359edd29fa7"
  const eventRow={id:event,name:"QA Backstage Event",status:"active",start_at:"2026-01-01T00:00:00Z",end_at:"2027-01-01T00:00:00Z"}
  for(const [locale,retry] of Object.entries(words))for(const mobile of [false,true]){
   const ctx=await browser.newContext({locale,serviceWorkers:"block",viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:"sb-127-auth-token",value:"base64-"+encode(session),url:origin},{name:"uptilldawn-language",value:locale,url:origin}])
-   let backstageSocket,topic,guestChange,joinRef,tracked=[],updates=[],checklistReads=0
+   let backstageSocket,topic,guestChange,checklistChange,joinRef,tracked=[],updates=[],checklistReads=0
    const row={id:rowId,event_id:event,name:"Fixture Artist",entry_type:"artist",spots_total:3,spots_checked_in:0,notes:null,source:"manual",source_document_name:null,last_checked_in_at:null,arrival_notified_at:null,is_active:true}
    const checklist={guestlist_entry_id:rowId,event_id:event,drinks:null,hospitality_notes:null,drinks_ready:false,artist_received:false,drinks_ready_at:null,artist_received_at:null}
    await ctx.routeWebSocket('**/*',ws=>{
@@ -56,6 +56,7 @@ try{
       const changes=(m.payload.config.postgres_changes??[]).map((filter,i)=>({...filter,id:i+1}))
       if(m.topic.includes("backstage-artists")){
        backstageSocket=ws;topic=m.topic;joinRef=m.join_ref;guestChange=changes.find(x=>x.table==="event_guestlist_entries")?.id
+       checklistChange=changes.find(x=>x.table==="artist_backstage_checklists")?.id
       }
       const payload={status:"ok",response:{postgres_changes:changes}}
       ws.send(JSON.stringify(m.array?[m.join_ref,m.ref,m.topic,"phx_reply",payload]:{topic:m.topic,event:"phx_reply",payload,ref:m.ref}))
@@ -93,7 +94,7 @@ try{
     let json=key==="upt_current_session_context"||key==="upt_current_profile"?[profile]:loc.pathname==="/auth/v1/user"?actor:key==="upt_chat_unread_total"||key==="upt_notification_badge_count"?0:[]
     if(key==="upt_is_admin")json=malformed
     if(key==="events")json=[eventRow]
-    if(key==="responsible_assignments")json=[{event_id:event,user_id:actorId}]
+    if(key==="responsible_assignments")json=[{event_id:event,user_id:actorId,workplace_id:workplaceId}]
     if(key==="event_guestlist_entries"){
      if(loc.searchParams.get("entry_type")==="eq.artist")tracked.push(Object.fromEntries(loc.searchParams))
      json=[row]
@@ -150,11 +151,20 @@ try{
      const field=page.getByRole('textbox',{name,exact:true})
      await field.waitFor()
      await field.fill('Fictieve invoer')
-     assert.equal(await field.inputValue(),'Fictieve invoer')
+     if(index===1)await field.fill('') // Cleared back to the last confirmed value.
      const helpId=await field.getAttribute('aria-describedby')
      assert.match(helpId||'',new RegExp(index===0?'-drinks-help$':'-notes-help$'))
      assert.ok((await page.locator('[id="'+helpId+'"]').textContent()).trim().length>20)
     }
+    const drinksField=page.getByRole('textbox',{name:fieldNames[locale][0],exact:true})
+    const notesField=page.getByRole('textbox',{name:fieldNames[locale][1],exact:true})
+    assert.ok(checklistChange,'real compiled socket must subscribe to scoped artist backstage checklists')
+    const update={schema:'public',table:'artist_backstage_checklists',commit_timestamp:'2026-12-07T06:00:00Z',eventType:'UPDATE',type:'UPDATE',columns:[],record:{...checklist,drinks:'Water aan de inkom',hospitality_notes:'Nieuwe toelichting vanaf de inkom'},old_record:{...checklist},errors:null}
+    Object.assign(checklist,update.record)
+    backstageSocket.send(JSON.stringify([joinRef,null,topic,'postgres_changes',{ids:[checklistChange],data:update}]))
+    await page.locator('article p').filter({hasText:update.record.hospitality_notes}).waitFor()
+    assert.equal(await notesField.inputValue(),update.record.hospitality_notes,'an untouched field must reflect the latest confirmed notes')
+    assert.equal(await drinksField.inputValue(),'Fictieve invoer','a live update must not overwrite an in-progress edit')
    }
    const readsBefore=checklistReads
    await tap(drinks)
