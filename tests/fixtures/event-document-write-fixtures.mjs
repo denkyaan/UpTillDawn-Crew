@@ -168,7 +168,8 @@ function fixture(createClient,mode,hold){
    calls.push(['register'])
    if(!['missing','lookup-error'].includes(mode))row={id:receipt,event_id:scope.p_event,workplace_id:scope.p_workplace,uploaded_by:actor,
     storage_path:scope.p_storage_path,kind:scope.p_kind,audience:scope.p_audience,title:scope.p_title,
-    file_name:scope.p_file_name,file_size_bytes:scope.p_file_size_bytes,is_active:true}
+    file_name:scope.p_file_name,file_size_bytes:scope.p_file_size_bytes,is_active:true,
+    description:scope.p_description||null,mime_type:scope.p_mime_type,offline_critical:scope.p_offline_critical===true}
    if(mode==='ok')return Response.json(receipt)
    if(mode==='nil-receipt'||mode==='nil-lookup')return Response.json(noId)
    if(mode==='broken-response')return Response.json({unexpected:true})

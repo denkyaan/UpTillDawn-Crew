@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
+import {ContractArchiveReadUnavailable} from '../lib/administration/contract-archive.ts'
 
 const source=new URL('../app/(app)/portals/administration/modules/artists/[id]/agreement/archive/[versionId]/route.ts',import.meta.url).href
 const deps={
@@ -45,15 +46,15 @@ async function fixture(options,verify){
  }
  globalThis.artistArchiveFixture={
   identity(){steps.push('identity');return options.stall==='identity'?new Promise(()=>{}):options.actor===undefined?actor:options.actor},
-  client(){steps.push('client');return db},
+  client(){steps.push('client');return options.client?options.client(db):db},
   download(actual,client,signal){
    assert.equal(actual,path);assert.equal(client,db);signals.download=signal;steps.push('download')
-   return options.stall==='download'?new Promise(()=>{}):Uint8Array.from([1,2,3])
+   return options.stall==='download'?new Promise(()=>{}):options.download?options.download(signal):Uint8Array.from([1,2,3])
   }
  }
  const controller=new AbortController()
  const request=new Request('https://fixture.invalid/?path='+encodeURIComponent(options.path??path),{signal:controller.signal})
- try{await verify({run:()=>GET(request,{params:Promise.resolve({id,versionId})}),steps,signals,controller})}
+ try{await verify({run:()=>GET(request,{params:Promise.resolve(options.params??{id,versionId})}),steps,signals,controller})}
  finally{delete globalThis.artistArchiveFixture}
 }
 
@@ -125,4 +126,77 @@ test('Artist archive times out a stalled approved record read and cancels that t
   assert.deepEqual(steps,['identity','client','assignment','version'])
   assert.equal(signals.version.aborted,true)
  })
+})
+
+test('Original archive requires the exact selected booking version, and invalid or closed documents do not open storage',async()=>{
+ for(const [options,stepsExpected] of [
+  [{params:{id:'booking not selected',versionId}},[]],
+  [{params:{id,versionId:'version not yet assigned'}},[]],
+  [{version:{data:{...version,id},error:null}},['identity','client','assignment','version']],
+  [{version:{data:{...version,approved_at:null},error:null}},['identity','client','assignment','version']],
+  [{version:{data:null,error:{code:'42501'}}},['identity','client','assignment','version']],
+  [{path:path.replace('/v3/','/v2/')},['identity','client','assignment','version']],
+  [{path:path.replace(versionId,id)},['identity','client','assignment','version']],
+  [{path:path.replace(/\.pdf$/,'.xml')},['identity','client','assignment','version']],
+ ]){
+  await fixture(options,async({run,steps})=>{
+   await assert.rejects(run(),{message:'notFound'})
+   assert.deepEqual(steps,stepsExpected)
+  })
+ }
+})
+
+test('Original archived contracts handle routine expired account state and unavailable office access without querying the dossier',async()=>{
+ for(const [options,location,stepsExpected] of [
+  [{actor:null},'/login',['identity']],
+  [{actor:{...actor,approved:false}},'/portals',['identity']],
+  [{actor:{...actor,account_blocked:true}},'/portals',['identity']],
+  [{assignment:{data:[{...allowed,approved:false}],error:null}},'/portals',['identity','client','assignment']],
+  [{assignment:{data:[{...allowed,revoked_at:'2026-03-01T10:00:00Z'}],error:null}},'/portals',['identity','client','assignment']],
+ ]){
+  await fixture(options,async({run,steps})=>{
+   await assert.rejects(run(),{message:'redirect',path:location})
+   assert.deepEqual(steps,stepsExpected)
+  })
+ }
+ await fixture({assignment:{data:[allowed],error:{code:'PGRST000'}}},async({run,steps})=>{
+  const response=await run()
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{error:'access_unavailable'})
+  assert.deepEqual(steps,['identity','client','assignment'])
+ })
+})
+
+test('Original archive represents failed downloads without a public URL and ignores late local setup or storage after navigation',async()=>{
+ for(const [read,status,text] of [
+  [()=>{throw new ContractArchiveReadUnavailable()},503,'Contract archive temporarily unavailable'],
+  [()=>{throw new Error('Storage object no longer exists')},404,'Contract archive unavailable'],
+ ]){
+  await fixture({download:read},async({run,steps})=>{
+   const response=await run()
+   assert.equal(response.status,status)
+   assert.equal(await response.text(),text)
+   assert.equal(response.headers.get('content-disposition'),null)
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+   assert.deepEqual(steps,['identity','client','assignment','version','download'])
+  })
+ }
+ for(const stage of ['client','download']){
+  const entered=Promise.withResolvers(),pending=Promise.withResolvers()
+  let captured
+  const pause=value=>{captured=value;entered.resolve();return pending.promise}
+  await fixture({[stage]:pause},async({run,steps,controller})=>{
+   const report=run()
+   await entered.promise
+   controller.abort()
+   try{
+    const response=await report
+    assert.equal(response.status,503)
+    assert.equal(response.headers.get('content-disposition'),null)
+    assert.deepEqual(await response.json(),{error:stage==='client'?'access_unavailable':'contract_read_unavailable'})
+   }finally{pending.resolve(stage==='client'?captured:new Uint8Array([1,2,3]))}
+   await new Promise(setImmediate)
+   assert.deepEqual(steps,stage==='client'?['identity','client']:['identity','client','assignment','version','download'])
+  })
+ }
 })

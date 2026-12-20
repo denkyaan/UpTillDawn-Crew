@@ -704,3 +704,33 @@ test('Bar and Merch refresh publish only a complete current-shift inventory with
   ...Array(8).fill(['bar',scope.workSessionId]),...Array(8).fill(['merch',scope.workSessionId]),
  ])
 })
+
+test('operational register retains read-only recovery when optional receipt metadata is invalid',async()=>{
+ const requested={...ref,station:'bar'}
+ const historical={...requested,receiptId:id(15),redeemedHalfUnits:4,
+  lines:[{tileId:id(7),label:'Fixture lemonade',quantity:2,unitHalfUnits:2}]}
+ const calls=[]
+ let value=historical
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  calls.push(args.p_command)
+  return {receipt:value,closure:null}
+ }},async({call})=>{
+  const fetchReceipt=()=>call('receipt?'+new URLSearchParams(requested))
+  for(const patch of [
+   {tariffRevision:'2'},{originalCents:0.5},{recordedAt:''},{recordedAt:'2026-04-31T12:53:00Z'},
+   {recordedAt:'2026-12-20T24:00:00Z'},{receivedHalfPieces:{value:0}},
+  ]){
+   value={...historical,...patch}
+   const refused=await fetchReceipt()
+   assert.equal(refused.status,503,JSON.stringify(patch))
+   assert.deepEqual(await refused.json(),{status:'unavailable'})
+  }
+  for(const recordedAt of ['2032-02-29T23:59:59.999999Z','2026-12-20T13:14:00+01:00']){
+   value={...historical,recordedAt}
+   const verified=await fetchReceipt()
+   assert.equal(verified.status,200)
+   assert.deepEqual(await verified.json(),{status:'found',receipt:value})
+  }
+ })
+ assert.deepEqual(calls,Array(8).fill('receipt'))
+})

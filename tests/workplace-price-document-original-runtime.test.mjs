@@ -53,7 +53,8 @@ function setup(t,{mode='ok',post=event,role='admin',lookup}={}){
      const a=writes[0]
      return ok(mode==='read'?{id:doc,event_id:event,workplace_id:workplace,uploaded_by:owner,
       storage_path:a.p_storage_path,kind:a.p_kind,audience:a.p_audience,title:a.p_title,file_name:a.p_file_name,
-      file_size_bytes:a.p_file_size_bytes,is_active:true}:null)
+      file_size_bytes:a.p_file_size_bytes,is_active:true,description:a.p_description||null,
+      mime_type:a.p_mime_type,offline_critical:a.p_offline_critical===true}:null)
     },
    }
    return q

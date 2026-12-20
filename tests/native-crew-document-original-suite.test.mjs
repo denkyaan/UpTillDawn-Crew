@@ -48,7 +48,8 @@ function fixture({role='admin',upload=ok({}),save=ok(documentId),observe}={}){
      const {p_event:event_id,p_workplace:workplace_id,p_storage_path:storage_path,p_kind:kind,
       p_audience:audience,p_title:title,p_file_name:file_name,p_file_size_bytes:file_size_bytes}=saved
      const expected={id:documentId,event_id,workplace_id,storage_path,kind,audience,title,file_name,file_size_bytes,
-      uploaded_by:actor,is_active:true}
+      uploaded_by:actor,is_active:true,description:saved.p_description||null,
+      mime_type:saved.p_mime_type,offline_critical:saved.p_offline_critical===true}
      return observe?observe(expected):ok(expected)
     },
    }
@@ -115,6 +116,8 @@ test('Original native crew recovers a lost document receipt only after an exact 
    [row=>ok(row),true],[()=>ok(null),false],[row=>ok({...row,is_active:false}),false],
    [row=>ok({...row,title:'Previous plan'}),false],[row=>ok({...row,audience:'admin'}),false],
    [row=>ok({...row,file_size_bytes:row.file_size_bytes+1}),false],
+   [row=>ok({...row,description:null}),false],[row=>ok({...row,mime_type:'text/plain'}),false],
+   [row=>ok({...row,offline_critical:!row.offline_critical}),false],
    [row=>ok({...row,workplace_id:workplaceId?null:workplace}),false],[offline,false],
   ]){
    const f=fixture({save:offline,observe})
@@ -136,5 +139,17 @@ test('Original native crew recovers a lost document receipt only after an exact 
   const [status,packet]=await submit(f)
   assert.deepEqual([status,packet.code],[409,'document_unconfirmed'])
   assert.deepEqual(f.calls.map(([operation])=>operation),['upload'])
+ }
+})
+
+test('Original document recovery confirms SQL NULL for a blank description, never an old empty-string value',async()=>{
+ for(const persisted of [null,'','Previously saved description']){
+  const f=fixture({save:offline,observe:row=>ok({...row,description:persisted})})
+  const [status,packet]=await submit(f,'createEventDocument',{...fields,description:'   '})
+  assert.equal(f.calls[1][1].p_description,'')
+  assert.deepEqual(f.calls.map(([operation])=>operation),['upload','metadata','observe'])
+  assert.equal(status,persisted===null?200:409)
+  if(persisted===null)assert.equal(packet.refresh,true)
+  else assert.equal(packet.code,'document_unconfirmed')
  }
 })

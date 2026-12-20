@@ -72,8 +72,9 @@ export async function confirmUploadedEventDocument(
  }catch{/* The transaction may have committed even if the response was lost. */}
 
  const expectedWorkplace=args.p_workplace??null
+ const expectedDescription=(args.p_description??'').replace(/^ +| +$/g,'')||null
  try{
-  const query=db.from('event_documents').select('id,event_id,workplace_id,uploaded_by,storage_path,kind,audience,title,file_name,file_size_bytes,is_active')
+  const query=db.from('event_documents').select('id,event_id,workplace_id,uploaded_by,storage_path,kind,audience,title,description,file_name,mime_type,file_size_bytes,offline_critical,is_active')
    .eq('event_id',args.p_event).eq('uploaded_by',actor).eq('storage_path',args.p_storage_path)
   const {data,error}=await withRequestDeadline(6000,signal=>
    (expectedWorkplace===null?query.is('workplace_id',null):query.eq('workplace_id',expectedWorkplace))
@@ -83,7 +84,9 @@ export async function confirmUploadedEventDocument(
      row.event_id===args.p_event&&row.workplace_id===expectedWorkplace&&
      row.uploaded_by===actor&&row.storage_path===args.p_storage_path&&
      row.kind===args.p_kind&&row.audience===args.p_audience&&row.title===args.p_title&&
-     row.file_name===args.p_file_name&&row.file_size_bytes===args.p_file_size_bytes)return
+     row.description===expectedDescription&&row.mime_type===args.p_mime_type&&
+     row.file_name===args.p_file_name&&row.file_size_bytes===args.p_file_size_bytes&&
+     row.offline_critical===(args.p_offline_critical??false))return
  }catch{/* No further write or cleanup after an uncertain result. */}
  throw new EventDocumentUnconfirmed()
 }

@@ -6,9 +6,10 @@ const id='30000000-0000-4000-8000-000000000001'
 const event='30000000-0000-4000-8000-000000000002'
 const actor='30000000-0000-4000-8000-000000000003'
 const args={p_event:event,p_storage_path:actor+'/document/fixture.txt',p_kind:'technical',p_audience:'employee',
- p_title:'Fictitious list',p_file_name:'fixture.txt',p_file_size_bytes:3}
+ p_title:'Fictitious list',p_file_name:'fixture.txt',p_file_size_bytes:3,p_mime_type:'text/plain'}
 const row={id,event_id:event,uploaded_by:actor,workplace_id:null,storage_path:args.p_storage_path,kind:args.p_kind,
- audience:args.p_audience,title:args.p_title,file_name:args.p_file_name,file_size_bytes:3,is_active:true}
+ audience:args.p_audience,title:args.p_title,file_name:args.p_file_name,file_size_bytes:3,is_active:true,
+ description:null,mime_type:'text/plain',offline_critical:false}
 
 function lookup(load){
  let reads=0,signal

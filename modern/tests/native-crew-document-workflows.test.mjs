@@ -40,7 +40,8 @@ function fixture({lead=false,missingReceipt=false,lookupFound=false,lookupChange
      const args=changes.at(-1)[1]
      return {data:lookupFound?{
       id:doc,event_id:event,workplace_id:args.p_workplace,uploaded_by:actor,storage_path:args.p_storage_path,
-      kind:args.p_kind,audience:args.p_audience,title:args.p_title,file_name:args.p_file_name,file_size_bytes:args.p_file_size_bytes,is_active:true,...lookupChange,
+      kind:args.p_kind,audience:args.p_audience,title:args.p_title,file_name:args.p_file_name,file_size_bytes:args.p_file_size_bytes,is_active:true,
+      description:args.p_description||null,mime_type:args.p_mime_type,offline_critical:args.p_offline_critical===true,...lookupChange,
      }:null,error:null}
     }
    };return q
@@ -101,6 +102,10 @@ test('price-list metadata recovery requires a current, exact copy of the just-up
   ['earlier title',{title:'Prijslijst · vorige editie'},409],
   ['earlier filename',{file_name:'vorige-edition.csv'},409],
   ['older file content length',{file_size_bytes:file.size-1},409],
+  ['older file type',{mime_type:'text/plain'},409],
+  ['stale multilingual document description',{description:'Vorige prijslijst'},409],
+  ['file not available offline',{offline_critical:false},409],
+  ['unconfirmed offline flag',{offline_critical:undefined},409],
  ]){
   const f=fixture({lead:true,missingReceipt:true,lookupFound:true,lookupChange})
   const response=await run(f,'createPriceListDocument',{event_id:event,workplace_id:workplace,workplace_name:'Bar drank',document:file})
@@ -156,4 +161,18 @@ test('the event document form requires an actual nonempty file and corrected det
  assert.equal(result.status,200)
  assert.equal(f.changes[1][1].p_offline_critical,true)
  assert.equal(f.changes[1][1].p_description,'Read at entry')
+})
+
+test('Worker recovery requires a confirmed null for an intentionally blank document description',async()=>{
+ for(const description of [null,'','Previous revision']){
+  const f=fixture({missingReceipt:true,lookupFound:true,lookupChange:{description}})
+  const result=await run(f,'createEventDocument',{event_id:event,kind:'crew',audience:'employee',
+   title:'Fixture briefing',description:'   ',document:file})
+  assert.equal(result.status,description===null?200:409)
+  assert.deepEqual(f.changes.map(([action])=>action),['upload','create'])
+  assert.equal(f.changes[1][1].p_description,'')
+  assert.equal(f.reads.length,1)
+  if(description===null)assert.equal((await result.json()).refresh,true)
+  else assert.equal((await result.json()).code,'document_unconfirmed')
+ }
 })
