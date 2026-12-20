@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {guestlistCounts,guestlistDisplayRows,guestlistEntryObservation,guestlistEntryList,guestlistMatchesQuery,guestlistTypeLabel} from '../lib/guestlist-entry-observation.ts'
+import {guestlistCounts,guestlistDisplayRows,guestlistEntryObservation,guestlistEntryList,guestlistMatchesQuery,guestlistSnapshot,guestlistTypeLabel} from '../lib/guestlist-entry-observation.ts'
 
 const event='6cc7a796-6437-400c-bd2f-dc7ba9fc40a2'
 const entry={id:'2ffaf986-e019-4f75-b76a-55df07cfff0c',event_id:event,name:'Fixture visitor',entry_type:'guest',
@@ -58,4 +58,13 @@ test('entrance order and filters retain only the hidden guest rows with open edi
  assert.deepEqual(show('complete'),[['zc',true]])
  assert.deepEqual(show('open','cote jardin',['aa']),[['aa',false],['ag',true]])
  assert.deepEqual(show('open','no match',['new-id','zc']),[['zc',false]])
+})
+
+test('a guestlist snapshot replaces a previous observation only when the exact total and event are confirmed',()=>{
+ assert.deepEqual(guestlistSnapshot([entry],event,1),[entry])
+ assert.deepEqual(guestlistSnapshot([],event,0),[])
+ for(const [data,count] of [[[],null],[[],'0'],[[entry],0],[[entry],2],[[entry,entry],2],
+  [[{...entry,event_id:'another event'}],1],[null,0]]){
+  assert.equal(guestlistSnapshot(data,event,count),null)
+ }
 })

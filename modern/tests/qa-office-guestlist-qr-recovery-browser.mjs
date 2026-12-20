@@ -94,8 +94,6 @@ try{
    assert.equal(writes,0)
    console.log('PASS unavailable guestlist is not empty and recovers on the same event',locale,mobile?'mobile':'desktop')
 
-   await evidence?.finish(page)
-   await evidence?.start(page)
    readMode='empty'
    await page.goto(target,{waitUntil:'domcontentloaded'})
    await zeros.first().waitFor()
@@ -104,8 +102,6 @@ try{
    assert.equal(writes,0)
    console.log('PASS a verified empty list still shows zero',locale,mobile?'mobile':'desktop')
 
-   await evidence?.finish(page)
-   await evidence?.start(page)
    const qrTarget=site+'/q/fixture-inventory'
    await page.goto(qrTarget,{waitUntil:'domcontentloaded'})
    const words=qrAttendanceCopy[locale]
@@ -114,14 +110,10 @@ try{
    assert.equal(await again.getAttribute('href'),'/q/fixture-inventory')
    assert.equal(page.url(),qrTarget)
    assert.ok(qrReads>=1)
-   await evidence?.finish(page)
-   await evidence?.start(page)
    qrMode='ready'
    if(mobile)await again.tap();else await again.click()
    await page.waitForURL(site+'/inventory')
    assert.equal(writes,0)
-   await evidence?.finish(page)
-   await evidence?.start(page)
    qrMode='missing'
    await page.goto(qrTarget,{waitUntil:'domcontentloaded'})
    await page.waitForURL(site+'/qr')

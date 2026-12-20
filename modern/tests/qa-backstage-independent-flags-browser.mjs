@@ -45,7 +45,7 @@ try{
   const ctx=await browser.newContext({locale,serviceWorkers:"block",viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:"sb-127-auth-token",value:"base64-"+encode(session),url:origin},{name:"uptilldawn-language",value:locale,url:origin}])
-   let backstageSocket,topic,guestChange,checklistChange,joinRef,entrance,tracked=[],updates=[],checklistReads=0
+   let backstageSocket,topic,guestChange,checklistChange,joinRef,entrance,tracked=[],updates=[],checklistReads=0,listReads=0,listPartial=false
    const row={id:rowId,event_id:event,name:"Élodie Noël",entry_type:"artist",spots_total:3,spots_checked_in:0,notes:null,source:"manual",source_document_name:null,last_checked_in_at:null,arrival_notified_at:null,is_active:true}
    const checklist={guestlist_entry_id:rowId,event_id:event,drinks:null,hospitality_notes:null,drinks_ready:false,artist_received:false,drinks_ready_at:null,artist_received_at:null}
    await ctx.routeWebSocket('**/*',ws=>{
@@ -101,6 +101,10 @@ try{
     if(key==="responsible_assignments")json=[{event_id:event,user_id:actorId,workplace_id:workplaceId}]
     if(key==="event_guestlist_entries"){
      if(loc.searchParams.get("entry_type")==="eq.artist")tracked.push(Object.fromEntries(loc.searchParams))
+     if(loc.searchParams.get('select')?.includes('source_document_name')&&r.request().headers().prefer?.includes('count=exact')){
+      listReads++
+      if(listPartial)headers['content-range']='0-0/2'
+     }
      json=[row]
     }
     if(key==="artist_backstage_checklists"){
@@ -199,6 +203,30 @@ try{
     assert.equal(await entry.locator('details').getAttribute('open'),'','searching for another guest must not close an in-progress editor')
     assert.equal(await name.inputValue(),'Naam in bewerking','a search must not discard an unsaved guestlist edit')
     assert.equal(await notes.inputValue(),next.notes,'confirmed fields must remain current after clearing search')
+    const firstChannel=entrance
+    row.notes='Bevestigd tijdens de verbindingsonderbreking'
+    row.spots_total=6
+    firstChannel.ws.close({code:1012,reason:'synthetic reconnect'})
+    await entry.locator('p').filter({hasText:row.notes}).waitFor()
+    assert.notEqual(entrance.ws,firstChannel.ws)
+    assert.equal(await spots.inputValue(),'6','reconnecting must update missed seat changes')
+    assert.equal(await name.inputValue(),'Naam in bewerking','checking a missed update may not erase a local edit')
+    const secondChannel=entrance,beforePartial=listReads
+    listPartial=true
+    row.spots_total=7
+    row.notes='Bevestigd na het opnieuw ophalen'
+    secondChannel.ws.close({code:1012,reason:'synthetic partial snapshot'})
+    for(let i=0;i<60&&listReads===beforePartial;i++)await page.waitForTimeout(100)
+    assert.ok(listReads>beforePartial,'reconnect must attempt one scoped snapshot')
+    const stale=page.locator('[data-guestlist-live-status="unavailable"]')
+    await stale.waitFor()
+    assert.equal(await spots.inputValue(),'6','an incomplete snapshot must not replace the last confirmed row')
+    listPartial=false
+    await tap(stale.getByRole('button'))
+    await entry.locator('p').filter({hasText:row.notes}).waitFor()
+    assert.equal(await spots.inputValue(),'7')
+    assert.equal(await stale.count(),0)
+
 
    }
    const readsBefore=checklistReads

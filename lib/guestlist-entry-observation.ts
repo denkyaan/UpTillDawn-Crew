@@ -62,3 +62,9 @@ export function guestlistEntryList(value:unknown,eventId:string):GuestlistEntry[
  }
  return entries
 }
+
+/** An exact response count distinguishes a complete list from truncated rows. */
+export function guestlistSnapshot(data:unknown,eventId:string,count:unknown){
+ const entries=guestlistEntryList(data,eventId)
+ return entries&&entries.length===count?entries:null
+}

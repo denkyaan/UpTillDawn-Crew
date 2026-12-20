@@ -1,14 +1,15 @@
 'use client'
 
-import { useEffect,useMemo,useRef,useState } from 'react'
+import { useCallback,useEffect,useMemo,useRef,useState } from 'react'
 import { createClient } from '@/lib/supabase/crew-client'
 import { humanizeAppError } from '@/lib/client-error-message'
 import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '@/lib/locale-preferences'
-import { requestTimeoutMs, type RequestClass } from '@/lib/request-timeout-policy'
+import { requestTimeoutMs } from '@/lib/request-timeout-policy'
+import { withRequestDeadline } from '@/lib/request-deadline'
 import { removeGuestlistEntry,updateGuestlistEntry } from '@/lib/actions/guestlist'
 import {useConfirmedFieldDraft} from './use-confirmed-field-draft'
 
-import {guestlistCounts as validCounts,guestlistDisplayRows,guestlistEntryObservation,guestlistTypeLabel,type GuestlistEntry,type GuestlistFilter} from '@/lib/guestlist-entry-observation'
+import {guestlistCounts as validCounts,guestlistDisplayRows,guestlistEntryObservation,guestlistSnapshot,guestlistTypeLabel,type GuestlistEntry,type GuestlistFilter} from '@/lib/guestlist-entry-observation'
 
 type Unconfirmed = { previous: number; expected: number; state: 'unknown' | 'unavailable' | 'same' | 'concurrent'; verified?:number }
 
@@ -57,18 +58,12 @@ function GuestlistEditForm({entry,locale}:{entry:GuestlistEntry;locale:Supported
   </form>
 }
 
-async function bounded<T>(kind:RequestClass,start:(signal:AbortSignal)=>PromiseLike<T>):Promise<T>{
-  const controller=new AbortController()
-  let timer:ReturnType<typeof setTimeout>|undefined
-  try{
-    return await Promise.race([
-      Promise.resolve(start(controller.signal)),
-      new Promise<never>((_,reject)=>{
-        timer=setTimeout(()=>{reject(new Error('Guestlist request timeout'));controller.abort()},requestTimeoutMs(kind))
-      }),
-    ])
-  }finally{clearTimeout(timer)}
-}
+const listNotConfirmed={
+  nl:'De gastenlijst kan verouderd zijn. Haal de lijst opnieuw op.',
+  en:'The guest list may be out of date. Refresh the list.',
+  fr:'La liste des invités peut être obsolète. Actualisez la liste.',
+  de:'Die Gästeliste ist möglicherweise veraltet. Lade sie erneut.',
+} as const
 
 export function GuestlistEntranceClient({
   eventId,
@@ -91,6 +86,9 @@ export function GuestlistEntranceClient({
   const [unconfirmed,setUnconfirmed]=useState<Record<string,Unconfirmed>>({})
   const pendingRef=useRef(false)
   const observed=useRef(new Map<string,number>())
+  const revision=useRef(0)
+  const snapshotRef=useRef<AbortController|null>(null)
+  const [listStatus,setListStatus]=useState<'ready'|'checking'|'unavailable'>('ready')
   const t=recoveryCopy[locale]
   useEffect(()=>{
     const sync=()=>setLocale(activeUiLocale())
@@ -99,8 +97,46 @@ export function GuestlistEntranceClient({
     return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,sync)
   },[])
 
+  const reloadList=useCallback(async()=>{
+    snapshotRef.current?.abort()
+    const request=new AbortController()
+    snapshotRef.current=request
+    setListStatus('checking')
+    try{
+      const latest=await withRequestDeadline(requestTimeoutMs('interactive'),async signal=>{
+        const s=createClient()
+        for(let attempt=0;attempt<2;attempt++){
+          const before=revision.current
+          const {data,error,count}=await s.from('event_guestlist_entries')
+            .select('id,event_id,name,entry_type,spots_total,spots_checked_in,notes,source,source_document_name,last_checked_in_at,arrival_notified_at',{count:'exact'})
+            .eq('event_id',eventId).eq('is_active',true).retry(false).abortSignal(signal)
+          signal.throwIfAborted()
+          const confirmed=error?null:guestlistSnapshot(data,eventId,count)
+          if(!confirmed)return null
+          // Do not put an earlier snapshot over a newer check-in or live change.
+          if(revision.current===before)return {entries:confirmed,before}
+        }
+        return null
+      },request.signal)
+      if(snapshotRef.current!==request)return
+      if(!latest||revision.current!==latest.before){setListStatus('unavailable');return}
+      setEntries(latest.entries)
+      setUnconfirmed(current=>{
+        const reviewed=Object.entries(current).filter(([,entry])=>entry.verified!==undefined)
+        return reviewed.length?{...current,...Object.fromEntries(reviewed.map(([id,entry])=>
+          [id,{...entry,state:'concurrent',verified:undefined}]))}:current
+      })
+      setListStatus('ready')
+    }catch{
+      if(snapshotRef.current===request)setListStatus('unavailable')
+    }finally{
+      if(snapshotRef.current===request)snapshotRef.current=null
+    }
+  },[eventId])
+
   useEffect(()=>{
     const s=createClient()
+    let active=true
     const channel=s.channel('guestlist:'+eventId)
       .on('postgres_changes',{
         event:'*',
@@ -108,7 +144,9 @@ export function GuestlistEntranceClient({
         table:'event_guestlist_entries',
         filter:'event_id=eq.'+eventId,
       },payload=>{
+        if(!active)return
         const track=(id:string)=>{
+          revision.current++
           observed.current.set(id,(observed.current.get(id)??0)+1)
           setUnconfirmed(current=>{
             const old=current[id]
@@ -139,9 +177,24 @@ export function GuestlistEntranceClient({
           return copy
         })
       })
-      .subscribe()
-    return()=>{void s.removeChannel(channel)}
-  },[eventId])
+      .subscribe(status=>{
+        if(!active)return
+        if(status==='SUBSCRIBED')void reloadList()
+        else if(status==='CHANNEL_ERROR'||status==='TIMED_OUT'||status==='CLOSED'){
+          const request=snapshotRef.current
+          snapshotRef.current=null
+          request?.abort()
+          setListStatus('unavailable')
+        }
+      })
+    return()=>{
+      active=false
+      const request=snapshotRef.current
+      snapshotRef.current=null
+      request?.abort()
+      void s.removeChannel(channel)
+    }
+  },[eventId,reloadList])
 
   const displayRows=useMemo(()=>guestlistDisplayRows(entries,editors,filter,query,locale),[entries,editors,filter,locale,query])
   function toggleEditor(id:string,open:boolean){
@@ -173,15 +226,18 @@ export function GuestlistEntranceClient({
     setPendingEntry(entry.id)
     try{
       const s=createClient()
-      const {data,error}=await bounded('mutation',signal=>s.rpc('upt_guestlist_checkin',{p_entry:entry.id,p_delta:delta}).abortSignal(signal))
+      const {data,error}=await withRequestDeadline(requestTimeoutMs('mutation'),signal=>s.rpc('upt_guestlist_checkin',{p_entry:entry.id,p_delta:delta}).abortSignal(signal))
       if(error)throw error
       const payload=(data&&typeof data==='object'&&!Array.isArray(data)?data:{}) as {checkedIn?:unknown;spotsTotal?:unknown}
       const count=validCounts(payload.checkedIn,payload.spotsTotal)
       if(!count)throw new Error('guestlist_status_unconfirmed')
       // A newer realtime observation must not be overwritten by a delayed acknowledgement.
-      if(observed.current.get(entry.id)===observedBefore)setEntries(current=>current.map(item=>item.id===entry.id?{
-        ...item,spots_checked_in:count.checked,spots_total:count.total,
-      }:item))
+      if(observed.current.get(entry.id)===observedBefore){
+        revision.current++
+        setEntries(current=>current.map(item=>item.id===entry.id?{
+          ...item,spots_checked_in:count.checked,spots_total:count.total,
+        }:item))
+      }
     }catch(error){
       if(error&&typeof error==='object'&&'message' in error&&
          /Geen toegang om inkom te registreren|Aanmelden vereist/i.test(String(error.message))){
@@ -203,7 +259,7 @@ export function GuestlistEntranceClient({
     const update=(state:Unconfirmed['state'],verified?:number)=>setUnconfirmed(current=>({...current,[entry.id]:{...previous,state,verified}}))
     try{
       const s=createClient()
-      const {data,error}=await bounded('interactive',signal=>s.from('event_guestlist_entries')
+      const {data,error}=await withRequestDeadline(requestTimeoutMs('interactive'),signal=>s.from('event_guestlist_entries')
         .select('id,event_id,spots_checked_in,spots_total,last_checked_in_at')
         .eq('id',entry.id).eq('event_id',eventId).eq('is_active',true).abortSignal(signal).maybeSingle())
       const count=data&&data.id===entry.id&&data.event_id===eventId
@@ -211,6 +267,7 @@ export function GuestlistEntranceClient({
       if(error||!data||!count){update('unavailable');return}
       if(observed.current.get(entry.id)!==observedBefore){update('concurrent');return}
       const lastCheckedIn=data.last_checked_in_at
+      revision.current++
       setEntries(current=>current.map(item=>item.id===entry.id?{
         ...item,spots_checked_in:count.checked,spots_total:count.total,last_checked_in_at:lastCheckedIn,
       }:item))
@@ -247,6 +304,11 @@ export function GuestlistEntranceClient({
       <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Guests</p><p className="text-2xl font-black">{totals.guests}</p></div>
     </div>
 
+    {listStatus!=='ready'&&<div data-guestlist-live-status={listStatus} data-no-translate className="space-y-2 rounded-xl border p-3 text-sm">
+      <p role="status">{listStatus==='checking'?t.busy:listNotConfirmed[locale]}</p>
+      {listStatus==='unavailable'&&<button type="button" onClick={()=>void reloadList()}
+        className="rounded-lg border px-3 py-2 font-semibold">{t.retry}</button>}
+    </div>}
     {entries.some(entry=>Boolean(unconfirmed[entry.id]))&&<p role="status" data-no-translate className="text-sm text-amber-600">{t.totals}</p>}
 
     <div className="sticky top-0 z-10 space-y-2 rounded-2xl border bg-background/95 p-3 backdrop-blur">

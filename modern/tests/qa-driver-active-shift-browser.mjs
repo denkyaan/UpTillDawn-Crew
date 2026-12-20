@@ -238,9 +238,14 @@ try{
      await activate(check)
      const confirm={nl:'Actieve rit hervatten',en:'Resume active trip',fr:'Reprendre le trajet actif',de:'Aktive Fahrt fortsetzen'}
      const resume=page.getByRole('button',{name:confirm[locale],exact:true})
-     await resume.waitFor()
+     // The route may already have discovered the active ride during refresh.
+     const refreshedLabel={nl:'Rit hervatten',en:'Resume trip',fr:'Reprendre le trajet',de:'Fahrt fortsetzen'}
+     const refreshed=page.getByRole('button',{name:refreshedLabel[locale],exact:true})
+      .and(page.locator('[data-action="driver-recover-start"]'))
+     const recovery=resume.or(refreshed).and(page.locator(':enabled'))
+     await recovery.waitFor()
      assert.deepEqual(writes,['upt_start_driving','upt_start_driving'])
-     await activate(resume.or(page.locator('[data-action="driver-recover-start"]')).first())
+     await activate(recovery)
      const arrived={nl:'AANGEKOMEN BIJ PERSOON',en:'ARRIVED AT PERSON',fr:'ARRIVÉ CHEZ LA PERSONNE',de:'BEI PERSON ANGEKOMMEN'}
      await page.getByRole('button',{name:arrived[locale],exact:true}).waitFor()
      assert.equal(await start.count(),0)
