@@ -47,7 +47,8 @@ export async function nativeFinanceExportResponse(
   if(documentTotal!==null&&documentTotal!==count)return Response.json({error:'Document count changed during export'},{status:409})
   documentTotal=count
   for(const doc of data){
-   if(!doc.id||seenDocumentIds.has(doc.id)||doc.id<=previousDocumentId)return Response.json({error:'Document pagination changed during export'},{status:409})
+   if(typeof doc?.id!=='string'||!doc.id.trim())return Response.json({error:'Financial documents unavailable'},{status:503})
+   if(seenDocumentIds.has(doc.id)||doc.id<=previousDocumentId)return Response.json({error:'Document pagination changed during export'},{status:409})
    seenDocumentIds.add(doc.id)
    previousDocumentId=doc.id
    documents.push(doc)
@@ -64,8 +65,10 @@ export async function nativeFinanceExportResponse(
   if(paymentTotal!==null&&paymentTotal!==count)return Response.json({error:'Payment count changed during export'},{status:409})
   paymentTotal=count
   for(const payment of data){
+   if(typeof payment?.id!=='string'||!payment.id.trim()||typeof payment.document_id!=='string'||!payment.document_id.trim())
+    return Response.json({error:'Payments unavailable'},{status:503})
    const key=payment.document_id+'|'+payment.id
-   if(!payment.id||!payment.document_id||seenPaymentIds.has(payment.id)||key<=previousPaymentId)return Response.json({error:'Payment pagination changed during export'},{status:409})
+   if(seenPaymentIds.has(payment.id)||key<=previousPaymentId)return Response.json({error:'Payment pagination changed during export'},{status:409})
    seenPaymentIds.add(payment.id)
    previousPaymentId=key
    payments.push(payment)

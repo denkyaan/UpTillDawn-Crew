@@ -166,3 +166,19 @@ test('expired Next session does not query any financial data',async()=>{
  await rejected(res,401,'Unauthorized')
  assert.deepEqual(calls,[])
 })
+
+for(const runtime of ['Main','Next']){
+ for(const [name,options,message,reads] of [
+  ['null financial document',{documents:[null]},'Financial documents unavailable',[docsTable]],
+  ['non-text financial document ID',{documents:[{...invoice,id:1}]},'Financial documents unavailable',[docsTable]],
+  ['null payment',{payments:[null]},'Payments unavailable',[docsTable,paymentsTable]],
+  ['non-text payment ID',{payments:[{...payment,id:1}]},'Payments unavailable',[docsTable,paymentsTable]],
+  ['non-text payment document ID',{payments:[{...payment,document_id:1}]},'Payments unavailable',[docsTable,paymentsTable]],
+ ]){
+  test(runtime+' refuses an unidentifiable '+name+' without starting a download',async()=>{
+   const {res,calls}=await request(runtime,options)
+   await rejected(res,503,message)
+   assert.deepEqual(calls,['upt_my_portal_assignments',...reads.map(table=>[table,0,499])])
+  })
+ }
+}

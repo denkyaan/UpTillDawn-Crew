@@ -307,3 +307,48 @@ test('expired Administration assignment cannot start a booking or provider read 
  assert.deepEqual(f.changes,[])
  assert.equal(provider.mock.callCount(),0)
 })
+
+test('signing refresh distinguishes real JSON envelopes from malformed provider responses without touching the agreement',async t=>{
+ const args={booking_id:booking,version_id:versionId,version:'3'}
+ const cfg={DOCUMENSO_API_KEY:'synthetic-fixture-key'}
+ const current=()=>fixture({reads:[
+  ['admin_artist_agreement_versions','id',{id:versionId}],
+  ['administration_contract_signing_requests','document_id,document_version,envelope_id,status',
+   {document_id:versionId,document_version:3,envelope_id:'fixture-envelope',status:'sent'}],
+ ]})
+ const confirmed={id:'fixture-envelope',status:'PENDING'}
+ const encodeText=new TextEncoder()
+ let cancelled=0,reply
+ const provider=t.mock.method(globalThis,'fetch',async()=>reply())
+ const scenarios=[
+  ['correct media type with charset',200,()=>new Response(JSON.stringify(confirmed),{headers:{'Content-Type':'Application/JSON; charset=utf-8'}})],
+  ['declared length matches the complete envelope',200,()=>new Response(JSON.stringify(confirmed),{headers:{'Content-Type':'application/json','Content-Length':String(JSON.stringify(confirmed).length)}})],
+  ['fetch exposes decompressed bytes, not the encoded length',200,()=>new Response(JSON.stringify(confirmed),{headers:{'Content-Type':'application/json','Content-Length':'23','Content-Encoding':'gzip'}})],
+  ['body ends before the declared identity length',422,()=>new Response(JSON.stringify(confirmed),{headers:{'Content-Type':'application/json','Content-Length':'150','Content-Encoding':'identity'}})],
+  ['body exceeds the declared length',422,()=>new Response(JSON.stringify(confirmed),{headers:{'Content-Type':'application/json','Content-Length':'10'}})],
+  ['JSONP media type',422,()=>new Response(JSON.stringify(confirmed),{headers:{'Content-Type':'application/jsonp'}})],
+  ['JSON only in parameter',422,()=>new Response(JSON.stringify(confirmed),{headers:{'Content-Type':'text/plain; profile=application/json'}})],
+  ['provider outage',422,()=>Response.json(confirmed,{status:503})],
+  ['missing body',422,()=>new Response(null,{headers:{'Content-Type':'application/json'}})],
+  ['non-decimal length',422,()=>new Response(JSON.stringify(confirmed),{headers:{'Content-Type':'application/json','Content-Length':'7e0'}})],
+  ['declared oversized body',422,()=>new Response('{}',{headers:{'Content-Type':'application/json','Content-Length':'65537'}})],
+  ['malformed JSON',422,()=>new Response('{',{headers:{'Content-Type':'application/json'}})],
+  ['invalid UTF-8 bytes',422,()=>new Response(new Uint8Array([0xc3,0x28]),{headers:{'Content-Type':'application/json'}})],
+  ['unknown envelope status',422,()=>Response.json({...confirmed,status:'OTHER'})],
+  ['stream beyond the bound',422,()=>new Response(new ReadableStream({
+   start(controller){controller.enqueue(encodeText.encode(' '.repeat(65536)));controller.enqueue(encodeText.encode('x'))},
+   cancel(){cancelled++},
+  }),{headers:{'Content-Type':'application/json'}})],
+ ]
+ for(const [name,status,respond] of scenarios)await t.test(name,async()=>{
+  reply=respond
+  const f=current(),before=provider.mock.callCount()
+  const result=await run(f,'refreshSigning',args,status,cfg)
+  assert.equal(provider.mock.callCount(),before+1)
+  assert.deepEqual(f.changes,[])
+  assert.equal(result.redirect,undefined)
+  if(status===200)assert.equal(decode(result.value,new FormData()).remoteState,'sent')
+  else assert.equal(result.code,'action_failed')
+ })
+ assert.equal(cancelled,1)
+})

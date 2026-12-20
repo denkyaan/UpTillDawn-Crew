@@ -246,12 +246,20 @@ async function finalAgreementsAction(
     headers:{Authorization:config.DOCUMENSO_API_KEY,Accept:"application/json"},
     cache:"no-store",signal,redirect:"error"
    })
-   if(!response.ok||!response.headers.get("content-type")?.toLowerCase().includes("application/json"))
+   const discard=()=>{void response.body?.cancel().catch(()=>{})}
+   if(signal.aborted){discard();signal.throwIfAborted()}
+   const mediaType=response.headers.get("content-type")?.split(";",1)[0]?.trim().toLowerCase()
+   if(!response.ok||mediaType!=="application/json"){
+    discard()
     throw Error("Signing provider unavailable")
+   }
    const declared=response.headers.get("content-length")
-   if(declared!==null&&(!Number.isSafeInteger(Number(declared))||Number(declared)<0||Number(declared)>65536))
+   if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>65536)){
+    discard()
     throw Error("Signing response oversized")
-   signal.throwIfAborted()
+   }
+   const encoding=response.headers.get("content-encoding")?.trim().toLowerCase()
+   const expectedBytes=declared!==null&&(!encoding||encoding==="identity")?Number(declared):null
    const reader=response.body?.getReader()
    if(!reader)throw Error("Signing response unavailable")
    const cancel=()=>{void reader.cancel(signal.reason).catch(()=>{})}
@@ -264,10 +272,12 @@ async function finalAgreementsAction(
      signal.throwIfAborted()
      if(part.done)break
      length+=part.value.byteLength
-     if(length>65536){await reader.cancel().catch(()=>{});throw Error("Signing response oversized")}
+     if(length>65536){cancel();throw Error("Signing response oversized")}
+     if(expectedBytes!==null&&length>expectedBytes){cancel();throw Error("Signing response length mismatch")}
      chunks.push(part.value)
     }
    }finally{signal.removeEventListener("abort",cancel);reader.releaseLock()}
+   if(expectedBytes!==null&&length!==expectedBytes)throw Error("Signing response length mismatch")
    const bytes=new Uint8Array(length)
    let offset=0
    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
