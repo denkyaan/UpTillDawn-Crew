@@ -628,3 +628,30 @@ test('native signup with a confirmed session proceeds to pending approval',async
  assert.deepEqual(await response.json(),{success:true,redirectTo:'/pending-approval',userId:uid})
  assert.equal(network.mock.callCount(),1)
 })
+
+for(const [action,path] of [['forgotPassword','recover'],['resendVerificationEmail','resend']]){
+ test('Worker '+action+' does not replay a pending email request after the UI deadline',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  let start,finish
+  const started=new Promise(resolve=>{start=resolve})
+  const network=t.mock.method(globalThis,'fetch',(input,init)=>{
+   const req=new Request(input,init)
+   const url=new URL(req.url)
+   assert.equal(url.origin,MAIN_QA_PROJECT)
+   assert.equal(url.pathname,'/auth/v1/'+path)
+   assert.equal(req.method,'POST')
+   return new Promise(resolve=>{finish=resolve;start()})
+  })
+  const pending=nativeOriginalAuth(request('/api/auth/account-action',
+   {_action:action,email:'fixture@example.invalid'}),binding,key)
+  await started
+  t.mock.timers.tick(10000)
+  const response=await pending
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),{code:'mail_delivery_unconfirmed',
+   error:'Verzending niet bevestigd. Controleer je inbox en spammap voordat je opnieuw probeert.'})
+  finish(Response.json({}))
+  await new Promise(setImmediate)
+  assert.equal(network.mock.callCount(),1)
+ })
+}

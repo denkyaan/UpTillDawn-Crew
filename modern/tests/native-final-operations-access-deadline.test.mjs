@@ -13,7 +13,7 @@ const delegate={portal:'administration',role:'administrative_staff',approved:tru
 const valid=role=>({id:person,role,effective_role:role,approved:true,account_blocked:false,is_owner:false})
 function request(action,signal,values={},headers={}){
  const form=new FormData()
- for(const [key,value] of Object.entries(values))form.set(key,value)
+ for(const [key,value] of Object.entries(values))for(const item of Array.isArray(value)?value:[value])form.append(key,item)
  const body=new FormData()
  body.set('_id',action);body.set('_args',JSON.stringify(encode([form],body)))
  return new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
@@ -179,5 +179,78 @@ test('an uncertain event draft receipt keeps the recovery guidance in the employ
   assert.equal(result.redirect,undefined)
   assert.equal(retries,false)
   assert.equal(operationCount,1)
+ }
+})
+
+test('Worker event creation normalizes the repeated Belgian hour with explicit offsets and only follows a returned draft',async()=>{
+ const selection={name:'  Fictional autumn venue  ',venue:' ',
+  start_at:'2028-10-29T02:30:00+02:00',end_at:'2028-10-29T02:30:00+01:00'}
+ const expected={p_event_id:null,p_name:'Fictional autumn venue',p_venue:null,
+  p_start_at:'2028-10-29T00:30:00.000Z',p_end_at:'2028-10-29T01:30:00.000Z'}
+ for(const [receipt,status,code] of [
+  [{data:draftId.toUpperCase(),error:null},200,null],
+  [{data:null,error:{code:'23514'}},422,'action_failed'],
+  [{data:{id:draftId},error:null},409,'event_draft_save_unconfirmed'],
+  [new Error('Synthetic connection lost'),409,'event_draft_save_unconfirmed'],
+ ]){
+  const f=setup({write:()=>receipt instanceof Error?Promise.reject(receipt):Promise.resolve(receipt)})
+  const response=await finalOperationsActionResponse(request(draft,undefined,selection),f.db,draft)
+  assert.equal(response.status,status)
+  const result=await response.json()
+  if(status===200)assert.deepEqual(result,{redirect:'/portals/administration/modules/events?draft='+draftId})
+  else assert.deepEqual([result.code,result.redirect],[code,undefined])
+  assert.deepEqual(f.calls.filter(call=>!accessOps.has(call.name)&&call.name!=='user'),
+   [{name:'upt_administration_save_event_draft',args:expected}])
+ }
+ for(const fields of [
+  {...selection,event_id:'not selected'},{...selection,name:['One','Two']},
+  {...selection,venue:new File(['Fixture address'],'venue.txt')},
+  {...selection,start_at:'2028-10-29T02:30:00'},{...selection,start_at:'2028-10-29T02:30:00+29:00'},
+  {...selection,start_at:selection.end_at,end_at:selection.start_at},
+ ]){
+  const f=setup({write:()=>assert.fail('never save the misconfigured draft')})
+  const response=await finalOperationsActionResponse(request(draft,undefined,fields),f.db,draft)
+  assert.equal(response.status,422)
+  assert.deepEqual(f.calls.filter(call=>!accessOps.has(call.name)&&call.name!=='user'),[])
+ }
+})
+
+test('promotion evidence review distinguishes a confirmed final choice, definite refusal and unavailable receipt',async()=>{
+ const id='app/(app)/portals/administration/promotion-discipline/page.tsx#reviewEvidence'
+ for(const [choice,receipt,expected,language] of [
+  ['verified',{data:null,error:null},200,'fr'],
+  ['rejected',{data:null,error:null},200,'de'],
+  ['inconclusive',{data:null,error:null},200,'en'],
+  ['verified',{data:null,error:{code:'22023'}},422,'en'],
+  ['inconclusive',{data:true,error:null},409,'fr'],
+  ['rejected',new Error('Synthetic receipt interrupted'),409,'de'],
+  ['verified',{data:null},409,'en'],
+ ]){
+  const writes=[]
+  const f=setup({role:'admin',write:(name,args)=>{
+   writes.push([name,args])
+   return receipt instanceof Error?Promise.reject(receipt):Promise.resolve(receipt)
+  }})
+  const req=request(id,undefined,{evidence_id:draftId,status:choice,reason:'  Manual review completed  '},{
+   Cookie:'theme=dark; uptilldawn-language='+language,'Accept-Language':'nl',
+  })
+  const response=await finalOperationsActionResponse(req,f.db,id)
+  assert.equal(response.status,expected)
+  const result=await response.json()
+  if(expected===200)assert.equal(result.refresh,true)
+  else assert.equal(result.refresh,undefined)
+  if(expected===409){
+   assert.equal(result.code,'promotion_moderation_unconfirmed')
+   assert.match(result.error,{fr:/confirm/,de:/bestätigt/,en:/confirm/}[language])
+  }
+  assert.deepEqual(writes,[['upt_admin_review_promotion_evidence',{
+   p_evidence:draftId,p_status:choice,p_details:'Manual review completed',
+  }]])
+ }
+ for(const fields of [{status:'pending',reason:'Still awaiting information'},
+  {status:'verified',reason:'short'}]){
+  const f=setup({role:'admin',write:()=>assert.fail('no moderation when the input is incomplete')})
+  const response=await finalOperationsActionResponse(request(id,undefined,{...fields,evidence_id:draftId}),f.db,id)
+  assert.equal(response.status,422)
  }
 })

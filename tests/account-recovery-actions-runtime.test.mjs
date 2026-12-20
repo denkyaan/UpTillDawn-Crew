@@ -537,3 +537,32 @@ test('normal sign-in prefers confirmed edge location and only accepts useful fal
   assert.equal(log.filter(([step])=>step==='audit').at(-1)[1].approximateLocation,null)
  }
 })
+
+for(const [action,provider] of [[forgotPassword,'reset'],[resendVerificationEmail,'resend']]){
+ test(action.name+' releases busy state at the delivery deadline and never sends again automatically',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  let finish
+  const log=fixture(t,{[provider]:()=>new Promise(resolve=>{finish=resolve})})
+  const request=action(emailForm())
+  await new Promise(setImmediate)
+  assert.equal(log.filter(([step])=>step===provider).length,1)
+  t.mock.timers.tick(10000)
+  assert.deepEqual(await request,{code:'mail_delivery_unconfirmed',
+   error:'Verzending niet bevestigd. Controleer je inbox en spammap voordat je opnieuw probeert.'})
+  finish({error:null})
+  await new Promise(setImmediate)
+  assert.equal(log.filter(([step])=>step===provider).length,1)
+ })
+ test(action.name+' does not start delivery when client setup finishes after the deadline',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  let finish
+  const log=fixture(t,{create:()=>new Promise(resolve=>{finish=resolve})})
+  const request=action(emailForm())
+  await new Promise(setImmediate)
+  t.mock.timers.tick(10000)
+  assert.equal((await request).code,'mail_delivery_unconfirmed')
+  finish({auth:{resetPasswordForEmail:()=>assert.fail('late recovery'),resend:()=>assert.fail('late verification')}})
+  await new Promise(setImmediate)
+  assert.deepEqual(log,[['create']])
+ })
+}

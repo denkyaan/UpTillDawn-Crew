@@ -35,17 +35,37 @@ const state=(mode='normal')=>{
  const hold=signal=>new Promise(resolve=>{release=resolve;started(signal)})
  const db={auth:{getUser:async()=>({data:{user:mode==='anonymous'?null:{id:actor}},error:mode==='session_failed'?{message:'fixture session unavailable'}:null})},
   rpc(name,input){
+   if(name==='upt_admin_personnel_details_v2'){
+    const q={select(columns){assert.equal(columns,'id,full_name');return q},
+     in(column,ids){assert.equal(column,'id');observations.push(['sellers',ids]);return q},
+     retry(value){assert.equal(value,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     then(resolve,reject){
+      return Promise.resolve(mode==='seller_unavailable'
+       ?{data:null,error:{message:'Local directory unavailable'}}
+       :{data:[{id:actor,full_name:' Fixture medewerker '}],error:null}).then(resolve,reject)
+     }}
+    return q
+   }
+   if(name==='upt_own_register_admin_review_page'){
+    observations.push([name,input])
+    assert.equal(mode,'corrections-unavailable')
+    const q={retry(value){assert.equal(value,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     then(resolve,reject){return Promise.resolve({data:null,error:{message:'Fixture correction page unavailable'}}).then(resolve,reject)}}
+    return q
+   }
    const read=(async()=>{
    if(name==='upt_is_admin'&&mode==='access_error')throw new Error('Fixture interrupted')
    if(name==='upt_is_admin'&&mode==='access_malformed')return {data:{},error:null}
    if(name==='upt_is_approved'||name==='upt_is_admin')return {data:mode!=='denied',error:null}
    observations.push([name,input])
    assert.equal(name,'upt_own_register_admin_report')
-   assert.deepEqual(input,{p_event:event,p_workplace:post})
+   assert.deepEqual(input,mode==='corrections-unavailable'?{p_event:event}:{p_event:event,p_workplace:post})
    let data=scopedReport
    if(mode==='scope_mismatch')data={...data,report:{...data.report,scope:'event',workplaceId:null,outstandingHalfUnits:0}}
    if(mode==='different_case')data={...data,recentCorrections:[{...caseRow,workplaceId:sibling}]}
-   if(mode==='paged_cases'||mode.startsWith('event_')){
+   if((mode==='paged_cases'||mode==='corrections-unavailable')||mode.startsWith('event_')){
     const rows=Array.from({length:10},(_,i)=>({...caseRow,
      caseId:'7f00aa00-aaaa-4aaa-8aaa-0000000000'+String(60+i),
      receiptId:'7f00aa00-aaaa-4aaa-8aaa-0000000000'+String(80+i),
@@ -55,6 +75,7 @@ const state=(mode='normal')=>{
     data={...data,report:{...data.report,...many,stations:{...data.report.stations,merch:many}},
      recentCorrections:rows,correctionSummary:{...pending,total:11,wrong_items:11}}
    }
+   if(mode==='corrections-unavailable')data={...data,report:{...data.report,scope:'event',workplaceId:null,outstandingHalfUnits:0},correctionCaseSetSha256:'0'.repeat(64)}
    if(mode==='not_active')data={status:'not_active'}
    return {data,error:null}
    })()
@@ -84,6 +105,10 @@ const state=(mode='normal')=>{
      if(mode==='stall-sales'&&table==='sales_transactions'&&from===0)await hold(readSignal)
      let result=rows
      if(mode==='stall-sales'&&table==='sales_transactions')result=Array.from({length:501},(_,index)=>({...transactions[0],id:'fixture-'+index}))
+     if((mode==='seller_details'||mode==='seller_unavailable')&&table==='sales_transactions')result=rows.map((row,index)=>({
+      ...row,seller_id:index===0?actor:other,payment_method:index===0?'cash':'card',
+     }))
+     if((mode==='seller_details'||mode==='seller_unavailable')&&table==='sales_registers')result=[]
      if(mode==='bad_sales_scope'&&table==='sales_transactions')result=[transactions[2]]
      if(mode==='bad_cash_scope'&&table==='sales_registers')result=[registers[1]]
      if(mode==='bad_calendar_date'&&table==='sales_transactions')result=rows.map((row,index)=>index===0?{...row,created_at:'2026-02-29T12:00:00+01:00'}:row)
@@ -220,3 +245,40 @@ for(const [runtime,read] of Object.entries(readers))for(const mode of ['stall-pl
   else assert.equal(observations.filter(row=>row[0]==='sales_transactions').length,1)
  })
 }
+
+for(const [runtime,read] of Object.entries(readers)){
+ test(runtime+' sales workbook distinguishes payment channels, missing seller details and an unset cash opening',async()=>{
+  const {db,observations}=state('seller_details')
+  const result=await read(db,mkRequest())
+  assert.equal(result.status,200)
+  const workbook=new ExcelJS.Workbook()
+  await workbook.xlsx.load(Buffer.from(await result.arrayBuffer()))
+  const rows=workbook.getWorksheet('Transacties'),summary=workbook.getWorksheet('Samenvatting')
+  assert.deepEqual(['J2','K2','J3','K3'].map(cell=>rows.getCell(cell).value),[
+   'Cash','Fixture medewerker','Kaart','Personeelslid',
+  ])
+  assert.equal(summary.getCell('B5').value,12)
+  assert.deepEqual(['B12','C12','D12'].map(cell=>summary.getCell(cell).value),['Niet ingesteld',14,'Niet bevestigd'])
+  assert.deepEqual(observations.filter(x=>x[0]==='sellers'),[['sellers',[actor,other]]])
+  const unavailable=state('seller_unavailable')
+  const refused=await read(unavailable.db,mkRequest())
+  assert.equal(refused.status,503)
+  assert.equal(refused.headers.get('content-disposition'),null)
+ })
+}
+
+test('main event-wide sales export labels incomplete cash correction history without changing booked totals',async()=>{
+ const {db,observations}=state('corrections-unavailable')
+ const result=await nativeSalesXlsx(db,mkRequest(''),actor)
+ assert.equal(result.status,200)
+ const workbook=new ExcelJS.Workbook()
+ await workbook.xlsx.load(Buffer.from(await result.arrayBuffer()))
+ assert.equal(workbook.getWorksheet('Eigen kassa').getCell('D8').value,12.4)
+ const correction=workbook.getWorksheet('Kassacorrecties')
+ const cells=[]
+ correction.eachRow(row=>cells.push(...row.values))
+ assert.match(cells.join(' '),/Meer dan 10 open meldingen|Niet bevestigd/i)
+ assert.deepEqual(observations.filter(x=>x[0]==='upt_own_register_admin_review_page'),[
+  ['upt_own_register_admin_review_page',{p_event:event,p_after_case:'7f00aa00-aaaa-4aaa-8aaa-000000000069'}],
+ ])
+})
