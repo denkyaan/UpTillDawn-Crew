@@ -122,11 +122,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   },[clearProfile,supabase])
 
   useEffect(()=>{
-    let alive=true,sawAuthEvent=false
+    let alive=true,sawAuthEvent=false,sessionReadNeedsRetry=false
     const refreshAuth=async()=>{
+      sessionReadNeedsRetry=false
       const result=await withRequestDeadline(8_000,()=>supabase.auth.getSession()).catch(()=>null)
       if(!alive||sawAuthEvent)return
-      if(!result||result.error){setProfileUnavailable(true);setLoading(false);return}
+      if(!result?.data||result.error){
+        sessionReadNeedsRetry=true
+        setProfileUnavailable(true);setLoading(false);return
+      }
       const currentUser=applySession(result.data.session)
       if(currentUser)await loadProfile(currentUser.id,true)
       else{setProfileUnavailable(false);await clearOfflineIdentity().catch(()=>{})}
@@ -149,6 +153,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const online=()=>{
       const currentUser=userRef.current
       if(currentUser)void loadProfile(currentUser.id,true)
+      // Re-read an unavailable startup session once the connection returns.
+      // A newer auth event (including sign-out) always takes precedence.
+      else if(sessionReadNeedsRetry&&!sawAuthEvent)void refreshAuth()
     }
     window.addEventListener("focus",focus)
     window.addEventListener("online",online)

@@ -31,10 +31,11 @@ try{
    plugin.onResolve({filter:/^@\/lib\/(supabase\/crew-client|crew-offline-snapshot)$/},args=>({path:args.path,namespace:'fixture'}))
    plugin.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:path.endsWith('crew-offline-snapshot')?
     'export const clearOfflineIdentity=async()=>{}':`
-    let session={user:{id:'first'}},listener,finishInitial
+    let session={user:{id:'first'}},listener,finishInitial,sessionReads=0
     const reads=[],replies=[],signals=[]
-    window.profileFixture={reads,signals,initialPending:()=>Boolean(finishInitial),
+    window.profileFixture={reads,signals,sessionReads:()=>sessionReads,initialPending:()=>Boolean(finishInitial),
      resolveInitial:()=>finishInitial(),
+     storedSession(id){session=id?{user:{id}}:null},
      change(id,event=id?'SIGNED_IN':'SIGNED_OUT'){
       session=id?{user:{id}}:null;listener(event,session)
      },
@@ -47,7 +48,8 @@ try{
      auth:{
       getSession:async()=>{
        const snapshot={data:{session}}
-       if(location.search==='?late=1')return new Promise(resolve=>finishInitial=()=>resolve(snapshot))
+       sessionReads++
+       if(location.search==='?late=1'&&sessionReads===1)return new Promise(resolve=>finishInitial=()=>resolve(snapshot))
        return snapshot
       },
       onAuthStateChange(fn){listener=fn;return {data:{subscription:{unsubscribe(){listener=null}}}}}
@@ -139,20 +141,31 @@ try{
  await expectState('signed-out:none:none:ordinary')
  assert.equal(await shown().getAttribute('data-unavailable'),'true')
  assert.deepEqual(await page.evaluate(()=>window.profileFixture.reads),[])
+ await page.evaluate(()=>{
+  window.profileFixture.storedSession('recovered')
+  window.dispatchEvent(new Event('online'))
+  window.dispatchEvent(new Event('online'))
+ })
+ await page.waitForFunction(()=>window.profileFixture.reads.length===1,undefined,{timeout:2500})
+ await page.evaluate(()=>window.profileFixture.finish(0,'staff'))
+ await expectState('recovered:recovered:employee:ordinary')
  await page.evaluate(()=>window.profileFixture.resolveInitial())
  await page.clock.fastForward(100)
- assert.deepEqual(await page.evaluate(()=>window.profileFixture.reads),[])
- await page.evaluate(()=>window.profileFixture.change('approved'))
- await page.waitForFunction(()=>window.profileFixture.reads.length===1)
- await page.evaluate(()=>window.profileFixture.finish(0,'staff'))
- await expectState('approved:approved:employee:ordinary')
+ assert.equal(await shown().innerText(),'recovered:recovered:employee:ordinary')
  assert.equal(await shown().getAttribute('data-unavailable'),'false')
+ assert.equal(await page.evaluate(()=>window.profileFixture.sessionReads()),2)
+ await page.evaluate(()=>{
+  window.profileFixture.change(null)
+  window.dispatchEvent(new Event('online'))
+ })
+ await expectState('signed-out:none:none:ordinary')
+ assert.equal(await page.evaluate(()=>window.profileFixture.sessionReads()),2)
  await coverage?.finish(page)
  coverage?.write()
  console.log('PASS profile transitions ignore earlier replies, even when the transport outlives the session')
  console.log('PASS a late startup snapshot cannot undo a more recent signed account selection')
  console.log('PASS a stalled initial role read ends loading without granting access and recovers when online')
- console.log('PASS stalled session retrieval stops loading and never accepts its late snapshot')
+ console.log('PASS stalled session retrieval retries once on reconnect, with no retry after sign-out')
 }finally{
  await browser?.close()
  await new Promise(resolve=>server.close(resolve))
