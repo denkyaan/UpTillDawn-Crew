@@ -326,3 +326,47 @@ test("cancelled inventory profile or manager-role checks release the request wit
   assert.deepEqual(f.calls.map(x=>x[0]),read==="upt_current_profile"?["upt_current_profile"]:["upt_current_profile","upt_current_effective_role"])
  }
 })
+
+test('Inventory manager sees an unavailable state when the effective role read has no authoritative result',async()=>{
+ for(const evidence of [
+  {data:null,error:null},{data:'',error:null},{data:'  ',error:null},{data:['admin'],error:null},{data:'admin',error:{code:'timeout'}},
+ ]){
+  for(const name of ['restockInventoryItem','closeOperationalChecklist']){
+   const [,fields,rpc]=cases.find(entry=>entry[0]===name),key=id(name)
+   const f=fixture(),original=f.db.rpc
+   f.db.rpc=(name,args)=>{
+    if(name!=='upt_current_effective_role')return original(name,args)
+    f.calls.push([name,args])
+    return Promise.resolve(evidence)
+   }
+   const response=await nativeInventoryActionResponse(requestPost(key,fields),f.db,key)
+   assert.equal(response.status,503)
+   assert.equal((await response.json()).code,'access_unavailable')
+   assert.equal(f.calls.some(([name])=>name===rpc),false)
+  }
+ }
+})
+
+test('Inventory actions differentiate blocked profiles from temporarily unreadable approval',async()=>{
+ for(const evidence of [
+  {data:null,error:{code:'timeout'}},
+  {data:null,error:null},
+  {data:[{approved:true,account_blocked:false},{approved:false,account_blocked:true}],error:null},
+  {data:[{approved:'true',account_blocked:false}],error:null},
+  {data:[{approved:true}],error:null},
+ ]){
+  for(const name of ['restockInventoryItem','requestInventorySettlement']){
+   const [,fields,rpc]=cases.find(entry=>entry[0]===name),key=id(name)
+   const f=fixture(),original=f.db.rpc
+   f.db.rpc=(name,args)=>{
+    if(name!=='upt_current_profile')return original(name,args)
+    f.calls.push([name,args])
+    return Promise.resolve(evidence)
+   }
+   const response=await nativeInventoryActionResponse(requestPost(key,fields),f.db,key)
+   assert.equal(response.status,503)
+   assert.equal((await response.json()).code,'access_unavailable')
+   assert.equal(f.calls.some(([name])=>name===rpc),false)
+  }
+ }
+})

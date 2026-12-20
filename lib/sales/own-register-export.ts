@@ -1,3 +1,4 @@
+import {withRequestDeadline} from '../request-deadline.ts'
 import {compareCorrectionOrder,correctionReasons,parseOwnRegisterAdminReport,parseOwnRegisterReviewPage,type Correction,type OwnRegisterAdminReport} from './own-register-admin-report.ts'
 import {salesExportTime,salesLocalTimeColumn,salesUtcTimeColumn} from './recorded-time.ts'
 
@@ -89,18 +90,24 @@ async function correctionDetails(report:OwnRegisterAdminReport,eventId:string,wo
  if(paged&&(typeof digest!=='string'||!/^[a-f0-9]{64}$/.test(digest)))return unavailable
  const found:Correction[]=[...recent]
  if(found.some((row,i)=>i>0&&compareCorrectionOrder(row,found[i-1])>=0))return unavailable
- const signal=requestSignal?AbortSignal.any([requestSignal,AbortSignal.timeout(8000)]):AbortSignal.timeout(8000)
  try{
-  while(found.length<summary.total){
-   if(!readPage||signal.aborted)return unavailable
-   const anchor=found[found.length-1]
-   const {data,error}=await readPage(anchor.caseId,signal)
-   const page=error===null&&!signal.aborted?parseOwnRegisterReviewPage(data,eventId,workplaceId,anchor):null
-   const remaining=summary.total-found.length
-   if(!page||page.rows.length!==Math.min(remaining,10)||page.hasOlder!==(remaining>10))return unavailable
-   found.push(...page.rows)
-  }
-  if(paged&&(digest!==await snapshotDigest(found)||signal.aborted))return unavailable
+  const verified=await withRequestDeadline(8000,async signal=>{
+   while(found.length<summary.total){
+    if(!readPage)return false
+    const anchor=found[found.length-1]
+    const {data,error}=await readPage(anchor.caseId,signal)
+    signal.throwIfAborted()
+    const page=error===null?parseOwnRegisterReviewPage(data,eventId,workplaceId,anchor):null
+    const remaining=summary.total-found.length
+    if(!page||page.rows.length!==Math.min(remaining,10)||page.hasOlder!==(remaining>10))return false
+    found.push(...page.rows)
+   }
+   if(!paged)return true
+   const actual=await snapshotDigest(found)
+   signal.throwIfAborted()
+   return digest===actual
+  },requestSignal)
+  if(!verified)return unavailable
  }catch{return unavailable}
  if(new Set(found.map(row=>row.caseId)).size!==summary.total||new Set(found.map(row=>row.receiptId)).size!==summary.total||
   correctionReasons.some(reason=>found.filter(row=>row.reason===reason).length!==summary[reason]))return unavailable

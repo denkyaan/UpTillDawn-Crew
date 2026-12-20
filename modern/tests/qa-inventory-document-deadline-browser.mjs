@@ -5,7 +5,7 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {nativeInventoryActionResponse} from '../src/api/native-inventory-checklist-actions.ts'
-import {inventoryWriteUnconfirmedCopy} from '../../lib/crew/inventory-write-receipt.ts'
+import {inventoryAccessUnavailableCopy,inventoryWriteUnconfirmedCopy} from '../../lib/crew/inventory-write-receipt.ts'
 import {materialFieldCopy} from '../../lib/workplace-material-field-copy.ts'
 
 const port=Number(process.env.UPT_INVENTORY_FIXTURE_PORT??55423),site='http://127.0.0.1:'+port,db='http://127.0.0.1:54321'
@@ -74,7 +74,7 @@ try{
    await context.routeWebSocket('**/*',ws=>ws.close())
    let phase=testMaterialLabels||testReturns?'available':'held-list',writes=0,reviewReads=0
    const opened=[],assetWrites=[]
-   let assetReceipt=false
+   let assetReceipt=false,assetAccess=true
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===site&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -107,14 +107,14 @@ try{
       auth:{getUser:async()=>({data:{user:actor},error:null})},
       rpc:async(name,args)=>{
        if(name==='upt_current_profile')return {data:[profile],error:null}
-       if(name==='upt_current_effective_role')return {data:role,error:null}
+       if(name==='upt_current_effective_role')return {data:assetAccess?role:null,error:null}
        assert.equal(name,'upt_set_inventory_asset_details')
        assert.equal(args.p_item,material)
        assetWrites.push(args)
        return assetReceipt?{data:null,error:null}:{data:[],error:null}
       },
      },assetAction)
-     assert.equal(response.status,assetReceipt?200:409)
+     assert.equal(response.status,!assetAccess?503:assetReceipt?200:409)
      return r.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()})
     }
     if(loc.origin!==db)return r.fulfill({status:404,json:{}})
@@ -258,6 +258,14 @@ try{
      const save=asset.getByRole('button',{name:saveAsset,exact:true})
      assetReceipt=true
      await draft.fill('FIX-CONFIRMED')
+     assetAccess=false
+     await click(save)
+     await asset.getByText(inventoryAccessUnavailableCopy[locale],{exact:true}).waitFor()
+     assert.equal(await draft.inputValue(),'FIX-CONFIRMED')
+     assert.equal(await save.isEnabled(),true)
+     assert.equal(assetWrites.length,0)
+     assert.equal(page.url(),target)
+     assetAccess=true
      await click(save)
      await asset.getByText(savedAsset,{exact:true}).waitFor()
      assert.equal(await draft.inputValue(),'FIX-CONFIRMED')

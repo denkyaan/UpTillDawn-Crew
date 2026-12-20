@@ -168,14 +168,17 @@ export async function nativeInventoryActionResponse(
    if(authError||!user)return "unauthenticated"
    const {data:profiles,error:profileError}=await platformRpcOnce(db,"upt_current_profile",undefined,signal)
    signal.throwIfAborted()
-   const profile=Array.isArray(profiles)?profiles[0]:null
-   if(profileError||profile?.approved!==true||profile?.account_blocked===true)return "denied"
+   if(profileError!==null||!Array.isArray(profiles)||profiles.length>1)return "unavailable"
+   if(profiles.length===0)return "denied"
+   const profile=profiles[0]
+   if(typeof profile?.approved!=="boolean"||typeof profile?.account_blocked!=="boolean")return "unavailable"
+   if(!profile.approved||profile.account_blocked)return "denied"
    if(managerIds.has(selected)){
     const {data:effectiveRole,error:roleError}=await platformRpcOnce(db,"upt_current_effective_role",undefined,signal)
     signal.throwIfAborted()
-    if(roleError||!(["admin","responsible_lead"].includes(
-     typeof effectiveRole==="string"&&effectiveRole?effectiveRole:String(profile.role||"")
-    )))return "denied"
+    // A profile role is not a substitute for the confirmed active role.
+    if(roleError!==null||typeof effectiveRole!=="string"||!effectiveRole.trim())return "unavailable"
+    if(!["admin","responsible_lead"].includes(effectiveRole))return "denied"
    }
    return "ready"
   },request.signal).catch(()=>"unavailable" as const)

@@ -1,5 +1,5 @@
 import { decideInventorySettlement } from '@/lib/actions/uptilldawn'
-import { inventoryWriteUnconfirmedCopy } from '@/lib/crew/inventory-write-receipt'
+import { inventoryAccessUnavailableCopy, inventoryWriteUnconfirmedCopy } from '@/lib/crew/inventory-write-receipt'
 import type { InventoryReturnReview } from '@/lib/crew/inventory-return-reviews'
 import { ConfirmedWriteForm } from '@/components/crew/task-create-form'
 
@@ -24,7 +24,7 @@ export function InventoryReturnReviews({locale,rows}:{locale:keyof typeof copy;r
    {row.notes&&<p>{row.notes}</p>}
    <ConfirmedWriteForm createAction={decideInventorySettlement} className="grid gap-2 sm:grid-cols-2" timeoutMs={17000}
     submitLabel={save} submitClassName="col-span-full rounded-lg border p-2 font-semibold"
-    messages={{saved,unknown:inventoryWriteUnconfirmedCopy[locale],refresh:reload,errors:{inventory_decision_note:shortReason,inventory_decision_rejected:rejected}}}>
+    messages={{saved,unknown:inventoryWriteUnconfirmedCopy[locale],refresh:reload,errors:{access_unavailable:inventoryAccessUnavailableCopy[locale],inventory_decision_note:shortReason,inventory_decision_rejected:rejected}}}>
     <input type="hidden" name="request_id" value={row.id}/>
     <label className="grid gap-1">{decision}<select name="decision" required defaultValue="" className="rounded border bg-background p-2">
      <option value="" disabled>{choose}</option><option value="approved">{approve}</option><option value="rejected">{reject}</option>

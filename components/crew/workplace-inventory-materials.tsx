@@ -1,7 +1,7 @@
 import type {ReactNode} from 'react'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
-import {inventoryWriteUnconfirmedCopy} from '@/lib/crew/inventory-write-receipt'
+import {inventoryAccessUnavailableCopy,inventoryWriteUnconfirmedCopy} from '@/lib/crew/inventory-write-receipt'
 import {materialFieldCopy} from '@/lib/workplace-material-field-copy'
 import {
   createInventoryItem,
@@ -144,7 +144,7 @@ export function WorkplaceInventoryMaterials({
             <summary className="cursor-pointer font-semibold">Type & assetgegevens</summary>
             <ConfirmedWriteForm createAction={updateInventoryAssetDetails} keepValues timeoutMs={17000} className="mt-3 grid gap-2 md:grid-cols-2"
               submitLabel={assetWriteCopy[locale][0]} submitClassName="rounded-lg border p-2 font-bold md:col-span-2"
-              messages={{saved:assetWriteCopy[locale][1],unknown:inventoryWriteUnconfirmedCopy[locale],refresh:assetWriteCopy[locale][2]}}>
+              messages={{saved:assetWriteCopy[locale][1],unknown:inventoryWriteUnconfirmedCopy[locale],refresh:assetWriteCopy[locale][2],errors:{access_unavailable:inventoryAccessUnavailableCopy[locale]}}}>
               <input type="hidden" name="item_id" value={item.id}/>
               <MaterialField id={'material-'+item.id+'-asset-'+'kind'} copy={copy.kind}>
                 <select aria-describedby={'material-'+item.id+'-asset-'+'kind'} name="item_kind" defaultValue={item.item_kind} className="rounded-lg border bg-background p-2">

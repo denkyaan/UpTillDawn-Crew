@@ -7,6 +7,12 @@ export const inventoryWriteUnconfirmedCopy={
  en:'Saving was not confirmed. Check the inventory before trying again.',
  de:'Das Speichern ist nicht bestätigt. Prüfe den Bestand, bevor du es erneut versuchst.',
 } as const
+export const inventoryAccessUnavailableCopy={
+ nl:'De toegang kon niet worden gecontroleerd. Er is niets opgeslagen. Probeer opnieuw.',
+ fr:'L’accès n’a pas pu être vérifié. Rien n’a été enregistré. Réessayez.',
+ en:'Access could not be verified. Nothing was saved. Try again.',
+ de:'Der Zugriff konnte nicht geprüft werden. Es wurde nichts gespeichert. Versuche es erneut.',
+} as const
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const rejected=new Set(['P0001','42501','23503','23505','23514'])
 export class InventoryWriteUnconfirmed extends Error{
