@@ -17,7 +17,7 @@ const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode(
  user:{id:actor,app_metadata:{},user_metadata:{}}})
 const path='/api/error-reports'
 const updatedAt='2026-03-16T18:00:00Z'
-function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck,approvalCheck,reportLookup,claimResult=attempt,ai}={}){
+function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck,approvalCheck,reportLookup,claimResult=attempt,ai,analysisLookup,finalizeReply=true,message='Synthetic event form failure'}={}){
  const previous=globalThis.fetch
  const jobs=[], calls=[]
  let finish, saved=false
@@ -44,21 +44,21 @@ function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailur
   }
   if(name==='upt_finish_error_report_ai_attempt'){
    finish=await req.json()
-   return Response.json(true)
+   return Response.json(finalizeReply)
   }
   assert.equal(name,'user_error_reports')
   assert.equal(req.method,'GET')
   assert.equal(url.searchParams.get('id'),'eq.'+id)
-  const row={id,route:'/events',error_name:'TypeError',error_message:'Synthetic event form failure',
+  const row={id,route:'/events',error_name:'TypeError',error_message:message,
    source:'manual',reported_count:1}
-  if(url.searchParams.get('select').includes('reported_count'))return Response.json(row)
+  if(url.searchParams.get('select').includes('reported_count'))return analysisLookup?.(row)??Response.json(row)
   return reportLookup?.(req)??Response.json(saved?[{id,status:finish?.p_status??'reported',updated_at:updatedAt,resolved_at:null}]:[])
  }
  t.after(()=>{globalThis.fetch=previous})
  const ctx={waitUntil(job){jobs.push(job);if(scheduleFailure)throw Error("fixture scheduler offline")}}
  const call=(method,withCookie=true,signal)=>app.fetch(new Request(MAIN_ORIGIN+path+(method==='GET'?'?id='+id:''),{
   method,signal,headers:{...(withCookie?{Cookie:cookie}:{}),Origin:MAIN_ORIGIN,'Content-Type':'application/json'},
-  ...(method==='POST'?{body:JSON.stringify({route:'/events',errorMessage:'Synthetic event form failure'})}:{})
+  ...(method==='POST'?{body:JSON.stringify({route:'/events',errorMessage:message})}:{})
  }),ai?{...env,AI:ai}:env,ctx)
  return {call,calls,jobs,finish:()=>finish}
 }
@@ -91,6 +91,42 @@ test('the signed Main report records one wrapped diagnostic without claiming rep
  assert.equal(f.finish().p_status,'failed')
  assert.equal(f.finish().p_auto_action,'none')
  assert.equal(f.calls.filter(name=>name==='upt_finish_error_report_ai_attempt').length,1)
+})
+
+test('signed Error AI completes each recoverable report once and never repeats a lost write',async t=>{
+ const expected={category:'data',severity:'medium',summary:'Input could not be processed.',
+  userMessage:'The issue is being investigated.',autoAction:'none',makerActionRequired:false,makerAction:null,godPrompt:null}
+ const scenarios=[
+  {name:'permission diagnosis needs no provider',message:'Permission denied (42501)',category:'permission',modelCalls:0},
+  {name:'hydration diagnosis needs no provider',message:'Hydration failed because the server rendered HTML did not match',category:'client_state',modelCalls:0},
+  {name:'network diagnosis needs no provider',message:'Failed to fetch',category:'network',modelCalls:0},
+  {name:'fenced model response',result:'Diagnostic follows:\n```json\n'+JSON.stringify(expected)+'\n```',category:'data',modelCalls:1},
+  {name:'valid output after non-diagnostic result',result:{result:'not an object',output:JSON.stringify(expected)},category:'data',modelCalls:1},
+  {name:'missing report after claim',analysisLookup:()=>Response.json(null),category:'unknown',modelCalls:0},
+  {name:'unavailable report after claim',analysisLookup:()=>{throw new TypeError('temporary fixture read failure')},category:'unknown',modelCalls:0},
+  {name:'obsolete lease at finish',result:{...expected},finalizeReply:false,category:'data',modelCalls:1},
+  {name:'unconfirmed finish response',result:{...expected},finalizeReply:null,category:'data',modelCalls:1},
+  {name:'empty provider result',result:{result:[]},category:'unknown',modelCalls:2},
+  {name:'temporary provider failure',result:expected,rejectFirst:true,category:'data',modelCalls:2},
+ ]
+ for(const scenario of scenarios)await t.test(scenario.name,async sub=>{
+  let modelCalls=0
+  const f=fixture(sub,{...scenario,ai:{run:async()=>{
+   modelCalls++
+   if(scenario.rejectFirst&&modelCalls===1)throw new Error('Temporary provider fixture failure')
+   return {response:scenario.result??expected}
+  }}})
+  assert.equal((await f.call('POST')).status,202)
+  await Promise.all(f.jobs)
+  assert.equal(modelCalls,scenario.modelCalls)
+  assert.equal(f.finish().p_attempt,attempt)
+  assert.equal(f.finish().p_category,scenario.category)
+  assert.notEqual(f.finish().p_status,'resolved')
+  assert.equal(f.finish().p_auto_action,'none')
+  assert.equal(f.finish().p_maker_action_required,false)
+  for(const name of ['upt_report_client_error','upt_claim_error_report_ai','upt_finish_error_report_ai_attempt'])
+   assert.equal(f.calls.filter(call=>call===name).length,1)
+ })
 })
 
 test('Main only treats confirmed absence as missing and sends no other report or unconfirmed resolution',async t=>{
