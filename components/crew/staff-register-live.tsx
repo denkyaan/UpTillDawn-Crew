@@ -8,7 +8,7 @@ import {StaffEarlierRegisterReceipts} from './staff-earlier-register-receipts'
 import {readCurrentOperatorRegister} from '../../lib/venue/current-operator-register'
 import {GOD_ENVIRONMENTS} from '../../lib/god-mode-environments'
 import {withRequestDeadline} from '../../lib/request-deadline'
-import {earlierUnsubmittedTenders,type CheckoutScope,type RegisterCheckoutTransport} from '../../lib/venue/register-checkout-intent'
+import {scanEarlierUnsubmittedTenders,type CheckoutScope,type RegisterCheckoutTransport} from '../../lib/venue/register-checkout-intent'
 import type {VoucherLocale} from '../../lib/venue/voucher-handout'
 
 const names={
@@ -99,13 +99,13 @@ function Entry({actorId,cards,locale,ordinary=false,environment='main'}:Props){
  const [scope,setScope]=useState<CheckoutScope|null>(null)
  const [endedReceipts,setEndedReceipts]=useState(false)
  const receiptScope=useMemo(()=>({active:scope,eventIds:scope?[scope.eventId]:cards.map(card=>card.eventId)}),[scope,cards])
- const [prior,setPrior]=useState<{scope:typeof receiptScope;items:ReturnType<typeof earlierUnsubmittedTenders>|null}|null>(null)
+ const [prior,setPrior]=useState<({scope:typeof receiptScope}&ReturnType<typeof scanEarlierUnsubmittedTenders>)|null>(null)
  const refreshPrior=useCallback(()=>{
   try{
-   const items=earlierUnsubmittedTenders(actorId,receiptScope,window.localStorage)
-   setPrior({scope:receiptScope,items})
-   return items.length===0
-  }catch{setPrior({scope:receiptScope,items:null});return false}
+   const scan=scanEarlierUnsubmittedTenders(actorId,receiptScope,window.localStorage)
+   setPrior({scope:receiptScope,...scan})
+   return !scan.incomplete&&scan.items.length===0
+  }catch{setPrior({scope:receiptScope,items:[],incomplete:true});return false}
  },[actorId,receiptScope])
  useEffect(()=>{
   if(!scope&&!endedReceipts)return
@@ -116,10 +116,11 @@ function Entry({actorId,cards,locale,ordinary=false,environment='main'}:Props){
   return ()=>{live=false;window.removeEventListener('storage',refreshPrior);window.removeEventListener('focus',refreshPrior)}
  },[scope,endedReceipts,refreshPrior])
  const priorCheck=prior?.scope===receiptScope?prior:null
- const blockNewTender=Boolean(priorCheck&&priorCheck.items?.length!==0)
+ const blockNewTender=Boolean(priorCheck&&(priorCheck.incomplete||priorCheck.items.length>0))
  const [opened,updateOpened]=useState(false)
  const tenderHelp=useId()
  const priorTenderHelp=useId()
+ const incompleteTenderHelp=useId()
  const [tenderGuard,setTenderGuard]=useState(false)
  useEffect(()=>{
   if(!tenderGuard)return
@@ -249,8 +250,8 @@ function Entry({actorId,cards,locale,ordinary=false,environment='main'}:Props){
    <p role="status">{unavailable}</p>
    <button type="button" className="rounded-md border px-3 py-2 aria-disabled:opacity-50" aria-disabled={retrying} onClick={()=>retryDiscovery.current?.()}>{retryLabel}</button>
   </div>}
-  {(scope||endedReceipts)&&priorCheck?.items===null&&<div data-no-translate>
-   <p id={priorTenderHelp} role="status">{priorTenderUnavailable[locale]}</p>
+  {(scope||endedReceipts)&&priorCheck?.incomplete&&<div data-staff-prior-tender-incomplete data-no-translate>
+   <p id={incompleteTenderHelp} role="status">{priorTenderUnavailable[locale]}</p>
    <button type="button" onClick={refreshPrior}>{retryLabel}</button>
   </div>}
   {(scope||endedReceipts)&&priorCheck?.items&&<StaffEarlierRegisterTender {...{actorId,locale}} scope={receiptScope}
@@ -260,7 +261,7 @@ function Entry({actorId,cards,locale,ordinary=false,environment='main'}:Props){
   className="space-y-3 rounded-xl border p-4">
   {!ordinary&&<p data-staff-rehearsal-notice className="text-sm font-semibold">{rehearsalNotice[locale]}</p>}
   <button type="button" aria-expanded={opened} aria-disabled={tenderGuard||!opened&&blockNewTender||undefined}
-   aria-describedby={tenderGuard?tenderHelp:!opened&&blockNewTender?priorTenderHelp:undefined} onClick={()=>{if(!tenderGuard&&(openedRef.current||refreshPrior()))setOpened(!openedRef.current)}}
+   aria-describedby={tenderGuard?tenderHelp:!opened&&blockNewTender?(priorCheck?.incomplete?incompleteTenderHelp:priorTenderHelp):undefined} onClick={()=>{if(!tenderGuard&&(openedRef.current||refreshPrior()))setOpened(!openedRef.current)}}
    className="rounded-md border px-3 py-2 font-semibold aria-disabled:cursor-not-allowed">{names[locale][scope.station]}</button>
   {tenderGuard&&<p id={tenderHelp} role="status" tabIndex={-1} data-staff-tender-pending>{tenderPending[locale]}</p>}
   {opened&&<StaffRegisterTenderGuard.Provider value={setTenderGuard}>

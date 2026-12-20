@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createRegisterCheckoutHandoff,earlierRegisterAttempts,scanEarlierRegisterReceipts,earlierUnsubmittedTenders,resolveEarlierUnsubmittedTender,inspectEarlierRegisterReply,prepareRegisterCheckout,registerPendingKey,registerSettlementItems,validRegisterReceipt} from '../lib/venue/register-checkout-intent.ts'
+import {createRegisterCheckoutHandoff,earlierRegisterAttempts,scanEarlierRegisterReceipts,scanEarlierUnsubmittedTenders,resolveEarlierUnsubmittedTender,inspectEarlierRegisterReply,prepareRegisterCheckout,registerPendingKey,registerSettlementItems,validRegisterReceipt} from '../lib/venue/register-checkout-intent.ts'
 
 const id=n=>'f0000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const scope=(station='tokens',workSessionId=id(3))=>({station,eventId:id(1),workplaceId:id(2),workSessionId})
@@ -537,7 +537,7 @@ test('an unsubmitted tender is still visible and blocks tender after transfer to
  const signed={active:current,eventIds:[current.eventId]}
  const calls=[]
  const transport={checkout:async()=>{calls.push('checkout');return {status:'absent'}},receipt:async()=>{calls.push('receipt');return {status:'absent'}}}
- const list=()=>earlierUnsubmittedTenders(id(9),signed,storage)
+ const list=()=>{const result=scanEarlierUnsubmittedTenders(id(9),signed,storage);assert.equal(result.incomplete,false);return result.items}
  const old=handoff(state,prior,transport),fresh=handoff(state,current,transport,{hasEarlierTender:()=>list().length>0})
  const signal=new AbortController(),freshSignal=new AbortController()
  assert.equal(await fresh.beginTender(freshSignal.signal),true)
@@ -813,9 +813,9 @@ test('incomplete till recovery preserves references and never asks to collect mo
   assert.equal(await desk.dismiss(id(5)),false)
   assert.equal(state.map.get(key),raw)
  }
- assert.deepEqual(earlierUnsubmittedTenders(actor,listing,enumerated),[])
+ assert.deepEqual(scanEarlierUnsubmittedTenders(actor,listing,enumerated),{items:[],incomplete:false})
  assert.deepEqual(scanEarlierRegisterReceipts('no active account',listing,enumerated),{attempts:[],incomplete:false})
- assert.deepEqual(earlierUnsubmittedTenders('no active account',listing,enumerated),[])
+ assert.deepEqual(scanEarlierUnsubmittedTenders('no active account',listing,enumerated),{items:[],incomplete:false})
  assert.equal(validRegisterReceipt(null,ref('tokens')),false)
  assert.equal(calls.length,0)
 })
@@ -893,4 +893,41 @@ test('unreadable cashier storage length never looks like a complete zero-receipt
  const storage={get length(){throw Error('Storage unavailable')},key:()=>assert.fail('cannot enumerate'),getItem:()=>assert.fail('cannot read')}
  assert.deepEqual(scanEarlierRegisterReceipts(id(9),{eventIds:[id(1)],active:null},storage),{attempts:[],incomplete:true})
  assert.deepEqual(scanEarlierRegisterReceipts(id(9),{eventIds:[],active:null},storage),{attempts:[],incomplete:false})
+})
+
+test('known earlier tender remains recoverable even when another till cannot be read',async()=>{
+ const state=fake(),actor=id(9),bar=scope('bar'),merch={...scope('merch'),workplaceId:id(75)}
+ const mark=desk=>'upt-register-tender-v1:'+actor+':'+desk.station+':'+desk.eventId+':'+desk.workplaceId
+ const unavailable=registerPendingKey(actor,merch)
+ state.storage.setItem(mark(merch),'1')
+ state.storage.setItem(mark(bar),'1')
+ const storage={...state.storage,get length(){return state.map.size},key:i=>[...state.map.keys()][i],getItem(key){
+  if(key===unavailable)throw Error('Storage unavailable for the other till')
+  return state.storage.getItem(key)
+ }}
+ const signed={active:null,eventIds:[bar.eventId]}
+ const {workSessionId,...barDesk}=bar
+ assert.deepEqual(scanEarlierUnsubmittedTenders(actor,signed,storage),{items:[barDesk],incomplete:true})
+ assert.equal(await resolveEarlierUnsubmittedTender(actor,signed,barDesk,storage,state.locks,true),true)
+ assert.equal(state.map.has(mark(bar)),false)
+ assert.equal(state.map.get(mark(merch)),'1')
+})
+
+test('an incomplete earlier tender list cannot become permission to open a new register',async()=>{
+ const state=fake(),actor=id(9),prior=scope('bar'),current={...scope('merch'),workplaceId:id(75)}
+ const signed={active:current,eventIds:[current.eventId]}
+ const marked='upt-register-tender-v1:'+actor+':bar:'+prior.eventId+':'+prior.workplaceId
+ const storage={...state.storage,get length(){return state.map.size},key:i=>[...state.map.keys()][i]}
+ state.storage.setItem(marked,'unknown')
+ const scan=()=>scanEarlierUnsubmittedTenders(actor,signed,storage)
+ assert.deepEqual(scan(),{items:[],incomplete:true})
+ assert.deepEqual(scanEarlierUnsubmittedTenders(actor,signed,{...storage,get length(){throw Error('Disabled')}}),{items:[],incomplete:true})
+ assert.deepEqual(scanEarlierUnsubmittedTenders(actor,{...signed,eventIds:[]},storage),{items:[],incomplete:false})
+ const operations=handoff(state,current,{checkout:no,receipt:no},{storage,hasEarlierTender:()=>{
+  const result=scan()
+  return result.incomplete||result.items.length>0
+ }})
+ assert.equal(await operations.beginTender(new AbortController().signal),false)
+ assert.equal(operations.hasTender(),false)
+ assert.equal(state.map.get(marked),'unknown')
 })

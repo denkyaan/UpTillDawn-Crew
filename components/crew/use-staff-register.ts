@@ -3,7 +3,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {withRequestDeadline} from '../../lib/request-deadline'
 import {readOperatorCatalogue,type OperatorCatalogue} from '../../lib/venue/operator-register-catalogue'
-import {earlierUnsubmittedTenders,createRegisterCheckoutHandoff,type CheckoutScope,type RegisterCheckoutTransport,type RegisterReceipt,type RegisterOrder} from '../../lib/venue/register-checkout-intent'
+import {scanEarlierUnsubmittedTenders,createRegisterCheckoutHandoff,type CheckoutScope,type RegisterCheckoutTransport,type RegisterReceipt,type RegisterOrder} from '../../lib/venue/register-checkout-intent'
 
 export type StaffRegisterProps<S extends CheckoutScope['station']>={actorId:string;scope:CheckoutScope&{station:S};
  loadCatalogue:(scope:CheckoutScope&{station:S},signal:AbortSignal)=>Promise<unknown>;transport:RegisterCheckoutTransport}
@@ -38,7 +38,10 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
    const storage=window.localStorage
    handoff.current=createRegisterCheckoutHandoff({
     actorId,scope,transport,storage,locks:navigator.locks,acceptReceipt:validReceipt,
-    hasEarlierTender:()=>earlierUnsubmittedTenders(actorId,{active:scope,eventIds:[scope.eventId]},storage).length>0,
+    hasEarlierTender:()=>{
+     const scan=scanEarlierUnsubmittedTenders(actorId,{active:scope,eventIds:[scope.eventId]},storage)
+     return scan.incomplete||scan.items.length>0
+    },
    })
    return handoff.current
   }catch{return null}

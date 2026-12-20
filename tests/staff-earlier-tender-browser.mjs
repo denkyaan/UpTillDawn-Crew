@@ -15,7 +15,7 @@ const {outputFiles}=await build({
  import {useState} from 'react'
  import {createRoot} from 'react-dom/client'
  import {StaffEarlierRegisterTender} from './components/crew/staff-earlier-register-tender'
- import {createRegisterCheckoutHandoff,earlierUnsubmittedTenders} from './lib/venue/register-checkout-intent'
+ import {createRegisterCheckoutHandoff,scanEarlierUnsubmittedTenders} from './lib/venue/register-checkout-intent'
  const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
  const actorId=id(9), eventId=id(1)
  const prior={station:'bar',eventId,workplaceId:id(2),workSessionId:id(3)}
@@ -23,7 +23,18 @@ const {outputFiles}=await build({
  const locale=new URLSearchParams(location.search).get('locale')
  const names={bar:'Desk A',merch:'Desk B',tokens:'Desk C'}
  const unexpected=()=>{throw Error('UNEXPECTED_TENDER_TRANSPORT')}
- const remaining=()=>earlierUnsubmittedTenders(actorId,scope,localStorage)
+ const remaining=()=>scanEarlierUnsubmittedTenders(actorId,scope,localStorage)
+ if(new URLSearchParams(location.search).get('partial')==='1'){
+  const pending='upt-register-intent-v1:'+actorId+':tokens:'+eventId+':'+id(6)
+  const tender='upt-register-tender-v1:'+actorId+':'
+  localStorage.setItem(tender+'tokens:'+eventId+':'+id(6),'1')
+  localStorage.setItem(tender+'bar:'+eventId+':'+id(2),'1')
+  const original=Storage.prototype.getItem
+  Storage.prototype.getItem=function(key){
+   if(key===pending)throw Error('Neighboring till is unreadable')
+   return original.call(this,key)
+  }
+ }
  if(location.pathname==='/prior'){
   const handoff=createRegisterCheckoutHandoff({actorId,scope:prior,storage:localStorage,locks:navigator.locks,
    transport:{checkout:unexpected,receipt:unexpected}})
@@ -33,10 +44,10 @@ const {outputFiles}=await build({
   })
  }else{
   function Fixture(){
-   const [items,setItems]=useState(remaining)
+   const [{items,incomplete},setScan]=useState(remaining)
    return <><StaffEarlierRegisterTender actorId={actorId} scope={scope} locale={locale} names={names} items={items}
-    refresh={()=>setItems(remaining())} headingId="previous-workplace"/>
-    <output data-count>{items.length}</output></>
+    refresh={()=>setScan(remaining())} headingId="previous-workplace"/>
+    <output data-count>{items.length}</output><output data-incomplete>{String(incomplete)}</output></>
   }
   createRoot(document.querySelector('main')).render(<Fixture/>)
  }
@@ -106,6 +117,17 @@ try{
    await section.waitFor({state:'detached'})
    assert.equal(await page.locator('[data-count]').textContent(),'0')
    assert.equal(await marker(),0)
+   await page.goto(origin+'/current?partial=1&locale='+locale)
+   await section.waitFor()
+   assert.equal(await section.getByText('Desk A',{exact:true}).isVisible(),true)
+   assert.equal(await section.getByText('Desk C',{exact:true}).count(),0)
+   assert.equal(await page.locator('[data-incomplete]').textContent(),'true')
+   assert.equal(await marker(),2)
+   await section.getByRole('checkbox').check()
+   await section.getByRole('button').click()
+   await section.waitFor({state:'detached'})
+   assert.equal(await page.locator('[data-incomplete]').textContent(),'true')
+   assert.equal(await marker(),1,'the unreadable till keeps its marker')
    assert.equal(unexpected,0)
    await evidence?.finish(page)
    console.log('PASS previous workplace tender',locale,mobile?'mobile':'desktop')

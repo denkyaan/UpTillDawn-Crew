@@ -914,8 +914,11 @@ try{
    await path(finance)
    const draft=page.locator('main form').filter({has:page.locator('input[name="name"]')})
    await draft.locator('input[name="name"]').fill('Fixture contact')
+   const savedDraft=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/migration/actions'
+    &&response.request().method()==='POST'
+    &&/finance\/page\.tsx#createCounterparty$/.test(response.request().headers()['x-uptilldawn-action-hint']||''))
    await tap(draft.locator('button'))
-   await page.waitForFunction(()=>document.querySelector('main')!==null)
+   assert.equal((await savedDraft).status(),200)
    assert.equal(new URL(page.url()).pathname,finance)
    assert.equal(draftSaves,1)
    assert.equal(unexpectedWrites,0)

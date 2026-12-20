@@ -2,7 +2,7 @@
 
 import {useState} from 'react'
 import {StaffInterruptedTender} from './staff-interrupted-tender'
-import {earlierUnsubmittedTenders,resolveEarlierUnsubmittedTender,type EarlierRegisterScope,type RegisterStation} from '../../lib/venue/register-checkout-intent'
+import {scanEarlierUnsubmittedTenders,resolveEarlierUnsubmittedTender,type EarlierRegisterScope,type RegisterStation} from '../../lib/venue/register-checkout-intent'
 
 const title={
  nl:'Onderbroken ontvangst aan je vorige werkplek',
@@ -10,7 +10,7 @@ const title={
  fr:'Encaissement interrompu à votre poste précédent',
  de:'Unterbrochene Entgegennahme am vorherigen Arbeitsplatz',
 } as const
-type Tenders=ReturnType<typeof earlierUnsubmittedTenders>
+type Tenders=ReturnType<typeof scanEarlierUnsubmittedTenders>['items']
 type Props={actorId:string;scope:EarlierRegisterScope;locale:keyof typeof title;names:Record<RegisterStation,string>
  items:Tenders;refresh:()=>void;headingId:string}
 export function StaffEarlierRegisterTender({actorId,scope,locale,names,items,refresh,headingId}:Props){

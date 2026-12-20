@@ -179,23 +179,32 @@ const deskSuffix=(actorId:string,desk:RegisterDesk)=>[actorId,desk.station,desk.
 
 /** No order is recoverable until an intent exists. Preserve the physical
  * warning separately, scoped to this signed actor and the visible event. */
-export function earlierUnsubmittedTenders(actorId:string,scope:EarlierRegisterScope,storage:Pick<EarlierTenderStorage,'length'|'key'|'getItem'>):RegisterDesk[]{
- if(!uuid(actorId))return []
+export function scanEarlierUnsubmittedTenders(actorId:string,scope:EarlierRegisterScope,
+ storage:Pick<EarlierTenderStorage,'length'|'key'|'getItem'>):{items:RegisterDesk[];incomplete:boolean}{
+ if(!uuid(actorId))return {items:[],incomplete:false}
  const prefix=tenderFlag+actorId+':'
  const events=new Set(scope.eventIds.filter(uuid))
  const current=scope.active?tenderFlag+deskSuffix(actorId,scope.active):null
- const found:RegisterDesk[]=[]
- for(let i=0;i<storage.length;i++){
-  const key=storage.key(i)
-  if(!key?.startsWith(prefix)||key===current)continue
-  const [kind,eventId,workplaceId,extra]=key.slice(prefix.length).split(':')
-  if(!station(kind)||!events.has(eventId)||!uuid(workplaceId)||extra!==undefined)continue
-  const desk={station:kind,eventId,workplaceId}
-  // A submitted (even unreadable) pointer must never be treated as unsubmitted.
-  if(storage.getItem(intentFlag+deskSuffix(actorId,desk))!==null)continue
-  if(storage.getItem(key)==='1')found.push(desk)
+ if(!events.size)return {items:[],incomplete:false}
+ const items:RegisterDesk[]=[]
+ let incomplete=false
+ let slots:number
+ try{slots=storage.length}catch{return {items:[],incomplete:true}}
+ for(let i=0;i<slots;i++){
+  try{
+   const key=storage.key(i)
+   if(key===null){incomplete=true;continue}
+   if(!key.startsWith(prefix)||key===current)continue
+   const [kind,eventId,workplaceId,extra]=key.slice(prefix.length).split(':')
+   if(!station(kind)||!events.has(eventId)||!uuid(workplaceId)||extra!==undefined)continue
+   const desk={station:kind,eventId,workplaceId}
+   // A submitted (even unreadable) pointer must never be treated as unsubmitted.
+   if(storage.getItem(intentFlag+deskSuffix(actorId,desk))!==null)continue
+   if(storage.getItem(key)==='1')items.push(desk)
+   else incomplete=true
+  }catch{incomplete=true}
  }
- return found
+ return {items,incomplete}
 }
 
 /** Clear only an unsubmitted local marker; no checkout, stock, refund or receipt action. */
@@ -205,7 +214,7 @@ export async function resolveEarlierUnsubmittedTender(actorId:string,scope:Earli
  try{
   const suffix=deskSuffix(actorId,desk)
   const pinnedKey=intentFlag+suffix
-  if(!earlierUnsubmittedTenders(actorId,scope,storage).some(candidate=>deskSuffix(actorId,candidate)===suffix))return false
+  if(!scanEarlierUnsubmittedTenders(actorId,scope,storage).items.some(candidate=>deskSuffix(actorId,candidate)===suffix))return false
   return await withRequestDeadline(8_000,signal=>locks.request(pinnedKey+':physical-tender',{ifAvailable:true},held=>{
    if(!held||signal.aborted)return false
    return locks.request(pinnedKey,{ifAvailable:true},checkoutLock=>{

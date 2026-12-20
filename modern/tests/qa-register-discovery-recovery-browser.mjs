@@ -130,12 +130,44 @@ createRoot(document.querySelector("#mount")).render(<StaffRegisterLive actorId={
     await bar.getByRole('button').click()
     await bar.getByRole('button',{name:/Fixture fresh bar item/}).waitFor()
     assert.equal(await count('catalogue'),1)
-    await bar.locator('button[aria-expanded]').click()
+    const barToggle=bar.locator('button[aria-expanded]')
+    await barToggle.click()
+    await page.evaluate(()=>{
+     const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
+     const prefix=id(4)+':',tender='upt-register-tender-v1:'
+     const old=prefix+'tokens:'+id(1)+':'+id(2),blocked=prefix+'merch:'+id(1)+':'+id(6)
+     window.fixture.unreadableTender=tender+blocked
+     localStorage.setItem(tender+old,'1')
+     localStorage.setItem(tender+blocked,'1')
+     const get=Storage.prototype.getItem
+     Storage.prototype.getItem=function(key){
+      if(key==='upt-register-intent-v1:'+blocked)throw Error('One previous till is unavailable')
+      return get.call(this,key)
+     }
+     window.dispatchEvent(new Event('storage'))
+    })
+    const incomplete=page.locator('[data-staff-prior-tender-incomplete]')
+    const previous=page.locator('[data-staff-previous-tender]')
+    await incomplete.waitFor()
+    await previous.waitFor()
+    assert.equal(await barToggle.getAttribute('aria-disabled'),'true')
+    await barToggle.evaluate(button=>button.click())
+    assert.equal(await barToggle.getAttribute('aria-expanded'),'false')
+    await previous.getByRole('checkbox').check()
+    await previous.getByRole('button').click()
+    await previous.waitFor({state:'detached'})
+    assert.equal(await incomplete.isVisible(),true)
+    assert.equal(await barToggle.getAttribute('aria-disabled'),'true')
+    assert.equal(await page.evaluate(()=>localStorage.getItem(window.fixture.unreadableTender)),'1')
+    await page.evaluate(()=>localStorage.removeItem(window.fixture.unreadableTender))
+    await incomplete.getByRole('button').click()
+    await incomplete.waitFor({state:'detached'})
+    assert.equal(await barToggle.getAttribute('aria-disabled'),null)
     await wake('ended')
     await bar.waitFor({state:'detached'})
     assert.deepEqual(await page.evaluate(()=>window.fixture.writes),[])
     await evidence?.finish(page)
-    console.log('PASS',locale,mobile?'mobile':'desktop','deadline, same-route retry, shift transfer and end')
+    console.log('PASS',locale,mobile?'mobile':'desktop','deadline, retries, safe partial tender recovery and shift transfer')
    }finally{await context.close()}
   }
  }
