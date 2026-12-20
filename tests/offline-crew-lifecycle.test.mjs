@@ -1020,3 +1020,92 @@ test('a late storage upload cannot send a chat photo, and retry uses its origina
  assert.deepEqual(x.calls.map(([name,args])=>[name,args.p_operation]),[['upt_send_chat_photo_message_operation_v2',queued.id]])
  assert.deepEqual(await queue.queuedUploads(a),[])
 })
+
+test('discarding the same locally queued photo twice emits one change and leaves other work pending',async t=>{
+ const x=setup(t)
+ const file=new File(['fixture photo'],'guestlist.png',{type:'image/png'})
+ const local=await queue.enqueueChatPhoto(a,'general','Discard this draft',file)
+ const keep=await queue.enqueueIncidentPhoto(a,{message:'Keep this report'},file)
+ const previous=x.notifications.length
+ assert.equal(await queue.discardQueuedUpload(a,local.id),true)
+ assert.equal(await queue.discardQueuedUpload(a,local.id),false)
+ assert.deepEqual((await queue.queuedUploads(a)).map(row=>row.id),[keep])
+ assert.equal(x.notifications.length,previous+1)
+ assert.deepEqual(x.calls,[])
+})
+
+test('queued photo preserves reply and mentions and finishes only after connectivity returns',async t=>{
+ const x=setup(t)
+ const picture=new File(['fixture photo'],'stage.png',{type:'image/png'})
+ const {id,confirmed}=await queue.enqueueChatPhoto(a,'general','Stage update',picture,receipt,[b])
+ assert.equal(confirmed,false)
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(x.calls,[])
+ assert.equal((await queue.queuedUploads(a))[0].id,id)
+ x.net.onLine=true
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  return {...x.ok,data:receipt}
+ }
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(x.calls,[['upt_send_chat_photo_message_operation_v2',{
+  p_operation:id,p_channel:'general',p_body:'Stage update',p_attachment_path:a+'/'+id+'.png',
+  p_reply_to:receipt,p_mention_ids:[b],
+ }]])
+ assert.deepEqual(await queue.queuedUploads(a),[])
+})
+
+test('an incident photo survives an explicit attachment rejection and reuses the saved incident and file reference on retry',async t=>{
+ const x=setup(t)
+ const photo=new File(['fixture evidence'],'report.png',{type:'image/png'})
+ const id=await queue.enqueueIncidentPhoto(a,{message:'Gate check'},photo)
+ let attachment='declined'
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  if(name==='upt_sync_operation')return {...x.ok,data:{id:receipt}}
+  assert.equal(name,'upt_attach_incident_photo')
+  if(attachment==='declined')return {data:null,error:{message:'That incident is not ready to receive the image'}}
+  return {...x.ok,data:attachment==='different'?b:receipt}
+ }
+ x.net.onLine=true
+ for(const status of ['declined','different']){
+  attachment=status
+  await assert.rejects(queue.synchronizeUploads(a),/UPLOAD_SYNC_FAILED/)
+  const [pending]=await queue.queuedUploads(a)
+  assert.equal(pending.id,id)
+  assert.equal(pending.attempts,status==='declined'?1:2)
+  assert.match(pending.error,/Bestand niet verwerkt/)
+ }
+ attachment='confirmed'
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(await queue.queuedUploads(a),[])
+ assert.deepEqual(x.calls,[...x.calls.slice(0,2),...x.calls.slice(0,2),...x.calls.slice(0,2)])
+ assert.deepEqual(x.calls[1],['upt_attach_incident_photo',{
+  p_operation:id,p_incident:receipt,p_photo_path:a+'/'+id+'.png',
+ }])
+})
+
+test('historical clock work is left for QR correction when the offline queue drains other work',async t=>{
+ const x=setup(t)
+ const taskId=await queue.enqueue(a,'task',{id:'fixture-task'})
+ const rows=x.db.stores('uptilldawn-operations').get('operations').rows
+ rows.set(receipt,{id:receipt,userId:a,type:'start_work',payload:{},createdAt:0,attempts:0})
+ x.net.onLine=true
+ await queue.synchronize(a)
+ const [history]=await queue.queued(a)
+ assert.equal(history.id,receipt)
+ assert.equal(history.attempts,0)
+ assert.match(history.error,/QR-workflow/)
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls,[['upt_sync_operation',{p_id:taskId,p_type:'task',p_payload:{id:'fixture-task'}}]])
+ assert.deepEqual(await queue.queued(a),[history])
+})
+
+test('ordinary online enqueue returns its local operation ID after emitting and completing its first drain',async t=>{
+ const x=setup(t)
+ x.net.onLine=true
+ const id=await queue.enqueue(a,'task',{id:'planned cleanup'})
+ assert.deepEqual(x.calls,[['upt_sync_operation',{p_id:id,p_type:'task',p_payload:{id:'planned cleanup'}}]])
+ assert.deepEqual(await queue.queued(a),[])
+ assert.ok(x.notifications.length>=2)
+})

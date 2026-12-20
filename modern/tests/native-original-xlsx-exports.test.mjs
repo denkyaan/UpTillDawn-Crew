@@ -1,6 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {buildXlsx} from "../src/api/worker-xlsx.ts"
+// Apply the same existing correction pagination proof to the rules imported by this Worker.
+import "../../tests/own-register-corrections-xlsx.test.mjs"
 import {nativeSalesXlsx,nativeWorkSessionsXlsx} from "../src/api/native-original-xlsx-exports.ts"
 import app from "../src/api/worker.ts"
 
@@ -557,4 +559,79 @@ test('cancelling an export while approvals load returns no workbook or export au
   await new Promise(resolve=>setImmediate(resolve))
   assert.ok(!db.calls.some(name=>name.startsWith('from:')||name==='upt_audit_export'))
  }
+})
+
+test('event sales workbook preserves confirmed cash when an optional drawer breakdown needs rechecking',async()=>{
+ const tokenDesk='22222222-2222-4222-8222-222222222222'
+ const barDesk='33333333-3333-4333-8333-333333333333'
+ const zero={receiptCount:0,originalCashSalesCents:0,bookedCashCents:0,issuedHalfUnits:0,redeemedHalfUnits:0}
+ const tokens={...zero,receiptCount:1,originalCashSalesCents:1002,bookedCashCents:1000,issuedHalfUnits:10}
+ const bar={...zero,receiptCount:1,redeemedHalfUnits:9}
+ const tokenRow={...tokens,workplaceId:tokenDesk,station:'tokens'}
+ const barRow={...bar,workplaceId:barDesk,station:'bar'}
+ const report={source:'own-register-receipts',scope:'event',eventId,workplaceId:null,workSessionId:null,
+  ...tokens,receiptCount:2,redeemedHalfUnits:9,outstandingHalfUnits:1,stations:{tokens,bar,merch:zero}}
+ const tables={events:[{id:eventId,name:'Fictional event with paper tickets',start_at:now,end_at:now}],
+  workplaces:[{id:tokenDesk,name:'Named token desk'}]}
+ const exportWith=async(own)=>{
+  const db=fakeDb({tables,registerRpc:{data:own,error:null}})
+  const response=await nativeSalesXlsx(db,new Request(origin+'/api/uptilldawn/sales-export?event='+eventId),eventId)
+  assert.equal(response.status,200)
+  const workbook=parts(new Uint8Array(await response.arrayBuffer()))
+  assert.ok(!db.calls.includes('upt_own_register_admin_review_page'))
+  return [3,4,5].map(i=>workbook.get('xl/worksheets/sheet'+i+'.xml').content)
+ }
+ const request=rows=>exportWith({status:'confirmed',report:{...report,bookedWorkplaces:rows}})
+ for(const problems of [
+  undefined,[tokenRow],[tokenRow,tokenRow],[tokenRow,null],
+  [tokenRow,{...barRow,station:'cash'}],[tokenRow,{...barRow,workplaceId:''}],
+  [tokenRow,{...barRow,receiptCount:0}],[tokenRow,{...barRow,issuedHalfUnits:-1}],
+  [tokenRow,{...barRow,originalCashSalesCents:1}],
+  [tokenRow,{...barRow,redeemedHalfUnits:8}],
+  [tokenRow,{...barRow,notes:'Fixture is not a confirmed accounting row'}],
+  Array(501).fill(tokenRow),
+ ]){
+  const [cash,desks]=await request(problems)
+  assert.match(cash,/<c r="D8" s="1"><v>10<\/v>/)
+  assert.match(cash,/<c r="B10"><v>0.5<\/v>/)
+  assert.match(desks,/Uitsplitsing per werkplek niet bevestigd/)
+  assert.doesNotMatch(desks,/Named token desk/)
+ }
+ const [cash,desks]=await request([tokenRow,barRow])
+ assert.match(cash,/<c r="D8" s="1"><v>10<\/v>/)
+ assert.match(desks,/Named token desk/)
+ assert.match(desks,/Naam niet beschikbaar/)
+ assert.match(desks,/<c r="G5" s="1"><v>-0.02<\/v>/)
+ assert.match(desks,/<c r="I6"><v>4.5<\/v>/)
+ const verifyEmpty={...report,...zero,outstandingHalfUnits:0,bookedWorkplaces:[],stations:{tokens:zero,bar:zero,merch:zero}}
+ const [,confirmedEmpty]=await exportWith({status:'confirmed',report:verifyEmpty})
+ assert.match(confirmedEmpty,/Geen geboekte bonnen/)
+ const [,inactive]=await exportWith({status:'not_active'})
+ assert.match(inactive,/Geen actieve eigen kassa of geboekte bonnen voor dit evenement/)
+})
+
+test('workplace sales workbook reports a correction queue without polling or substituting event-wide case details',async()=>{
+ const desk={id:'22222222-2222-4222-8222-222222222222',event_id:eventId,name:'Fictional merch desk'}
+ const zero={receiptCount:0,originalCashSalesCents:0,bookedCashCents:0,issuedHalfUnits:0,redeemedHalfUnits:0}
+ const merch={...zero,receiptCount:11,originalCashSalesCents:1100,bookedCashCents:1100}
+ const report={source:'own-register-receipts',scope:'workplace',eventId,workplaceId:desk.id,workSessionId:null,
+  ...merch,outstandingHalfUnits:null,stations:{tokens:zero,bar:zero,merch}}
+ const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
+ const recent=Array.from({length:10},(_,i)=>({caseId:key(20-i),receiptId:key(40-i),eventId,workplaceId:desk.id,
+  station:'merch',requestedAt:now,reason:'wrong_tender'}))
+ const db=fakeDb({desk,tables:{events:[{id:eventId,name:'Fictional event',start_at:now,end_at:now}]},registerRpc:{
+  error:null,data:{status:'confirmed',report,correctionSummary:{total:11,wrong_items:0,wrong_tender:11,duplicate_suspected:0,other_discrepancy:0},
+   recentCorrections:recent},
+ }})
+ const response=await nativeSalesXlsx(db,new Request(origin+'/api/uptilldawn/sales-export?event='+eventId+'&workplace='+desk.id),eventId)
+ assert.equal(response.status,200)
+ const workbook=parts(new Uint8Array(await response.arrayBuffer()))
+ const cash=workbook.get('xl/worksheets/sheet3.xml').content
+ const corrections=workbook.get('xl/worksheets/sheet5.xml').content
+ assert.match(cash,/<c r="D8" s="1"><v>11<\/v>/)
+ assert.doesNotMatch(cash,/Uitstaande bonnen voor dit evenement/)
+ assert.match(corrections,/Meer dan 10 open meldingen/)
+ assert.match(corrections,/Totaal open/)
+ assert.ok(!corrections.includes(recent[0].receiptId))
+ assert.ok(!db.calls.includes('upt_own_register_admin_review_page'))
 })
