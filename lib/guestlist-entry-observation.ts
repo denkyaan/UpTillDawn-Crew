@@ -3,6 +3,21 @@ export type GuestlistEntry={
  spots_total:number;spots_checked_in:number;notes:string|null;source:string
  source_document_name:string|null;last_checked_in_at:string|null;arrival_notified_at:string|null
 }
+const guestlistTypeCopy={
+ nl:{artist:'Artiest',guest:'Gast'},
+ en:{artist:'Artist',guest:'Guest'},
+ fr:{artist:'Artiste',guest:'Invité'},
+ de:{artist:'Künstler',guest:'Gast'},
+} as const
+export function guestlistTypeLabel(type:GuestlistEntry['entry_type'],locale:keyof typeof guestlistTypeCopy){
+ return guestlistTypeCopy[locale][type]
+}
+const searchKey=(value:string)=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()
+export function guestlistMatchesQuery(entry:Pick<GuestlistEntry,'name'|'notes'|'entry_type'>,query:string,locale:keyof typeof guestlistTypeCopy){
+ const needle=searchKey(query)
+ return !needle||[entry.name,entry.notes??'',guestlistTypeLabel(entry.entry_type,locale),entry.entry_type==='artist'?'artiest':'guest']
+  .some(value=>searchKey(value).includes(needle))
+}
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 export function guestlistCounts(checked:unknown,total:unknown){

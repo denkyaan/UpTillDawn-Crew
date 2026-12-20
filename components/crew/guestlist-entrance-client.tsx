@@ -8,7 +8,7 @@ import { requestTimeoutMs, type RequestClass } from '@/lib/request-timeout-polic
 import { removeGuestlistEntry,updateGuestlistEntry } from '@/lib/actions/guestlist'
 import {useConfirmedFieldDraft} from './use-confirmed-field-draft'
 
-import {guestlistCounts as validCounts,guestlistEntryObservation,type GuestlistEntry} from '@/lib/guestlist-entry-observation'
+import {guestlistCounts as validCounts,guestlistEntryObservation,guestlistMatchesQuery,guestlistTypeLabel,type GuestlistEntry} from '@/lib/guestlist-entry-observation'
 
 type Unconfirmed = { previous: number; expected: number; state: 'unknown' | 'unavailable' | 'same' | 'concurrent'; verified?:number }
 
@@ -43,8 +43,8 @@ function GuestlistEditForm({entry,locale}:{entry:GuestlistEntry;locale:Supported
     </label>
     <label className="grid gap-1"><span data-no-translate>{fields[locale][1]}</span>
       <select name="entry_type" aria-label={fields[locale][1]} value={type.value} onChange={event=>type.setValue(event.currentTarget.value)} className="min-w-0 rounded-lg border bg-background p-2">
-        <option value="guest">Guest</option>
-        <option value="artist">Artiest</option>
+        <option value="guest" data-no-translate>{guestlistTypeLabel('guest',locale)}</option>
+        <option value="artist" data-no-translate>{guestlistTypeLabel('artist',locale)}</option>
       </select>
     </label>
     <label className="grid gap-1"><span data-no-translate>{fields[locale][2]}</span>
@@ -143,25 +143,22 @@ export function GuestlistEntranceClient({
   },[eventId])
 
   const visible=useMemo(()=>{
-    const needle=query.trim().toLocaleLowerCase()
     return entries
       .filter(entry=>{
         if(filter==='artist'&&entry.entry_type!=='artist')return false
         if(filter==='guest'&&entry.entry_type!=='guest')return false
         if(filter==='open'&&entry.spots_checked_in>=entry.spots_total)return false
         if(filter==='complete'&&entry.spots_checked_in<entry.spots_total)return false
-        if(!needle)return true
-        return [entry.name,entry.notes||'',entry.entry_type==='artist'?'artiest':'guest']
-          .some(value=>value.toLocaleLowerCase().includes(needle))
+        return guestlistMatchesQuery(entry,query,locale)
       })
       .sort((a,b)=>{
         const aDone=a.spots_checked_in>=a.spots_total
         const bDone=b.spots_checked_in>=b.spots_total
         if(aDone!==bDone)return aDone?1:-1
         if(a.entry_type!==b.entry_type)return a.entry_type==='artist'?-1:1
-        return a.name.localeCompare(b.name,'nl')
+        return a.name.localeCompare(b.name,locale)
       })
-  },[entries,filter,query])
+  },[entries,filter,locale,query])
 
   const totals=useMemo(()=>entries.reduce((acc,entry)=>{
     acc.total+=entry.spots_total
@@ -297,7 +294,7 @@ export function GuestlistEntranceClient({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-lg font-black">{entry.name}</h3>
-                  <span className={'rounded-full border px-2 py-1 text-xs font-black '+(entry.entry_type==='artist'?'border-violet-500/50 text-violet-400':'')}>{entry.entry_type==='artist'?'ARTIEST':'GUEST'}</span>
+                  <span data-no-translate className={'rounded-full border px-2 py-1 text-xs font-black '+(entry.entry_type==='artist'?'border-violet-500/50 text-violet-400':'')}>{guestlistTypeLabel(entry.entry_type,locale).toLocaleUpperCase(locale)}</span>
                   {complete&&<span className="rounded-full border border-emerald-500/50 px-2 py-1 text-xs font-black text-emerald-600">BINNEN</span>}
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">{entry.spots_checked_in} van {entry.spots_total} spots binnen · {remaining} resterend</p>

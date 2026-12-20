@@ -36,6 +36,7 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 
+ const searchLabels={nl:['Zoek in de gastenlijst','Artiest'],en:['Search the guest list','Artist'],fr:['Rechercher dans la liste des invités','Artiste'],de:['Gästeliste durchsuchen','Künstler']}
  const fieldNames={nl:['Drank voor artiest','Backstage- en hospitalitynotities'],fr:['Boissons pour l’artiste','Notes d’accueil en coulisses'],en:['Drinks for the artist','Backstage hospitality notes'],de:['Getränke für den Künstler','Notizen zur Backstage-Betreuung']}
  const words={nl:"Artiestenstatus opnieuw ophalen",en:"Refresh artist status",fr:"Actualiser le statut des artistes",de:"Künstlerstatus aktualisieren"}
  const event="7daecb13-45cc-4689-a306-3fcf7152c9e6",rowId="c4ca44da-88b6-44d5-aa60-57ab23577d99",workplaceId="829d120d-7f6a-4b2d-8fe1-0359edd29fa7"
@@ -45,7 +46,7 @@ try{
   try{
    await ctx.addCookies([{name:"sb-127-auth-token",value:"base64-"+encode(session),url:origin},{name:"uptilldawn-language",value:locale,url:origin}])
    let backstageSocket,topic,guestChange,checklistChange,joinRef,entrance,tracked=[],updates=[],checklistReads=0
-   const row={id:rowId,event_id:event,name:"Fixture Artist",entry_type:"artist",spots_total:3,spots_checked_in:0,notes:null,source:"manual",source_document_name:null,last_checked_in_at:null,arrival_notified_at:null,is_active:true}
+   const row={id:rowId,event_id:event,name:"Élodie Noël",entry_type:"artist",spots_total:3,spots_checked_in:0,notes:null,source:"manual",source_document_name:null,last_checked_in_at:null,arrival_notified_at:null,is_active:true}
    const checklist={guestlist_entry_id:rowId,event_id:event,drinks:null,hospitality_notes:null,drinks_ready:false,artist_received:false,drinks_ready_at:null,artist_received_at:null}
    await ctx.routeWebSocket('**/*',ws=>{
     ws.onMessage(raw=>{
@@ -169,6 +170,15 @@ try{
     assert.equal(await notesField.inputValue(),update.record.hospitality_notes,'an untouched field must reflect the latest confirmed notes')
     assert.equal(await drinksField.inputValue(),'Fictieve invoer','a live update must not overwrite an in-progress edit')
     const entry=page.locator('#artist-'+rowId)
+    const [searchName,typeLabel]=searchLabels[locale]
+    const search=page.getByRole('textbox',{name:searchName,exact:true})
+    await search.fill('not a matching record')
+    await entry.waitFor({state:'detached'})
+    await search.fill(typeLabel)
+    assert.equal(await entry.count(),1,`the ${locale} type name must find its entrance record`)
+    await search.fill('elodie noel')
+    assert.equal(await entry.count(),1,'the entrance must find a name typed without accents')
+    await search.fill('')
     await tap(entry.locator('details > summary'))
     const name=entry.locator('input[name=name]'),notes=entry.locator('input[name=notes]'),spots=entry.locator('input[name=spots]')
     await name.fill('Naam in bewerking')

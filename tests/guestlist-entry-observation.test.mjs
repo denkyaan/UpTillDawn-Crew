@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {guestlistCounts,guestlistEntryObservation,guestlistEntryList} from '../lib/guestlist-entry-observation.ts'
+import {guestlistCounts,guestlistEntryObservation,guestlistEntryList,guestlistMatchesQuery,guestlistTypeLabel} from '../lib/guestlist-entry-observation.ts'
 
 const event='6cc7a796-6437-400c-bd2f-dc7ba9fc40a2'
 const entry={id:'2ffaf986-e019-4f75-b76a-55df07cfff0c',event_id:event,name:'Fixture visitor',entry_type:'guest',
@@ -24,4 +24,20 @@ test('verified entrance counts cannot admit fractional, negative or out-of-range
  for(const count of [['1',2],[0,'2'],[0,0],[0,101],[1.2,2],[0,1.2],[-1,2],[3,2],[1,undefined]])
   assert.equal(guestlistCounts(...count),null)
  assert.equal(guestlistEntryObservation({...entry,spots_checked_in:3},event),null)
+})
+
+
+test('entrance search finds names and notes without accents and uses each language’s guest type',()=>{
+ const artist={...entry,name:'Élodie Noël',notes:'Côté scène',entry_type:'artist'}
+ for(const [locale,artistLabel,guestLabel] of [['nl','Artiest','Gast'],['en','Artist','Guest'],['fr','Artiste','Invité'],['de','Künstler','Gast']]){
+  assert.equal(guestlistTypeLabel('artist',locale),artistLabel)
+  assert.equal(guestlistTypeLabel('guest',locale),guestLabel)
+  assert.equal(guestlistMatchesQuery(artist,artistLabel,locale),true)
+  assert.equal(guestlistMatchesQuery(entry,artistLabel,locale),false)
+  assert.equal(guestlistMatchesQuery(entry,guestLabel,locale),true)
+  assert.equal(guestlistMatchesQuery(artist,'elodie noel',locale),true)
+  assert.equal(guestlistMatchesQuery(artist,'cote scene',locale),true)
+ }
+ assert.equal(guestlistMatchesQuery(artist,'  ', 'nl'),true)
+ assert.equal(guestlistMatchesQuery(artist,'unknown person','nl'),false)
 })
