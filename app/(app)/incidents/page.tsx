@@ -134,7 +134,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   if(dossier&&!knownIncidents)return dossierUnavailable(true)
   const activeEventIds=new Set(knownEvents?.map(event=>event.id))
   const activeShifts=(knownShifts??[]).filter(shift=>activeEventIds.has(shift.event_id))
-  const currentContext=knownContexts?.find(row=>!promotionHelp||activeEventIds.has(row.event_id))||null
+  const currentContext=knownContexts?.find(row=>activeEventIds.has(row.event_id))||null
   const emergencyByEvent=observeEventEmergencyRead({data:emergencyRows,error:emergencyError})
   const emergencyUnavailable=emergencyByEvent===null
   if(dossier&&!isAdmin&&(!knownContexts||(!knownShifts&&currentContext?.event_id!==dossierEvent)))return dossierUnavailable(true)
@@ -229,7 +229,8 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   )
   const contexts=[...contextMap.values()]
   const soleLiveEvent=isAdmin&&knownEvents.length===1?knownEvents[0]:null
-  const emergencyEvent=dossier?null:knownEvents.find(event=>event.id===(params.event||currentContext?.event_id||activeShift?.event_id||soleLiveEvent?.id))||null
+  const selectedLiveEvent=params.event&&activeEventIds.has(params.event)?params.event:null
+  const emergencyEvent=dossier?null:knownEvents.find(event=>event.id===(selectedLiveEvent||currentContext?.event_id||activeShift?.event_id||soleLiveEvent?.id))||null
   const emergencyInfo=emergencyEvent?emergencyByEvent?.get(emergencyEvent.id)||null:null
 
   const paths=[...new Set(visibleIncidents.flatMap(row=>row.photo_path?[row.photo_path]:[]))]

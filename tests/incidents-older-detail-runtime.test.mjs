@@ -464,3 +464,33 @@ test('Original incident emergency details use only the verified live event scope
   assert.ok(!wait.reads.some(read=>read.table==='event_emergency_information'))
  }
 })
+
+test('Help offers the live shift and its emergency information rather than an obsolete work context',async()=>{
+ for(const locale of ['nl','fr','en','de']){
+  const staleContext={...liveContext,event_id:otherEvent,workplace_id:otherWorkplace}
+  for(const params of [{},{event:otherEvent}]){
+   const view=scenario({locale,officeHelp:true,params,result:{events:reply(members.slice(0,1)),upt_current_work_context:reply([staleContext])}})
+   const html=await view.output
+   assert.match(html,new RegExp('data-fixture-report-workplace="'+workplace+'"'))
+   assert.match(html,new RegExp('data-fixture-emergency-event="'+event+'"'))
+   assert.doesNotMatch(html,new RegExp(otherWorkplace))
+  }
+  const unavailable=await scenario({locale,officeHelp:true,result:{events:reply(members.slice(0,1)),shifts:reply([]),upt_current_work_context:reply([staleContext])}}).output
+  assert.doesNotMatch(unavailable,/data-fixture-report-workplace/)
+ }
+})
+
+test('Help distinguishes a known second event, an obsolete work context and a failed current-context read',async()=>{
+ const stale={...liveContext,event_id:id(19),workplace_id:id(20)}
+ const explicit=scenario({role:'admin',params:{event:otherEvent},result:{upt_current_work_context:reply([stale,liveContext])}})
+ assert.match(await explicit.output,new RegExp('data-fixture-emergency-event="'+otherEvent+'"'))
+ assert.ok(explicit.reads.find(x=>x.table==='event_emergency_information').filters.some(([method,column,ids])=>
+  method==='in'&&column==='event_id'&&JSON.stringify(ids)===JSON.stringify([otherEvent])))
+ const recovered=await scenario({officeHelp:true,result:{shifts:reply([]),upt_current_work_context:reply([stale,liveContext])}}).output
+ assert.match(recovered,new RegExp('data-fixture-emergency-event="'+event+'"'))
+ assert.match(recovered,new RegExp('data-fixture-report-workplace="'+workplace+'"'))
+ const unavailableContext=await scenario({role:'admin',params:{event},result:{upt_current_work_context:unavailable}}).output
+ assert.match(unavailableContext,/data-incident-read-retry="context"/)
+ assert.match(unavailableContext,/Synthetic recent report/)
+ assert.match(unavailableContext,new RegExp('data-fixture-emergency-event="'+event+'"'))
+})
