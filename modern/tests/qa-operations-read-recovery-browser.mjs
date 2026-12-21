@@ -80,11 +80,12 @@ const approvalFieldCopy={
  fr:['Motif du refus','Obligatoire uniquement si vous refusez la demande.'],
  de:['Ablehnungsgrund','Nur erforderlich, wenn du den Antrag ablehnst.'],
 }
+const earlierRequestAt=new Date(Date.now()-60000).toISOString()
 const fixtureApprovals=kind=>[
  ...Array.from({length:101},(_,index)=>({id:kind+'-done-'+index,event_id:two,user_id:staff,workplace_id:workplace,status:'approved',
   requested_at:new Date(Date.now()-(index+1)*100).toISOString(),reviewer_kind:'responsible'})),
  {id:kind+'-earlier-pending',event_id:two,user_id:staff,workplace_id:workplace,status:'pending',
-  requested_at:new Date(Date.now()-60000).toISOString(),reviewer_kind:'responsible'},
+  requested_at:earlierRequestAt,shift_id:null,reviewer_kind:'responsible'},
 ]
 const earlyReview={id:'5456fe82-5d28-430b-a0a2-b9745c756ca9',status:'pending',user_id:staff,shift_id:ownShift,
  work_session_id:ownSession,reason:'Synthetic Early',requested_start:'2026-12-05T05:10:00Z',
@@ -240,7 +241,9 @@ try{
      if(decisionOnly&&['check_ins','check_outs'].includes(key)&&loc.searchParams.has('id')){
       const id=key==='check_ins'?'in-earlier-pending':'out-earlier-pending'
       decisionReads.push([key,loc.searchParams.get('id'),loc.searchParams.get('user_id'),loc.searchParams.get('event_id'),loc.searchParams.get('workplace_id')])
-      json={id,user_id:decisionRead==='wrong'?actorId:staff,event_id:two,workplace_id:workplace,status:decisionRead==='wrong'?'pending':decisionRead}
+      json={id,user_id:decisionRead==='wrong'?actorId:staff,event_id:two,workplace_id:workplace,shift_id:null,
+       requested_at:decisionRead==='stale'?new Date(Date.parse(earlierRequestAt)+1).toISOString():earlierRequestAt,
+       status:decisionRead==='wrong'||decisionRead==='stale'?'pending':decisionRead}
      }
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
@@ -364,11 +367,17 @@ try{
        await review.waitFor()
        await page.locator('[data-action="attendance-recheck"]:enabled').waitFor()
        assert.equal(await button.isDisabled(),true)
+       decisionRead='stale'
+       await touch(review)
+       await review.waitFor()
+       await page.locator('[data-action="attendance-recheck"]:enabled').waitFor()
+       assert.equal(await button.isDisabled(),true)
+       if(!approve)assert.equal(await input.inputValue(),notes)
        decisionRead=approve?'pending':'rejected'
        await touch(review)
        await feedback(decisionRead)
        assert.deepEqual(decisions.slice(before),[expected])
-       assert.deepEqual(decisionReads.slice(-2),Array(2).fill([kind==='in'?'check_ins':'check_outs','eq.'+id,'eq.'+staff,'eq.'+two,'eq.'+workplace]))
+       assert.deepEqual(decisionReads.slice(-3),Array(3).fill([kind==='in'?'check_ins':'check_outs','eq.'+id,'eq.'+staff,'eq.'+two,'eq.'+workplace]))
        if(approve){
         decisionMode='rejected'
         await touch(button)

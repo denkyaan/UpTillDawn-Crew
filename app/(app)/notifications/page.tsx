@@ -91,7 +91,12 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
       .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).retry(false).abortSignal(signal).limit(1).maybeSingle())
     : null
   const inboxSample=inboxSampleResult?.error===null?confirmedNotificationInboxSample(inboxSampleResult.data):null
-  const inboxStatusError=unreadCount===null||(inboxSampleResult!==null&&inboxSample===null)
+  // The page and fallback sample use separate snapshots. If the first
+  // page was empty and a later sample finds a matching row, retry rather
+  // than announcing zero. A later page may legitimately be empty.
+  const contradictsEmptyPage=page===1&&!hasVisibleRows&&inboxSample?.hasRow===true&&
+    (selectedView==='all'||inboxSample.readAt===null)
+  const inboxStatusError=contradictsEmptyPage||unreadCount===null||(inboxSampleResult!==null&&inboxSample===null)
   const inboxHasRows=hasVisibleRows||inboxSample?.hasRow===true
   const canMarkAllRead=(unreadCount??0)>0||visibleUnread||(inboxSample?.hasRow===true&&inboxSample.readAt===null)
   const scope=params.scope==='administration'?'administration':params.scope==='promotion'?'promotion':null
@@ -118,7 +123,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
     </NotificationWriteForm>}
     {inboxHasRows&&<NotificationDismissButton action={markAllNotificationsRead} locale={locale}/>}
     </div>}
-    {error ? null : !visibleRows?.length ? <p>{page>1?labels.emptyPage:selectedView==='unread'?labels.empty:translateRuntimeUi("Geen meldingen.",locale)}</p> : visibleRows.map(n => {
+    {error||contradictsEmptyPage ? null : !visibleRows?.length ? <p>{page>1?labels.emptyPage:selectedView==='unread'?labels.empty:translateRuntimeUi("Geen meldingen.",locale)}</p> : visibleRows.map(n => {
       const safeLink=scope==='administration'?administrationNotificationHref(n.link):
         scope==='promotion'?promotionNotificationHref(n.link):safeNotificationLink(n.link)
       return <article key={n.id} className={`rounded-xl border p-4 ${n.read_at ? '' : 'border-violet-500'}`}>

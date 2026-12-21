@@ -284,3 +284,28 @@ test('inbox requires explicit session acknowledgement before loading or altering
   }
  }
 })
+
+test('inbox does not call the first page empty when a later read observes a matching notification',async t=>{
+ const show=async(view,page='1')=>renderToStaticMarkup(await Page({searchParams:Promise.resolve({view,page,scope:'administration'})}))
+ for(const [view,sample] of [['unread',{read_at:null}],['all',{read_at:instant}],['all',{read_at:null}]]){
+  const conflicting=inbox(t,{page:[],sample})
+  const html=await show(view)
+  assert.match(html,/Could not check the status of your entire inbox/)
+  assert.match(html,/href=""/)
+  assert.match(html,/data-dismiss="all"/,'the confirmed sample still proves an existing notification')
+  assert.doesNotMatch(html,/No unread notifications|No notifications\./)
+  assert.deepEqual(conflicting.reads,['page','badge','sample'])
+ }
+ for(const [view,page,sample,label] of [
+  ['unread','1',{read_at:instant},/No unread notifications/],
+  ['unread','1',null,/No unread notifications/],
+  ['all','1',null,/No notifications\./],
+  ['all','5',{read_at:null},/No notifications on this page/],
+ ]){
+  const ready=inbox(t,{page:[],sample})
+  const html=await show(view,page)
+  assert.match(html,label)
+  assert.doesNotMatch(html,/role="alert"/)
+  assert.deepEqual(ready.reads,['page','badge','sample'])
+ }
+})

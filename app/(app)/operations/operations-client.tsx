@@ -18,6 +18,7 @@ import {withRequestDeadline} from '@/lib/request-deadline'
 import {operationalClock} from '@/lib/events/operational-clock'
 import {parseBrusselsRosterTime,RosterTimeError,type BrusselsClockOccurrence} from '@/lib/administration/roster-local-time'
 import {earlyReviewStatus,earlyReviewWrite} from '@/lib/operations/early-review-receipt'
+import {operationalAttendanceStatus} from '@/lib/operations/attendance-decision-receipt'
 class DriverLocationUnavailable extends Error{}
 const driverLocationMessage={
  nl:'Gps-locatie niet beschikbaar. Controleer je locatiemachtiging en probeer opnieuw.',
@@ -40,7 +41,7 @@ const attendanceCopy={
  de:{unknown:'Entscheidung nicht bestätigt. Prüfe zuerst den Status.',check:'Status prüfen',failed:'Der Server hat diese Entscheidung abgelehnt.',pending:'Der Antrag ist noch offen. Du kannst erneut entscheiden.',approved:'Genehmigt.',rejected:'Abgelehnt.'},
 } as const
 type AttendanceFeedback=Exclude<keyof typeof attendanceCopy.nl,'check'>
-type AttendanceRequest=Pick<Tables<'check_ins'>,'id'|'user_id'|'event_id'>&{kind:'in'|'out';workplace_id:string|null}
+type AttendanceRequest=Pick<Tables<'check_ins'>,'id'|'user_id'|'event_id'|'shift_id'|'requested_at'>&{kind:'in'|'out';workplace_id:string|null}
 
 type Summary=Database['public']['Functions']['upt_work_session_time_summary']['Returns'][number]
 type CrewMember={id:string;full_name:string|null;phone_number:string|null;profile_photo_url:string|null}
@@ -121,19 +122,20 @@ export default function OperationsClient(p:Props){
    router.refresh()
   }finally{attendanceBusy.current=false;setBusy(false)}
  }
- async function recheckAttendance({kind,id,user_id,event_id,workplace_id}:AttendanceRequest){
+ async function recheckAttendance(request:AttendanceRequest){
+  const {kind,id,user_id,event_id,workplace_id}=request
   const key=kind+':'+id
   if(busy||attendanceBusy.current||!attendanceHold.current.has(key)||attendance[key]!=='unknown')return
   attendanceBusy.current=true;setBusy(true)
   try{
-   const query=s.from(kind==='in'?'check_ins':'check_outs').select('id,user_id,event_id,workplace_id,status')
+   const query=s.from(kind==='in'?'check_ins':'check_outs').select('id,user_id,event_id,workplace_id,shift_id,requested_at,status')
     .eq('id',id).eq('user_id',user_id).eq('event_id',event_id)
-   const {data,error}=await withRequestDeadline(8_000,signal=>(workplace_id?query.eq('workplace_id',workplace_id):query.is('workplace_id',null))
+   const result=await withRequestDeadline(8_000,signal=>(workplace_id?query.eq('workplace_id',workplace_id):query.is('workplace_id',null))
     .retry(false).abortSignal(signal).maybeSingle())
-   if(error||data?.id!==id||data.user_id!==user_id||data.event_id!==event_id||data.workplace_id!==workplace_id)return
-   if(data.status==='pending'){attendanceHold.current.delete(key);markAttendance(key,'pending')}
-   if(data.status==='approved'||data.status==='rejected'){
-    markAttendance(key,data.status);setMsg(attendanceCopy[followupLocale][data.status]);router.refresh()
+   const status=operationalAttendanceStatus(result,request)
+   if(status==='pending'){attendanceHold.current.delete(key);markAttendance(key,'pending')}
+   if(status==='approved'||status==='rejected'){
+    markAttendance(key,status);setMsg(attendanceCopy[followupLocale][status]);router.refresh()
    }
   }catch{/* Keep the draft and the status check available after a failed read. */}
   finally{attendanceBusy.current=false;setBusy(false)}

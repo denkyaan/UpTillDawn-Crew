@@ -21,13 +21,13 @@ const rows=[
  {event_id:event,source:'Weeztix',sale_rows:'1',quantity:'2',gross_cents:'9007199254740991'},
  {event_id:event,source:'Kas',sale_rows:'2',quantity:'4',gross_cents:'7'}
 ]
-async function invoke(fn,{data=rows,error=null,eventId,denied,broken=false}={}){
+async function invoke(fn,{data=rows,error=null,eventId,denied,broken=false,reply}={}){
  const calls=[]
  globalThis.ticketExportFixture=denied?{ok:false,status:denied}:{ok:true,db:{rpc(name){
   calls.push(name)
   assert.equal(name,'upt_ticket_sales_summary')
   if(broken)return Promise.reject(Error('private fixture error'))
-  return Promise.resolve({data,error})
+  return Promise.resolve(reply?reply():{data,error})
  }}}
  try{
   const request=new Request('https://fixture.invalid/ticketing'+(eventId!==undefined?'?event='+encodeURIComponent(eventId):''))
@@ -43,6 +43,10 @@ test('Original ticket exports withhold data on denied access, unavailable reads 
    [{broken:true},503,'report_unavailable',1],
    [{data:null},503,'report_unavailable',1],
    [{error:{code:'offline'}},503,'report_unavailable',1],
+   [{reply:()=>({data:rows})},503,'report_unavailable',1],
+   [{reply:()=>({data:[]})},503,'report_unavailable',1],
+   [{error:false},503,'report_unavailable',1],
+   [{reply:()=>null},503,'report_unavailable',1],
    [{data:[{...rows[0],gross_cents:'-1'}]},503,'invalid_report_data',1]
   ]){
    const {r,calls}=await invoke(route,fixture)

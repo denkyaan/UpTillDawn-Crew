@@ -23,8 +23,9 @@ test('ticket export fails closed on malformed provider data and caps result size
 test('ticket overview provides export only when valid saved sales exist and supports four languages',()=>{
  const ui=read('../components/administration/ticket-sales-overview.tsx')
  assert.match(ui,/\/api\/administration\/ticketing\/export/)
- assert.match(ui,/!error&&valid&&rows\.length>0/)
- assert.match(ui,/validateTicketSalesSummary\(data\)/)
+ assert.match(ui,/rows\.length>0&&/)
+ assert.match(ui,/result\?\.error===null&&validateTicketSalesSummary\(result\.data\)/)
+ assert.ok(ui.indexOf('if(rows===null)return')<ui.indexOf('rows.length>0&&'))
  for(const locale of ['nl','fr','en','de'])assert.match(ui,new RegExp('\\b'+locale+':\\{'))
 })
 

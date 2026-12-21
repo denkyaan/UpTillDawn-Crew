@@ -10,8 +10,9 @@ export const dynamic='force-dynamic'
 export async function GET(request:Request){
  const access=await administrationAccess(request.signal)
  if(!access.ok)return NextResponse.json({error:'forbidden'},{status:access.status,headers:{'Cache-Control':'no-store'}})
- const {data,error}=await readSignedReport(()=>(access.db as unknown as SupabaseClient).rpc('upt_ticket_sales_summary'),8_000,request.signal)
- if(error||!Array.isArray(data))return NextResponse.json({error:'report_unavailable'},{status:503,headers:{'Cache-Control':'no-store'}})
+ const report=await readSignedReport(()=>(access.db as unknown as SupabaseClient).rpc('upt_ticket_sales_summary'),8_000,request.signal)
+ if(report?.error!==null||!Array.isArray(report.data))return NextResponse.json({error:'report_unavailable'},{status:503,headers:{'Cache-Control':'no-store'}})
+ const {data}=report
  if(!validateTicketSalesSummary(data)){
   return NextResponse.json({error:'invalid_report_data'},{status:503,headers:{'Cache-Control':'no-store'}})
  }

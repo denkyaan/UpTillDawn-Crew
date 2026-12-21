@@ -8,6 +8,7 @@ import {megaOperationsResponse} from '../src/api/native-mega-operations-actions.
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const verifyPayload=process.env.UPT_INBOX_INVALID_PAYLOADS_ONLY==='1'
+const sampleConflict=process.env.UPT_INBOX_SAMPLE_CONFLICT
 const verifyScopeRows=process.env.UPT_INBOX_SCOPE_ROWS_ONLY==='1'
 const scopeRowsBefore=verifyScopeRows&&process.env.UPT_INBOX_SCOPE_ROWS_BEFORE==='1'
 const verifyAdministration=process.env.UPT_INBOX_ADMINISTRATION==='1'
@@ -169,7 +170,7 @@ try{
       if(stage==='bulk-empty')return r.fulfill({status:200,json:null,headers})
       if(stage==='sample-error')return r.fulfill({status:503,json:dbFailure,headers})
       if(stage==='sample-invalid')return r.fulfill({status:200,json:(r.request().headers().accept||'').includes('application/vnd.pgrst.object')?{}:[{}],headers})
-      const row={read_at:'2026-03-08T10:00:00Z'}
+      const row={read_at:stage==='sample-new'?null:'2026-03-08T10:00:00Z'}
       return r.fulfill({status:200,json:(r.request().headers().accept||'').includes('application/vnd.pgrst.object')?row:[row],headers})
      }
      listReads++
@@ -184,7 +185,7 @@ try{
      if(stage==='list-missing')return r.fulfill({status:200,json:null,headers})
      if(stage==='list-invalid-row')return r.fulfill({status:200,json:[null],headers})
      if(stage==='list-error')return r.fulfill({status:503,json:dbFailure,headers})
-     return r.fulfill({status:200,json:['badge-stall','bulk-row','badge-missing','single-row'].includes(stage)?[row]:[],headers})
+     return r.fulfill({status:200,json:['badge-stall','bulk-row','badge-missing','single-row','sample-new-ready'].includes(stage)?[row]:[],headers})
     }
     if(loc.pathname==='/auth/v1/user'&&stage==='session-outage')return r.fulfill({status:503,json:dbFailure,headers})
     const json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
@@ -197,6 +198,32 @@ try{
    const inbox=page.locator('main').last()
    const retry=inbox.getByRole('link',{name:retryLabel,exact:true})
    const remove=inbox.getByRole('button',{name:removeLabel,exact:true})
+   if(sampleConflict){
+    const path=(mobile?'/notifications':'/portals/promotion/notifications')+'?view=unread'
+    stage='sample-new'
+    await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+    if(sampleConflict==='before'){
+     await inbox.getByText(emptyLabel,{exact:true}).waitFor()
+     assert.equal(await inbox.getByRole('button',{name:readAllCopy[locale],exact:true}).count(),1)
+     console.log('RED inbox claims empty but observes an unread notification',locale,mobile?'mobile':'desktop')
+    }else{
+     await inbox.getByText(summaryErrorCopy[locale],{exact:true}).waitFor()
+     assert.equal(await inbox.getByText(emptyLabel,{exact:true}).count(),0)
+     assert.equal(await inbox.getByRole('button',{name:readAllCopy[locale],exact:true}).count(),1)
+     stage='sample-new-ready'
+     await retry.click()
+     await inbox.getByText(row.title,{exact:true}).waitFor()
+     assert.equal(page.url(),origin+path)
+     assert.equal(await retry.count(),0)
+     stage='sample-new-empty'
+     await page.reload({waitUntil:'domcontentloaded'})
+     await inbox.getByText(emptyLabel,{exact:true}).waitFor()
+     assert.equal(await retry.count(),0)
+     console.log('PASS matching sample keeps inbox retryable; confirmed empty remains distinct',locale,mobile?'mobile':'desktop')
+    }
+    assert.equal(writes,0)
+    continue
+   }
    if(verifyBadgeFreshness){
     stage='freshness-ready'
     const path=(mobile?'/notifications':'/portals/promotion/notifications')+'?view=unread'
