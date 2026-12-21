@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
+import {BriefingZipFixture} from '../helpers/briefing-zip-fixture.mjs'
 
 const fixtureRoot=new URL('../../modern/tests/fixtures/',import.meta.url)
 const path='https://office.fixture.invalid/api/briefing-extract-media'
@@ -35,6 +36,18 @@ function form(doc,bytes){
  return data
 }
 export async function assertBriefingMediaBehavior(handler){
+ const previewDoc={name:'hand-over.docx',mime:mimePrefix+'wordprocessingml.document'}
+ const correct=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRVoAAAAASUVORK5CYII=','base64')
+ const sample=new BriefingZipFixture().file('word/document.xml','<document/>')
+  .file('word/media/old-preview.jpeg','Unavailable preview')
+  .file('word/media/floor-plan.PNG',correct)
+  .file('word/media/diagram.gif','Image format not available in the briefing editor')
+ for(const compression of ['STORE','DEFLATE']){
+  const bytes=await sample.generateAsync({type:'uint8array',compression})
+  const result=await handler(request(form(previewDoc,bytes),'en'))
+  assert.equal(result.status,200)
+  assert.deepEqual((await result.json()).images,[{name:'floor-plan.PNG',mimeType:'image/png',base64:correct.toString('base64')}])
+ }
  for(const doc of documents){
   const bytes=await readFile(new URL(doc.name,fixtureRoot))
   for(const locale of Object.keys(localizedMissing)){

@@ -1,3 +1,4 @@
+import {briefingEmbeddedImageMime} from "@/lib/briefing-embedded-image"
 import {briefingAccessUnavailable,readBriefingAccess} from '@/lib/briefing-session'
 import { inflateRawSync } from 'node:zlib'
 import { NextResponse } from 'next/server'
@@ -85,7 +86,17 @@ export async function POST(request:Request){
   const bytes=await withRequestDeadline(6000,()=>file.arrayBuffer(),request.signal)
   request.signal.throwIfAborted()
   const buffer=Buffer.from(bytes),entries=zipEntries(buffer).filter(entry=>entry.name.startsWith(prefix)&&!entry.name.endsWith('/')),images:Array<{name:string;mimeType:string;base64:string}>=[];let total=0
-  for(const entry of entries){if(images.length>=MAX_IMAGES)break;const ext=entry.name.split('.').pop()?.toLowerCase()||'',mimeType=IMAGE_TYPES[ext];if(!mimeType||entry.uncompressedSize===0||entry.uncompressedSize>MAX_IMAGE_BYTES||total+entry.uncompressedSize>MAX_TOTAL_IMAGE_BYTES)continue;const bytes=extract(buffer,entry);total+=bytes.length;images.push({name:safeName(entry.name,images.length),mimeType,base64:bytes.toString('base64')})}
+  for(const entry of entries){
+   if(images.length>=MAX_IMAGES)break
+   const ext=entry.name.split('.').pop()?.toLowerCase()||''
+   if(!Object.hasOwn(IMAGE_TYPES,ext)||entry.uncompressedSize===0||entry.uncompressedSize>MAX_IMAGE_BYTES||
+      total+entry.uncompressedSize>MAX_TOTAL_IMAGE_BYTES)continue
+   const bytes=extract(buffer,entry)
+   total+=bytes.length
+   const mimeType=briefingEmbeddedImageMime(entry.name,bytes)
+   if(!mimeType)continue
+   images.push({name:safeName(entry.name,images.length),mimeType,base64:bytes.toString('base64')})
+  }
   return NextResponse.json({images})
  }catch(error){
   const interrupted=briefingUploadInterrupted(request,error)

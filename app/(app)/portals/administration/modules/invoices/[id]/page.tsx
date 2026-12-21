@@ -128,7 +128,11 @@ export default async function InvoiceDetails({params,adminTool=false}:{params:Pr
   Math.max(0,paidCents-Math.max(0,invoiceCents-creditCents))/100:0
  const fullReconciliation=reconciliation!==null
  const confirmedSettled=reconciliation?.issues.includes("settled_but_not_marked_paid")===true
- const dueState=closed?labels.closed:confirmedSettled?labels.noBalance:!dueDate?labels.noDue:daysOverdue>0?labels.overdue:dueDate===today?labels.dueToday:labels.notDue
+ // The date on an unapproved draft is only a proposal, not a payment deadline.
+ const invoiceStatus=doc.status
+ const awaitingApproval=invoiceStatus==='draft'||invoiceStatus==='review'
+ const dueState=closed?labels.closed:awaitingApproval?invoiceStatusLabels[locale][invoiceStatus]:
+  confirmedSettled?labels.noBalance:!dueDate?labels.noDue:daysOverdue>0?labels.overdue:dueDate===today?labels.dueToday:labels.notDue
  const statusIssue=invalidFinanceSettlementIssue(doc.status)
  const statusInvalid=statusIssue!==null&&Boolean(reconciliation?.issues.includes(statusIssue)||paymentOnly?.issues.includes(statusIssue))
  const checks:string[]=[]

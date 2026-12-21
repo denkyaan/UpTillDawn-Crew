@@ -308,3 +308,28 @@ test('Original invoice does not present an impossible or misordered reminder as 
   assert.doesNotMatch(tied.html,/href=""/)
  }
 })
+
+test('Original invoice details do not present drafts or invoices in review as collectible today',async()=>{
+ const labels={
+  nl:['Concept','Ter controle','Vervalt vandaag','Nog niet vervallen','Geen vervaldatum'],
+  fr:['Brouillon','À vérifier',"Échéance aujourd’hui",'Pas encore échu','Aucune échéance'],
+  en:['Draft','In review','Due today','Not yet due','No due date'],
+  de:['Entwurf','In Prüfung','Heute fällig','Noch nicht fällig','Kein Fälligkeitsdatum'],
+ }
+ const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
+ const due=html=>html.match(/<h2[^>]*>[^<]+<\/h2><dl[^>]*><div><dt[^>]*>[^<]+<\/dt><dd class="font-semibold">([^<]+)<\/dd><\/div><div><dt[^>]*>[^<]+<\/dt><dd class="font-semibold">#7 /)?.[1]?.replaceAll('&#x27;','’')
+ for(const admin of [false,true])for(const [locale,[draft,review,dueToday,notYet,noDue]] of Object.entries(labels)){
+  for(const [status,date,expected] of [
+   ['draft',today,draft],['review',today,review],
+   ['draft',null,draft],['review','2000-01-03',review],
+   ['approved',today,dueToday],['issued',today,dueToday],
+   ['issued','9999-12-30',notYet],['issued',null,noDue],
+  ]){
+   const {html}=await render({admin,locale,overrides:{doc:read({...doc,status,due_date:date}),payment:read([]),credit:read([])}})
+   assert.equal(due(html),expected,locale+' '+status+' '+date)
+   assert.match(html,/FIX-INVOICE-04/)
+   assert.match(html,/Fixture reminder/)
+   assert.doesNotMatch(html,/href=""/)
+  }
+ }
+})
