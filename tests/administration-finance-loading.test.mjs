@@ -23,7 +23,7 @@ const mocks={
  '@/lib/actions/auth':'export const getCurrentUser=async()=>({approved:true,realIsAdmin:true,role:"admin"})',
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
  '@/lib/portal-access-server':'export async function currentPortalAssignments(){throw Error("unexpected assignment call")}',
- '@/lib/server-locale':'export async function requestUiLocale(){return "en"}',
+ '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
  '@/lib/request-deadline':'export {requestQueryOnce} from '+JSON.stringify(new URL('lib/request-deadline.ts',root).href)+
   ';export const withRequestDeadline=(...args)=>'+state+'.deadline(...args)',
  '@/components/administration/finance-draft-create-form':'export function FinanceDraftCreateForm(){throw Error("Server component proof must not execute the interactive client form")}',
@@ -56,9 +56,9 @@ const hook=registerHooks({
 })
 const {default:FinancePage}=await import(file).finally(()=>hook.deregister())
 
-function financePage(db,deadline=withRequestDeadline){
+function financePage(db,deadline=withRequestDeadline,locale='en'){
  return async props=>{
-  globalThis[slot]={db,deadline}
+  globalThis[slot]={db,deadline,locale}
   try{return await FinancePage(props)}
   finally{delete globalThis[slot]}
  }
@@ -366,4 +366,107 @@ test('finance keeps attachment metadata and a same-portal retry when scan verifi
  assert.match(html,/data-finance-scan-status-unavailable/)
  assert.match(html,/href":"\/admin\/management\/finance\?attachmentUnconfirmed=1"/)
  assert.doesNotMatch(html,/"name":"Test invoice.pdf"/,'no download control without a clean result')
+})
+
+function elements(tree,predicate){
+ if(Array.isArray(tree))return tree.flatMap(item=>elements(item,predicate))
+ if(!tree||typeof tree!=='object')return []
+ return [...(predicate(tree)?[tree]:[]),...elements(tree.props?.children,predicate)]
+}
+const workflowId=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
+
+test('Original Finance keeps draft, collection and status decisions on the selected portal',async()=>{
+ const copies={en:['Ready for review','Missing before review','Payment reminders (no automatic sending)','Current counterparty unavailable','Reload selection lists'],
+  nl:['Klaar om ter controle in te dienen','Ontbreekt vóór controle','Betalingsherinneringen (geen automatische verzending)','Huidige relatie niet beschikbaar','Keuzelijsten opnieuw laden'],
+  fr:['Prêt pour vérification','Manquant avant vérification','Rappels de paiement (aucun envoi automatique)','Contact actuel indisponible','Recharger les listes'],
+  de:['Bereit zur Prüfung','Fehlt vor der Prüfung','Zahlungserinnerungen (kein automatischer Versand)','Aktueller Geschäftspartner nicht verfügbar','Auswahllisten neu laden']}
+ const customer={id:workflowId(20),name:'Fixture customer',kind:'customer',email:'billing@example.invalid'}
+ const supplier={id:workflowId(21),name:'Fixture supplier',kind:'supplier',email:null}
+ const fixture=(n,changes={})=>({id:workflowId(n),kind:'sales_invoice',status:'draft',document_number:'FLOW-'+n,
+  net_amount:100,tax_amount:0,gross_amount:100,currency:'EUR',counterparty_id:customer.id,issue_date:'2000-01-01',
+  due_date:'2000-02-01',created_at:'2000-01-01T10:00:00Z',...changes})
+ const docs=[
+  fixture(1),fixture(2,{counterparty_id:null,document_number:' ',due_date:null,issue_date:null,gross_amount:0}),
+  fixture(3,{kind:'purchase_invoice',counterparty_id:supplier.id}),
+  fixture(4,{status:'issued'}),
+  fixture(5,{status:'issued'}),
+  fixture(6,{status:'approved',due_date:'9999-12-31'}),
+  fixture(7,{status:'review'}),
+  fixture(8,{kind:'purchase_invoice',status:'issued',counterparty_id:supplier.id}),
+  fixture(9,{status:'paid'}),
+  fixture(10,{kind:'expense'}),
+ ]
+ const rows=data=>({data,count:data.length,error:null})
+ const reminder={id:workflowId(31),document_id:workflowId(4),reminder_number:1,status:'draft',recipient_email:'billing@example.invalid',
+  subject:'Fixture reminder',body:'Fixture text',created_at:'2000-02-02T10:00:00Z',revision:1}
+ const payment={id:workflowId(32),document_id:workflowId(4),amount:30,paid_on:'2000-02-03',bank_reference:'Fixture bank entry'}
+ const line={id:workflowId(33),document_id:workflowId(1),description:'Fixture line',quantity:1,unit_price:100,vat_rate:0,created_at:'2000-02-02T10:00:00Z'}
+ const params={error:'1',conflict:'1',duplicate:'1',attachmentUnconfirmed:'1',contactUnconfirmed:'1',reminderUnconfirmed:'1',draftUnconfirmed:'1',paymentUnconfirmed:'1'}
+ function transport({payments=true,reminders=true,parties=true}={}){
+  return {
+   rpc(name,args){
+    if(name==='upt_administration_finance_summary')return query({data:{...summary,documents:'10',drafts:'4',paid_cents:'13000',overdue_cents:'17000',overdue_61_plus:'2'},error:null})
+    assert.equal(name,'upt_administration_document_balances')
+    assert.deepEqual(args.p_ids,docs.map(d=>d.id))
+    return query(rows(docs.map((d,i)=>({id:d.id,paid_cents:i===3?'3000':i===8?'10000':'0',
+     credited_cents:i===4?'10000':'0',outstanding_cents:i===3?'7000':i===4||i===8?'0':String(d.gross_amount*100)}))))
+   },
+   from(name){
+    if(name==='admin_financial_documents'){
+     const result=rows(docs)
+     return query(result,undefined,(method,args)=>{
+      if(method==='select'&&args[1]?.count==='exact')Object.assign(result,rows([docs[3]]))
+     })
+    }
+    const source={admin_counterparties:parties?rows([customer,supplier]):{data:[],count:1,error:null},
+     events:rows([{id:workflowId(34),name:'Fixture event'}]),
+     admin_financial_payments:payments?rows([payment]):{data:[],count:1,error:null},
+     admin_payment_reminders:reminders?rows([reminder]):{data:[],count:1,error:null},
+     admin_financial_attachments:rows([]),admin_financial_lines:rows([line])}
+    assert.ok(Object.hasOwn(source,name),name)
+    return query(source[name])
+   }
+  }
+ }
+ const formActions=(card,name)=>elements(card,item=>item.type==='form'&&item.props.action?.name===name)
+ const input=(card,name)=>elements(card,item=>item.props?.name===name)
+ const card=(tree,n)=>elements(tree,item=>item.props?.id==='finance-document-'+workflowId(n))[0]
+ const controls=(tree,n)=>formActions(card(tree,n),'updateFinancialStatus')
+ const statuses=(tree,n)=>controls(tree,n).map(form=>input(form,'status')[0].props.value)
+ for(const adminTool of [false,true])for(const [locale,[ready,missing,collection,unavailable,reload]] of Object.entries(copies)){
+  const render=async options=>financePage(transport(options),withRequestDeadline,locale)({adminTool,searchParams:Promise.resolve(params)})
+  const tree=await render()
+  assert.ok(JSON.stringify(card(tree,1)).includes(ready))
+  assert.ok(JSON.stringify(card(tree,2)).includes(missing))
+  assert.match(JSON.stringify(card(tree,1)),/Fixture line/)
+  assert.equal(formActions(card(tree,1),'updateInvoiceLine').length,1)
+  assert.deepEqual([1,2,3,4,5,6,7,8,9,10].map(n=>statuses(tree,n)),
+   [['review'],[],['review'],[],['paid'],['issued','void'],['approved'],['void'],[],['review']])
+  for(const n of [1,3,5,6,7,8,10])for(const form of controls(tree,n)){
+   assert.equal(input(form,'admin_finance_workspace')[0]?.props.value,adminTool?'admin':undefined,
+    'Status mutations must retain the selected portal')
+  }
+  assert.equal(JSON.stringify(card(tree,1)).includes('Fixture supplier'),false)
+  assert.equal(JSON.stringify(card(tree,3)).includes('Fixture customer'),false)
+  assert.equal(formActions(card(tree,4),'recordFinancialPayment').length,1)
+  assert.match(JSON.stringify(card(tree,4)),/Fixture bank entry/)
+  assert.ok(JSON.stringify(card(tree,4)).includes(collection))
+  assert.equal(formActions(card(tree,4),'createPaymentReminder').length,1)
+  assert.equal(formActions(card(tree,4),'updatePaymentReminder').length,2)
+  assert.equal(formActions(card(tree,4),'editPaymentReminderDraft').length,1)
+  for(const n of [5,6,8,9])assert.ok(!JSON.stringify(card(tree,n)).includes(collection))
+  for(const n of [5,9])assert.equal(formActions(card(tree,n),'recordFinancialPayment').length,0)
+  const recovery=await render({payments:false,reminders:false,parties:false})
+  assert.equal(findDraftCreate(recovery).canSave,false)
+  assert.ok(JSON.stringify(card(recovery,1)).includes(unavailable))
+  assert.ok(JSON.stringify(card(recovery,4)).includes(collection))
+  assert.equal(formActions(card(recovery,4),'recordFinancialPayment').length,0)
+  assert.equal(formActions(card(recovery,4),'createPaymentReminder').length,0)
+  assert.deepEqual(elements(card(recovery,4),item=>item.props?.['data-finance-related-unavailable'])
+   .map(item=>item.props['data-finance-related-unavailable']),['payments','reminders'])
+  const recoveryLink=elements(recovery,item=>item.type==='a'&&item.props?.children===reload)[0].props.href
+  const destination=new URL(recoveryLink,'https://fixture.invalid')
+  assert.equal(destination.pathname,adminTool?'/admin/management/finance':'/portals/administration/finance')
+  assert.deepEqual(Object.fromEntries(destination.searchParams),params)
+ }
 })

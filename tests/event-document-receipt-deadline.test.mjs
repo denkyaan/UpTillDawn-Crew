@@ -148,3 +148,39 @@ test('document cleanup messages distinguish an already archived document in four
   }
  }
 })
+
+test('a document save recovers from a lost receipt only when the observed document keeps the same workplace and options',async()=>{
+ const workplace='30000000-0000-4000-8000-000000000004'
+ const payload={...args,p_workplace:workplace,p_description:'  Crew instructions  ',p_offline_critical:true}
+ const saved={...row,workplace_id:workplace,description:'Crew instructions',offline_critical:true}
+ const observed=lookup(async()=>({data:saved,error:null}))
+ let writes=0
+ const save=async()=>{writes++;throw new Error('Connection interrupted after submit')}
+ await confirmUploadedEventDocument(observed.db,actor,payload,save)
+ assert.equal(observed.reads(),1)
+ for(const data of [{...saved,workplace_id:null},{...saved,description:null},{...saved,offline_critical:false}]){
+  const conflicting=lookup(async()=>({data,error:null}))
+  await assert.rejects(confirmUploadedEventDocument(conflicting.db,actor,payload,save),{name:'EventDocumentUnconfirmed'})
+  assert.equal(conflicting.reads(),1)
+ }
+ assert.equal(writes,4)
+})
+
+test('an interrupted archive never starts file cleanup after the editor leaves',async()=>{
+ const view=new AbortController(),started=Promise.withResolvers(),transport=Promise.withResolvers()
+ const path=actor+'/document/'+id+'.txt'
+ const archive=()=>{
+  const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(signal){
+   started.resolve(signal)
+   return transport.promise
+  }}
+  return query
+ }
+ const result=assert.rejects(archiveEventDocumentAndCleanup(archive,()=>assert.fail('cancelled archive started cleanup'),view.signal),
+  {name:'EventDocumentArchiveUnconfirmed',phase:'archive'})
+ const active=await started.promise
+ view.abort()
+ await result
+ assert.equal(active.aborted,true)
+ transport.resolve({data:path,error:null})
+})

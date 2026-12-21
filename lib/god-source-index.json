@@ -464,7 +464,7 @@
 {"file":"app/(app)/portals/administration/finance/page.tsx","line":911,"kind":"input","label":"document_id","handler":""},
 {"file":"app/(app)/portals/administration/finance/page.tsx","line":912,"kind":"input","label":"file","handler":""},
 {"file":"app/(app)/portals/administration/finance/page.tsx","line":913,"kind":"button","label":"{uploadLabels[locale].upload}","handler":""},
-{"file":"app/(app)/portals/administration/finance/page.tsx","line":918,"kind":"form","label":"{translatedLabel(actionLabels[locale],next)}","handler":"action={updateFinancialStatus}"},
+{"file":"app/(app)/portals/administration/finance/page.tsx","line":918,"kind":"form","label":"{workspaceField} {translatedLabel(actionLabels[locale],next)}","handler":"action={updateFinancialStatus}"},
 {"file":"app/(app)/portals/administration/finance/page.tsx","line":918,"kind":"input","label":"document_id","handler":""},
 {"file":"app/(app)/portals/administration/finance/page.tsx","line":918,"kind":"input","label":"status","handler":""},
 {"file":"app/(app)/portals/administration/finance/page.tsx","line":918,"kind":"button","label":"{translatedLabel(actionLabels[locale],next)}","handler":""},
