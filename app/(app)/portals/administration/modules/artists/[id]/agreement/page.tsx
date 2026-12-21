@@ -1,6 +1,7 @@
+import {postgresJsonTimestamp} from "@/lib/postgres-json-timestamp"
 import {artistAgreementWriteReceipt} from "@/lib/administration/artist-agreement-write-receipt"
 import {observeArtistSigningHistory} from "@/lib/administration/artist-signing-history"
-import {completeArtistAgreementTerms,confirmedArtistSnapshotSources,parseArtistAgreementTerms,artistAgreementField} from "@/lib/administration/artist-agreement-snapshot"
+import {completeArtistAgreementTerms,confirmedArtistSnapshotSources,parseArtistAgreementTerms,artistAgreementField,artistAgreementFee} from "@/lib/administration/artist-agreement-snapshot"
 import {ArtistAgreementSnapshotForm} from "@/components/administration/artist-agreement-snapshot-form"
 import {isBookingNotesStatus} from "@/lib/administration/booking-notes-status"
 import {requestQueryOnce,withRequestDeadline} from "@/lib/request-deadline"
@@ -304,7 +305,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
   observe(signal=>db.from("administration_contract_signing_requests" as never).select("document_id,document_version,status,envelope_id,signed_pdf_path")
    .eq("document_type","artist").in("document_id",versionIds).retry(false).abortSignal(signal)),
  ]):[{data:[],error:null},{data:[],error:null}]
- const isDate=(value:unknown):value is string=>typeof value==="string"&&Number.isFinite(Date.parse(value))
+ const isDate=(value:unknown):value is string=>postgresJsonTimestamp(value)!==null
  const hasText=(value:unknown):value is string=>typeof value==="string"&&Boolean(value.trim())
  const isEmail=(value:unknown):value is string=>hasText(value)&&value.trim().length<=320&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
  const approvedById=new Map(versions.filter(v=>isDate(v.approved_at)&&Number.isSafeInteger(v.version_number)&&v.version_number>0)
@@ -341,8 +342,8 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
  } as const)[locale]
  const activeBooking=["enquiry","negotiating","confirmed"].includes(booking.status)
  const editableBooking=booking.status==="enquiry"||booking.status==="negotiating"
- const validFee=typeof booking.fee_amount==="number"&&Number.isFinite(booking.fee_amount)&&booking.fee_amount>=0&&
-  typeof booking.currency==="string"&&/^[A-Z]{3}$/.test(booking.currency)
+ const feeAmount=artistAgreementFee(booking.fee_amount)
+ const validFee=feeAmount!=null&&typeof booking.currency==="string"&&/^[A-Z]{3}$/.test(booking.currency)
  const agencyEmail=eventArtistId(booking.agency_contact_id)&&isEmail(agencyResult.data?.email)?agencyResult.data.email.trim().toLowerCase():null
  const backPath=adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:booking.id}):`${base}/${booking.id}`
  const missingFields=[
@@ -364,7 +365,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
   <h1 className="text-2xl font-bold">{copy.title}</h1>
   <p role="status" className="rounded-xl border p-4 text-sm">{copy.warning}</p>
   <dl className="grid gap-3 rounded-2xl border bg-card p-5 text-sm">
-   {([[copy.artist,booking.artist_name],[copy.agency,agencyResult.data?.name??copy.missing],["Email",agencyResult.data?.email??copy.missing],[copy.event,eventResult.data?.name??copy.missing],[copy.performance,date],[copy.fee,validFee&&booking.fee_amount!==null?new Intl.NumberFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{style:"currency",currency:booking.currency}).format(booking.fee_amount):copy.missing],[copy.status,booking.status],[copy.rider,booking.rider_notes||copy.missing],
+   {([[copy.artist,booking.artist_name],[copy.agency,agencyResult.data?.name??copy.missing],["Email",agencyResult.data?.email??copy.missing],[copy.event,eventResult.data?.name??copy.missing],[copy.performance,date],[copy.fee,validFee?new Intl.NumberFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{style:"currency",currency:booking.currency}).format(feeAmount):copy.missing],[copy.status,booking.status],[copy.rider,booking.rider_notes||copy.missing],
    [({nl:"Betalingsvoorwaarden",fr:"Conditions de paiement",en:"Payment terms",de:"Zahlungsbedingungen"} as const)[locale],booking.agreement_payment_terms||copy.missing],
    [({nl:"Annuleringsvoorwaarden",fr:"Conditions d’annulation",en:"Cancellation terms",de:"Stornierungsbedingungen"} as const)[locale],booking.agreement_cancellation_terms||copy.missing],
    [({nl:"Aansprakelijkheid",fr:"Responsabilité",en:"Liability",de:"Haftung"} as const)[locale],booking.agreement_liability_terms||copy.missing],

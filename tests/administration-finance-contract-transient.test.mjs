@@ -7,6 +7,7 @@ import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
 import {withRequestDeadline} from '../lib/request-deadline.ts'
+import {postgresJsonTimestamp} from '../lib/postgres-json-timestamp.ts'
 import * as artistWorkspace from '../lib/events/event-artist-workspace.ts'
 
 const root='app/(app)/portals/administration/'
@@ -31,6 +32,7 @@ function extract(path,grants=transient,role=staff,additionalExport='',overrides=
   '@/lib/administration/artist-signing-history':{observeArtistSigningHistory},
   '@/lib/events/event-artist-workspace':artistWorkspace,
   '@/lib/request-deadline':{withRequestDeadline},
+  '@/lib/postgres-json-timestamp':{postgresJsonTimestamp},
   '@/lib/actions/auth':{getCurrentUser:async()=>role},
   '@/lib/supabase/crew-server':{createClient:async()=>db},
   '@/lib/portal-access-server':{currentPortalAssignments:async()=>grants},

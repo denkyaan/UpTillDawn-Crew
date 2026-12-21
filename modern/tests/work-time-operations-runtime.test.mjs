@@ -40,7 +40,8 @@ function setup(t){
     const c={table,filters:[]};calls.push(c)
     const q={select:value=>{c.select=value;return q},eq:(k,v)=>{c.filters.push([k,v]);return q},
      order:(k,v)=>{c.order=[k,v];return q},limit:v=>{c.limit=v;return q},
-     abortSignal:signal=>{c.signal=signal;return Promise.resolve(state.selection)}}
+     retry:enabled=>{c.retry=enabled;return q},
+     abortSignal:signal=>{c.signal=signal;return Promise.resolve(typeof state.selection==='function'?state.selection(signal):state.selection)}}
     return q
    }
   }
@@ -56,7 +57,8 @@ for(const [fetch,table,order,error] of [
  ['pendingReviewCheckins','check_ins','created_at','pending_checkins_unavailable'],
  ['pendingReviewCheckouts','check_outs','requested_at','pending_checkouts_unavailable'],
 ])test(fetch+' keeps the selected event and distinguishes no requests from a failed read',async t=>{
- const x=setup(t),signal=sig(),existing={id:item,event_id:event,user_id:person}
+ const x=setup(t),signal=sig(),existing={id:item,event_id:event,user_id:person,workplace_id:null,
+  requested_at:null,reviewer_kind:null,early_reason:null,type:null}
  x.state.selection=good([existing])
  assert.deepEqual(await review[fetch](event,signal),[existing])
  const first=x.calls[0]
@@ -64,12 +66,47 @@ for(const [fetch,table,order,error] of [
  assert.deepEqual(first.filters,[['status','pending'],['event_id',event]])
  assert.deepEqual(first.order,[order,{ascending:false}])
  assert.equal(first.limit,60)
- assert.equal(first.signal,signal)
- x.state.selection=ok
+ assert.ok(first.signal instanceof AbortSignal && !first.signal.aborted)
+ x.state.selection=good([])
  assert.deepEqual(await review[fetch](null,signal),[])
  assert.deepEqual(x.calls[1].filters,[['status','pending']])
  x.state.selection=failure
  await assert.rejects(review[fetch](event,signal),{message:error})
+})
+for(const [fetch,error] of [
+ ['pendingReviewCheckins','pending_checkins_unavailable'],
+ ['pendingReviewCheckouts','pending_checkouts_unavailable'],
+])test(fetch+' does not report an unconfirmed review queue as empty',async t=>{
+ const x=setup(t)
+ const valid={id:item,event_id:event,user_id:person,workplace_id:null,
+  requested_at:'2026-12-15T12:00:00Z',reviewer_kind:'responsible',early_reason:null,type:null}
+ for(const selection of [ok,{data:[]},{error:null},good({}),good([null]),good([valid,valid]),
+  good([{...valid,event_id:work}]),good([{...valid,user_id:null}]),
+  good([{...valid,reviewer_kind:false}]),good(Array.from({length:61},(_,i)=>({...valid,id:
+   '10000000-0000-4000-8000-'+String(i+10).padStart(12,'0')})))]){
+  x.state.selection=selection
+  await assert.rejects(review[fetch](event,sig()),{message:error})
+ }
+ x.state.selection=good([valid])
+ assert.deepEqual(await review[fetch](event,sig()),[valid])
+ x.state.selection=good([])
+ assert.deepEqual(await review[fetch](event,sig()),[])
+})
+test('a stalled attendance queue stops waiting and an explicit reload can show a confirmed empty list',async t=>{
+ const x=setup(t)
+ t.mock.timers.enable({apis:['setTimeout']})
+ const entered=Promise.withResolvers(),transport=Promise.withResolvers()
+ x.state.selection=signal=>{entered.resolve(signal);return transport.promise}
+ const failedRead=assert.rejects(review.pendingReviewCheckins(event,sig()),{message:'pending_checkins_unavailable'})
+ const dataSignal=await entered.promise
+ assert.equal(x.calls[0].retry,false)
+ t.mock.timers.tick(5000)
+ await failedRead
+ assert.equal(dataSignal.aborted,true)
+ transport.resolve(good([{id:item,event_id:event,user_id:person}]))
+ x.state.selection=good([])
+ assert.deepEqual(await review.pendingReviewCheckins(event,sig()),[])
+ assert.equal(x.calls.length,2)
 })
 for(const [action,rpc,param,error] of [
  ['decideAllowedCheckin','upt_decide_check_in','p_check_in','checkin_decision_rejected'],

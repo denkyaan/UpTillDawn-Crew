@@ -163,6 +163,25 @@ for(const [name,path,args,filters,order,limit,error,input,expected] of historyCa
  assert.equal(calls.length,3)
 })
 
+for(const [name,,args,,,limit,error,input,expected] of historyCases){
+ test(name+' does not export unconfirmed, repeated or unidentifiable records',async t=>{
+  const record={id:'record',...input}
+  let body
+  const calls=fixture(t,()=>reply(body))
+  const read=()=>history[name](...args,signal())
+  for(const unavailable of [null,{records:[]},[null],[[]],[{}],[{...record,id:' '}],
+   [record,{...record}],Array.from({length:limit+1},(_,i)=>({...record,id:'id-'+i}))]){
+   body=unavailable
+   await assert.rejects(read(),{message:error})
+  }
+  body=[record]
+  assert.deepEqual(await read(),[expected])
+  body=[]
+  assert.deepEqual(await read(),[])
+  assert.equal(calls.length,10)
+ })
+}
+
 test('history distinguishes open inventory from closed, and no known timestamp from a displayed zero',async t=>{
  fixture(t,({path})=>{
   if(path==='inventory_issues')return reply([{id:'record',item_id:'item-1234567',quantity:2,outstanding_quantity:0,closed_at:null,issued_at:null}])

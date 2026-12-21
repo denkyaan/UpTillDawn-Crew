@@ -35,9 +35,12 @@ export function parseArtistAgreementTerms(form:FormData){
  return {ok:true,id,revision,values} as const
 }
 
+export function artistAgreementFee(raw:unknown){
+ return typeof raw==='number'||typeof raw==='string'?bookingCreationFee(String(raw)):null
+}
+
 export function completeArtistAgreementTerms(booking:Record<string,unknown>){
- const raw=booking.fee_amount
- const amount=typeof raw==='number'||typeof raw==='string'?bookingCreationFee(String(raw)):null
+ const amount=artistAgreementFee(booking.fee_amount)
  return amount!=null&&[
   'artist_name','event_id','agency_contact_id','performance_at','currency','rider_notes',
   'agreement_payment_terms','agreement_cancellation_terms','agreement_liability_terms','agreement_governing_law',

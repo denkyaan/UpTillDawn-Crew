@@ -238,3 +238,33 @@ test('optional signing connection observations preserve agreement details and ex
   assert.equal(html.includes('data-signing-connection-retry'),retry)
  }
 })
+
+test('Original agreement draft readiness agrees with the actual fee and timestamp rules',async()=>{
+ const copies={en:['Save new draft version','Agreed fee','Performance','Event','Internally approved'],
+  nl:['Nieuwe conceptversie vastleggen','Afgesproken vergoeding','Optreden','Evenement','Intern goedgekeurd'],
+  fr:['Enregistrer une version du projet','Cachet convenu','Prestation','Événement','Approuvé en interne'],
+  de:['Neue Entwurfsversion speichern','Vereinbarte Gage','Auftritt','Veranstaltung','Intern genehmigt']}
+ for(const admin of [false,true])for(const [locale,[save,fee,performance,event,approved]] of Object.entries(copies)){
+  const scenarios=[
+   [{fee_amount:1_000_000_000},{},fee],
+   [{performance_at:'2030-02-30T19:00:00Z'},{},performance],
+   [{},{events:ack({name:'Fixture event',start_at:'2030-02-30T19:00:00Z'})},event],
+  ]
+  for(const [patch,extra,missing] of scenarios){
+   const html=await render(ack([]),locale,admin,{admin_artist_bookings:ack({...booking,...patch}),...extra})
+   assert.ok(html.includes('<li>'+missing+'</li>'),locale+' '+missing)
+   assert.ok(!html.includes(save),locale+' '+save)
+  }
+  for(const amount of ['140.50',0]){
+   const html=await render(ack([]),locale,admin,{admin_artist_bookings:ack({...booking,fee_amount:amount,
+    performance_at:'2030-01-03T19:00:00.123456+01:00'})})
+   assert.ok(html.includes(save),locale+' '+save)
+   assert.ok(!html.includes('<li>'+fee+'</li>'))
+  }
+  const invalidApproval=await render(ack([]),locale,admin,{
+   admin_artist_agreement_versions:ack([{...versions[0],approved_at:'2030-02-30T20:00:00Z'}]),
+  })
+  assert.ok(!invalidApproval.includes(approved))
+  assert.doesNotMatch(invalidApproval,/name="recipient_email"/)
+ }
+})
