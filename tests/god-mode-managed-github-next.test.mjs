@@ -45,7 +45,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   })
   assert.equal(options.headers.Authorization,'Bearer synthetic-managed-next-token')
   assert.equal(options.method,'GET')
-  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:workflowRows})
+  if(url.includes('/actions/runs?'))return Response.json({total_count:workflowRows.length,workflow_runs:workflowRows})
   if(url.includes('/git/ref/'))return Response.json({object:{sha}})
   return Response.json({tree:[]})
  }
@@ -312,7 +312,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    if(String(url).includes('/actions/workflows/')){
     assert.equal(options.method,'GET')
     assert.equal(options.headers.Authorization,'Bearer synthetic-managed-next-token')
-    return Response.json({workflow_runs:[]})
+    return Response.json({total_count:0,workflow_runs:[]})
    }
    return verifiedOverviewFetch(url,options)
   }
@@ -334,7 +334,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    assert.equal(options.method,'GET')
    requests.push([url,options.method])
    if(url.includes('/contents/'))return Response.json({content:Buffer.from('confirmed file').toString('base64'),encoding:'base64',path:'app/layout.tsx',sha,size:14})
-   if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]})
+   if(url.includes('/actions/runs?'))return Response.json({total_count:0,workflow_runs:[]})
    if(url.includes('/commits?')||url.includes('/pulls?'))return Response.json([])
    throw Error('unexpected provider read')
   }

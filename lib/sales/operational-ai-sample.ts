@@ -1,3 +1,4 @@
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 import {checkedLegacySale,validLegacyRegister} from './revenue-summary.ts'
 
 // This limited, signed source is separate from the own-register, EventPay,
@@ -19,7 +20,7 @@ export function operationalSalesSample(data:unknown,error:unknown,eventId?:strin
  const buckets=new Map<string,Bucket>()
  for(const row of data){
   if(!record(row)||typeof row.event_id!=='string'||!row.event_id||
-     typeof row.created_at!=='string'||!Number.isFinite(Date.parse(row.created_at))||ids.has(row.id))return null
+     !postgresJsonTimestamp(row.created_at)||ids.has(row.id))return null
   const cents=checkedLegacySale(row,eventId??row.event_id,null,false)
   if(cents===null)return null
   ids.add(row.id)

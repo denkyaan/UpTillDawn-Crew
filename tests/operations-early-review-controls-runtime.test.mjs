@@ -60,9 +60,7 @@ const copy={
  de:['GENEHMIGEN','ZEIT ANPASSEN','Status prüfen','Diese Uhrzeit gibt es bei der Umstellung','Diese Uhrzeit kommt zweimal vor','Nicht bestätigt','Status nicht verfügbar','Noch offen','Wähle eine gültige Uhrzeit','Frühstart bearbeitet','als bearbeitet erfasst'],
 }
 
-async function fixture(options,check){
- const {locale='nl',held=false}=options
- const rootSlots=[],reviewSlots=[]
+function componentState(){
  let slots,cursor
  const draw=(values,component,props)=>{
   slots=values;cursor=0
@@ -73,6 +71,13 @@ async function fixture(options,check){
   if(index===values.length)values.push(typeof initial==='function'?initial():initial)
   return [values[index],value=>{values[index]=typeof value==='function'?value(values[index]):value}]
  }
+ return {draw,state}
+}
+
+async function fixture(options,check){
+ const {locale='nl',held=false}=options
+ const rootSlots=[],reviewSlots=[]
+ const {draw,state}=componentState()
  const calls=[],reads=[]
  const ctx={writes:ok(review.id),reads:ok(review),refreshes:0}
  globalThis[slot]={hooks:{state},router:{refresh(){ctx.refreshes++}},db:{
@@ -203,5 +208,211 @@ test('actual Original Early Review handles closed reads and does not offer actio
    assert.deepEqual(calls,[])
    assert.deepEqual(reads,[])
   })
+ })
+})
+
+async function driverFixture(check){
+ const rootSlots=[],driverSlots=[]
+ const {draw,state}=componentState()
+ const identity={id:'fixture-driver',work:'fixture-work',event:'fixture-event',task:'fixture-task'}
+ const ride={id:'fixture-ride',task_id:identity.task,user_id:identity.id,event_id:identity.event,
+  work_session_id:identity.work,started_at:'2034-01-03T19:00:00Z',ended_at:null}
+ const task={task_id:identity.task,direction:'pickup',passenger_name:'Fixture passenger',passenger_phone:'',address:'Fixture street',
+  status:'planned',scheduled_at:'2034-01-03T19:00:00Z',estimated_drive_minutes:20,expected_km:10}
+ const session={id:identity.work,event_id:identity.event,shift_id:'fixture-shift',started_at:'2034-01-03T18:00:00Z'}
+ const calls=[],reads=[]
+ const ctx={gps:'ok',ride:null,status:'planned',start:ok(ride.id),stop:ok(null),move:ok(null),refreshes:0,unacknowledged:null}
+ const geo=Object.getOwnPropertyDescriptor(navigator,'geolocation')
+ Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
+  getCurrentPosition(success,error){
+   if(ctx.gps==='throw')throw Error('fixture GPS unavailable')
+   if(ctx.gps==='denied')return error()
+   success({coords:{latitude:50.9,longitude:4.7,accuracy:10},timestamp:Date.now()})
+  },
+ }})
+ const database={
+  auth:{getUser:async()=>ctx.unacknowledged==='identity'?{data:{user:{id:identity.id}}}:ok({user:{id:identity.id}})},
+  rpc(name,args){
+   return {retry(value){assert.equal(value,false);return this},abortSignal(signal){
+    assert.ok(signal instanceof AbortSignal)
+    calls.push([name,args])
+    if(name==='upt_start_driving')return Promise.resolve(ctx.start)
+    if(name==='upt_stop_driving')return Promise.resolve(ctx.stop)
+    assert.equal(name,'upt_driver_set_trip_status')
+    if(ctx.move.error===null&&ctx.confirmTransition)ctx.status=args.p_status
+    return Promise.resolve(ctx.move)
+   }}
+  },
+  from(table){
+   let signal
+   const filters={}
+   const q={select(){return q},eq(key,value){filters[key]=value;return q},is(key,value){filters[key]=value;return q},
+    retry(value){assert.equal(value,false);return q},abortSignal(value){signal=value;return q},
+    async maybeSingle(){
+     assert.ok(signal instanceof AbortSignal)
+     reads.push([table,filters])
+     const values={task_assignments:{task_id:identity.task},work_sessions:{id:identity.work},
+      driver_sessions:ctx.ride,driver_task_details:{task_id:identity.task,status:ctx.status}}
+     assert.ok(Object.hasOwn(values,table))
+     return ctx.unacknowledged===table?{data:values[table]}:ok(values[table])
+    }}
+   return q
+  },
+ }
+ globalThis[slot]={hooks:{state},db:database,router:{refresh(){ctx.refreshes++}}}
+ const view=()=>{
+  const shell=draw(rootSlots,Operations,{
+   workspace:'crew',userId:identity.id,isAdmin:false,manager:false,personalWork:true,
+   summary:null,summaryAsOf:0,activeSession:session,activeBreak:null,timeReviews:[],
+   crewDirectory:[],shifts:[],events:[],workplaces:[],checkins:[],checkouts:[],
+   operationalAlerts:[],liveSessions:[],liveBreaks:[],isDriverSession:true,
+   activeDriverSession:ctx.displayRide,endedDriverRides:ctx.endedRides??[],driverLoadFailed:ctx.unavailable,
+   driverTasks:ctx.showTask===false?[]:[{...task,status:ctx.displayStatus??task.status,direction:ctx.direction??task.direction,
+    estimated_drive_minutes:ctx.omitEstimate?null:task.estimated_drive_minutes,expected_km:ctx.omitEstimate?null:task.expected_km}],
+  })
+  const driver=walk(shell,element=>element.props?.activeSessionId===identity.work)[0]
+  assert.equal(typeof driver.type,'function')
+  return draw(driverSlots,driver.type,driver.props)
+ }
+ const button=text=>control(view(),'button',props=>props.children===text||props['data-action']===text)
+ const status=()=>control(view(),'p',props=>props.role==='status')?.props.children??''
+ const click=text=>button(text).props.onClick()
+ try{await check({identity,ride,ctx,calls,reads,button,status,click,view})}
+ finally{
+  if(geo)Object.defineProperty(navigator,'geolocation',geo)
+  else delete navigator.geolocation
+  delete globalThis[slot]
+ }
+}
+
+test('actual Original driver start stays held until all receipt reads explicitly confirm the current state',()=>driverFixture(async({identity,ctx,calls,reads,button,status,click})=>{
+ const start='RIT STARTEN'
+ for(const gps of ['throw','denied']){
+  ctx.gps=gps
+  await click(start)
+  assert.equal(button(start).props.disabled,false)
+ }
+ assert.deepEqual(calls,[])
+ assert.equal(ctx.refreshes,0)
+ ctx.gps='ok'
+ ctx.start={data:null,error:{message:'fixture lost start response'}}
+ await click(start)
+ assert.equal(button(start).props.disabled,true)
+ assert.match(status(),/Ritstart niet bevestigd/)
+ assert.deepEqual(calls,[['upt_start_driving',{p_work_session:identity.work,p_task:identity.task,
+  p_latitude:50.9,p_longitude:4.7,p_expected_km:10}]])
+ for(const source of ['identity','task_assignments','work_sessions','driver_sessions','driver_task_details']){
+  ctx.unacknowledged=source
+  await click('driver-check-start')
+  assert.match(status(),/Ritstart niet bevestigd/,source)
+  assert.equal(button(start).props.disabled,true,source)
+  assert.equal(calls.length,1,source)
+ }
+ ctx.unacknowledged=null
+ await click('driver-check-start')
+ assert.match(status(),/Geen actieve rit gevonden/)
+ assert.equal(button(start).props.disabled,false)
+ assert.equal(button('driver-check-start'),undefined)
+ assert.deepEqual(reads.filter(([table])=>table==='driver_sessions').at(-1)?.[1],
+  {user_id:identity.id,work_session_id:identity.work,event_id:identity.event,ended_at:null})
+}))
+
+test('actual Original driver stop verifies closure and then verifies task completion without replaying the stop',()=>driverFixture(async({identity,ride,ctx,calls,button,status,click})=>{
+ const stop='STOP DRIVING · TERUG OP EVENT'
+ const recheck='driver-check-stop'
+ ctx.displayRide=ride;ctx.ride=ride
+ ctx.displayStatus='returning';ctx.status='returning'
+ ctx.stop={data:null,error:{message:'fixture lost stop response'}}
+ await click(stop)
+ assert.equal(button(stop).props.disabled,true)
+ assert.match(status(),/Ritstop niet bevestigd/)
+ await click(recheck)
+ assert.match(status(),/De rit loopt nog/)
+ assert.equal(button(stop).props.disabled,false)
+ assert.equal(calls.length,1)
+ await click(stop)
+ assert.equal(calls.length,2)
+ ctx.ride={...ride,ended_at:'2034-01-03T20:00:00Z'}
+ await click(recheck)
+ assert.match(status(),/De rit is afgesloten, maar/)
+ assert.equal(button(stop),undefined)
+ assert.equal(calls.length,2)
+ await click(recheck)
+ assert.match(status(),/De rit is afgesloten, maar/,'A successful write response alone cannot confirm completion')
+ assert.deepEqual(calls.at(-1),['upt_driver_set_trip_status',{p_task:identity.task,p_status:'completed',p_eta:undefined}])
+ ctx.confirmTransition=true
+ await click(recheck)
+ assert.equal(status(),'Rit afgesloten.')
+ assert.equal(button(recheck),undefined)
+ assert.equal(calls.filter(([name])=>name==='upt_stop_driving').length,2)
+ assert.equal(calls.filter(([name])=>name==='upt_driver_set_trip_status').length,2)
+}))
+
+test('actual Original acknowledged driver start verifies exact ride then updates a planned task only once',()=>driverFixture(async({identity,ride,ctx,calls,reads,button,status,click})=>{
+ ctx.ride=ride
+ ctx.confirmTransition=true
+ await click('RIT STARTEN')
+ assert.equal(status(),'Rit gestart.')
+ assert.equal(button('driver-check-start'),undefined)
+ assert.equal(button('RIT STARTEN').props.disabled,true)
+ assert.deepEqual(calls.map(([name])=>name),['upt_start_driving','upt_driver_set_trip_status'])
+ assert.deepEqual(calls[1][1],{p_task:identity.task,p_status:'driving',p_eta:undefined})
+ assert.deepEqual(reads.find(([table])=>table==='driver_sessions')?.[1],
+  {user_id:identity.id,work_session_id:identity.work,event_id:identity.event,id:ride.id,task_id:identity.task})
+ assert.equal(ctx.status,'driving')
+}))
+
+test('actual Original driver controls follow assigned trip phase, show unavailable state and avoid replaying an already observed transition',async()=>{
+ await driverFixture(async({identity,ride,ctx,calls,button,click,view})=>{
+  const begin='RIT STARTEN'
+  const arrive='AANGEKOMEN BIJ PERSOON'
+  const returnTrip='TERUGRIT STARTEN'
+  ctx.unavailable=true
+  assert.match(JSON.stringify(view()),/Ritstatus kon niet worden gecontroleerd/)
+  assert.equal(button(begin),undefined)
+  ctx.unavailable=false
+  ctx.displayRide=ride
+  ctx.showTask=false
+  assert.match(JSON.stringify(view()),/Actieve rit zonder beschikbare toewijzing/)
+  assert.equal(button(arrive),undefined)
+  ctx.showTask=true
+  ctx.ride=ride
+  ctx.displayStatus='planned'
+  ctx.status='driving' // A normal concurrent refresh already recorded the transition.
+  assert.ok(button('driver-recover-start'))
+  await click('driver-recover-start')
+  assert.deepEqual(calls,[],'The already recorded driving transition is not issued again')
+  ctx.displayStatus='driving'
+  ctx.confirmTransition=true
+  assert.equal(button('driver-recover-start'),undefined)
+  await click(arrive)
+  assert.equal(ctx.status,'at_passenger')
+  ctx.displayStatus='at_passenger'
+  assert.equal(button(arrive),undefined)
+  await click(returnTrip)
+  assert.deepEqual(calls,[
+   ['upt_driver_set_trip_status',{p_task:identity.task,p_status:'at_passenger',p_eta:undefined}],
+   ['upt_driver_set_trip_status',{p_task:identity.task,p_status:'returning',p_eta:undefined}],
+  ])
+ })
+ await driverFixture(async({identity,ride,ctx,calls,button,click,view})=>{
+  const close='driver-recover-stop'
+  ctx.ride={...ride,ended_at:'2034-01-03T20:00:00Z'}
+  ctx.endedRides=[ctx.ride,ctx.ride]
+  ctx.displayStatus='returning';ctx.status='returning';ctx.confirmTransition=true
+  assert.equal(walk(view(),element=>element.props?.['data-action']===close).length,1)
+  await click(close)
+  assert.equal(ctx.status,'completed')
+  await click(close)
+  assert.deepEqual(calls,[['upt_driver_set_trip_status',{p_task:identity.task,p_status:'completed',p_eta:undefined}]])
+  ctx.displayStatus='completed'
+  assert.equal(button(close),undefined)
+  ctx.displayStatus='planned';ctx.direction='dropoff';ctx.omitEstimate=true
+  const picker=control(view(),'select',props=>props['aria-label']==='Rit selecteren')
+  assert.match(JSON.stringify(picker),/Afzetten.*Fixture passenger/)
+  picker.props.onChange({target:{value:''}})
+  assert.equal(button('RIT STARTEN').props.disabled,true)
+  control(view(),'select',props=>props['aria-label']==='Rit selecteren').props.onChange({target:{value:identity.task}})
+  assert.equal(button('RIT STARTEN').props.disabled,false)
  })
 })

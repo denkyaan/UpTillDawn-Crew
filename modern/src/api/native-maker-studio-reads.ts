@@ -2,7 +2,7 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {readGodProviderHistory} from '../../../lib/god-studio-history.ts'
 import {readGodSourceFile} from '../../../lib/god-source-file.ts'
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
-import {readGodSourceWorkflowChecks} from "../../../lib/god-studio-workflow-checks.ts"
+import {readGodSourceWorkflowPage} from "../../../lib/god-studio-workflow-checks.ts"
 import {godSqlConnectionState,godSqlDiagnosticRequest,godSqlDiagnosticResult,godSqlMetadataRead} from '../../../lib/god-managed-sql.ts'
 import {godEvidenceReadCredential,godPersonalWriteStatus,godProposalReadCredential,godGitHubConnectionStatus,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {ManagedGodGitHubError} from '../../../lib/god-github-installation.ts'
@@ -204,14 +204,9 @@ async function sourceRead(db:Db,token:string,request:Request,env:Env){
   try{sha=shaValue(params.get("sha"))}
   catch{return reply({error:"Ongeldige bestandsaanvraag."},400)}
   const {github}=await sourceReader()
-  const data=await github.read("/actions/runs?head_sha="+sha+"&per_page=100") as {workflow_runs?:unknown}
-  if(!Array.isArray(data?.workflow_runs)||!readGodSourceWorkflowChecks(data.workflow_runs,sha))
-   throw new StudioError("De CI-resultaten konden niet worden geladen.",503)
-  const runs=data.workflow_runs.map((value:unknown)=>{
-   const r=value as Record<string,unknown>
-   return {id:r.id,name:r.name,path:r.path,head_sha:r.head_sha,status:r.status,
-    conclusion:r.conclusion,html_url:r.html_url,run_attempt:r.run_attempt}
-  })
+  const data=await github.read("/actions/runs?head_sha="+sha+"&per_page=100")
+  const runs=readGodSourceWorkflowPage(data,sha)
+  if(!runs)throw new StudioError("De CI-resultaten konden niet worden geladen.",503)
   return reply({runs})
  }
  throw new StudioError("Onbekende actie.")

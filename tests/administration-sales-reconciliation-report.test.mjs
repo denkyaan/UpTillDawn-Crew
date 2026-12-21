@@ -106,3 +106,13 @@ test('CSV counts only accepted movements in its own event and category',()=>{
  }
  assert.equal(rows.length,10)
 })
+
+test('reconciliation ignores source object key order but not different recorded amounts',()=>{
+ const snapshot=payment()
+ const repeated=Object.fromEntries(Object.entries(snapshot).reverse())
+ const report=buildSalesReconciliationReport([snapshot,repeated,{...repeated,amountCents:2001}])
+ assert.equal(report.totals.tickets,2000)
+ assert.equal(report.acceptedCount,1)
+ assert.deepEqual(report.exceptions.duplicates,['sumup:t1'])
+ assert.deepEqual(report.exceptions.conflicts,['sumup:t1'])
+})

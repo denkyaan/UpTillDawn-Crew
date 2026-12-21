@@ -36,7 +36,11 @@ export function reconcileExternalSales(payments:readonly ExternalPayment[]):Sale
   const transactionKey=p.status==='refunded'?JSON.stringify([p.provider,p.transactionId,'refund']):chargeKey
   const previous=ids.get(transactionKey)
   if(previous){
-   if(JSON.stringify(previous)===JSON.stringify(p)||previous.status==='paid'&&p.status==='pending'&&previous.eventId===p.eventId&&previous.category===p.category&&previous.currency===p.currency&&previous.saleReference===p.saleReference&&previous.amountCents===p.amountCents){
+   // The map key already confirms provider and transaction identity. Field
+   // order in JSON differs between import paths; compare ledger facts only.
+   const sameMovement=previous.eventId===p.eventId&&previous.category===p.category&&
+    previous.currency===p.currency&&previous.saleReference===p.saleReference&&previous.amountCents===p.amountCents
+   if(sameMovement&&(previous.status===p.status||previous.status==='paid'&&p.status==='pending')){
     duplicates.push(id)
    }else conflicts.push(id)
    continue

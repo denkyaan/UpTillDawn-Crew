@@ -147,7 +147,7 @@ test("history and workflow checks preserve source DTO and only retain God Mode P
    {number:3,head:{ref:"feature/unrelated",repo:{full_name:"denkyaan/UpTillDawn-Crew"}}},
    {number:4,head:{ref:"god-mode/evil",repo:{full_name:"external/repo"}}}
   ])
-  if(path.includes("/actions/runs?"))return Response.json({workflow_runs:[
+  if(path.includes("/actions/runs?"))return Response.json({total_count:1,workflow_runs:[
    {id:123,name:"CI main",path:".github/workflows/fast-change-validation.yml",
     head_sha:sha,status:"completed",conclusion:"success",
     html_url:"https://github.com/denkyaan/UpTillDawn-Crew/actions/runs/123",run_attempt:1,event:"pull_request"}
@@ -316,7 +316,7 @@ test("signed Maker reads share one scoped installation; unsupported actions do n
   if(deny)return Response.json({message:"Resource not accessible"},{status:403})
   if(url.includes("/git/ref/heads/main"))return Response.json({object:{sha}})
   if(url.includes("/git/trees/"))return Response.json({tree:[]})
-  if(url.includes("/actions/workflows/")||url.includes("/actions/runs?"))return Response.json({workflow_runs:[]})
+  if(url.includes("/actions/workflows/")||url.includes("/actions/runs?"))return Response.json({total_count:0,workflow_runs:[]})
   if(url.includes("/commits?")||url.includes("/pulls?"))return Response.json([])
   if(url.includes("/contents/app/layout.tsx?"))return Response.json({content:btoa("confirmed file"),encoding:"base64",path:"app/layout.tsx",sha,size:14})
   throw Error("unexpected request")
@@ -720,4 +720,35 @@ test('Maker database overview distinguishes a verified missing table from an inc
   ])
  }
  assert.equal(fetch.mock.callCount(),0)
+})
+
+test('Maker CI cannot show a partial provider page as the runs for a revision',async()=>{
+ const original=globalThis.fetch
+ const path='/api/god/source?action=checks&sha='+sha
+ const completed={id:123,name:'CI main',head_sha:sha,status:'completed',conclusion:'success',
+  path:'.github/workflows/fast-change-validation.yml',run_attempt:1,
+  html_url:'https://github.com/denkyaan/UpTillDawn-Crew/actions/runs/123'}
+ try{
+  for(const payload of [
+   {total_count:101,workflow_runs:[completed]},
+   {total_count:1,workflow_runs:[]},
+   {total_count:0,workflow_runs:[completed]},
+   {total_count:null,workflow_runs:[]},
+   {workflow_runs:[]},
+   null,
+  ]){
+   globalThis.fetch=async url=>{
+    assert.match(String(url),/\/actions\/runs\?head_sha=[a-f0-9]{40}&per_page=100$/)
+    return Response.json(payload)
+   }
+   const response=await call(fixture(),path)
+   assert.equal(response.status,503)
+   assert.equal(response.headers.get('cache-control'),'no-store')
+   assert.equal(Object.hasOwn(await response.json(),'runs'),false)
+  }
+  globalThis.fetch=async()=>Response.json({total_count:0,workflow_runs:[]})
+  const response=await call(fixture(),path)
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),{runs:[]})
+ }finally{globalThis.fetch=original}
 })

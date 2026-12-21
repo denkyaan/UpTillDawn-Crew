@@ -120,14 +120,30 @@ test('God source refuses unsupported or unconfirmed files and returns trusted by
 
 test('God source distinguishes exact CI results, verified empty history and wrong-revision receipts',async t=>{
  const route='/actions/runs?head_sha='+head+'&per_page=100'
- const responses={[route]:{workflow_runs:[check]},
+ const responses={[route]:{total_count:1,workflow_runs:[check]},
   '/commits?sha=main&per_page=30':[],'/pulls?state=open&per_page=100':[],
  }
  const f=fixture(t,{responses})
  const r=await f.get({action:'checks',sha:head})
  assert.equal(r.status,200);assert.deepEqual(await r.json(),{runs:[check]})
- responses[route]={workflow_runs:[{...check,head_sha:different}]}
- assert.equal((await f.get({action:'checks',sha:head})).status,503)
+ for(const response of [
+  {total_count:1,workflow_runs:[{...check,head_sha:different}]},
+  {total_count:101,workflow_runs:[check]},
+  {total_count:1,workflow_runs:[]},
+  {total_count:0,workflow_runs:[check]},
+  {total_count:'1',workflow_runs:[check]},
+  {workflow_runs:[]},
+  null,
+ ]){
+  responses[route]=response
+  const incomplete=await f.get({action:'checks',sha:head})
+  assert.equal(incomplete.status,503)
+  assert.equal(Object.hasOwn(await incomplete.json(),'runs'),false)
+ }
+ responses[route]={total_count:0,workflow_runs:[]}
+ const noRuns=await f.get({action:'checks',sha:head})
+ assert.equal(noRuns.status,200)
+ assert.deepEqual(await noRuns.json(),{runs:[]})
  const empty=await f.get({action:'history'})
  assert.equal(empty.status,200);assert.deepEqual(await empty.json(),{commits:[],pulls:[]})
  responses['/pulls?state=open&per_page=100']=null

@@ -20,3 +20,15 @@ export function readGodSourceWorkflowChecks(value:unknown,expectedSha:string):Go
  }
  return runs
 }
+
+/** One bounded page can only represent a revision when GitHub confirms the
+ * total count. A missing page must not look like there are no failing checks. */
+export function readGodSourceWorkflowPage(value:unknown,expectedSha:string){
+ if(!value||typeof value!=='object'||Array.isArray(value))return null
+ const {total_count,workflow_runs}=value as Record<string,unknown>
+ if(typeof total_count!=='number'||!Number.isSafeInteger(total_count)||
+  total_count<0||total_count>100||!Array.isArray(workflow_runs)||workflow_runs.length!==total_count)return null
+ const runs=readGodSourceWorkflowChecks(workflow_runs,expectedSha)
+ if(!runs)return null
+ return runs.map((run,i)=>({...run,path:workflow_runs[i].path,run_attempt:workflow_runs[i].run_attempt}))
+}

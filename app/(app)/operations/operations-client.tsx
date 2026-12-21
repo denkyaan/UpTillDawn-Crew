@@ -509,8 +509,8 @@ function DriverControls({s,busy,run,activeSessionId,eventId,userId,activeDriving
    (rideId?query.eq('id',rideId).eq('task_id',task):query.is('ended_at',null)).retry(false).abortSignal(signal).maybeSingle(),
    readStatus(task,signal),
   ]))
-  if(identity.error||identity.data.user?.id!==userId||assignment.error||assignment.data?.task_id!==task||
-   work.error||work.data?.id!==activeSessionId||ride.error||details.error||details.data?.task_id!==task||
+  if(identity.error!==null||identity.data?.user?.id!==userId||assignment.error!==null||assignment.data?.task_id!==task||
+   work.error!==null||work.data?.id!==activeSessionId||ride.error!==null||details.error!==null||details.data?.task_id!==task||
    typeof details.data.status!=='string')throw Error('Driver recovery context denied')
   if(ride.data===null)return {kind:'absent' as const,status:details.data.status}
   if(!ride.data||typeof ride.data.id!=='string'||!ride.data.id||(rideId&&ride.data.id!==rideId))throw Error('Driver ride not confirmed')
@@ -530,7 +530,7 @@ function DriverControls({s,busy,run,activeSessionId,eventId,userId,activeDriving
   await writeStatus(task,transition)
   if(transition==='completed'){
    const {data,error}=await withRequestDeadline(8_000,signal=>readStatus(task,signal))
-   if(error||data?.task_id!==task||data.status!==transition)throw Error('Driver completion not confirmed')
+   if(error!==null||data?.task_id!==task||data.status!==transition)throw Error('Driver completion not confirmed')
   }
  }
  async function recoverTrip(rideId:string,task:string,transition:DriverRecovery){
@@ -565,7 +565,7 @@ function DriverControls({s,busy,run,activeSessionId,eventId,userId,activeDriving
   try{
    await finishRecovery(task,'driving',trip)
    const {data,error}=await withRequestDeadline(8_000,signal=>readStatus(task,signal))
-   if(!error&&data?.task_id===task&&data.status==='driving')setStartFeedback({task,id:exactId,phase:'complete'})
+   if(error===null&&data?.task_id===task&&data.status==='driving')setStartFeedback({task,id:exactId,phase:'complete'})
   }catch{/* The confirmed active ride is never started again. */}
  }
  async function startDriving(){

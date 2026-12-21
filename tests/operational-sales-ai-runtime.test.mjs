@@ -310,7 +310,11 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    assert.deepEqual(all.unavailableSources,[])
    sales=[selected[0]]
    assert.equal((await read()).sales[0]?.tokens,200)
-   for(const patch of [{total_cents:null},{total_cents:201},{sale_category:'tokens'},{payment_method:'unknown'}, {quantity:0}]){
+   const leapDay={...selected[0],created_at:'2028-02-29T23:59:59.999999+01:00'}
+   sales=[leapDay]
+   assert.equal((await read()).sales[0]?.tokens,200)
+   for(const patch of [{total_cents:null},{total_cents:201},{sale_category:'tokens'},{payment_method:'unknown'}, {quantity:0},
+    {created_at:'2026-02-29T23:59:59.999999+01:00'},{created_at:'2026-12-05'},{created_at:'2026-12-05T12:00:00'}]){
     sales=[{...selected[0],...patch}]
     const context=await read()
     assert.equal(context.sales,null)
