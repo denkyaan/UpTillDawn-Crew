@@ -100,7 +100,8 @@ const eventChoices=Array.from({length:501},(_,i)=>({id:fixtureId('a8',i),name:'F
 const partyChoices=Array.from({length:501},(_,i)=>({id:fixtureId('a9',i),name:'Fixture counterparty '+i,kind:'customer'}))
 const olderEvent=eventChoices.at(-1),olderParty=partyChoices.at(-1)
 const paymentRowsOnly=process.env.UPT_FINANCE_PAYMENT_ROWS_ONLY==='1'
-const relatedOnly=paymentRowsOnly||process.env.UPT_FINANCE_RELATED_ONLY==='1'
+const currencyOnly=process.env.UPT_FINANCE_DOCUMENT_CURRENCY_ONLY==='1'
+const relatedOnly=currencyOnly||paymentRowsOnly||process.env.UPT_FINANCE_RELATED_ONLY==='1'
 const downloadOnly=process.env.UPT_FINANCE_DOWNLOAD_ONLY==='1'
 const downloadBefore=downloadOnly&&process.env.UPT_FINANCE_DOWNLOAD_BEFORE==='1'
 const approvedDownload='https://storage.example.invalid/storage/v1/object/sign/admin-financial-attachments/private.pdf?token=fixture-only'
@@ -160,6 +161,7 @@ try{
   let holdLedger=false,ledgerStarted=0,releaseLedger=()=>{}
   let draftSaves=0,unexpectedWrites=0,lineFixture=cataloguesOnly,incompleteLines=false,ledgerOutage=false
   let relatedFixture=false,failedRelated='',brokenPayment=null,brokenReminder=null,failedScan=false,expandedAttachments=false,originalFixture=''
+  let documentCurrency='EUR'
   const draftAttempts=[],draftRows=new Map()
   let draftGatewayFailures=0,draftReceiptReads=0,draftAccepted=0
   let lineDocumentReads=0
@@ -376,7 +378,8 @@ try{
      const scope=loc.searchParams.get('document_id'),start=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||500)
      if(scope)assert.equal(scope,`in.(${id})`)
      const outside=Array.from({length:500},(_,i)=>({...fullLine,id:'other-'+i,document_id:eventId,description:'Unrelated line'}))
-     const rows=(scope?[fullLine,otherLine]:[...outside,fullLine,otherLine]).slice(start,start+(incompleteLines?1:limit))
+     const firstLine=currencyOnly?{...fullLine,unit_price:5.1234}:fullLine
+     const rows=(scope?[firstLine,otherLine]:[...outside,firstLine,otherLine]).slice(start,start+(incompleteLines?1:limit))
      return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':`${start}-${start+rows.length-1}/${scope?2:502}`}})
     }
     if(key==='admin_financial_documents'&&loc.searchParams.get('select')==='id,kind,status,document_number,gross_amount,currency'){
@@ -418,7 +421,7 @@ try{
      invalidSettlementOnly&&key==='admin_financial_payments'?[{
       id:fixtureId('b1',1),amount:invoice.gross_amount,paid_on:'2026-03-08',bank_reference:'Synthetic settlement'
      }]:
-     key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[invalidSettlementOnly||statusWorkspaceOnly?{...invoice,status:invoiceStatus}:relatedFixture?{...invoice,status:'issued'}:cataloguesOnly?{...invoice,counterparty_id:olderParty.id}:invoice]:[]
+     key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[invalidSettlementOnly||statusWorkspaceOnly?{...invoice,status:invoiceStatus}:relatedFixture?{...invoice,status:'issued',currency:documentCurrency}:cataloguesOnly?{...invoice,counterparty_id:olderParty.id}:invoice]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
@@ -914,6 +917,31 @@ try{
     }
     lineFixture=false;originalFixture=''
     if(originalsOnly)continue
+   }
+   if(currencyOnly){
+    relatedFixture=true;lineFixture=true
+    const formatLocale={nl:'nl-BE',fr:'fr-BE',de:'de-BE',en:'en-BE'}[locale]
+    for(const target of [finance,'/portals/administration/finance']){
+     for(const currency of ['EUR','CHF']){
+      documentCurrency=currency
+      await page.goto(origin+target+'?fixture=finance&related=1&currency='+currency+'#finance-document-list',{waitUntil:'domcontentloaded'})
+      const [priceLabel,paidLabel,outstandingLabel]=await page.evaluate(({formatLocale,currency})=>
+       [[5.1234,4],[2,undefined],[8,undefined]].map(([amount,maximumFractionDigits])=>
+        new Intl.NumberFormat(formatLocale,{style:'currency',currency,maximumFractionDigits}).format(amount)),{formatLocale,currency})
+      const normalize=text=>text.replace(/\s/gu,' ')
+      const record=page.locator('#finance-document-'+id)
+      const line=record.locator('[data-finance-line="'+fullLine.id+'"]')
+      await line.waitFor()
+      const unit=normalize(await line.innerText())
+      assert.ok(unit.includes(normalize(priceLabel)),target+' '+locale+' '+currency+' unit price: '+unit+' expected '+priceLabel)
+      const payment=record.getByText('Fixture retained payment',{exact:false})
+      assert.ok(normalize(await payment.innerText()).includes(normalize(paidLabel)),target+' '+locale+' '+currency+' payment history')
+      assert.ok(normalize(await record.innerText()).includes(normalize(outstandingLabel)),target+' '+locale+' '+currency+' balance')
+      assert.equal(draftSaves+unexpectedWrites,0)
+     }
+     console.log('PASS balances, recorded payments and line prices use the invoice currency',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
    }
    if(relatedOnly||(!cataloguesOnly&&!linesOnly)){
     relatedFixture=true;lineFixture=true
