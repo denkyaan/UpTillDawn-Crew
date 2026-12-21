@@ -3,7 +3,7 @@
 import {useRef,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
 import {correctionReasons} from '@/lib/sales/own-register-admin-report'
-import {confirmedOwnRegisterReview,parseOwnRegisterReceiptEvidence,type OwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
+import {confirmedOwnRegisterReview,parseOwnRegisterReceiptEvidence,sameOwnRegisterReceipt,type OwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
 
 const copy={
  nl:['Kassamelding registreren','Reden voor handmatige controle','Kies een reden','Ik heb deze bon nagekeken en meld alleen een afwijking.','Melding registreren','Melding aanwezig voor deze bon. Er is niets terugbetaald of tegengeboekt.','De registratie is niet bevestigd. Controleer dezelfde bon vóór een nieuwe poging.','Melding opnieuw controleren','Er staat nog geen melding op de bon. Je kunt dezelfde aanvraag opnieuw verzenden.'],
@@ -37,13 +37,13 @@ export function OwnRegisterReviewIntake({locale,eventId,workplaceId,evidence,rea
    const task=read?client.rpc('upt_own_register_admin_receipt',scope):
     exact?client.rpc('upt_own_register_admin_request_review',{...scope,p_request:exact.request,p_reason:exact.reason,p_confirmed:true}):null
    if(!task){setPhase('unknown');return}
-   const result=await Promise.race([task.abortSignal(ctl.signal),new Promise<null>(resolve=>{
+   const result=await Promise.race([task.retry(false).abortSignal(ctl.signal),new Promise<null>(resolve=>{
     timer=setTimeout(()=>{resolve(null);ctl.abort()},8000)
    })])
-   if(!result||result.error){setPhase('unknown');return}
+   if(result?.error!==null){setPhase('unknown');return}
    if(read){
     const checked=parseOwnRegisterReceiptEvidence(result.data,eventId,workplaceId,evidence.receiptId)
-    if(!checked||checked.station!==evidence.station){setPhase('unknown');return}
+    if(!checked||!sameOwnRegisterReceipt(checked,evidence)){setPhase('unknown');return}
     if(!checked.correctionReason){setPhase('retry');return}
     setFound(checked.correctionReason);setPhase('recorded');return
    }

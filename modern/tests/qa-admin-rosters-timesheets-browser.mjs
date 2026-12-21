@@ -144,7 +144,7 @@ try{
      catalogueFixture&&key==='admin_roster_proposals'?[{id:draftId,title:'Fixture unavailable crew',status:'draft',event_id:eventId,proposed_start:'2035-01-01T10:00:00Z',proposed_end:'2035-01-01T12:00:00Z',plan_kind:'create',planned_user_id:staffId,planned_workplace_id:postId,planned_role_name:'Crew',planned_shift_kind:'event'}]:
      catalogueFixture&&key==='upt_admin_roster_staff_options'?[{event_id:eventId,user_id:permittedId,full_name:'Fixture available crew'},...(restoreStaff?[{event_id:eventId,user_id:staffId,full_name:'Fixture original crew'}]:[])]:
      catalogueFixture&&key==='upt_admin_roster_workplace_options'?[{event_id:eventId,workplace_id:postId,name:'Fixture post'}]:
-     key==='timesheets'?[{id:sheetId,event_id:eventId,user_id:staffId,status:reviewed?'approved':'submitted',submitted_at:'2034-01-03T14:00:00Z'}]:
+     key==='timesheets'?[{id:sheetId,event_id:eventId,user_id:staffId,status:reviewed?'approved':'submitted',submitted_at:'2034-01-03T14:00:00Z',rejection_reason:null,updated_at:'2034-01-03T14:00:00Z'}]:
      key==='upt_administration_timesheet_labels'?[{event_id:eventId,event_name:event.name,user_id:staffId,crew_name:'Fixture medewerker'}]:
      key==='admin_roster_proposals'&&rosterWrites?[{id:'ca33f575-24f3-4f11-829e-8ee3ae3b416e',title:'Fixture roster',status:'draft',event_id:eventId,proposed_start:'2035-01-01T10:00:00Z',proposed_end:'2035-01-01T12:00:00Z'}]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null

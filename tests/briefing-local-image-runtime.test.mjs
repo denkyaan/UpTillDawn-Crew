@@ -519,3 +519,69 @@ test('embedded notes never exhaust the bounded PowerPoint scan before primary sl
  assert.equal(lines[1],'Reminder 1')
  assert.equal(lines.at(-1),'Reminder 99')
 })
+
+test('PowerPoint briefing uses the presentation’s actual slide order, not the original numbered slide parts',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const type='application/vnd.openxmlformats-officedocument.presentationml.presentation'
+ for(const [main,links,compression] of [
+  ['http://schemas.openxmlformats.org/presentationml/2006/main','http://schemas.openxmlformats.org/officeDocument/2006/relationships','STORE'],
+  ['http://purl.oclc.org/ooxml/presentationml/main','http://purl.oclc.org/ooxml/officeDocument/relationships','DEFLATE'],
+ ]){
+  const archive=new Zip()
+  archive.file('ppt/presentation.xml','<?xml version="1.0"?>'+
+   '<m:presentation xmlns:m="'+main+'" xmlns:wire="'+links+'"><m:sldIdLst>'+
+   '<m:sldId id="258" wire:id="rId3"/><m:sldId id="256" wire:id="rId1"/><m:sldId id="259" wire:id="rId4"/></m:sldIdLst></m:presentation>')
+  archive.file('ppt/_rels/presentation.xml.rels','<p:Relationships xmlns:p="http://schemas.openxmlformats.org/package/2006/relationships">'+
+   '<p:Relationship Id="rId1" Type="'+links+'/slide" Target="slides/slide1.xml"/>'+
+   '<p:Relationship Id="rId3" Type="'+links+'/slide" Target="/ppt/slides/slide4.xml"/>'+
+   '<p:Relationship Id="rId4" Type="'+links+'/slide" Target="./slides/slide7.xml"/></p:Relationships>')
+  for(const [path,text] of [['slides/slide1.xml','Second gate lead'],['slides/slide4.xml','First: briefing opening'],
+   ['slides/slide7.xml','Third: count radios'],['slides/slide9.xml','Unused draft slide'],
+   ['notesSlides/notesSlide1.xml','Presenter reminder']])
+   archive.file('ppt/'+path,'<a:p><a:r><a:t>'+text+'</a:t></a:r></a:p>')
+  const bytes=await archive.generateAsync({type:'uint8array',compression})
+  assert.deepEqual(await importBriefingLocally(new File([bytes],'reordered.pptx',{type}),'en'),{
+   title:'First: briefing opening',
+   instructions:'First: briefing opening\nSecond gate lead\nThird: count radios\nPresenter reminder',
+   images:[],
+  })
+ }
+})
+
+test('declared PowerPoint order uses the existing 100-part scan limit before notes',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const archive=new Zip()
+ const main='http://schemas.openxmlformats.org/presentationml/2006/main'
+ const links='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+ const slides=Array.from({length:101},(_,index)=>101-index)
+ archive.file('ppt/presentation.xml','<presentation xmlns="'+main+'"><sldIdLst>'+
+  slides.map(n=>'<sldId id="'+(n+255)+'" xmlns:rel="'+links+'" rel:id="rId'+n+'"/>').join('')+'</sldIdLst></presentation>')
+ archive.file('ppt/_rels/presentation.xml.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+  slides.map(n=>'<Relationship Id="rId'+n+'" Type="'+links+'/slide" Target="slides/slide'+n+'.xml"/>').join('')+'</Relationships>')
+ for(const n of slides)archive.file('ppt/slides/slide'+n+'.xml','<a:p><a:t>Instruction '+n+'</a:t></a:p>')
+ archive.file('ppt/notesSlides/notesSlide1.xml','<a:p><a:t>Notes after slides</a:t></a:p>')
+ const bytes=await archive.generateAsync({type:'uint8array',compression:'STORE'})
+ const result=await importBriefingLocally(new File([bytes],'bounded.pptx',{
+  type:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+ }),'nl')
+ const lines=result.instructions.split('\n')
+ assert.equal(result.title,'Instruction 101')
+ assert.equal(lines.length,100)
+ assert.equal(lines.at(-1),'Instruction 2')
+ assert.ok(!result.instructions.includes('Notes after slides'))
+})
+
+test('incomplete declared presentation order does not silently substitute a different slide',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const archive=new Zip()
+ const main='http://schemas.openxmlformats.org/presentationml/2006/main'
+ const links='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+ archive.file('ppt/presentation.xml','<presentation xmlns="'+main+'" xmlns:r="'+links+'"><sldIdLst><sldId id="256" r:id="rId1"/></sldIdLst></presentation>')
+ archive.file('ppt/_rels/presentation.xml.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+  '<Relationship Id="rId1" Type="'+links+'/slide" Target="slides/slide2.xml"/></Relationships>')
+ archive.file('ppt/slides/slide1.xml','<a:p><a:t>Wrong leftover slide</a:t></a:p>')
+ const bytes=await archive.generateAsync({type:'uint8array',compression:'STORE'})
+ await assert.rejects(importBriefingLocally(new File([bytes],'incomplete.pptx',{
+  type:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+ }),'nl'),/Presentation slide is unavailable/)
+})

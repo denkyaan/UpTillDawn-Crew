@@ -14,7 +14,7 @@ test('a later signed Office check failure stays on the selected page, without mo
  ]) {
   const page=read(routeRoot+route+'/page.tsx').split('export default async function')[1]
   assert.ok(page.includes('await administrationPageAccess('+role+')'),route)
-  assert.match(page,/\.status===503\)return <AdministrationUnavailable locale=\{await requestUiLocale\(\)\}(?: inAdmin=\{adminTool\})?\/>/,route)
+  assert.match(page,/\.status===503\)return <AdministrationUnavailable locale=\{await requestUiLocale\(\)\}(?: inAdmin=\{(?:adminTool|Boolean\(adminEvent\))\})?\/>/,route)
   assert.match(page,/\.status===401\?"\/login\/administration":"\/portals"/,route)
   assert.ok(page.indexOf('status===503')<page.indexOf('status===401'),route)
  }

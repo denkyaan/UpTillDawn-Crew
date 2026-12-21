@@ -27,11 +27,18 @@ const origin='http://127.0.0.1:'+server.address().port
 
 const eventId='4c1b6201-4044-478e-b90f-c1f4195ebfc0'
 const eventName='Synthetic capacity fixture'
+const rosterOnly=process.env.UPT_STAFFING_SHIFT_RECEIPT_ONLY==='1'
+const beforeRoster=process.env.UPT_STAFFING_SHIFT_RECEIPT_BEFORE==='1'
 const shiftWrite=process.env.UPT_STAFFING_WRITE==='1'
 const workplaceId='4c1b6201-4044-478e-b90f-c1f4195ebfc3'
 const shiftId='4c1b6201-4044-478e-b90f-c1f4195ebfc4'
 const workerId='4c1b6201-4044-478e-b90f-c1f4195ebfc2'
 const event={id:eventId,name:eventName,venue:'Fixture venue',address:null,start_at:new Date(Date.now()+86400000).toISOString(),end_at:new Date(Date.now()+104400000).toISOString(),status:'draft',max_joiners:1}
+const fixtureShift={id:shiftId,event_id:eventId,workplace_id:workplaceId,user_id:workerId,role_name:'Confirmed fixture shift',
+ shift_kind:'event',scheduled_start:event.start_at,scheduled_end:event.end_at,status:'scheduled',response_status:'accepted'}
+const pendingShift={...fixtureShift,id:'4c1b6201-4044-478e-b90f-c1f4195ebfc5',role_name:'Pending fixture shift',response_status:'pending'}
+const declinedShift={...fixtureShift,id:'4c1b6201-4044-478e-b90f-c1f4195ebfc6',role_name:'Declined fixture shift',response_status:'declined'}
+const cancelledShift={...fixtureShift,id:'4c1b6201-4044-478e-b90f-c1f4195ebfc7',role_name:'Cancelled fixture shift',status:'cancelled'}
 const copy={
  nl:['Bevestigde deelnemers konden niet worden geladen.','Opnieuw proberen','De beschikbaarheid kon niet worden geladen.'],
  fr:['Impossible de charger les participants confirmés.','Réessayer','Impossible de charger les disponibilités.'],
@@ -45,7 +52,7 @@ try {
   if(process.env.UPT_STAFFING_READ_RED&&locale!=='en')continue
   await Promise.all((process.env.UPT_STAFFING_READ_RED?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
-   let failure='',failurePayload,writes=0,admin=true,attempts=[],confirmed=false,reply=null
+   let failure='',failurePayload,writes=0,admin=true,attempts=[],confirmed=false,reply=null,shiftVariant='known'
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
@@ -74,6 +81,13 @@ try {
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(rosterOnly&&key==='shifts'&&loc.searchParams.get('select')?.includes('role_name,scheduled_start,scheduled_end,status,shift_kind')){
+      if(!beforeRoster)assert.ok(loc.searchParams.get('select').includes('response_status'))
+      const rows=shiftVariant==='bad-response'?[{...fixtureShift,response_status:null}]:
+       shiftVariant==='bad-date'?[{...fixtureShift,scheduled_start:'2028-02-30T12:00:00Z',scheduled_end:'2028-03-02T18:00:00Z'}]:
+       shiftVariant==='empty'?[]:[fixtureShift,pendingShift,declinedShift,cancelledShift]
+      return r.fulfill({status:200,json:rows,headers})
+     }
      if(key===failure&&failurePayload!==undefined)return r.fulfill({status:200,headers,body:JSON.stringify(failurePayload),contentType:'application/json'})
      if(key===failure)return r.fulfill({status:400,headers,json:{code:'PGRST000',message:'PRIVATE diagnostic'}})
      const context=admin?profile:{...profile,role:'responsible_lead',effective_role:'responsible_lead'}
@@ -84,13 +98,13 @@ try {
       key==='event_members'?[{event_id:eventId,user_id:workerId}]:
       key==='event_availability'?[{event_id:eventId,user_id:admin?workerId:actorId,response:'can',setup_available:null,breakdown_available:null,queue_joined_at:null}]:
       key==='upt_visible_operational_profiles'?[{id:workerId,full_name:'Synthetic colleague',preferred_workplace_id:null}]:
-      key==='shifts'&&confirmed?[{id:shiftId,event_id:eventId,workplace_id:workplaceId,user_id:workerId,role_name:'Confirmed fixture shift',shift_kind:'event',scheduled_start:event.start_at,scheduled_end:event.end_at,status:'scheduled'}]:
-      key==='workplaces'?[{id:workplaceId,name:'Synthetic workplace',is_active:true,event_id:eventId}]:
+      key==='shifts'&&confirmed?[fixtureShift]:
+      key==='workplaces'?[{id:workplaceId,name:'Synthetic workplace',is_active:true,event_id:eventId,catalog_workplace_id:null}]:
       key==='events'?[event]:key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
      const result=(r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json)?json[0]??null:json
      return r.fulfill({status:200,json:result,headers})
     })
-    for(const mode of shiftWrite?['administration','admin']:process.env.UPT_STAFFING_READ_RED?['admin']:['administration','admin','responsible']){
+    for(const mode of (shiftWrite||rosterOnly)?['administration','admin']:process.env.UPT_STAFFING_READ_RED?['admin']:['administration','admin','responsible']){
      admin=mode!=='responsible'
      confirmed=false;reply=null;attempts=[];writes=0
      const office=mode==='administration'
@@ -103,6 +117,40 @@ try {
       const row=scope.locator('details[open]').filter({has:page.getByRole('heading',{name:eventName,exact:true})})
       const response=row.locator('input[name="response"][value="can"]')
       const assignment=row.locator('[name="role_name"]').filter({visible:true})
+      if(rosterOnly){
+       shiftVariant='known'
+       const label=text=>row.getByText(text,{exact:false})
+       const activate=control=>mobile?control.tap():control.click()
+       await page.goto(origin+path)
+       await label(fixtureShift.role_name).waitFor()
+       await label(pendingShift.role_name).waitFor()
+       assert.equal(await label(cancelledShift.role_name).count(),0)
+       if(beforeRoster){
+        await label(declinedShift.role_name).waitFor()
+        await label('3 dienst(en)').waitFor()
+        console.log('REPRO declined shift counted as planned staffing',mode,locale,mobile?'mobile':'desktop')
+        continue
+       }
+       assert.equal(await label(declinedShift.role_name).count(),0)
+       await label('2 dienst(en)').waitFor()
+       const recovery=scope.locator('[data-event-staffing-recovery]')
+       for(const failure of ['bad-response','bad-date']){
+        shiftVariant=failure
+        await page.reload()
+        await recovery.waitFor()
+        await label('Synthetic colleague').waitFor()
+        assert.equal(await assignment.count(),0)
+        shiftVariant='empty'
+        await activate(recovery.getByRole('link',{name:retry,exact:true}))
+        await assignment.waitFor()
+        assert.equal(await recovery.count(),0)
+        assert.equal(await label(fixtureShift.role_name).count(),0)
+        assert.equal(page.url(),origin+path)
+       }
+       assert.equal(writes,0)
+       console.log('PASS revised roster statuses and same-event scheduling recovery',mode,locale,mobile?'mobile':'desktop')
+       continue
+      }
       if(shiftWrite){
        await page.goto(origin+path)
        const form=assignment.locator('xpath=ancestor::form')

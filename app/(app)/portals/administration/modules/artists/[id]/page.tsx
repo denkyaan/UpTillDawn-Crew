@@ -15,10 +15,21 @@ import { notFound, redirect } from "next/navigation"
 import { getCurrentUser } from "@/lib/actions/auth"
 import { requestUiLocale } from "@/lib/server-locale"
 import type {Database} from "@/types/crew-database"
+import {postgresJsonTimestamp} from "@/lib/postgres-json-timestamp"
 
 const base="/portals/administration/modules/artists"
 type ArtistDossier=Pick<Database["public"]["Tables"]["admin_artist_bookings"]["Row"],
  "id"|"artist_name"|"status"|"rider_notes"|"internal_notes"|"event_id"|"agency_contact_id"|"performance_at"|"fee_amount"|"currency"|"follow_up_at"|"updated_at">
+function canPresentArtistDossier(booking:ArtistDossier){
+ const optionalTime=(value:unknown)=>value===null||postgresJsonTimestamp(value)!==null
+ const optionalText=(value:unknown)=>value===null||typeof value==="string"
+ return typeof booking.artist_name==="string"&&Boolean(booking.artist_name.trim())&&
+  ["enquiry","negotiating","confirmed","cancelled"].includes(booking.status)&&
+  (booking.agency_contact_id===null||eventArtistId(booking.agency_contact_id)!==null)&&
+  optionalTime(booking.performance_at)&&optionalTime(booking.follow_up_at)&&postgresJsonTimestamp(booking.updated_at)!==null&&
+  (booking.fee_amount===null||typeof booking.fee_amount==="number"&&Number.isFinite(booking.fee_amount))&&
+  typeof booking.currency==="string"&&optionalText(booking.internal_notes)&&optionalText(booking.rider_notes)
+}
 async function access(adminEvent:string|null){
  const pageAccess=await administrationPageAccess("effective")
  if(!pageAccess.ok){
@@ -104,7 +115,7 @@ export default async function BookingDetail({params,searchParams}:{params:Promis
  if(!id)notFound()
  const pageAccess=await administrationPageAccess("effective")
  if(!pageAccess.ok){
-  if(pageAccess.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  if(pageAccess.status===503)return <AdministrationUnavailable locale={await requestUiLocale()} inAdmin={Boolean(adminEvent)}/>
   redirect(pageAccess.status===401?"/login/administration":"/portals")
  }
  const {db,user:operator}=pageAccess
@@ -115,6 +126,7 @@ export default async function BookingDetail({params,searchParams}:{params:Promis
  if(bookingRead.kind==="unavailable")return <AdministrationUnavailable locale={await requestUiLocale()} inAdmin={Boolean(adminEvent)}/>
  if(bookingRead.kind!=="ready")notFound()
  const booking=bookingRead.booking
+ if(!canPresentArtistDossier(booking))return <AdministrationUnavailable locale={await requestUiLocale()} inAdmin={Boolean(adminEvent)}/>
  const editableDetails=["enquiry","negotiating"].includes(booking.status)
  const agencyId=booking.agency_contact_id
  const unavailable={data:null,error:true} as const

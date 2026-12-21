@@ -12,6 +12,8 @@ export type BriefingImportResult={title:string;instructions:string;images:File[]
 const MAX_FILE=20*1024*1024
 const MAX_OFFICE_ENTRY=8*1024*1024
 const MAX_OFFICE_TOTAL=24*1024*1024
+const MAX_OFFICE_TEXT_PARTS=100
+const MAX_PRESENTATION_METADATA=256_000
 const MAX_TEXT=25000
 const MAX_IMAGES=5
 const MAX_MEDIA_BYTES=10*1024*1024
@@ -160,6 +162,94 @@ async function unpack(bytes:Uint8Array,entry:Entry,maxBytes:number,signal:AbortS
  for(const chunk of chunks){out.set(chunk,offset);offset+=chunk.length}
  return out
 }
+const presentationNamespaces=[
+ "http://schemas.openxmlformats.org/presentationml/2006/main",
+ "http://purl.oclc.org/ooxml/presentationml/main",
+]
+const officeLinkNamespaces=[
+ "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+ "http://purl.oclc.org/ooxml/officeDocument/relationships",
+]
+const packageLinkNamespace="http://schemas.openxmlformats.org/package/2006/relationships"
+
+function* presentationTags(xml:string){
+ type Node={tag:string;local:string;uri:string;scope:ReadonlyMap<string,string>;attrs:Map<string,string>}
+ const stack:Node[]=[]
+ const empty=new Map<string,string>()
+ const tags=/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(\/?)([A-Za-z_][\w.:-]*)(?=[\s/>])((?:[^>"']|"[^"]*"|'[^']*')*)>/g
+ for(const [,close,tag,raw] of xml.matchAll(tags)){
+  if(!tag)continue
+  if(close){
+   if(stack.pop()?.tag!==tag)throw Error("Invalid presentation metadata")
+   continue
+  }
+  const attrs=new Map<string,string>()
+  const namespace=new Map<string,string>()
+  for(const [,key,,value] of raw.matchAll(/\s([A-Za-z_][\w.:-]*)\s*=\s*(["'])([\s\S]*?)\2/g)){
+   if(key==="xmlns")namespace.set("",decodedXml(value))
+   else if(key.startsWith("xmlns:"))namespace.set(key.slice(6),decodedXml(value))
+   else attrs.set(key,decodedXml(value))
+  }
+  const inherited=stack.at(-1)?.scope??empty
+  const scope=namespace.size?new Map([...inherited,...namespace]):inherited
+  const [prefix,local]=tag.includes(":")?tag.split(":"):["",tag]
+  const node={tag,local,uri:scope.get(prefix)??"",scope,attrs}
+  yield {node,parents:stack}
+  if(!raw.endsWith("/"))stack.push(node)
+ }
+ if(stack.length)throw Error("Invalid presentation metadata")
+}
+
+async function declaredPresentationSlides(bytes:Uint8Array,entries:Entry[],signal:AbortSignal){
+ const manifest=entries.find(entry=>entry.name==="ppt/presentation.xml")
+ const links=entries.find(entry=>entry.name==="ppt/_rels/presentation.xml.rels")
+ // Minimal legacy exports contained only numbered slide parts.
+ if(!manifest&&!links)return null
+ if(!manifest||!links)throw Error("Incomplete presentation metadata")
+ const [presentation,relationships]=await Promise.all([manifest,links].map(async entry=>
+  validUtf8(await unpack(bytes,entry,MAX_PRESENTATION_METADATA,signal))))
+ const declared:{id:string;namespace:string}[]=[]
+ let foundList=false
+ for(const {node,parents} of presentationTags(presentation)){
+  if(!presentationNamespaces.includes(parents[0]?.uri??"")||parents[0]?.local!=="presentation")continue
+  if(parents.length===1&&node.local==="sldIdLst"&&node.uri===parents[0].uri){
+   if(foundList)throw Error("Invalid presentation metadata")
+   foundList=true
+  }
+  if(parents.length!==2||parents[1].local!=="sldIdLst"||parents[1].uri!==parents[0].uri||
+     node.local!=="sldId"||node.uri!==parents[0].uri)continue
+  const refs=[...node.attrs].flatMap(([key,id])=>{
+   const [prefix,field]=key.split(":")
+   const namespace=node.scope.get(prefix)
+   return field==="id"&&id&&namespace&&officeLinkNamespaces.includes(namespace)?[{id,namespace}]:[]
+  })
+  if(refs.length!==1)throw Error("Invalid presentation slide reference")
+  declared.push(refs[0])
+ }
+ if(!foundList||!declared.length)throw Error("No slides declared in presentation")
+ const targets=new Map<string,string>()
+ const relevant=new Map(declared.slice(0,MAX_OFFICE_TEXT_PARTS).map(link=>[link.id,link.namespace]))
+ for(const {node,parents} of presentationTags(relationships)){
+  if(parents.length!==1||parents[0].local!=="Relationships"||parents[0].uri!==packageLinkNamespace||
+     node.local!=="Relationship"||node.uri!==packageLinkNamespace)continue
+  const id=node.attrs.get("Id"),target=node.attrs.get("Target"),type=node.attrs.get("Type")
+  if(!id||!relevant.has(id))continue
+  if(!target||type!==relevant.get(id)+"/slide"||targets.has(id)||
+     (node.attrs.has("TargetMode")&&node.attrs.get("TargetMode")!=="Internal"))throw Error("Invalid presentation slide relationship")
+  const part=target.startsWith("/")?target.slice(1):"ppt/"+target.replace(/^\.\//,"")
+  if(!/^ppt\/slides\/slide\d+\.xml$/.test(part))throw Error("Unsupported presentation slide part")
+  targets.set(id,part)
+ }
+ const numberedSlides=new Map(entries.filter(entry=>/^ppt\/slides\/slide\d+\.xml$/.test(entry.name)).map(entry=>[entry.name,entry]))
+ const included=new Set<string>()
+ return declared.slice(0,MAX_OFFICE_TEXT_PARTS).map(({id})=>{
+  const part=targets.get(id),entry=part?numberedSlides.get(part):null
+  if(!entry||included.has(entry.name))throw Error("Presentation slide is unavailable")
+  included.add(entry.name)
+  return entry
+ })
+}
+
 function imageType(name:string,bytes:Uint8Array){
  const ext=/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase()
  if((ext==="jpg"||ext==="jpeg")&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255)return "image/jpeg"
@@ -174,7 +264,7 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
  signal.throwIfAborted()
  if(bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4)throw Error("Invalid Office signature")
  const entries=readDirectory(bytes)
- const textEntries=entries.filter(e=>(
+ let textEntries=entries.filter(e=>(
   format.extension==="docx"?/^word\/(document|header\d+|footer\d+)\.xml$/.test(e.name):
   format.extension==="pptx"?/^ppt\/(slides\/slide\d+|notesSlides\/notesSlide\d+)\.xml$/.test(e.name):
   /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/.test(e.name)
@@ -184,7 +274,11 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
  // than treating a private reminder as the auto-generated briefing title.
  const notes=(entry:Entry)=>entry.name.startsWith("ppt/notesSlides/")?1:0
  textEntries.sort((a,b)=>notes(a)-notes(b)||a.name.localeCompare(b.name,"en",{numeric:true}))
- const xmlEntries=textEntries.slice(0,100)
+ if(format.extension==="pptx"){
+  const declared=await declaredPresentationSlides(bytes,entries,signal)
+  if(declared)textEntries=[...declared,...textEntries.filter(entry=>notes(entry))]
+ }
+ const xmlEntries=textEntries.slice(0,MAX_OFFICE_TEXT_PARTS)
  const xmls=new Map<string,string>()
  let total=0
  for(const entry of xmlEntries){

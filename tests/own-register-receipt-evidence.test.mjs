@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {parseOwnRegisterReceiptEvidence,confirmedOwnRegisterReview} from '../lib/sales/own-register-receipt-evidence.ts'
+import {parseOwnRegisterReceiptEvidence,confirmedOwnRegisterReview,sameOwnRegisterReceipt} from '../lib/sales/own-register-receipt-evidence.ts'
 
 test('only exact receipt evidence with coherent immutable station amounts is shown',()=>{
  const input={eventId:'event',workplaceId:'desk',receiptId:'exact',station:'merch',originalCents:1238,cashCents:1240,
@@ -25,6 +25,11 @@ test('only exact receipt evidence with coherent immutable station amounts is sho
  assert.ok(preview({...input,reviewClosedAt:'2034-01-04T11:00:00Z'}))
  assert.equal(preview({...input,correctionReason:null,canCloseReview:true}),null)
  assert.equal(preview({...input,reviewClosedAt:'tomorrow'}),null)
+ assert.equal(preview({...input,reviewClosedAt:'2034-01-03T23:30:08.999999Z'}),null)
+ const precision={...input,recordedAt:'2034-01-03T23:30:09.000002Z'}
+ assert.equal(preview({...precision,reviewClosedAt:'2034-01-03T23:30:09.000001Z'}),null)
+ assert.ok(preview({...precision,reviewClosedAt:'2034-01-04T00:30:09.000002+01:00'}))
+
  assert.equal(preview({...input,reviewClosedAt:'2034-01-04T11:00:00Z',canCloseReview:true}),null)
 
 })
@@ -37,4 +42,20 @@ test('correction acknowledgement requires the exact receipt and a pending human-
  for(const patch of [{workplaceId:'elsewhere'},{receiptId:'other'},{station:'bar'},{caseId:'unknown'},
   {status:'paid'},{requestedAt:'unknown'},{reason:'refunded'},{operatorId:'private'}])
   assert.equal(confirmed({...input,...patch}),null)
+})
+
+test('receipt recheck can change only the review status, not the underlying items or cup record',()=>{
+ const base={receiptId:'fixture',recordedAt:'2034-01-03T23:30:09.000001Z',station:'bar',originalCents:0,cashCents:0,
+  issuedVouchers:0,redeemedHalfUnits:9,lines:[{label:'Cola',quantity:1,unit:4},{label:'Water',quantity:1,unit:4}],
+  cup:{unit:1,eligible:2,returned:1},correctionReason:null,reviewClosedAt:null,canCloseReview:false}
+ assert.equal(sameOwnRegisterReceipt(base,{...base,recordedAt:'2034-01-04T00:30:09.000001+01:00',
+  correctionReason:'wrong_items',reviewClosedAt:'2034-01-04T00:00:00Z'}),true)
+ for(const change of [
+  {receiptId:'other'},{station:'tokens'},{recordedAt:'2034-01-03T23:30:09.000002Z'},{originalCents:1},
+  {cashCents:5},{issuedVouchers:1},{redeemedHalfUnits:10},{lines:[]},{lines:[...base.lines].reverse()},
+  {lines:[{...base.lines[0],quantity:2},base.lines[1]]},{lines:[{...base.lines[0],unit:6},base.lines[1]]},
+  {cup:null},{cup:{...base.cup,unit:2}},{cup:{...base.cup,eligible:1}},{cup:{...base.cup,returned:0}},
+ ])assert.equal(sameOwnRegisterReceipt(base,{...base,...change}),false,JSON.stringify(change))
+ assert.equal(sameOwnRegisterReceipt({...base,cup:null},{...base,cup:null}),true)
+ assert.equal(sameOwnRegisterReceipt({...base,cup:null},base),false)
 })

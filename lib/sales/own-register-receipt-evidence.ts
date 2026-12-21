@@ -1,5 +1,6 @@
 import {correctionReasons} from './own-register-admin-report.ts'
 import {salesInstant} from './recorded-time.ts'
+import {comparePostgresJsonTimestamps,samePostgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 
 const keys=['eventId','workplaceId','receiptId','station','recordedAt','originalCents','cashCents','issuedVouchers','redeemedHalfUnits','correctionReason','reviewClosedAt','canCloseReview','lines','cup'] as const
 const money=(value:unknown,max:number):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<=max
@@ -13,6 +14,20 @@ export type OwnRegisterReceiptEvidence={
  issuedVouchers:number;redeemedHalfUnits:number;lines:EvidenceLine[];cup:Cup|null;correctionReason:typeof correctionReasons[number]|null;reviewClosedAt:string|null;canCloseReview:boolean
 }
 
+function confirmedReviewChronology(recordedAt:string,closedAt:string){
+ const order=comparePostgresJsonTimestamps(recordedAt,closedAt)
+ return order!==null&&order<=0
+}
+
+export function sameOwnRegisterReceipt(a:OwnRegisterReceiptEvidence,b:OwnRegisterReceiptEvidence):boolean{
+ return a.receiptId===b.receiptId&&a.station===b.station&&samePostgresJsonTimestamp(a.recordedAt,b.recordedAt)&&
+  a.originalCents===b.originalCents&&a.cashCents===b.cashCents&&a.issuedVouchers===b.issuedVouchers&&a.redeemedHalfUnits===b.redeemedHalfUnits&&
+  a.lines.length===b.lines.length&&a.lines.every((line,index)=>{
+   const other=b.lines[index]
+   return line.label===other.label&&line.quantity===other.quantity&&line.unit===other.unit
+  })&&(a.cup===null?b.cup===null:b.cup!==null&&a.cup.unit===b.cup.unit&&a.cup.eligible===b.cup.eligible&&a.cup.returned===b.cup.returned)
+}
+
 export function parseOwnRegisterReceiptEvidence(input:unknown,eventId:string,workplaceId:string,receiptId:string):OwnRegisterReceiptEvidence|null{
  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==keys.length||
   !keys.every(key=>Object.hasOwn(input,key)))return null
@@ -23,7 +38,7 @@ export function parseOwnRegisterReceiptEvidence(input:unknown,eventId:string,wor
   !money(originalCents,5_000_000)||!money(cashCents,5_000_000)||!money(issuedVouchers,1000)||!money(redeemedHalfUnits,200_000)||
   cashCents!==(originalCents>5?Math.floor((originalCents+2)/5)*5:originalCents)||
   typeof recordedAt!=='string'||!salesInstant(recordedAt)||typeof canCloseReview!=='boolean'||
-  reviewClosedAt!==null&&(typeof reviewClosedAt!=='string'||!salesInstant(reviewClosedAt)||!correctionReason||canCloseReview)||
+  reviewClosedAt!==null&&(typeof reviewClosedAt!=='string'||!confirmedReviewChronology(recordedAt,reviewClosedAt)||!correctionReason||canCloseReview)||
   canCloseReview&&!correctionReason)return null
  if(station!=='tokens'&&station!=='bar'&&station!=='merch')return null
  if(station==='tokens'?!(originalCents>0&&issuedVouchers>0&&!redeemedHalfUnits):

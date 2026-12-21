@@ -3,6 +3,7 @@ import Link from 'next/link'
 import {createClient} from '@/lib/supabase/crew-server'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {requestUiLocale} from '@/lib/server-locale'
+import {observeEventTimesheets} from '@/lib/timesheets/event-scope-read'
 import TimesheetControls from '@/components/crew/timesheet-controls'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import {withRequestDeadline} from '@/lib/request-deadline'
@@ -88,17 +89,12 @@ export default async function Page({searchParams,navigationBasePath='/timesheets
  if(!eventId)return <main className="p-8"><h1 className="text-3xl font-black">{copy.title}</h1><p className="mt-4">{copy.empty}</p></main>
  // REST caps unpaged responses. A missing row on an incomplete list is not an open timesheet.
  const team=isAdmin||isResponsible
- const rows=await withRequestDeadline(4200,signal=>readCompleteRowPages((from,to)=>{
+ const observed=await withRequestDeadline(4200,signal=>readCompleteRowPages((from,to)=>{
   const query=s.from('timesheets').select('id,event_id,user_id,status,rejection_reason,updated_at',{count:'exact'}).eq('event_id',eventId)
   return (team?query:query.eq('user_id',current.id)).order('id').range(from,to).retry(false).abortSignal(signal)
  },row=>row?.id,'timesheet_scope_unavailable',signal)).catch(()=>null)
- if(!rows||rows.some(row=>row?.event_id!==eventId))return unavailable(true,[],eventId)
- if(rows.some(row=>typeof row.user_id!=='string'||(!team&&row.user_id!==current.id))||new Set(rows.map(row=>row.user_id)).size!==rows.length)return unavailable(true,[],eventId)
- // Use the immutable ID for page boundaries, preserving the existing latest-first display.
- rows.sort((a,b)=>{
-  const left=Date.parse(a.updated_at),right=Date.parse(b.updated_at)
-  return (Number.isFinite(right)?right:0)-(Number.isFinite(left)?left:0)
- })
+ const rows=observeEventTimesheets(observed,eventId,team?undefined:current.id)
+ if(!rows)return unavailable(true,[],eventId)
  const own=rows.find(row=>row.user_id===current.id)||null
  const visibleUserIds=team?rows.map(row=>row.user_id):[current.id]
  if(!visibleUserIds.length)visibleUserIds.push(current.id)

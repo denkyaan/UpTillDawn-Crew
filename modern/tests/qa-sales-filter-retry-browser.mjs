@@ -15,6 +15,8 @@ const malformedScopeOnly=process.env.UPT_SALES_MALFORMED_SCOPE_ONLY==='1'
 const malformedScopeBefore=process.env.UPT_SALES_MALFORMED_SCOPE_BEFORE==='1'
 const verifyStall=process.env.UPT_SALES_STALLED_READS_ONLY==='1'
 const verifyRoutedDrawer=process.env.UPT_ROUTED_DRAWER_PROBE==='1'
+const verifyReceiptContinuity=process.env.UPT_SALES_RECEIPT_CONTINUITY_ONLY==='1'
+const receiptContinuityBefore=process.env.UPT_SALES_RECEIPT_CONTINUITY_BEFORE==='1'
 const verifyLedgerStall=process.env.UPT_SALES_LEDGER_READS_ONLY==='1'
 const reproduceStall=verifyStall&&process.env.UPT_SALES_STALLED_READS_BEFORE==='1'
 const origin='http://127.0.0.1:'+port
@@ -156,6 +158,7 @@ try{
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let closeMode=false,reviewClosed=false,closureWrites=[],olderReads=[],reviewWrites=[],reviewPending=false,receiptReads=[],receiptMode='exact',outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
     let closeoutReads=[],closeoutStored=null
+    let changedReceipt=false
     const held=[]; const dw='f0000000-0000-4000-8000-000000000022'; let modeDrawer, drawerOps, savedDrawer
     const stall=r=>new Promise(resolve=>held.push(async()=>{await r.abort().catch(()=>{});resolve()}))
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
@@ -242,7 +245,7 @@ try{
       if(receiptMode==='down')return r.fulfill({status:503,json:{message:'receipt test outage'},headers})
       if(receiptMode==='absent')return r.fulfill({status:200,json:null,headers})
       const receipt={eventId,workplaceId:receiptMode==='wrong-place'?archived:workplace,receiptId,station:'merch',
-       recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,lines:[{label:'Original Shirt',quantity:1,unit:1238}],cup:null,correctionReason:receiptMode==='unrecorded'&&!reviewPending?null:'wrong_items',
+       recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,lines:[{label:changedReceipt?'Different Shirt':'Original Shirt',quantity:1,unit:1238}],cup:null,correctionReason:receiptMode==='unrecorded'&&!reviewPending?null:'wrong_items',
        reviewClosedAt:closeMode&&reviewClosed?closedTime:null,canCloseReview:closeMode&&!reviewClosed}
       return r.fulfill({status:200,json:receipt,headers})
      }
@@ -330,6 +333,36 @@ try{
      const scoped=base+'&workplace='+workplace
      salesReads=[];documentReads=0;outage=''
 
+     if(verifyReceiptContinuity){
+      reportMode='confirmed';receiptMode='unrecorded';reviewPending=false;reviewWrites=[];changedReceipt=false
+      const path=scoped+'&registerReport=1&receipt='+receiptRef
+      await go(path)
+      const intake=page.locator('[data-own-review-intake]')
+      await intake.locator('select').selectOption('wrong_items')
+      await click(intake.getByRole('checkbox'))
+      await click(intake.getByRole('button'))
+      await intake.locator('[data-own-review-unknown]').waitFor()
+      changedReceipt=true;reviewPending=true
+      const before=receiptReads.length
+      await click(intake.getByRole('button'))
+      if(receiptContinuityBefore){
+       await page.locator('[data-own-review-recorded]').waitFor()
+       console.log('REPRO: a different item on the same receipt is treated as a confirmed review')
+      }else{
+       await intake.locator('[data-own-review-unknown]').waitFor()
+       assert.equal(await page.locator('[data-own-review-recorded]').count(),0)
+       assert.equal(reviewWrites.length,1)
+       assert.equal(receiptReads.length,before+1)
+       changedReceipt=false
+       await click(intake.getByRole('button'))
+       await page.locator('[data-own-review-recorded]').waitFor()
+       assert.equal(reviewWrites.length,1)
+       assert.equal(receiptReads.length,before+2)
+       assert.equal(page.url(),path)
+      }
+      checked++
+      continue
+     }
      if(verifyRoutedDrawer){
       modeDrawer='';drawerOps=[];savedDrawer=null
       await go(scoped+'&registerReport=1')
@@ -903,5 +936,5 @@ try{
  }
  if(!malformedScopeBefore)assert.equal(checked,only?4:16)
  sourceEvidence?.write()
- console.log(`${verifyRoutedDrawer?'Routed ordinary drawer recovery':exportOnly?'Workplace Excel downloads':'Sales explicit scope, exact retry, linked help, own register report and cash count'}: ${checked}/${only?4:16} passed.`)
+ console.log(`${verifyReceiptContinuity?'Register review checks immutable receipt details before confirming':verifyRoutedDrawer?'Routed ordinary drawer recovery':exportOnly?'Workplace Excel downloads':'Sales explicit scope, exact retry, linked help, own register report and cash count'}: ${checked}/${only?4:16} passed.`)
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

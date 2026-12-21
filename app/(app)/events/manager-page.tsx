@@ -105,7 +105,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     ? await Promise.all([
         boundedSetupRead(signal=>s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,preferred_workplace_id').eq('approved',true).order('full_name').retry(false).abortSignal(signal)),
         boundedSetupRead(signal=>s.from('workplaces').select('id,event_id,name,is_active,catalog_workplace_id').order('sort_order').retry(false).abortSignal(signal)),
-        boundedSetupRead(signal=>s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,scheduled_start,scheduled_end,status,shift_kind').order('scheduled_start').retry(false).abortSignal(signal)),
+        boundedSetupRead(signal=>s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,scheduled_start,scheduled_end,status,shift_kind,response_status').order('scheduled_start').retry(false).abortSignal(signal)),
       ])
     : [{data:[],error:null},{data:[],error:null},{data:[],error:null}]
 
@@ -169,7 +169,8 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
   }
   const adminShiftsByEventAndUser=new Map<string,typeof adminShifts>()
   for(const shift of adminShifts){
-    if(shift.status==='cancelled')continue
+    // A decline leaves the shift's lifecycle status unchanged. It is not planned coverage.
+    if(shift.status==='cancelled'||shift.response_status==='declined')continue
     const key=`${shift.event_id}:${shift.user_id}`
     const rows=adminShiftsByEventAndUser.get(key)||[]
     rows.push(shift)

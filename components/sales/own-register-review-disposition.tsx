@@ -2,7 +2,7 @@
 
 import {useRef,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
-import {parseOwnRegisterReceiptEvidence,type OwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
+import {parseOwnRegisterReceiptEvidence,sameOwnRegisterReceipt,type OwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
 
 const copy={
  nl:['Beoordeling afronden','Ik heb deze kassamelding gecontroleerd. Er is geen correctie of terugbetaling nodig.','Afsluiten zonder correctie','Gecontroleerd en afgesloten zonder correctie','De afhandeling is niet bevestigd. Controleer dezelfde bon opnieuw.','Afhandeling opnieuw controleren','De melding staat nog open. Bevestig opnieuw als je haar wilt afsluiten.','Deze melding staat open voor handmatige controle. Laat ze open als een correctie of terugbetaling nodig is.'],
@@ -31,13 +31,11 @@ export function OwnRegisterReviewDisposition({locale,eventId,workplaceId,evidenc
    const client=createClient()
    const scope={p_event:eventId,p_workplace:workplaceId,p_receipt:evidence.receiptId}
    const task=read?client.rpc('upt_own_register_admin_receipt',scope):client.rpc('upt_own_register_admin_close_review',{...scope,p_confirmed:true})
-   const result=await Promise.race([task.abortSignal(controller.signal),new Promise<null>(resolve=>{
+   const result=await Promise.race([task.retry(false).abortSignal(controller.signal),new Promise<null>(resolve=>{
     timer=setTimeout(()=>{resolve(null);controller.abort()},8000)
    })])
-   const checked=result&&!result.error?parseOwnRegisterReceiptEvidence(result.data,eventId,workplaceId,evidence.receiptId):null
-   if(!checked||checked.station!==evidence.station||checked.correctionReason!==evidence.correctionReason||
-      checked.recordedAt!==evidence.recordedAt||checked.originalCents!==evidence.originalCents||checked.cashCents!==evidence.cashCents||
-      checked.issuedVouchers!==evidence.issuedVouchers||checked.redeemedHalfUnits!==evidence.redeemedHalfUnits||
+   const checked=result?.error===null?parseOwnRegisterReceiptEvidence(result.data,eventId,workplaceId,evidence.receiptId):null
+   if(!checked||!sameOwnRegisterReceipt(checked,evidence)||checked.correctionReason!==evidence.correctionReason||
       (!read&&!checked.reviewClosedAt)){setPhase('unknown');return}
    if(checked.reviewClosedAt){setClosed(checked.reviewClosedAt);setPhase('ready');return}
    setMayClose(checked.canCloseReview);setPhase(checked.canCloseReview?'retry':'ready')

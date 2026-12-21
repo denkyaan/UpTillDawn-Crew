@@ -18,10 +18,13 @@ const first={id:one,name:'Fixture Alpha'}, previous={id:historical,name:'Fixture
 const readDeadline=process.env.UPT_TIMESHEET_READ_DEADLINE==='1'
 const reproduceDeadline=process.env.UPT_TIMESHEET_READ_DEADLINE_BEFORE==='1'
 const accelerateDeadline=readDeadline&&!reproduceDeadline&&process.env.UPT_TIMESHEET_REAL_CLOCK!=='1'
+const rowsOnly=process.env.UPT_TIMESHEET_ROWS_ONLY==='1'
+const beforeRows=process.env.UPT_TIMESHEET_ROWS_BEFORE==='1'
 const preciseOnly=process.env.UPT_TIMESHEET_EXACT_ONLY==='1'
 const actionBefore=process.env.UPT_TIMESHEET_ACTION_BEFORE==='1', actionOnly=preciseOnly||process.env.UPT_TIMESHEET_ACTION_ONLY==='1'||actionBefore
 const reviewId='2aae9a09-eec9-4089-b9fa-53ed1b76c3d0', staffId='eeae4381-c1be-458c-bc65-f43c83f64561'
 const ownSheet='dfa1f58a-fdf3-4a2d-b910-c666f513d254'
+const sheetUpdated='2028-02-29T18:00:00.123456+00:00'
 const reasonCopy={nl:'Reden van afwijzing',en:'Rejection reason',fr:'Motif du refus',de:'Ablehnungsgrund'}
 const statusCopy={
  nl:{submitted:'Ingediend',approved:'Goedgekeurd',rejected:'Afgewezen',locked:'Vergrendeld'},
@@ -75,7 +78,7 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let catalogueCase='',role='admin', outage=false, wrongCatalogue=false, wrongRows=false, missingPage=false, cappedSheets=false
-    let driverCase='off', actionStatus=null, actionExpected=null, actionTest=false, staleAcknowledgement=false, resolveOnNavigation=false, receiptMode=''
+    let rowCase='', driverCase='off', actionStatus=null, actionExpected=null, actionTest=false, staleAcknowledgement=false, resolveOnNavigation=false, receiptMode=''
     let stalling='',stalls=0,stalledRead
     const reads=[],writes=[],workOffsets=[],timesheetOffsets=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -107,10 +110,18 @@ try{
       actionStatus=actionExpected
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      }
+     if(rowsOnly&&key==='timesheets'){
+      const common={id:ownSheet,event_id:event,user_id:actorId,status:'open',rejection_reason:null,updated_at:sheetUpdated}
+      const data=rowCase==='status'?[{...common,status:''}]:
+       rowCase==='timestamp'?[{...common,updated_at:'2028-02-30T18:00:00Z'}]:
+       rowCase==='reason'?[{...common,rejection_reason:{text:'not a plain reason'}}]:
+       rowCase==='empty'?[]:[common]
+      return r.fulfill({status:200,json:data,headers:{...headers,'content-range':data.length?'0-0/1':'*/0','access-control-expose-headers':'Content-Range'}})
+     }
      if(cappedSheets&&key==='timesheets'){
       const offset=Number(loc.searchParams.get('offset')||0), limit=Number(loc.searchParams.get('limit')||1000)
       const filter=loc.searchParams.get('user_id')?.slice(3)
-      const rows=Array.from({length:1001},(_,i)=>({id:i===1000?ownSheet:'fixture-sheet-'+i,event_id:event,user_id:i===1000?actorId:'staff-'+i,status:i===1000?'approved':'submitted',rejection_reason:null})).filter(row=>!filter||row.user_id===filter)
+      const rows=Array.from({length:1001},(_,i)=>({id:i===1000?ownSheet:'11fa01a9-4c33-4651-8123-'+String(i).padStart(12,'0'),event_id:event,user_id:i===1000?actorId:'11fa01a9-4c33-4651-8124-'+String(i).padStart(12,'0'),status:i===1000?'approved':'submitted',rejection_reason:null,updated_at:sheetUpdated})).filter(row=>!filter||row.user_id===filter)
       timesheetOffsets.push(offset)
       const pageRows=missingPage&&offset>=500?[]:rows.slice(offset,offset+limit)
       return r.fulfill({status:200,json:pageRows,headers:{...headers,'content-range':`${pageRows.length?`${offset}-${offset+pageRows.length-1}`:'*'}/${rows.length}`,'access-control-expose-headers':'Content-Range'}})
@@ -151,7 +162,7 @@ try{
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
       selected?(record?[record]:[]):
       membership?(record?[{event_id:record.id,events:record}]:[]):
-      key==='timesheets'&&actionTest&&actionStatus?[{id:role==='admin'?reviewId:ownSheet,event_id:event,user_id:role==='admin'?staffId:actorId,status:actionStatus,rejection_reason:actionStatus==='rejected'?'Fixture only':null}]:
+      key==='timesheets'&&actionTest&&actionStatus?[{id:role==='admin'?reviewId:ownSheet,event_id:event,user_id:role==='admin'?staffId:actorId,status:actionStatus,rejection_reason:actionStatus==='rejected'?'Fixture only':null,updated_at:sheetUpdated}]:
       key==='timesheets'&&wrongRows?[{id:'foreign-sheet',event_id:one,user_id:'foreign-fixture',status:'submitted',rejection_reason:null}]:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers:['driver_sessions','timesheets'].includes(key)?{...headers,'content-range':json.length?`0-${json.length-1}/${json.length}`:'*/0','access-control-expose-headers':'Content-Range'}:headers})
@@ -189,6 +200,34 @@ try{
      role=isOffice?'admin':'staff'
      const urlFor=id=>origin+path+'?event='+id+(isOffice?'&mode=review':'')
      const target=urlFor(unavailable), exact=urlFor(historical)
+     if(rowsOnly){
+      for(const scenario of beforeRows?['status']:['status','timestamp','reason']){
+       rowCase=scenario
+       await goto(exact)
+       if(beforeRows){
+        const own=page.locator('[data-timesheet-own-status]')
+        await own.waitFor()
+        const open={nl:'Open',en:'Open',fr:'Ouvert',de:'Offen'}[locale]
+        assert.equal(await own.textContent(),open)
+        assert.equal(await submit.count(),0)
+        assert.equal(await blocked.count(),0)
+        console.log('REPRO stale timesheet displays Open without submit or recovery',path,locale,mobile?'mobile':'desktop')
+        continue
+       }
+       const retryLink=blocked.getByRole('link',{name:retry,exact:true})
+       await retryLink.waitFor()
+       assert.equal(await page.locator('[data-timesheet-own-status]').count(),0)
+       assert.equal(await submit.count(),0)
+       assert.equal(await retryLink.getAttribute('href'),exact.slice(origin.length))
+       rowCase=scenario==='reason'?'empty':'ready'
+       await touch(retryLink)
+       await submit.waitFor()
+       assert.equal(page.url(),exact)
+       assert.deepEqual(writes,[])
+      }
+      if(!beforeRows)console.log('PASS malformed timesheets recover on the same event without changing hours',path,locale,mobile?'mobile':'desktop')
+      continue
+     }
      if(readDeadline){
       const cases=reproduceDeadline?['catalogue']:['catalogue','active-event','timesheets','names']
       let count=0
