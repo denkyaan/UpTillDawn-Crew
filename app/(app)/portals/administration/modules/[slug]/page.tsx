@@ -1,5 +1,6 @@
 import {confirmedRelationshipPage} from "@/lib/administration/relationship-register-observation"
 import {confirmedBankPayments,confirmedBankReminders} from "@/lib/administration/bank-payment-observation"
+import {confirmedMovementCount,movementSampleSize} from "@/lib/administration/movement-sample"
 import {confirmedReportTimesheetCount,reportTimesheetSampleSize} from "@/lib/administration/report-timesheet-sample"
 import {VerifiedXlsxDownload} from '@/components/administration/verified-xlsx-download'
 import {readAutomationRuns,readAutomationTasks} from "@/lib/administration/automation-observations"
@@ -311,7 +312,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const relationshipOffset=(relationshipPage-1)*relationshipPageSize
  const counterpartyRows=slug==="sponsors"?await withRequestDeadline(3500,signal=>supabase.from("admin_counterparties").select("id,name,kind")
   .order("name").order("id").range(relationshipOffset,relationshipOffset+relationshipPageSize).retry(false).abortSignal(signal)).catch(()=>null):null
- const movementRequest=slug==="logistics"?withRequestDeadline(3500,signal=>supabase.from("inventory_movements").select("id").limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
+ const movementRequest=slug==="logistics"?withRequestDeadline(3500,signal=>supabase.from("inventory_movements").select("id").order("created_at",{ascending:false}).order("id",{ascending:false}).limit(movementSampleSize).retry(false).abortSignal(signal)).catch(()=>null):null
  const permitEventRequest=slug==="permits"?withRequestDeadline(3500,signal=>supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
  const taskRequest=slug==="tasks"?withRequestDeadline(3500,signal=>supabase.from("tasks").select("id,title,status").order("id",{ascending:false}).limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
  const ticketEvents=slug==="ticketing"
@@ -376,7 +377,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
  })}`
  const [movementRows,permitEventRows,taskRows]=await Promise.all([movementRequest,permitEventRequest,taskRequest])
  const confirmedTaskRows=readAutomationTasks(taskRows)
- const confirmedMovementRows=!movementRows?.error&&Array.isArray(movementRows?.data)&&movementRows.data.every(item=>item&&typeof item.id==="string")?movementRows.data:null
+ const movementCount=confirmedMovementCount(movementRows)
  const confirmedPermitEventRows=!permitEventRows?.error&&Array.isArray(permitEventRows?.data)&&permitEventRows.data.every(item=>item&&typeof item.id==="string"&&typeof item.name==="string"&&typeof item.status==="string")?permitEventRows.data:null
  const summaryEventRows=slug==="permits"?confirmedPermitEventRows:marketingEventRows?.error?null:marketingEventRows?.data??[]
  const summaryReadAlert=(message:string)=><div className="mt-3 space-y-2" data-no-translate data-qa-control="work-queue-summary-retry"><p role="alert" className="text-sm text-muted-foreground">{message}</p><a href="" className="font-semibold">{readRetryLabel}</a></div>
@@ -562,7 +563,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
     ] as const).map(([key,title])=><Link prefetch={false} key={key} data-qa-control="office-logistics-workspace" href={adminTool?'/'+key:'/portals/administration/modules/'+key} className="rounded-lg border px-3 py-2 text-sm font-semibold">{title[locale]}</Link>)}
    </nav>}
    <h2 className="text-lg font-semibold">{({nl:"Inventarisbewegingen",fr:"Mouvements de stock",en:"Inventory movements",de:"Lagerbewegungen"} as const)[locale]}</h2>
-   {confirmedMovementRows===null?summaryReadAlert(({nl:"Bewegingen konden niet worden geladen.",fr:"Impossible de charger les mouvements.",en:"Unable to load movements.",de:"Bewegungen konnten nicht geladen werden."} as const)[locale]):confirmedMovementRows?.length?<p className="mt-3 text-sm">{confirmedMovementRows.length} {({nl:"recente bewegingen beschikbaar",fr:"mouvements récents disponibles",en:"recent movements available",de:"aktuelle Bewegungen verfügbar"} as const)[locale]}</p>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen inventarisbewegingen gevonden.",fr:"Aucun mouvement de stock.",en:"No inventory movements found.",de:"Keine Lagerbewegungen gefunden."} as const)[locale]}</p>}
+   {movementCount===null?summaryReadAlert(({nl:"Bewegingen konden niet worden geladen.",fr:"Impossible de charger les mouvements.",en:"Unable to load movements.",de:"Bewegungen konnten nicht geladen werden."} as const)[locale]):movementCount>0?<p className="mt-3 text-sm">{movementCount} {({nl:"recente bewegingen beschikbaar",fr:"mouvements récents disponibles",en:"recent movements available",de:"aktuelle Bewegungen verfügbar"} as const)[locale]}</p>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen inventarisbewegingen gevonden.",fr:"Aucun mouvement de stock.",en:"No inventory movements found.",de:"Keine Lagerbewegungen gefunden."} as const)[locale]}</p>}
    <Link prefetch={false} href={adminTool?"/admin/management/inventory":"/portals/administration/modules/inventory"} className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Inventaris openen",fr:"Ouvrir le stock",en:"Open inventory",de:"Inventar öffnen"} as const)[locale]}</Link>
   </section>}
   {slug==="sponsors"&&<RelationshipRegister locale={locale} rows={confirmedRelationshipPage(counterpartyRows,relationshipPageSize+1)} page={relationshipPage} adminTool={adminTool}/>}

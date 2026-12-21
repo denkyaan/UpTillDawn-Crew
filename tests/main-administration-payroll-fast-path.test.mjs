@@ -1,3 +1,4 @@
+import {confirmedMovementCount,movementSampleSize} from '../lib/administration/movement-sample.ts'
 import {confirmedRelationshipPage} from '../lib/administration/relationship-register-observation.ts'
 import {confirmInvoiceRegisterPage} from '../lib/administration/invoice-register-observation.ts'
 import test from 'node:test'
@@ -30,6 +31,7 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:eventId(
  const redirect=path=>{throw Error('REDIRECT:'+path)}
  const query={select(fields){calls.push('select:'+fields);return query},order(col,options){calls.push('order:'+col+':'+options.ascending);return query},limit(n){calls.push('limit:'+n);return Promise.resolve({data:events})},range(from,to){calls.push('range:'+from+'-'+to);return {retry(enabled){assert.equal(enabled,false);calls.push('retry:false');return {abortSignal(signal){assert.ok(signal instanceof AbortSignal);calls.push('abort-signal:events');return Promise.resolve({data:events.slice(from,to+1)})}}}}}}
  const modules={
+  '@/lib/administration/movement-sample':{confirmedMovementCount,movementSampleSize},
   'react/jsx-runtime':{jsx,jsxs,Fragment},
   'next/link':{__esModule:true,default:({prefetch,...props})=>{assert.equal(prefetch,false);return jsx('a',props)}},
   'next/navigation':{redirect,notFound:()=>{throw Error('NOT_FOUND')}},

@@ -205,6 +205,8 @@ export function WorkplaceShiftPlanner({
       <input type="hidden" name="shift_id" value={shift.id}/>
       {/bar|toog/i.test(workplaceName)
        ? <select name="role_name" required defaultValue={shift.roleName} className="rounded-lg border bg-background p-3">
+          {/* Keep roles assigned outside this planner from silently defaulting to Bar. */}
+          {shift.roleName&&shift.roleName!=='Bar'&&shift.roleName!=='Toog'&&<option value={shift.roleName}>{shift.roleName}</option>}
           <option value="Bar">Bar</option>
           <option value="Toog">Toog</option>
          </select>

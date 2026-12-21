@@ -44,6 +44,8 @@ try{
  }
  const title='Fictief dossier, tijdelijke toegangstest'
  const catalogueOnly=process.env.UPT_WORK_QUEUE_EVENT_CATALOGUE_ONLY==='1'
+ const movementsOnly=process.env.UPT_WORK_QUEUE_MOVEMENTS_ONLY==='1'
+ const movementsBefore=process.env.UPT_WORK_QUEUE_MOVEMENTS_BEFORE==='1'
  const stalledOnly=process.env.UPT_WORK_QUEUE_STALLED_READS_ONLY==='1'
  const oldest='77aa86bc-306a-4f69-be21-2fcff741642e'
  const eventChoices=Array.from({length:501},(_,n)=>n===500?{id:oldest,name:'Fixture older event'}:{id:'fixture-event-'+n,name:'Fixture newer event '+n})
@@ -75,6 +77,13 @@ try{
     const summaryKey=key==='tasks'&&loc.searchParams.get('select')==='id,title,status'?'tasks':
      key==='inventory_movements'?'logistics':
      key==='events'&&loc.searchParams.get('select')==='id,name,status,start_at'?'permits':null
+    if(movementsOnly&&summaryKey==='logistics'){
+     if(!movementsBefore){
+      assert.equal(loc.searchParams.get('order'),'created_at.desc,id.desc')
+      assert.equal(loc.searchParams.get('limit'),'50')
+     }
+     return r.fulfill({status:200,headers,json:stalled==='duplicate-movements'?[{id:caseId},{id:caseId}]:[{id:caseId}]})
+    }
     if(summaryKey&&stalled==='summary-'+summaryKey)return
     if(summaryKey&&stalled==='confirmed-'+summaryKey)return r.fulfill({status:200,headers,json:[{id:caseId,title:'Confirmed task summary',name:'Confirmed permits summary',status:'open'}]})
     if(key==='upt_can_manage_administration'&&stage==='temporary')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture role unavailable'},headers})
@@ -128,6 +137,41 @@ try{
      console.log('PASS work queue complete and partial event catalogue',target,locale,mobile?'mobile':'desktop')
     }
     catalogue=false;stage='temporary';kind='tasks';protectedReads=0
+   }
+   if(movementsOnly){
+    stage='overview';kind='logistics'
+    const fragments={
+     nl:['Bewegingen konden niet worden geladen.','1 recente bewegingen beschikbaar'],
+     fr:['Impossible de charger les mouvements.','1 mouvements récents disponibles'],
+     en:['Unable to load movements.','1 recent movements available'],
+     de:['Bewegungen konnten nicht geladen werden.','1 aktuelle Bewegungen verfügbar'],
+    }
+    for(const target of ['/portals/administration/modules/logistics','/admin/management/logistics']){
+     const location=origin+target+'?status=open'
+     const queue=page.locator('#administration-work-queue')
+     const shell=page.locator('[data-qa-control="work-queue-summary-retry"]')
+     stalled='duplicate-movements'
+     await page.goto(location,{waitUntil:'domcontentloaded'})
+     await queue.getByText(title,{exact:true}).waitFor()
+     if(movementsBefore){
+      const inflated=fragments[locale][1].replace(/^1/,'2')
+      await page.getByText(inflated,{exact:true}).waitFor()
+      console.log('REPRO duplicated logistics movement counted twice',target,locale,mobile?'mobile':'desktop')
+      continue
+     }
+     await shell.getByRole('alert').getByText(fragments[locale][0],{exact:true}).waitFor()
+     assert.equal(await page.getByText(fragments[locale][1].replace(/^1/,'2'),{exact:true}).count(),0)
+     stalled=''
+     const link=shell.getByRole('link',{name:retry,exact:true})
+     await (mobile?link.tap():link.click())
+     await page.getByText(fragments[locale][1],{exact:true}).waitFor()
+     await queue.getByText(title,{exact:true}).waitFor()
+     assert.equal(page.url(),location)
+     assert.equal(await shell.count(),0)
+     assert.equal(writes,0)
+     console.log('PASS logistics movement count recovery',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
    }
    if(stalledOnly){
     stage='overview';catalogue=true

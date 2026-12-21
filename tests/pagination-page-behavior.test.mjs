@@ -1,3 +1,4 @@
+import {confirmedMovementCount,movementSampleSize} from '../lib/administration/movement-sample.ts'
 import {confirmedRouteLists,hasText,maybeText} from '../lib/administration/confirmed-route-list.ts'
 import {observePromotionTaskList,observePromotionEvidenceList} from '../lib/promotion-task-observations.ts'
 import {confirmInvoiceRegisterPage} from '../lib/administration/invoice-register-observation.ts'
@@ -52,6 +53,7 @@ function loadPage(path,db){
  const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText
  const moduleExports={exports:{}}
  const mocks={
+  '@/lib/administration/movement-sample':{confirmedMovementCount,movementSampleSize},
   '@/lib/administration/confirmed-route-list':{confirmedRouteLists,hasText,maybeText},
   '@/lib/request-deadline':{withRequestDeadline},
   '@/lib/push-security':{confirmedPushUnreadCount},
