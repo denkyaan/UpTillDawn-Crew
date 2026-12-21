@@ -232,3 +232,35 @@ test('bulk purchases include later invoice lines and every confirmed receipt pag
  assert.match(warning,/href=""/)
  assert.doesNotMatch(warning,/Bulk fixture action/)
 })
+
+test('bulk purchase suggestions never imply older invoices were checked when reaching the display limit',async()=>{
+ const recent=Array.from({length:100},(_,index)=>({...invoice,id:id(3000+index),document_number:'Recent '+index}))
+ const messages={
+  nl:/Oudere facturen zijn niet meegenomen/,
+  fr:/Les factures plus anciennes ne sont pas incluses/,
+  en:/Older invoices are not included/,
+  de:/Ältere Rechnungen sind nicht enthalten/,
+ }
+ for(const [locale,notice] of Object.entries(messages)){
+  const view=render('bulk',{admin_financial_documents:{...ok(recent),count:101},
+   admin_financial_lines:ok([])},locale)
+  const html=await view.result
+  assert.match(html,notice)
+  assert.doesNotMatch(html,/role="alert"|Bulk fixture action/)
+  assert.equal(view.calls.some(row=>row.table==='admin_inventory_receipts'),false)
+ }
+})
+
+test('purchase receipt screens withhold actions after incomplete or duplicated invoice reads',async()=>{
+ for(const kind of ['bulk','single'])for(const docs of [
+  {...ok([invoice]),count:null},
+  {...ok([invoice]),count:2},
+  ok([invoice,{...invoice}]),
+ ]){
+  const view=render(kind,{admin_financial_documents:docs},'en')
+  const html=await view.result
+  assert.match(html,kind==='bulk'?/Receipt history or inventory data is incomplete/:/Unable to load purchase records/)
+  assert.doesNotMatch(html,/Bulk fixture action|Single fixture action/)
+  assert.deepEqual(view.calls.map(row=>row.table),['admin_financial_documents'])
+ }
+})

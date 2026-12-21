@@ -45,6 +45,12 @@ const receiptLines=[
  {id:'ad031431-5c0c-4c8c-8dd1-2bc0f67edeb3',document_id:fixtureInvoice,description:'Fixture Fractional Unit',quantity:0.5},
 ]
 const blankInvoiceLine={id:'ad031431-5c0c-4c8c-8dd1-2bc0f67edeb4',document_id:fixtureInvoice,description:'\u00a0\n',quantity:4}
+const olderPurchaseNotice={
+ nl:/Oudere facturen zijn niet meegenomen/,
+ fr:/Les factures plus anciennes ne sont pas incluses/,
+ en:/Older invoices are not included/,
+ de:/Ältere Rechnungen sind nicht enthalten/,
+}
 const openedAt='2034-01-03T14:00:00Z'
 const kinds=['permits','logistics']
 let browser
@@ -55,7 +61,7 @@ try{
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
   const writes=[]
-  let receiptFixture=receiptOnly, badReceiptHistory=false, badCataloguePage=false, badBulkDocuments=false, documentReads=0, stalledBulkHistory=false
+  let receiptFixture=receiptOnly, limitedInvoices=false, badReceiptHistory=false, badCataloguePage=false, badBulkDocuments=false, documentReads=0, stalledBulkHistory=false
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -77,6 +83,13 @@ try{
      const rows=all.slice(offset,offset+limit)
      const range=(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/'+all.length
      return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':range}})
+    }
+    if(receiptFixture&&limitedInvoices&&key==='admin_financial_documents'&&loc.searchParams.get('select')==='id,document_number,event_id'){
+     assert.equal(loc.searchParams.get('limit'),'100')
+     const rows=[{id:fixtureInvoice,event_id:event.id,document_number:'Fixture Purchase'},
+      ...Array.from({length:99},(_,i)=>({id:'c48fb5bc-1a1e-49d2-a9d5-'+String(i+1).padStart(12,'0'),
+       event_id:event.id,document_number:'Recent '+i}))]
+     return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':'0-99/101'}})
     }
     if(receiptFixture&&badBulkDocuments&&key==='admin_financial_documents'&&loc.searchParams.get('select')==='id,document_number,event_id'&&++documentReads<=2)
      return r.fulfill({status:400,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
@@ -185,6 +198,17 @@ try{
      assert.equal(new URL(page.url()).pathname,target)
      assert.equal(new URL(page.url()).searchParams.get('fixture'),'receipt')
      assert.equal(writes.length,before)
+    }
+    if(process.env.UPT_INVENTORY_RECENT_LIMIT==='1'){
+     limitedInvoices=true
+     await page.reload({waitUntil:'domcontentloaded'})
+     await bulkFailure.getByText(olderPurchaseNotice[locale]).waitFor()
+     await openBulk()
+     assert.equal(await bulkForm.locator('li b').textContent(),'5')
+     assert.equal(new URL(page.url()).pathname,target)
+     assert.equal(writes.length,before)
+     limitedInvoices=false
+     console.log('PASS inventory invoice cap stays explicit',target,locale,mobile?'mobile':'desktop')
     }
     receiptFixture=false
     console.log('PASS inventory partial, fully received, fractional and same-route recovery',target,locale,mobile?'mobile':'desktop')

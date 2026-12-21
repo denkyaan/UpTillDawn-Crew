@@ -89,7 +89,7 @@ test('UI keeps individual inventory receipts and localized review-before-post in
  assert.ok(server.indexOf("lines.some(row=>!ids.includes")<server.indexOf("db.from('admin_inventory_receipts')"))
  assert.match(server,/!items\.every\(row=>eventIds\.includes\(row\.event_id\)/)
  assert.match(server,/if\(signal.aborted\|\|!countInventoryReceiptUnits\(ledger,lineIds\)\)return null/)
- assert.equal([...server.matchAll(/count:'exact'/g)].length,3)
+ assert.equal([...server.matchAll(/count:'exact'/g)].length,4)
  assert.match(server,/proposals\.slice\(0,50\)/)
  assert.match(form,/useActionState/)
  assert.match(form,/type="checkbox" name="confirm" value="yes" required/)

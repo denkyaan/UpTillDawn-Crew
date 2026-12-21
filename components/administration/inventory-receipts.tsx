@@ -7,6 +7,7 @@ import {InventoryPurchaseReceiptForm} from '@/components/administration/inventor
 import {InventoryReceiptFocus} from '@/components/administration/inventory-receipt-focus'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
+import {confirmedRecentPurchaseInvoices,recentPurchaseInvoiceLimit} from '@/lib/administration/inventory-receipt-matching'
 import {inventoryPurchaseFields} from '@/lib/administration/inventory-purchase-input'
 import {confirmInventoryPurchase} from '@/lib/administration/inventory-purchase-receipt'
 import {countInventoryReceiptUnits,inventoryReceiptRemaining} from '@/lib/administration/inventory-receipt-remaining'
@@ -34,9 +35,10 @@ export default async function InventoryReceipts({locale}:{locale:SupportedUiLoca
  const t=copy[locale],db=access.db as unknown as SupabaseClient
  // The dossier must remain reachable even if purchase data or its stock catalogue stalls.
  const inputs=await withRequestDeadline(3400,async signal=>{
-  const invoices=await db.from('admin_financial_documents').select('id,document_number,event_id').eq('kind','purchase_invoice').in('status',['approved','issued','paid']).not('event_id','is',null).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100).retry(false).abortSignal(signal)
-  if(signal.aborted||invoices.error!==null||!Array.isArray(invoices.data))return null
-  const invoiceRows=invoices.data
+  const invoices=await db.from('admin_financial_documents').select('id,document_number,event_id',{count:'exact'}).eq('kind','purchase_invoice').in('status',['approved','issued','paid']).not('event_id','is',null).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(recentPurchaseInvoiceLimit).retry(false).abortSignal(signal)
+  const confirmed=confirmedRecentPurchaseInvoices(invoices)
+  if(signal.aborted||!confirmed)return null
+  const invoiceRows=confirmed.rows
   const ids=invoiceRows.map(row=>row.id), events=[...new Set(invoiceRows.map(row=>row.event_id))]
   const [lineRows,items]=ids.length?await Promise.all([
    readCompleteRowPages((start,end)=>db.from('admin_financial_lines').select('id,document_id,description,quantity',{count:'exact'})

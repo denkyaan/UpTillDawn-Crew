@@ -54,3 +54,20 @@ export function proposeExactInventoryReceipts(
 export function inventoryReceiptRowsComplete(result: {data: unknown; error: unknown; count: number | null}): boolean {
  return !result.error && Array.isArray(result.data) && result.count === result.data.length
 }
+
+export const recentPurchaseInvoiceLimit=100
+export function confirmedRecentPurchaseInvoices(reply:{data:unknown;error:unknown;count:unknown}){
+ const {data,error,count}=reply
+ if(error!==null||!Array.isArray(data)||typeof count!=='number'||!Number.isSafeInteger(count)||
+    count<0||data.length!==Math.min(count,recentPurchaseInvoiceLimit))return null
+ const ids=new Set<string>()
+ const rows:{id:string;event_id:string;document_number:string|null}[]=[]
+ for(const row of data){
+  if(!row||typeof row.id!=='string'||!row.id.trim()||ids.has(row.id)||
+     typeof row.event_id!=='string'||!row.event_id.trim()||
+     (row.document_number!==null&&typeof row.document_number!=='string'))return null
+  ids.add(row.id)
+  rows.push(row)
+ }
+ return {rows,hasOlder:count>recentPurchaseInvoiceLimit}
+}
