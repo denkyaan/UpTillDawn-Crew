@@ -20,9 +20,9 @@ const mocks={
  'next/link':'export default function Link(){return null}',
  'next/cache':'export function revalidatePath(){throw Error("unexpected write")}',
  'next/navigation':'export function redirect(){throw Error("unexpected redirect")}',
- '@/lib/actions/auth':'export const getCurrentUser=async()=>({approved:true,realIsAdmin:true,role:"admin"})',
+ '@/lib/actions/auth':'export const getCurrentUser=async()=>'+state+'.actor',
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
- '@/lib/portal-access-server':'export async function currentPortalAssignments(){throw Error("unexpected assignment call")}',
+ '@/lib/portal-access-server':'export async function currentPortalAssignments(){return {data:[{portal:"administration",role:"administrative_staff",approved:true,revoked_at:null}],error:null}}',
  '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
  '@/lib/request-deadline':'export {requestQueryOnce} from '+JSON.stringify(new URL('lib/request-deadline.ts',root).href)+
   ';export const withRequestDeadline=(...args)=>'+state+'.deadline(...args)',
@@ -56,9 +56,9 @@ const hook=registerHooks({
 })
 const {default:FinancePage}=await import(file).finally(()=>hook.deregister())
 
-function financePage(db,deadline=withRequestDeadline,locale='en'){
+function financePage(db,deadline=withRequestDeadline,locale='en',actor={approved:true,realIsAdmin:true,role:'admin'}){
  return async props=>{
-  globalThis[slot]={db,deadline,locale}
+  globalThis[slot]={db,deadline,locale,actor}
   try{return await FinancePage(props)}
   finally{delete globalThis[slot]}
  }
@@ -395,6 +395,13 @@ test('Original Finance keeps draft, collection and status decisions on the selec
   fixture(8,{kind:'purchase_invoice',status:'issued',counterparty_id:supplier.id}),
   fixture(9,{status:'paid'}),
   fixture(10,{kind:'expense'}),
+  fixture(11,{status:'issued'}),
+  fixture(12,{status:'approved'}),
+  fixture(13,{status:'issued',gross_amount:0}),
+  fixture(14,{status:'issued',gross_amount:null}),
+  fixture(15,{status:'issued',gross_amount:'1.01'}),
+  fixture(16,{status:'issued'}),
+  fixture(17,{status:'issued'}),
  ]
  const rows=data=>({data,count:data.length,error:null})
  const reminder={id:workflowId(31),document_id:workflowId(4),reminder_number:1,status:'draft',recipient_email:'billing@example.invalid',
@@ -405,11 +412,17 @@ test('Original Finance keeps draft, collection and status decisions on the selec
  function transport({payments=true,reminders=true,parties=true}={}){
   return {
    rpc(name,args){
-    if(name==='upt_administration_finance_summary')return query({data:{...summary,documents:'10',drafts:'4',paid_cents:'13000',overdue_cents:'17000',overdue_61_plus:'2'},error:null})
+    if(name==='upt_administration_finance_summary')return query({data:{...summary,documents:String(docs.length),drafts:'4',paid_cents:'21102',overdue_cents:'17000',overdue_61_plus:'2'},error:null})
     assert.equal(name,'upt_administration_document_balances')
     assert.deepEqual(args.p_ids,docs.map(d=>d.id))
-    return query(rows(docs.map((d,i)=>({id:d.id,paid_cents:i===3?'3000':i===8?'10000':'0',
-     credited_cents:i===4?'10000':'0',outstanding_cents:i===3?'7000':i===4||i===8?'0':String(d.gross_amount*100)}))))
+    const balances={
+     4:['3000','0','7000'],5:['0','10000','0'],9:['10000','0','0'],11:['10001','0','0'],
+     12:['0','10001','0'],15:['51','50','0'],16:['9999','0','0'],17:['1','9223372036854775807','0'],
+    }
+    return query(rows(docs.map((d,i)=>{
+     const [paid_cents,credited_cents,outstanding_cents]=balances[i+1]??['0','0',String(d.gross_amount*100)]
+     return {id:d.id,paid_cents,credited_cents,outstanding_cents}
+    })))
    },
    from(name){
     if(name==='admin_financial_documents'){
@@ -440,8 +453,29 @@ test('Original Finance keeps draft, collection and status decisions on the selec
   assert.ok(JSON.stringify(card(tree,2)).includes(missing))
   assert.match(JSON.stringify(card(tree,1)),/Fixture line/)
   assert.equal(formActions(card(tree,1),'updateInvoiceLine').length,1)
-  assert.deepEqual([1,2,3,4,5,6,7,8,9,10].map(n=>statuses(tree,n)),
-   [['review'],[],['review'],[],['paid'],['issued','void'],['approved'],['void'],[],['review']])
+  assert.deepEqual([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].map(n=>statuses(tree,n)),
+   [['review'],[],['review'],[],['paid'],['issued','void'],['approved'],['void'],[],['review'],
+    [],['issued'],['void'],['void'],['paid'],[],[]])
+  const exports=elements(tree,item=>item.type?.name==='FinanceCsvDownload')
+  assert.equal(exports.length,1)
+  assert.equal(exports[0].props.locale,locale)
+  assert.ok(exports[0].props.children.includes('CSV'))
+  const excessCopy={
+   en:'Recorded payments and credit notes exceed the invoice total. Review them before marking the invoice as paid.',
+   nl:'Geregistreerde betalingen en creditnota’s zijn samen hoger dan het factuurbedrag. Controleer ze voordat je de factuur als betaald markeert.',
+   fr:'Les paiements et les avoirs enregistrés dépassent le total de la facture. Vérifiez-les avant de marquer la facture comme payée.',
+   de:'Erfasste Zahlungen und Gutschriften überschreiten den Rechnungsbetrag. Prüfe sie, bevor du die Rechnung als bezahlt markierst.',
+  }[locale]
+  for(const n of [11,12])assert.equal(elements(card(tree,n),item=>item.props?.['data-finance-overpayment']===true)[0]?.props.children,excessCopy)
+  for(const n of [4,5,9,13,14,15,16,17])assert.equal(elements(card(tree,n),item=>item.props?.['data-finance-overpayment']===true).length,0)
+  if(!adminTool){
+   const clerk=await financePage(transport(),withRequestDeadline,locale,{approved:true,realIsAdmin:false,role:'staff'})({
+    searchParams:Promise.resolve({}),
+   })
+   assert.deepEqual([1,2,4,5,7,11,15].map(n=>statuses(clerk,n)),[['review'],[],[],[],[],[],[]])
+   assert.equal(elements(clerk,item=>item.type?.name==='FinanceCsvDownload').length,1)
+   assert.equal(elements(card(clerk,11),item=>item.props?.['data-finance-overpayment']===true)[0]?.props.children,excessCopy)
+  }
   for(const n of [1,3,5,6,7,8,10])for(const form of controls(tree,n)){
    assert.equal(input(form,'admin_finance_workspace')[0]?.props.value,adminTool?'admin':undefined,
     'Status mutations must retain the selected portal')

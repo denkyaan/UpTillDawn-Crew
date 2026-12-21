@@ -44,6 +44,8 @@ const draftLabels={
 }
 const attachmentConfirmationOnly=process.env.UPT_FINANCE_ATTACHMENT_CONFIRMATION_ONLY==='1'
 const invalidSettlementOnly=process.env.UPT_FINANCE_INVALID_SETTLEMENT_ONLY==='1'
+const statusWorkspaceOnly=process.env.UPT_FINANCE_STATUS_WORKSPACE_ONLY==='1'
+const statusAction='app/(app)/portals/administration/finance/page.tsx#updateFinancialStatus'
 const attachmentConfirmation={
  nl:'Opslaan van de bijlage is niet bevestigd.',
  fr:'L’enregistrement de la pièce jointe n’est pas confirmé.',
@@ -225,6 +227,39 @@ try{
     return q
    },
   }
+  const statusWrites=[]
+  const statusDb={
+   auth:{getUser:async()=>({data:{user:actor},error:null})},
+   rpc:async key=>{
+    if(key==='upt_current_session_context')return {data:[profile],error:null}
+    assert.ok(['upt_is_admin','upt_can_manage_administration'].includes(key),key)
+    return {data:true,error:null}
+   },
+   from(table){
+    assert.equal(table,'admin_financial_documents')
+    let update,selected
+    const filters=[]
+    const q={eq:(column,value)=>{filters.push([column,value]);return q},retry:()=>q,abortSignal:()=>q,
+     select:fields=>{selected=fields;return q},
+     update:patch=>{update=patch;return q},
+     maybeSingle:async()=>{
+      assert.equal(selected,'id,status')
+      assert.deepEqual(filters,[['id',id]])
+      assert.equal(update,undefined)
+      return {data:{id,status:invoiceStatus},error:null}
+     },
+     then(ok,bad){
+      assert.deepEqual(filters,[['id',id],['status','approved']])
+      assert.deepEqual(update,{status:'issued'})
+      assert.equal(selected,'id,status')
+      statusWrites.push(update)
+      invoiceStatus=update.status
+      return Promise.resolve({data:[{id,status:invoiceStatus}],error:null}).then(ok,bad)
+     },
+    }
+    return q
+   },
+  }
   const originalReads=[]
   const relatedReads=[],scanReads=[]
   let downloadState="failed",downloadChecks=0,downloadFiles=0,releaseDownload=()=>{}
@@ -259,6 +294,11 @@ try{
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
      const action=r.request().headers()['x-uptilldawn-action-hint']
+     if(statusWorkspaceOnly&&action===statusAction){
+      const response=await finalFinanceResponse(new Request(loc,{method,headers:r.request().headers(),
+       body:r.request().postDataBuffer()}),statusDb,statusAction)
+      return r.fulfill({status:response.status,body:await response.text(),contentType:'application/json'})
+     }
      if(lineInputOnly&&action===lineInputAction){
       const response=await finalFinanceResponse(new Request(loc,{method,headers:r.request().headers(),
        body:r.request().postDataBuffer()}),lineDb,lineInputAction)
@@ -377,7 +417,7 @@ try{
      invalidSettlementOnly&&key==='admin_financial_payments'?[{
       id:fixtureId('b1',1),amount:invoice.gross_amount,paid_on:'2026-03-08',bank_reference:'Synthetic settlement'
      }]:
-     key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[invalidSettlementOnly?{...invoice,status:invoiceStatus}:relatedFixture?{...invoice,status:'issued'}:cataloguesOnly?{...invoice,counterparty_id:olderParty.id}:invoice]:[]
+     key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[invalidSettlementOnly||statusWorkspaceOnly?{...invoice,status:invoiceStatus}:relatedFixture?{...invoice,status:'issued'}:cataloguesOnly?{...invoice,counterparty_id:olderParty.id}:invoice]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
@@ -716,6 +756,31 @@ try{
      assert.equal(page.url(),url,'stay in the exact workspace when confirming a recorded payment')
      assert.equal(draftSaves+unexpectedWrites,0)
      console.log('PASS payment receipt warning without replay',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
+   if(statusWorkspaceOnly){
+    lineFixture=true
+    for(const target of [finance,'/portals/administration/finance']){
+     invoiceStatus='approved'
+     const url=origin+target
+     const before=statusWrites.length
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const status=page.locator('form').filter({has:page.locator('input[name="status"][value="issued"]')})
+     await status.waitFor()
+     const marker=status.locator('input[name="admin_finance_workspace"]')
+     const expectedWorkspace=target===finance?'admin':null
+     const sentWorkspace=await marker.count()?await marker.getAttribute('value'):null
+     const requestOutcome=page.waitForResponse(item=>item.request().headers()['x-uptilldawn-action-hint']===statusAction)
+     await tap(status.getByRole('button'))
+     const response=await requestOutcome
+     assert.equal(response.status(),200)
+     assert.equal((await response.json()).redirect,target,'status update stays in the opened finance portal')
+     assert.equal(sentWorkspace,expectedWorkspace)
+     await expectValue(()=>statusWrites.length,before+1)
+     assert.equal(page.url(),url)
+     assert.equal(unexpectedWrites,0)
+     console.log('PASS status change remains in the selected finance portal',target,locale,mobile?'mobile':'desktop')
     }
     continue
    }

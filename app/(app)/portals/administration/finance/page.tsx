@@ -760,6 +760,21 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  const outstandingFor=(id:string)=>Number(balance(id).outstanding_cents)/100
  const money = (amount:number) => new Intl.NumberFormat(locale==='nl'?'nl-BE':locale==='fr'?'fr-BE':locale==='de'?'de-BE':'en-BE',{style:'currency',currency:'EUR'}).format(amount)
  const paymentTotalFor=(id:string)=>Number(balance(id).paid_cents)/100
+ const registerSettlement=(doc:{id:string;status:string;gross_amount:unknown})=>{
+  if(doc.status!=='approved'&&doc.status!=='issued')return null
+  const evidence=balance(doc.id)
+  try{
+   const grossCents=financialAmountCents(doc.gross_amount)
+   const result=reconcileFinanceInvoice(grossCents,Number(evidence.paid_cents),Number(evidence.credited_cents),doc.status)
+   return String(result.outstandingCents)===evidence.outstanding_cents?{grossCents,...result}:null
+  }catch{return null}
+ }
+ const overpaymentCopy={
+  nl:'Geregistreerde betalingen en creditnota’s zijn samen hoger dan het factuurbedrag. Controleer ze voordat je de factuur als betaald markeert.',
+  fr:'Les paiements et les avoirs enregistrés dépassent le total de la facture. Vérifiez-les avant de marquer la facture comme payée.',
+  en:'Recorded payments and credit notes exceed the invoice total. Review them before marking the invoice as paid.',
+  de:'Erfasste Zahlungen und Gutschriften überschreiten den Rechnungsbetrag. Prüfe sie, bevor du die Rechnung als bezahlt markierst.',
+ }[locale]
  const paidTotal=ledger.paid_cents
  const unpaidTotal=ledger.outstanding_cents
  const overdueTotal=ledger.overdue_cents
@@ -850,7 +865,10 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
     <p role="alert">{balanceStatus[locale][0]}</p>
     <a className="inline-block rounded-lg border px-3 py-2" href={retryHref}>{balanceStatus[locale][1]}</a>
    </div>:!documents?.length ? <p className="text-muted-foreground">{t.empty}</p> :
-    <div className="space-y-3">{documents.map(d=><article key={d.id} id={"finance-document-"+d.id} className="flex scroll-mt-24 flex-wrap items-center justify-between gap-2 border-b pb-3">
+    <div className="space-y-3">{documents.map(d=>{
+     const settlement=registerSettlement(d)
+     const canMarkPaid=settlement!==null&&settlement.grossCents>0&&settlement.outstandingCents===0&&settlement.overpaymentCents===0
+     return <article key={d.id} id={"finance-document-"+d.id} className="flex scroll-mt-24 flex-wrap items-center justify-between gap-2 border-b pb-3">
      <div><p className="font-semibold">{d.document_number || translatedLabel(kindLabels[locale],d.kind)}</p><p className="text-xs text-muted-foreground">{translatedLabel(kindLabels[locale],d.kind)} · {translatedLabel(statusLabels[locale],d.status)}{d.original_invoice_id&&<> · {({nl:'Factuur',fr:'Facture',en:'Invoice',de:'Rechnung'} as const)[locale]}: {documents?.find(invoice=>invoice.id===d.original_invoice_id)?.document_number||originalLabels.get(d.original_invoice_id)||d.original_invoice_id}</>}</p></div>
      <div className="w-full space-y-2">
       {d.status==='draft'&&lineList!==null&&['sales_invoice','purchase_invoice'].includes(d.kind)&&(()=>{
@@ -914,10 +932,11 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
       </form>}
      </div>
      {lineList!==null&&<PeppolDocumentFields document={d} lines={lineList.filter(line=>line.document_id===d.id)} canEnrich={isAdmin} locale={locale} adminTool={adminTool}/>}
+     {settlement&&settlement.overpaymentCents>0&&<p role="status" data-finance-overpayment data-no-translate className="w-full text-xs text-amber-700 dark:text-amber-300">{overpaymentCopy}</p>}
      <div className="flex flex-wrap items-center gap-2">
-     {(transitions[d.status]??[]).filter(next=>(isAdmin || next==='review') && (next!=='paid' || (Number(d.gross_amount)>0 && outstandingFor(d.id)===0)) && (next!=='void' || (paymentTotalFor(d.id)===0&&creditedFor(d.id)===0)) && (next!=='review' || !['sales_invoice','purchase_invoice'].includes(d.kind) || Boolean(lineList!==null&&d.counterparty_id&&d.document_number?.trim()&&d.issue_date&&d.due_date&&Number(d.gross_amount)>0))).map(next=><form key={next} action={updateFinancialStatus}>{workspaceField}<input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="status" value={next}/><button type="submit" className="rounded-lg border border-violet-500 px-3 py-2 text-xs font-semibold text-violet-400">{translatedLabel(actionLabels[locale],next)}</button></form>)}
+     {(transitions[d.status]??[]).filter(next=>(isAdmin || next==='review') && (next!=='paid' || canMarkPaid) && (next!=='void' || (paymentTotalFor(d.id)===0&&creditedFor(d.id)===0)) && (next!=='review' || !['sales_invoice','purchase_invoice'].includes(d.kind) || Boolean(lineList!==null&&d.counterparty_id&&d.document_number?.trim()&&d.issue_date&&d.due_date&&Number(d.gross_amount)>0))).map(next=><form key={next} action={updateFinancialStatus}>{workspaceField}<input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="status" value={next}/><button type="submit" className="rounded-lg border border-violet-500 px-3 py-2 text-xs font-semibold text-violet-400">{translatedLabel(actionLabels[locale],next)}</button></form>)}
      <strong>{new Intl.NumberFormat(locale==='nl'?'nl-BE':locale==='fr'?'fr-BE':locale==='de'?'de-BE':'en-BE',{style:'currency',currency:d.currency}).format(Number(d.gross_amount))}</strong></div>
-    </article>)}</div>}
+    </article>})}</div>}
   </section>
  </main>
 }
