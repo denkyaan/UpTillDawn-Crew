@@ -1,3 +1,5 @@
+import {orderedPostgresJsonPeriod} from "../postgres-json-timestamp.ts"
+
 type RosterProposal = {
  id:string; event_id:string; title:string; status:'draft'|'submitted'|'approved'|'rejected'
  proposed_start:string; proposed_end:string; created_by?:string|null
@@ -19,14 +21,10 @@ function presentText(value:unknown):value is string{
 function optionalText(value:unknown):boolean{
  return value==null||typeof value==='string'
 }
-function validTime(value:unknown):value is string{
- return typeof value==='string'&&Number.isFinite(Date.parse(value))
-}
-
 export function rosterProposalRow(row:unknown):row is RosterProposal{
  return record(row)&&presentText(row.id)&&presentText(row.event_id)&&presentText(row.title)
   &&['draft','submitted','approved','rejected'].some(status=>status===row.status)
-  &&validTime(row.proposed_start)&&validTime(row.proposed_end)
+  &&orderedPostgresJsonPeriod(row.proposed_start,row.proposed_end)
   &&[row.details,row.review_note,row.target_shift_id,row.planned_user_id,row.planned_workplace_id,
    row.planned_role_name,row.created_shift_id,row.created_by,row.applied_at].every(optionalText)
   &&(row.status!=='submitted'||presentText(row.created_by))
@@ -37,7 +35,7 @@ export function rosterProposalRow(row:unknown):row is RosterProposal{
 
 export function rosterShiftRow(row:unknown):row is RosterShift{
  return record(row)&&presentText(row.id)&&presentText(row.event_id)
-  &&validTime(row.scheduled_start)&&validTime(row.scheduled_end)
+  &&orderedPostgresJsonPeriod(row.scheduled_start,row.scheduled_end)
 }
 export function rosterStaffRow(row:unknown):row is RosterStaff{
  return record(row)&&presentText(row.user_id)&&presentText(row.event_id)&&typeof row.full_name==='string'
@@ -51,5 +49,17 @@ export function confirmedRosterRows<T>(
  accepts:(row:unknown)=>row is T,
 ):T[]|null{
  // An incomplete batch cannot safely stand in for "no shift" or "no candidate".
- return !error&&Array.isArray(data)&&data.every(accepts)?data:null
+ return error===null&&Array.isArray(data)&&data.every(accepts)?data:null
+}
+
+/** A short or duplicate response must not be presented as an empty roster page. */
+export function confirmedRosterProposalPage(
+ response:{data:unknown;error:unknown;count:number|null},offset:number,pageSize:number,
+){
+ const {count}=response
+ if(typeof count!=="number"||!Number.isSafeInteger(count)||count<0)return null
+ const rows=confirmedRosterRows(response,rosterProposalRow)
+ if(!rows||rows.length!==Math.min(pageSize,Math.max(0,count-offset))||
+    new Set(rows.map(row=>row.id)).size!==rows.length)return null
+ return {rows,count}
 }

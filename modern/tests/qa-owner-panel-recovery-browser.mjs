@@ -63,7 +63,7 @@ try{
    const page=await context.newPage()
    page.setDefaultTimeout(5000)
    page.on('pageerror',error=>console.error('Fixture page:',error.message))
-   let api=0
+   let api=0,makerMalformed=false
    await page.route('**/*',async route=>{
     const url=new URL(route.request().url())
     assert.equal(url.origin,origin)
@@ -75,7 +75,8 @@ try{
      return route.fulfill({json:{configured:[{provider:'banking',updatedAt:'2026-12-17T09:49:00Z'}],oauthReady:{sumup:false,peppol:false}}})
     }
     assert.equal(url.pathname,'/api/v1/god/diagnostics')
-    return route.fulfill({json:{errors:[{name:'Fixture report',severity:'medium',at:'2026-12-17T09:49:00Z'}],audit:[],recovery:[]}})
+    const name=makerMalformed?{unexpected:'Fixture field is not text'}:'Fixture report'
+    return route.fulfill({json:{errors:[{name,severity:'medium',at:'2026-12-17T09:49:00Z'}],audit:[],recovery:[]}})
    })
    await page.clock.install()
    for(const [pagePath,label,error,success] of [
@@ -101,8 +102,10 @@ try{
     await page.evaluate(()=>{window.fixtureStall=false;window.fixtureRelease()})
     await page.waitForFunction(()=>window.fixtureSessionReads===1)
     assert.equal(api,baseline,'late session must not start a signed request')
-    await button.click()
+    if(pagePath==='/maker')await button.evaluate(element=>{element.click();element.click()})
+    else await button.click()
     await page.getByText(success,{exact:true}).waitFor()
+    if(pagePath==='/maker')assert.equal(await page.evaluate(()=>window.fixtureSessionReads),2,'double click must not start a second Maker refresh')
     assert.equal(api,baseline+1)
     assert.equal(page.url(),origin+pagePath)
     assert.equal(await page.getByRole('alert').count(),0)
@@ -126,6 +129,12 @@ try{
      assert.equal(download.suggestedFilename(),'maker-errors-sanitized.csv')
      assert.equal(csv,'\uFEFF'+headers.split(';').map(x=>'"'+x+'"').join(';')+'\r\n"Fixture report";"";"";"medium";"'+no+'";"";"2026-12-17T09:49:00Z"\r\n')
      assert.equal(api,baseline+1,'export should not repeat the diagnostics call')
+     makerMalformed=true
+     await button.click()
+     await page.getByRole('alert').filter({hasText:error}).waitFor()
+     assert.equal(await panel.count(),0,'malformed rows cannot be exported')
+     assert.equal(await page.getByText('Fixture report',{exact:true}).count(),0,'stale rows cannot be presented as confirmed')
+     assert.equal(api,baseline+2)
     }
     console.log('PASS',pagePath,language,mobile?'mobile':'desktop')
    }

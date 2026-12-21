@@ -27,13 +27,15 @@ export default function MakerDiagnostics(){
  const [exportError,setExportError]=useState(false)
  const [exportPending,setExportPending]=useState(false)
  const exportInFlight=useRef(false)
+ const readInFlight=useRef(false)
  const [onlyAction,setOnlyAction]=useState(false)
  const [query,setQuery]=useState("")
  const pulse=useMemo(()=>result?makerPulse(result):null,[result])
  const visible=useMemo(()=>result?visibleMakerErrors(result.errors,{onlyAction,search:query}):[],
   [result,onlyAction,query])
  const load=async()=>{
-  if(loading)return
+  if(readInFlight.current)return
+  readInFlight.current=true
   setLoading(true);setResult(null);setError(false);setExportError(false)
   try{
    // A verified, ephemeral Maker session is required at the Worker on every
@@ -41,7 +43,7 @@ export default function MakerDiagnostics(){
    const value=await protectedCandidateGet<Diagnostics>("/api/v1/god/diagnostics")
    setResult(checkedDiagnostics(value))
   }catch{setError(true)}
-  finally{setLoading(false)}
+  finally{readInFlight.current=false;setLoading(false)}
  }
  async function exportSanitized(){
   if(!result||!visible.length||exportInFlight.current)return

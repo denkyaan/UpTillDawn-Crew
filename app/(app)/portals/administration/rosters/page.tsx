@@ -9,7 +9,7 @@ import Link from "next/link"
 import { requestUiLocale } from "@/lib/server-locale"
 import { parseBrusselsRosterTime } from "@/lib/administration/roster-local-time"
 import {readCompleteRowPages} from "@/lib/complete-row-pages"
-import {confirmedRosterRows,rosterProposalRow,rosterShiftRow,rosterStaffRow,rosterWorkplaceRow} from "@/lib/administration/roster-read-rows"
+import {confirmedRosterRows,confirmedRosterProposalPage,rosterShiftRow,rosterStaffRow,rosterWorkplaceRow} from "@/lib/administration/roster-read-rows"
 import {withRequestDeadline} from "@/lib/request-deadline"
 const route="/portals/administration/rosters"
 const adminRoute="/admin/management/rosters"
@@ -139,10 +139,12 @@ export default async function RostersPage({workspace="administration",searchPara
  const read=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>withRequestDeadline(6200,load)
  const unavailable={data:null,error:true,count:null} as const
  const [events,proposals,shifts,staff,workplaces]=await Promise.all([
-  read(signal=>readCompleteRowPages((from,to)=>{
+  read(signal=>readCompleteRowPages(async(from,to)=>{
    signal.throwIfAborted()
-   return db.from("events").select("id,name",{count:"exact"}).order("id").range(from,to).retry(false).abortSignal(signal)
-  },row=>row?.id)).catch(()=>null),
+   const result=await db.from("events").select("id,name",{count:"exact"}).order("id").range(from,to).retry(false).abortSignal(signal)
+   if(result.error!==null)throw Error("roster_events_unavailable")
+   return result
+  },row=>row?.id,"roster_events_unavailable",signal)).catch(()=>null),
   read(signal=>rosterDb.from("admin_roster_proposals")
    .select("id,title,details,status,proposed_start,proposed_end,created_by,review_note,event_id,target_shift_id,applied_at,plan_kind,planned_user_id,planned_workplace_id,planned_role_name,planned_shift_kind,planned_overlap_allowed,created_shift_id",{count:"exact"})
    .order("created_at",{ascending:false}).order("id",{ascending:false}).range(first,first+proposalPageSize-1)
@@ -153,11 +155,10 @@ export default async function RostersPage({workspace="administration",searchPara
  ])
  const eventNameOrder=new Intl.Collator(locale)
  const availableEvents=events?.every(event=>typeof event.name==='string')?events.sort((a,b)=>eventNameOrder.compare(a.name,b.name)):null
- const rosterProposals=confirmedRosterRows(proposals,rosterProposalRow)
- const previousPage=rosterProposals?.length?page-1:1
- const hasNext=page<maxPage&&rosterProposals!==null&&(typeof proposals.count==="number"
-  ?first+proposalPageSize<proposals.count
-  :rosterProposals.length===proposalPageSize)
+ const confirmedPage=confirmedRosterProposalPage(proposals,first,proposalPageSize)
+ const rosterProposals=confirmedPage?.rows??null
+ const previousPage=confirmedPage?Math.min(page-1,Math.max(1,Math.ceil(confirmedPage.count/proposalPageSize))):1
+ const hasNext=page<maxPage&&confirmedPage!==null&&first+proposalPageSize<confirmedPage.count
  const confirmedShifts=confirmedRosterRows(shifts,rosterShiftRow)
  const confirmedStaff=confirmedRosterRows(staff,rosterStaffRow)
  const confirmedWorkplaces=confirmedRosterRows(workplaces,rosterWorkplaceRow)

@@ -67,3 +67,75 @@ test('Maker export errors are separate from diagnostic reads and an explicit ret
   }finally{delete globalThis[slot]}
  }
 })
+
+test('Maker reads once for rapid refresh and shows only confirmed, matching diagnostic entries',async()=>{
+ const f={locale:'nl',index:0,states:[],reads:[],downloads:[]}
+ let receipt=Promise.withResolvers()
+ f.diagnostics=path=>{f.reads.push(path);return receipt.promise}
+ f.download=(...args)=>f.downloads.push(args)
+ globalThis[slot]=f
+ const render=()=>{f.index=0;return MakerDiagnostics()}
+ const button=(tree,label)=>find(tree,x=>x.type==='button'&&(label===undefined||x.props.children===label))
+ const sections=tree=>{
+  const found=[]
+  function visit(x){
+   if(Array.isArray(x))x.forEach(visit)
+   else if(x&&typeof x==='object'){
+    if(x.type?.name==='Section')found.push(x.type(x.props))
+    visit(x.props?.children)
+   }
+  }
+  visit(tree);return found
+ }
+ const contains=(tree,value)=>Boolean(find(tree,x=>x.props?.children===value))
+ const first=receipt
+ try{
+  const refresh=button(render()).props.onClick;refresh();refresh()
+  assert.deepEqual(f.reads,['/api/v1/god/diagnostics'])
+  assert.equal(button(render()).props.disabled,true)
+  assert.equal(sections(render()).length,0)
+  first.resolve({errors:[
+   {name:'Action needed',route:'/ops',status:'open',severity:'critical',needsMaker:true,count:3,at:'2026-03-01T10:00:00Z'},
+   {type:'Background task',severity:'low',at:'2026-03-01T11:00:00Z'},
+  ],audit:[{action:'Local audit',at:'2026-03-01T10:00:00Z'}],recovery:[]})
+  await new Promise(setImmediate)
+  let views=sections(render())
+  assert.equal(views.length,3)
+  assert.ok(contains(views[0],'Action needed'))
+  assert.ok(contains(views[0],'Background task'))
+  assert.ok(contains(views[0],'/ops'))
+  assert.ok(contains(views[2],'Local audit'))
+  find(render(),x=>x.type==='input'&&x.props.type==='checkbox').props.onChange({target:{checked:true}})
+  views=sections(render())
+  assert.ok(contains(views[0],'Action needed'))
+  assert.equal(contains(views[0],'Background task'),false)
+  const search=()=>find(render(),x=>x.type==='input'&&x.props.type==='search')
+  search().props.onChange({target:{value:'no matching report'}})
+  const exportLabel='Exporteer afgeschermde foutlijst'
+  const unavailable=button(render(),exportLabel)
+  assert.equal(unavailable.props.disabled,true)
+  await unavailable.props.onClick()
+  assert.deepEqual(f.downloads,[])
+  search().props.onChange({target:{value:'/ops'}})
+  await button(render(),exportLabel).props.onClick()
+  assert.deepEqual(f.downloads[0][2],[['Action needed','/ops','open','critical','Ja',3,'2026-03-01T10:00:00Z']])
+
+  const malformed=[
+   {errors:[],audit:[]},
+   {errors:[{name:{unexpected:'a display field must be text'}}],recovery:[],audit:[]},
+   {errors:[{name:'Unexpected count',count:-1}],recovery:[],audit:[]},
+   {errors:[{name:'Invalid timestamp',at:'2026-02-29T11:00:00Z'}],recovery:[],audit:[]},
+   {errors:[{name:'Unconfirmed flag',needsMaker:'false'}],recovery:[],audit:[]},
+  ]
+  for(const payload of malformed){
+   receipt=Promise.withResolvers()
+   button(render()).props.onClick()
+   receipt.resolve(payload)
+   await new Promise(setImmediate)
+   assert.equal(sections(render()).length,0,'incomplete data never enters the browser display')
+   assert.ok(find(render(),x=>x.props?.role==='alert'))
+   assert.equal(button(render(),exportLabel),undefined)
+  }
+  assert.deepEqual(f.reads,Array(1+malformed.length).fill('/api/v1/god/diagnostics'))
+ }finally{first.resolve({errors:[],audit:[],recovery:[]});receipt.resolve({errors:[],audit:[],recovery:[]});delete globalThis[slot]}
+})

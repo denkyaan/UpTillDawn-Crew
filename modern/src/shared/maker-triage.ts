@@ -1,3 +1,5 @@
+import {postgresJsonTimestamp} from "../../../lib/postgres-json-timestamp.ts"
+
 export type MakerItem={action?:string|null;entityType?:string|null;at?:string|null;
  type?:string|null;status?:string|null;name?:string|null;route?:string|null;
  severity?:string|null;needsMaker?:boolean;count?:number|null}
@@ -28,13 +30,21 @@ export function visibleMakerErrors(rows:readonly MakerItem[],options:{
    Number(isSevere(b))-Number(isSevere(a))||
    (Date.parse(b.at||"")||0)-(Date.parse(a.at||"")||0))
 }
+const displayStrings=["action","entityType","type","status","name","route","severity"] as const
+function validDiagnosticRow(value:unknown){
+ if(!value||typeof value!=="object"||Array.isArray(value))return false
+ const row=value as Record<string,unknown>
+ return displayStrings.every(key=>row[key]==null||typeof row[key]==="string")&&
+  (row.at==null||postgresJsonTimestamp(row.at)!==null)&&
+  (row.needsMaker===undefined||typeof row.needsMaker==="boolean")&&
+  (row.count==null||typeof row.count==="number"&&Number.isSafeInteger(row.count)&&row.count>=0)
+}
 export function checkedDiagnostics(data:unknown):Diagnostics{
  if(!data||typeof data!=="object"||Array.isArray(data))throw Error("invalid_diagnostics")
  const value=data as Record<string,unknown>
  for(const key of ["errors","recovery","audit"]){
   const rows=value[key]
-  if(!Array.isArray(rows)||rows.length>25||
-   rows.some(row=>!row||typeof row!=="object"||Array.isArray(row)))
+  if(!Array.isArray(rows)||rows.length>25||!rows.every(validDiagnosticRow))
    throw Error("invalid_diagnostics")
  }
  return {errors:value.errors as MakerItem[],recovery:value.recovery as MakerItem[],
