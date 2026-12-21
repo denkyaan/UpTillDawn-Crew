@@ -1,13 +1,14 @@
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 import {eventArtistId} from '../events/event-artist-workspace.ts'
 
 type RegisterRow = {id:string;artist_name:string;status:string;event_id:string|null;follow_up_at?:string|null;performance_at?:string|null}
-const knownDate=(value:unknown)=>typeof value==='string'&&Number.isFinite(Date.parse(value))
+const knownDate=(value:unknown)=>postgresJsonTimestamp(value)!==null
 
 /** Keep each register independently recoverable; transport success is not a valid row list. */
 export function confirmedArtistRegister<T extends RegisterRow>(
  observation:{data:T[]|null;error:unknown}|null, maximum:number, followUps:boolean,
 ):T[]|null{
- if(!observation||observation.error||!Array.isArray(observation.data)||observation.data.length>maximum)return null
+ if(observation?.error!==null||!Array.isArray(observation.data)||observation.data.length>maximum)return null
  const seen=new Set<string>()
  for(const row of observation.data){
   const id=eventArtistId(row?.id)

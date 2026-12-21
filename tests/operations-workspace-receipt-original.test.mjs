@@ -62,7 +62,7 @@ async function render(overrides={},role='responsible_lead',locale='en',options={
    const reply=responses[key]
    return Promise.resolve(typeof reply==='function'?reply(from,to,sessionIds):reply)
   }
-  const q={select(value){fields=value;return q},eq(column,value){if(column==='status'&&value==='pending')pending=true;if(column==='id')exactShift=true;if(column==='task_id')exactTask=true;return q},not(column){if(column==='ended_at')endedRide=true;return q},neq(){return q},lte(){return q},gte(){return q},order(){return q},
+  const q={select(value){fields=value;return q},eq(column,value){ctx.scopes.push([table,column,value]);if(column==='status'&&value==='pending')pending=true;if(column==='id')exactShift=true;if(column==='task_id')exactTask=true;return q},not(column){if(column==='ended_at')endedRide=true;return q},neq(){return q},lte(){return q},gte(){return q},order(){return q},
    is(column,value){ctx.scopes.push([table,column,value]);return q},in(column,values){ctx.scopes.push([table,column,values]);if(column==='work_session_id'){liveBreaks=true;sessionIds=values};return q},or(){return q},limit(){return q},retry(value){assert.equal(value,false);return q},
    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
    maybeSingle:()=>settle(),range(start,end){from=start;to=end;return q},then(resolve,reject){return settle(from,to).then(resolve,reject)},
@@ -83,7 +83,7 @@ async function render(overrides={},role='responsible_lead',locale='en',options={
 test('Original work and handover controls wait for explicit acknowledgement of the current event, shift and workplace',async()=>{
  for(const [table,part] of [
   ['events','operations'],['shifts','operations'],['responsible_assignments:event_id','scope'],
-  ['workplaces','operations'],['break_sessions','operations'],['check_ins','operations'],
+  ['workplaces','operations'],['check_ins','operations'],
   ['responsible_assignments:event_id,workplace_id','scope'],
  ])for(const error of [undefined,false,0,'']){
   const f=await render({[table]:{data:ops[table],error}})
@@ -562,4 +562,34 @@ test('live Operations pages all 501 sessions and looks up only current pauses in
  assert.deepEqual(batches.map(batch=>batch.length),[100,100,100,100,100,1])
  assert.deepEqual(f.operational.liveSessions,live)
  assert.deepEqual(f.operational.liveBreaks,pauses)
+})
+
+
+test('Original Operations binds an active pause to the exact current session before offering pause controls',async()=>{
+ const active={id:id(70),user_id:actor,event_id:event,shift_id:shift,started_at:'2030-01-04T20:01:00.000005Z',ended_at:null}
+ const pause={id:id(71),user_id:actor,work_session_id:active.id,started_at:'2030-01-04T21:01:00.000005+01:00',ended_at:null}
+ const base={work_sessions:acknowledged(active),upt_work_session_time_summary:acknowledged([])}
+ for(const data of [
+  {...pause,work_session_id:id(72)},{...pause,user_id:id(73)},{...pause,ended_at:pause.started_at},
+  {...pause,started_at:'2030-01-04T20:01:00.000004Z'},{...pause,started_at:'2030-02-31T20:01:00Z'},{...pause,id:''},[],undefined,
+ ]){
+  const view=await render({...base,break_sessions:acknowledged(data)},'staff')
+  assert.match(view.html,/data-operations-read-retry="operations"/)
+  assert.equal(view.operational,null)
+  assert.ok(view.scopes.some(([table,column,value])=>table==='break_sessions'&&column==='work_session_id'&&value===active.id))
+ }
+ for(const error of [undefined,false,0,'']){
+  const view=await render({...base,break_sessions:{data:pause,error}},'staff')
+  assert.match(view.html,/data-operations-read-retry="operations"/)
+  assert.equal(view.operational,null)
+ }
+ for(const value of [pause,null]){
+  const view=await render({...base,break_sessions:acknowledged(value)},'staff')
+  assert.doesNotMatch(view.html,/data-operations-read-retry="operations"/)
+  assert.deepEqual(view.operational.activeBreak,value)
+ }
+ const inactive=await render({break_sessions:{data:pause,error:{message:'unavailable'}}},'staff')
+ assert.doesNotMatch(inactive.html,/data-operations-read-retry="operations"/)
+ assert.equal(inactive.operational.activeBreak,null)
+ assert.ok(!inactive.reads.includes('break_sessions'))
 })

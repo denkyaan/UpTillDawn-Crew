@@ -1,3 +1,5 @@
+import {validInvoiceDate} from './invoice-filter-validation.ts'
+
 /** A successful transport alone does not establish a complete invoice page. */
 export function confirmInvoiceRegisterPage<T>(
  observation:{data:T[]|null;count:number|null;error:unknown}|null,
@@ -24,4 +26,23 @@ export function confirmInvoiceRegisterPage<T>(
   seen.add(row.id)
  }
  return {data,count}
+}
+
+/** Document summaries may also contain non-invoice records or a draft with no amount yet. */
+export function confirmFinancialDocumentSample<T extends {id:string;kind:string;status:string;gross_amount:unknown;due_date:unknown}>(
+ observation:{data:T[]|null;error:unknown}|null,
+){
+ if(observation?.error!==null||!Array.isArray(observation.data)||observation.data.length>50)return null
+ const seen=new Set<string>()
+ for(const row of observation.data){
+  if(!row||typeof row.id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(row.id)||
+   typeof row.kind!=='string'||!row.kind.trim()||typeof row.status!=='string'||!row.status.trim()||
+   (row.gross_amount!==null&&(typeof row.gross_amount!=='number'&&typeof row.gross_amount!=='string'||
+    !/^-?\d+(?:\.\d+)?$/.test(String(row.gross_amount))||!Number.isFinite(Number(row.gross_amount))))||
+   (row.due_date!==null&&!validInvoiceDate(row.due_date)))return null
+  const key=row.id.toLowerCase()
+  if(seen.has(key))return null
+  seen.add(key)
+ }
+ return observation.data
 }

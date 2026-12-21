@@ -1,3 +1,4 @@
+import {administrationAssignmentNames,readAdministrationAssignmentSample} from "@/lib/administration/role-assignment-summary"
 import {confirmedRelationshipPage} from "@/lib/administration/relationship-register-observation"
 import {confirmedBankPayments,confirmedBankReminders} from "@/lib/administration/bank-payment-observation"
 import {confirmedMovementCount,movementSampleSize} from "@/lib/administration/movement-sample"
@@ -33,7 +34,7 @@ import {integrationServicesForWorkspace} from "@/lib/administration/integration-
 import {ExternalServicesReadiness} from "@/components/admin/external-services-readiness"
 import { revalidatePath } from 'next/cache'
 import {invoiceDateRange} from "@/lib/administration/invoice-filter-validation"
-import {confirmInvoiceRegisterPage} from "@/lib/administration/invoice-register-observation"
+import {confirmFinancialDocumentSample,confirmInvoiceRegisterPage} from "@/lib/administration/invoice-register-observation"
 import FinanceReconciliationSummary from "@/components/administration/finance-reconciliation-summary"
 import OperationalWorkQueue from "@/components/administration/operational-work-queue"
 import InventoryReceipts from "@/components/administration/inventory-receipts"
@@ -309,7 +310,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
  // Both registers are scoped to this signed request, but financial data
  // does not decide which event paperwork the operator can open.
  const financialRequest=financeRelated.has(slug)?withRequestDeadline(5000,signal=>
-  supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date").order("due_date",{ascending:false}).limit(50).abortSignal(signal))
+  supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date").order("due_date",{ascending:false,nullsFirst:false}).order("id").limit(50).retry(false).abortSignal(signal))
   .catch(()=>({data:null,error:true})):null
  const documentEvents=slug==="documents"?await withRequestDeadline(6500,signal=>readCompleteRowPages(async(from,to)=>{
   const page=await supabase.from("events").select("id,name",{count:"exact"}).order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal)
@@ -340,7 +341,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
   return page
  },row=>row?.event_id===documentEventId&&typeof row.name==="string"&&row.name.trim()?eventArtistId(row.id):null,
  "document_workplaces_unavailable",signal)).catch(()=>null):null
- const financialRows=await financialRequest
+ const financialRows=financialRequest?confirmFinancialDocumentSample(await financialRequest):null
  const relationshipPage=listPage(requestedPage,relationshipMaxPage)
  const relationshipOffset=(relationshipPage-1)*relationshipPageSize
  const counterpartyRows=slug==="sponsors"?await withRequestDeadline(3500,signal=>supabase.from("admin_counterparties").select("id,name,kind")
@@ -357,12 +358,14 @@ export default async function AdministrationModulePage({params,searchParams,admi
    return page
   },eventSummaryIdentity,"ticket_event_catalogue_unavailable",signal)).catch(()=>null)
   :null
- const settingsAssignmentRows=slug==="settings"?await supabase.from("portal_role_assignments").select("id,user_id,approved,revoked_at").eq("portal","administration").order("created_at",{ascending:false}).order("id").limit(50):null
- const settingsUserIds=[...new Set((settingsAssignmentRows?.data??[]).map(row=>row.user_id))]
- const settingsNames=settingsUserIds.length
-  ?await supabase.rpc("upt_visible_operational_profiles",undefined,{get:true}).select("id,full_name").in("id",settingsUserIds)
-  :null
- const settingsUserNames=new Map((settingsNames?.data??[]).map(row=>[row.id,row.full_name]))
+ const settingsAssignments=slug==="settings"?readAdministrationAssignmentSample(await withRequestDeadline(3500,signal=>
+  supabase.from("portal_role_assignments").select("id,user_id,approved,revoked_at").eq("portal","administration")
+   .order("created_at",{ascending:false}).order("id").limit(50).retry(false).abortSignal(signal)).catch(()=>null)):null
+ const settingsUserIds=[...new Set((settingsAssignments??[]).map(row=>row.user_id))]
+ const settingsNames=settingsUserIds.length?await withRequestDeadline(2700,signal=>
+  supabase.rpc("upt_visible_operational_profiles",undefined,{get:true}).select("id,full_name")
+   .in("id",settingsUserIds).retry(false).abortSignal(signal)).catch(()=>null):null
+ const settingsUserNames=settingsUserIds.length?administrationAssignmentNames(settingsNames,settingsUserIds):new Map<string,string>()
  const workQueueEvents=["logistics","permits","tasks"].includes(slug)
   ?await withRequestDeadline(3700,signal=>readCompleteRowPages((from,to)=>supabase.from("events").select("id,name",{count:"exact"})
    .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal),
@@ -577,7 +580,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
    {canUseAdminTools&&<Link prefetch={false} href="/portals/administration/modules/settings?audit=1" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Wijzigingslog',fr:'Journal des modifications',en:'Change log',de:'Änderungsprotokoll'} as const)[locale]}</Link>}
 
    <h2 className="text-lg font-semibold">{({nl:"Administratieve roltoewijzingen",fr:"Attributions des rôles administratifs",en:"Administration role assignments",de:"Verwaltungsrollenzuweisungen"} as const)[locale]}</h2>
-   {settingsAssignmentRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Roltoewijzingen konden niet worden geladen.",fr:"Impossible de charger les rôles.",en:"Unable to load role assignments.",de:"Rollenzuweisungen konnten nicht geladen werden."} as const)[locale]}</p>:settingsAssignmentRows?.data?.length?<ul className="mt-3 divide-y">{settingsAssignmentRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{settingsUserNames.get(item.user_id)||item.user_id}</span><span className="text-muted-foreground">{item.revoked_at?({nl:"Ingetrokken",fr:"Révoqué",en:"Revoked",de:"Widerrufen"} as const)[locale]:item.approved?({nl:"Goedgekeurd",fr:"Approuvé",en:"Approved",de:"Genehmigt"} as const)[locale]:({nl:"In afwachting",fr:"En attente",en:"Pending",de:"Ausstehend"} as const)[locale]}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen roltoewijzingen gevonden.",fr:"Aucune attribution.",en:"No role assignments found.",de:"Keine Rollenzuweisungen gefunden."} as const)[locale]}</p>}
+   {settingsAssignments===null?<div className="mt-3 space-y-2" data-no-translate><p role="alert" className="text-sm text-muted-foreground">{({nl:"Roltoewijzingen konden niet worden geladen.",fr:"Impossible de charger les rôles.",en:"Unable to load role assignments.",de:"Rollenzuweisungen konnten nicht geladen werden."} as const)[locale]}</p><a className="font-semibold underline" href="">{readRetryLabel}</a></div>:settingsAssignments.length?<ul className="mt-3 divide-y">{settingsAssignments.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{settingsUserNames.get(item.user_id)||item.user_id}</span><span className="text-muted-foreground">{item.revoked_at?({nl:"Ingetrokken",fr:"Révoqué",en:"Revoked",de:"Widerrufen"} as const)[locale]:item.approved?({nl:"Goedgekeurd",fr:"Approuvé",en:"Approved",de:"Genehmigt"} as const)[locale]:({nl:"In afwachting",fr:"En attente",en:"Pending",de:"Ausstehend"} as const)[locale]}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen roltoewijzingen gevonden.",fr:"Aucune attribution.",en:"No role assignments found.",de:"Keine Rollenzuweisungen gefunden."} as const)[locale]}</p>}
   </section>}
 
   {slug==="contracts"&&<ArtistContractRoster db={supabase} locale={locale} requestedEvent={requestedEvent}
@@ -629,7 +632,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
   </section>}
   {financeRelated.has(slug)&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Financieel documentenregister",fr:"Registre des documents financiers",en:"Financial document register",de:"Finanzdokumentenregister"} as const)[locale]}</h2>
-   {financialRows?.error?<div className="mt-3 space-y-2" data-no-translate><p role="alert" className="text-sm text-muted-foreground">{({nl:"Financiële gegevens konden niet worden geladen.",fr:"Impossible de charger les données financières.",en:"Unable to load financial records.",de:"Finanzdaten konnten nicht geladen werden."} as const)[locale]}</p><a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{readRetryLabel}</a></div>:financialRows?.data?.length?<ul className="mt-3 divide-y">{financialRows.data.filter(item=>slug!=="invoices"||["purchase_invoice","sales_invoice","credit_note"].includes(item.kind)).map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><span className="font-medium">{item.kind} · {item.status}</span><span className="text-muted-foreground">{item.gross_amount??"—"} · {item.due_date??"—"}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen financiële documenten gevonden.",fr:"Aucun document financier.",en:"No financial documents found.",de:"Keine Finanzdokumente gefunden."} as const)[locale]}</p>}
+   {financialRows===null?<div className="mt-3 space-y-2" data-no-translate><p role="alert" className="text-sm text-muted-foreground">{({nl:"Financiële gegevens konden niet worden geladen.",fr:"Impossible de charger les données financières.",en:"Unable to load financial records.",de:"Finanzdaten konnten nicht geladen werden."} as const)[locale]}</p><a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{readRetryLabel}</a></div>:financialRows.length?<ul className="mt-3 divide-y">{financialRows.map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><span className="font-medium">{item.kind} · {item.status}</span><span className="text-muted-foreground">{item.gross_amount??"—"} · {item.due_date??"—"}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen financiële documenten gevonden.",fr:"Aucun document financier.",en:"No financial documents found.",de:"Keine Finanzdokumente gefunden."} as const)[locale]}</p>}
    <Link prefetch={false} href={financeWorkspacePath(adminTool)} className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Documenten en betalingen beheren",fr:"Gérer documents et paiements",en:"Manage documents and payments",de:"Dokumente und Zahlungen verwalten"} as const)[locale]}</Link>
   </section>}
   {slug==="tasks"&&<section className="rounded-2xl border bg-card p-5">

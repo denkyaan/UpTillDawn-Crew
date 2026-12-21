@@ -131,7 +131,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage='',checkApprovals=false,earlyReads=0,liveFixture=liveOnly,directoryFixture=false,dashboardFixture=false
+    let role='admin', outage='',checkApprovals=false,earlyReads=0,liveFixture=liveOnly,directoryFixture=false,dashboardFixture=false,personalPauseFixture=false
     const changes=[],reviewReads=[],directoryCalls=[],dashboardCalls=[],decisions=[],decisionReads=[]
     let decisionMode='', decisionRead='', initialReads=0
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -197,15 +197,19 @@ try{
       key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null},{portal:'events',role:'event_responsible',approved:true,revoked_at:null}]:
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
       key==='responsible_assignments'?[{event_id:two,workplace_id:workplace}]:
-      ((checkApprovals&&role==='staff')||liveFixture)&&key==='shifts'?[{id:ownShift,user_id:actorId,event_id:two,workplace_id:workplace,status:'active',
+      ((checkApprovals&&role==='staff')||liveFixture||personalPauseFixture)&&key==='shifts'?[{id:ownShift,user_id:actorId,event_id:two,workplace_id:workplace,status:'active',
        confirmed_at:events[1].start_at,scheduled_start:events[1].start_at,scheduled_end:events[1].end_at}]:
-      ((checkApprovals&&role==='staff')||liveFixture)&&key==='work_sessions'?[{id:ownSession,user_id:actorId,event_id:two,shift_id:ownShift,started_at:events[1].start_at,ended_at:null}]:
+      ((checkApprovals&&role==='staff')||liveFixture||personalPauseFixture)&&key==='work_sessions'?[{id:ownSession,user_id:actorId,event_id:two,shift_id:ownShift,started_at:events[1].start_at,ended_at:null}]:
       liveFixture&&key==='upt_operational_alerts'?[{id:'synthetic-stock-alert',kind:'inventory-low',event_id:two,workplace_id:workplace}]:
       liveFixture&&key==='upt_shift_handovers'?[{id:unavailable,event_id:two,workplace_id:workplace,status:'ready',
        outgoing_responsible_id:staff,incoming_responsible_id:actorId,created_at:events[1].start_at,updated_at:events[1].start_at}]:
       liveFixture&&key==='upt_manager_live_sessions'?[{session_id:ownSession,event_id:two,user_id:actorId,workplace_name:'Fixture post B',started_at:events[1].start_at},
        {session_id:unavailable,event_id:one,user_id:staff,workplace_name:'Synthetic outside scope',started_at:events[0].start_at}]:
-      liveFixture&&key==='break_sessions'&&loc.searchParams.has('work_session_id')?[{work_session_id:ownSession,ended_at:null}]:
+      (liveFixture||personalPauseFixture)&&key==='break_sessions'&&loc.searchParams.get('work_session_id')==='eq.'+ownSession?
+       outage==='stale-personal-pause'||outage==='verified-personal-pause'
+        ?{id:'acbb14b7-7200-460e-97ed-c5390dbf18d8',user_id:actorId,work_session_id:outage==='stale-personal-pause'?unavailable:ownSession,
+         started_at:events[1].start_at,ended_at:null}:null:
+      liveFixture&&key==='break_sessions'&&loc.searchParams.get('work_session_id')?.startsWith('in.')?[{work_session_id:ownSession,ended_at:null}]:
       key==='workplaces'?[{id:workplace,event_id:two,name:'Fixture post B'}]:
       key==='events'?events:[]
      if(checkApprovals&&['check_ins','check_outs'].includes(key)){
@@ -315,7 +319,7 @@ try{
       ['initial-pauses','operations',target,'responsible_lead'],
      ]){
       if(failure!=='initial-'+workReadsOnly)continue
-      outage=failure;role=actorRole;initialReads=0
+      outage=failure;role=actorRole;initialReads=0;personalPauseFixture=failure==='initial-pauses'
       await start(path)
       const block=page.locator('[data-operations-read-retry="'+kind+'"]')
       if(initialBefore){
@@ -334,6 +338,18 @@ try{
       await touch(block.getByRole('link',{name:retry,exact:true}))
       await page.locator('main h1').first().waitFor()
       assert.equal(page.url(),path)
+      if(workReadsOnly==='pauses'){
+       await page.locator('[data-action="break-start"]').waitFor()
+       outage='stale-personal-pause'
+       await goto(path)
+       await block.getByText(failed,{exact:true}).waitFor()
+       assert.equal(await page.locator('[data-action="break-stop"]').count(),0)
+       outage='verified-personal-pause'
+       await touch(block.getByRole('link',{name:retry,exact:true}))
+       await page.locator('[data-action="break-stop"]').waitFor()
+       assert.equal(await page.locator('[data-action="break-start"]').count(),0)
+       assert.equal(page.url(),path)
+      }
       assert.deepEqual(changes,[])
       await evidence?.finish(page)
       console.log('PASS initial work read recovers in the same portal',failure,locale,mobile?'mobile':'desktop')
@@ -716,6 +732,7 @@ try{
     role='responsible_lead'
     for(const [failure,kind] of [['scope','scope'],['handover','handover'],['manager','manager'],['alerts','alerts'],['pause','operations'],['review','pending-approvals']]){
      outage=failure
+     personalPauseFixture=failure==='pause'
      await start(target)
      await recover(target,kind)
     }

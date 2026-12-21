@@ -1,4 +1,5 @@
 import {MIGRATION_WRITES_ENABLED,sendOwnChatMessage} from "./operational-writes"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 
 // Local, per-user, durable outbox. Chat is sensitive: never put pending text in
 // public service-worker caches, localStorage or background sync requests
@@ -69,7 +70,8 @@ export async function flushOwnText(uid:string):Promise<number>{
     // actor; server idempotency prevents duplicates on ambiguous timeouts.
     if(!(await store<PendingText | undefined>("readonly",s=>s.get(item.id))))continue
     const {supabase}=await import("./supabase")
-    const {data:{user}}=await supabase().auth.getUser()
+    const {data:{user},error}=await withRequestDeadline(3500,()=>supabase().auth.getUser())
+    if(error)throw new Error("chat_actor_read_unavailable")
     if(user?.id!==uid)throw new Error("offline_user_mismatch")
     await sendOwnChatMessage({operationId:item.id,channelId:item.channelId,body:item.body},uid)
     await store("readwrite",s=>s.delete(item.id))

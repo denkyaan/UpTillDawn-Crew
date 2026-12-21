@@ -63,10 +63,12 @@ export async function sendOwnChatMessage(input:{
  if(!body||body.length>4000)throw new Error("invalid_message")
  if(input.replyTo)requireUuid(input.replyTo)
  await verifyOwnSession(expectedUserId)
- const {data,error}=await supabase().rpc("upt_send_chat_message_operation_v2",{
+ // Even after the server may have received this operation, release the
+ // UI on a lost response. The durable outbox retains the same operation ID.
+ const {data,error}=await withRequestDeadline(8000,signal=>requestQueryOnce(supabase().rpc("upt_send_chat_message_operation_v2",{
   p_operation:input.operationId,p_channel:input.channelId,p_body:body,
   p_reply_to:input.replyTo||undefined,p_mention_ids:[],
- })
+ }),signal))
  if(error!==null||typeof data!=="string"||!UUID.test(data)||!/[1-9a-f]/i.test(data))throw new Error("chat_send_rejected")
  return data
 }

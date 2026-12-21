@@ -12,7 +12,7 @@ const shared=new URL('app/(app)/portals/administration/modules/[slug]/page.tsx',
 const officeDocs=new URL('app/(app)/portals/administration/modules/documents/page.tsx',root).href
 const officeInventory=new URL('app/(app)/portals/administration/modules/inventory/page.tsx',root).href
 const officeAutomations=new URL('app/(app)/portals/administration/modules/automations/page.tsx',root).href
-const officeEventModules=Object.fromEntries(['marketing','permits','ticketing','events','invoices','banking','logistics','sponsors','reports'].map(name=>['office-'+name,new URL('app/(app)/portals/administration/modules/'+name+'/page.tsx',root).href]))
+const officeEventModules=Object.fromEntries(['marketing','permits','ticketing','events','invoices','banking','logistics','sponsors','reports','artists','settings'].map(name=>['office-'+name,new URL('app/(app)/portals/administration/modules/'+name+'/page.tsx',root).href]))
 const choiceRetry=new URL('components/administration/event-choice-read-failure.tsx',root).href
 const observed=new Set([shared,officeDocs,officeInventory,officeAutomations,choiceRetry,...Object.values(wrappers),...Object.values(officeEventModules)])
 const state='globalThis[Symbol.for("upt.admin.module.entry.fixture")]'
@@ -22,6 +22,8 @@ const standIn=(component,markup)=>'import {jsx} from '+react+';export function '
 const defaultStandIn=(name,markup)=>standIn(name,markup)+';export default '+name
 const ticketStandIn=(name,kind)=>defaultStandIn(name,'return jsx("output",{'+JSON.stringify('data-ticket-'+kind)+':props.events.map(row=>row.id).join("|")})')
 const mocks={
+ '@/app/(app)/audit/page':'export default function AuditPage(){return null}',
+ '@/components/administration/billing-profile':defaultStandIn('BillingProfile','return jsx("output",{"data-billing-state":props.failed?"retry":"ready"})'),
  '@/components/administration/office-admin-operation':standIn('OfficeAdminOperation','return jsx("output",{"data-workspace":props.back})'),
  '@/components/events/geoapify-place-fields':standIn('GeoapifyPlaceFields','return jsx("output",{"data-fixture-draft-address":props.defaultAddress,"data-fixture-draft-latitude":props.defaultLatitude})'),
  '@/components/administration/provider-mapping-manager':ticketStandIn('ProviderMappingManager','map'),
@@ -689,5 +691,115 @@ test('relationship register keeps role labels, 100-row navigation and same-page 
   const empty=await render(name,'en',{page:'2'},{admin_counterparties:ack([])})
   assert.match(empty.html,/No relationships on this page/)
   assert.ok(empty.html.includes('href="'+base+'"'))
+ }
+})
+
+test('artist follow-up and performance pages remain useful independently, with exact scoped navigation',async()=>{
+ const artist={...standard.admin_artist_bookings.data[0]}
+ const bookings=Array.from({length:31},(_,i)=>({...artist,id:id(5100+i),artist_name:'Fixture booking '+i,
+  event_id:i===0?null:event,performance_at:i===0?null:'2030-07-07T18:35:12.123456+01:00'}))
+ const followUps=Array.from({length:101},(_,i)=>({...artist,id:id(5200+i),artist_name:'Fixture follow-up '+i,
+  follow_up_at:i===0?'2000-07-07T18:35:12Z':'9999-12-01T18:35:12Z'}))
+ const copy={
+  nl:['Boekingen konden niet worden geladen.','Opvolgingen konden niet worden geladen.','Achterstallig','Gepland'],
+  fr:['Impossible de charger les réservations.','Impossible de charger les suivis.','En retard','Planifié'],
+  en:['Bookings could not be loaded.','Follow-ups could not be loaded.','Overdue','Scheduled'],
+  de:['Buchungen konnten nicht geladen werden.','Nachverfolgungen konnten nicht geladen werden.','Überfällig','Geplant'],
+ }
+ for(const name of ['artists','office-artists'])for(const [locale,labels] of Object.entries(copy)){
+  const [bookError,followError,late,planned]=labels
+  const base=name==='artists'?'/admin/management/artists':'/portals/administration/modules/artists'
+  const params={event,bookingPage:'2',followUpPage:'3'}
+  const replies=(b,f)=>({admin_artist_bookings:filters=>(
+   filters.some(([op,field])=>op==='not'&&field==='follow_up_at')?f:b)})
+  const rich=await render(name,locale,params,replies(ack(bookings),ack(followUps)))
+  assert.match(rich.html,/Fixture booking 29</)
+  assert.match(rich.html,/Fixture follow-up 99</)
+  assert.doesNotMatch(rich.html,/Fixture booking 30<|Fixture follow-up 100</)
+  assert.ok(rich.html.includes(late))
+  assert.ok(rich.html.includes(planned))
+  assert.ok(rich.html.includes('href="'+base+'?event='+event+'&amp;bookingPage=3&amp;followUpPage=3"'))
+  assert.ok(rich.html.includes('href="'+base+'?event='+event+'&amp;bookingPage=2&amp;followUpPage=4"'))
+  assert.deepEqual(rich.reads.filter(r=>r.key==='admin_artist_bookings').map(r=>r.filters.find(([method])=>method==='range')),[
+   ['range',30,60],['range',200,300],
+  ])
+  const noBooking=await render(name,locale,params,replies({data:[]},ack(followUps)))
+  assert.ok(noBooking.html.includes(bookError))
+  assert.ok(!noBooking.html.includes(followError))
+  assert.match(noBooking.html,/Fixture follow-up 99</)
+  const noFollow=await render(name,locale,params,replies(ack(bookings),ack([{...followUps[0],follow_up_at:'2030-02-31T12:00:00Z'}])))
+  assert.ok(noFollow.html.includes(followError))
+  assert.ok(!noFollow.html.includes(bookError))
+  assert.match(noFollow.html,/Fixture booking 29</)
+  assert.doesNotMatch(noFollow.html,/Fixture follow-up 0/)
+ }
+})
+
+test('Settings keeps confirmed assignment states and billing available when the optional staff labels cannot load',async()=>{
+ const labels={
+  nl:['Roltoewijzingen konden niet worden geladen.','Geen roltoewijzingen gevonden.','Goedgekeurd','In afwachting','Ingetrokken'],
+  fr:['Impossible de charger les rôles.','Aucune attribution.','Approuvé','En attente','Révoqué'],
+  en:['Unable to load role assignments.','No role assignments found.','Approved','Pending','Revoked'],
+  de:['Rollenzuweisungen konnten nicht geladen werden.','Keine Rollenzuweisungen gefunden.','Genehmigt','Ausstehend','Widerrufen'],
+ }
+ const assignments=[{id:id(5301),user_id:id(5401),approved:true,revoked_at:null},{id:id(5302),user_id:id(5402),approved:false,revoked_at:null},
+  {id:id(5303),user_id:id(5403),approved:true,revoked_at:stamp}]
+ for(const params of [{platform:'1'},{audit:'1'}]){
+  const redirectView=await render('office-settings','en',params)
+  assert.match(redirectView.html,/data-workspace="settings"/)
+  assert.deepEqual(redirectView.reads,[])
+ }
+ for(const [locale,[unavailable,empty,...statuses]] of Object.entries(labels)){
+  for(const roles of [failed,{data:[]},ack([{...assignments[0],approved:null}]),ack([assignments[0],assignments[0]])]){
+   const awaiting=await render('office-settings',locale,{billing:'error'},{
+    portal_role_assignments:roles,upt_visible_operational_profiles:()=>{throw Error('must not fetch unconfirmed names')},
+   })
+   assert.match(awaiting.html,/data-billing-state="retry"/)
+   assert.ok(awaiting.html.includes(unavailable))
+   assert.ok(!awaiting.html.includes(empty))
+   assert.match(awaiting.html,/href=""/)
+   assert.ok(!awaiting.reads.some(query=>query.key==='upt_visible_operational_profiles'))
+  }
+  const knownEmpty=await render('office-settings',locale,{},{
+   portal_role_assignments:ack([]),upt_visible_operational_profiles:()=>{throw Error('must not fetch empty names')},
+  })
+  assert.ok(knownEmpty.html.includes(empty))
+  assert.ok(!knownEmpty.html.includes(unavailable))
+  for(const lookup of [()=>Promise.reject(Error('Fixture interrupted connection')),failed,ack([{id:assignments[0].user_id,full_name:'Fixture administrator'}])]){
+   const loaded=await render('office-settings',locale,{},{
+    portal_role_assignments:ack(assignments),upt_visible_operational_profiles:lookup,
+   })
+   for(const status of statuses)assert.ok(loaded.html.includes(status),status)
+   assert.doesNotMatch(loaded.html,/Fixture interrupted connection/)
+   assert.match(loaded.html,/data-billing-state="ready"/)
+   assert.match(loaded.html,lookup?.data!==undefined&&Array.isArray(lookup.data)?/Fixture administrator/:new RegExp(assignments[0].user_id))
+  }
+ }
+})
+
+test('Documents retains the loaded event paperwork when its separate finance register is unavailable',async()=>{
+ const names={
+  nl:['Financiële gegevens konden niet worden geladen.','Geen financiële documenten gevonden.'],
+  fr:['Impossible de charger les données financières.','Aucun document financier.'],
+  en:['Unable to load financial records.','No financial documents found.'],
+  de:['Finanzdaten konnten nicht geladen werden.','Keine Finanzdokumente gefunden.'],
+ }
+ const clean={...standard.admin_financial_documents.data[0],gross_amount:null,due_date:null}
+ for(const name of ['documents','officeDocs'])for(const [locale,[unavailable,empty]] of Object.entries(names)){
+  for(const financial of [{data:[]},failed,ack([{...clean,kind:null}]),ack([{...clean,due_date:'2030-02-31'}]),ack([clean,clean])]){
+   const page=await render(name,locale,{event},{admin_financial_documents:financial})
+   assert.ok(page.html.includes(unavailable))
+   assert.match(page.html,/href=""/)
+   assert.match(page.html,/Fixture workplace/)
+   assert.ok(!page.html.includes(empty))
+  }
+  const confirmed=await render(name,locale,{event},{admin_financial_documents:ack([clean])})
+  assert.match(confirmed.html,/Fixture workplace/)
+  assert.match(confirmed.html,/purchase_invoice · draft/)
+  assert.match(confirmed.html,/— · —/)
+  assert.ok(!confirmed.html.includes(unavailable))
+  const noDocs=await render(name,locale,{event},{admin_financial_documents:ack([])})
+  assert.ok(noDocs.html.includes(empty))
+  assert.doesNotMatch(noDocs.html,/href=""/)
  }
 })

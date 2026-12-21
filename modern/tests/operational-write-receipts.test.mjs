@@ -40,8 +40,8 @@ test.after(()=>hooks.deregister())
 function fixture(t){
  const calls=[],active={id:person,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false}
  const state={session:{data:{session:{user:{id:person}}},error:null},identity:{data:[active],error:null},ack:{data:responseId,error:null}}
- globalThis.__receiptFixture={db:{auth:{async getUser(){return {data:{user:{id:person}}}},async getSession(){calls.push(['session']);return typeof state.session==='function'?state.session():state.session}},rpc(name,args){
-  calls.push([name,args]);return name==='upt_current_session_context'?(typeof state.identity==='function'?state.identity():Promise.resolve(state.identity)):Promise.resolve(state.ack)
+ globalThis.__receiptFixture={db:{auth:{async getUser(){return state.actorRead?state.actorRead():{data:{user:{id:person}}}},async getSession(){calls.push(['session']);return typeof state.session==='function'?state.session():state.session}},rpc(name,args){
+  calls.push([name,args]);return name==='upt_current_session_context'?(typeof state.identity==='function'?state.identity():Promise.resolve(state.identity)):(typeof state.ack==="function"?state.ack():Promise.resolve(state.ack))
  }}}
  t.after(()=>delete globalThis.__receiptFixture)
  return {calls,state,active}
@@ -332,4 +332,75 @@ test('temporary session and identity errors never accept stale data accompanied 
  calls.length=0
  await assert.rejects(writes.markOwnChatRead(channel),/authorization_failed/)
  assert.deepEqual(calls,[['session'],['upt_current_session_context',undefined]])
+})
+
+for(const phase of ['signed actor read','message receipt']){
+ test('an interrupted '+phase+' releases the current chat sync without losing or replaying the draft',async t=>{
+  const {state,calls}=fixture(t)
+  for(const [key,value] of Object.entries({indexedDB:memoryDB(),navigator:{onLine:true}})){
+   const descriptor=Object.getOwnPropertyDescriptor(globalThis,key)
+   Object.defineProperty(globalThis,key,{configurable:true,value})
+   t.after(()=>descriptor?Object.defineProperty(globalThis,key,descriptor):delete globalThis[key])
+  }
+  const first=await chat.enqueueText(person,channel,'First waiting crew message')
+  const second=await chat.enqueueText(person,channel,'Second waiting crew message')
+  const entered=Promise.withResolvers(),transport=Promise.withResolvers()
+  const ack={data:responseId,error:null}
+  const actor={data:{user:{id:person}},error:null}
+  let dispatchSignal
+  if(phase==='signed actor read')state.actorRead=()=>{entered.resolve();return transport.promise}
+  else state.ack=()=>{
+   const request={
+    retry(enable){assert.equal(enable,false);return request},
+    abortSignal(signal){dispatchSignal=signal;return request},
+    then(resolve,reject){entered.resolve();return transport.promise.then(resolve,reject)},
+   }
+   return request
+  }
+  const recorded=()=>calls.filter(([name])=>name==='upt_send_chat_message_operation_v2').map(([,args])=>[args.p_operation,args.p_body])
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   let result
+   const pending=chat.flushOwnText(person).then(value=>{result=value})
+   await entered.promise
+   t.mock.timers.tick(10000)
+   // The retry marker is durably stored before flush resolves.
+   for(let turn=0;turn<8&&result===undefined;turn++)await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(result,0,'a stalled acknowledgement must settle as zero newly confirmed messages')
+   if(phase==='message receipt')assert.equal(dispatchSignal.aborted,true)
+   assert.deepEqual(await chat.pendingText(person),[
+    {...first,attempts:1,lastError:'retry_needed'},second,
+   ])
+   const attempted=phase==='message receipt'?[[first.id,first.body]]:[]
+   assert.deepEqual(recorded(),attempted)
+   transport.resolve(phase==='signed actor read'?actor:ack)
+   await pending
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(recorded(),attempted,'late completion must never dispatch the next message')
+   t.mock.timers.reset()
+   state.actorRead=()=>actor
+   state.ack=ack
+   assert.equal(await chat.flushOwnText(person),2)
+   assert.deepEqual(recorded(),[...attempted,[first.id,first.body],[second.id,second.body]])
+   assert.deepEqual(await chat.pendingText(person),[])
+  }finally{transport.resolve(phase==='signed actor read'?actor:ack);t.mock.timers.reset()}
+ })
+}
+
+test('outbox pauses on an uncertain actor reply even when old account data is attached',async t=>{
+ const {state,calls}=fixture(t)
+ for(const [key,value] of Object.entries({indexedDB:memoryDB(),navigator:{onLine:true}})){
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,key)
+  Object.defineProperty(globalThis,key,{configurable:true,value})
+  t.after(()=>descriptor?Object.defineProperty(globalThis,key,descriptor):delete globalThis[key])
+ }
+ const item=await chat.enqueueText(person,channel,'Fixture message retained while offline')
+ state.actorRead=()=>({data:{user:{id:person}},error:{message:'unconfirmed actor from interrupted session check'}})
+ assert.equal(await chat.flushOwnText(person),0)
+ assert.deepEqual(calls,[],'no session lookup or message write follows the unacknowledged actor')
+ assert.deepEqual(await chat.pendingText(person),[{...item,attempts:1,lastError:'retry_needed'}])
+ state.actorRead=()=>({data:{user:{id:person}},error:null})
+ assert.equal(await chat.flushOwnText(person),1)
+ assert.deepEqual(calls.filter(([rpc])=>rpc==='upt_send_chat_message_operation_v2').map(([,args])=>args.p_operation),[item.id])
+ assert.deepEqual(await chat.pendingText(person),[])
 })

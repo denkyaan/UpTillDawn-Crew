@@ -1,4 +1,4 @@
-import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
+import {comparePostgresJsonTimestamps,postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 type ShiftReceipt={id:string;user_id:string;event_id:string;workplace_id:string}
 type ExpectedShift={id:string;userId:string;eventId:string}
 
@@ -23,4 +23,16 @@ export function isOpenWorkSessionReceipt(value:unknown,userId:string):boolean{
  const nonempty=(part:unknown)=>typeof part==='string'&&Boolean(part.trim())
  return row.user_id===userId&&row.ended_at===null&&nonempty(row.id)&&nonempty(row.event_id)&&
   (row.shift_id===null||nonempty(row.shift_id))&&postgresJsonTimestamp(row.started_at)!==null
+}
+
+
+/** A pause from an earlier session must not drive the current pause controls. */
+export function isOpenWorkPauseReceipt(value:unknown,session:{id:string;user_id:string;started_at:string}):boolean{
+ if(value===null)return true
+ if(!value||typeof value!=='object'||Array.isArray(value))return false
+ const row=value as Record<string,unknown>
+ if(row.user_id!==session.user_id||row.work_session_id!==session.id||row.ended_at!==null||
+    typeof row.id!=='string'||!row.id.trim())return false
+ const order=comparePostgresJsonTimestamps(session.started_at,row.started_at)
+ return order!==null&&order<=0
 }

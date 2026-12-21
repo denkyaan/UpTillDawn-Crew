@@ -11,7 +11,7 @@ test('administration tasks have deterministic ordering before limiting rows',()=
 
 test('ticket events keep stable ordering across the complete catalogue and limit only the recent list',()=>{
  const source=readFileSync('app/(app)/portals/administration/modules/[slug]/page.tsx','utf8')
- const query=source.slice(source.indexOf('const ticketEvents='),source.indexOf('const settingsAssignmentRows='))
+ const query=source.slice(source.indexOf('const ticketEvents='),source.indexOf('const settingsAssignments='))
  assert.match(query,/readCompleteRowPages\(async\(from,to\)/)
  assert.match(query,/\.order\("start_at",\{ascending:false,nullsFirst:false\}\)\.order\("id"\)\.range\(from,to\)\.retry\(false\)\.abortSignal\(signal\)/)
  assert.match(query,/\},eventSummaryIdentity,"ticket_event_catalogue_unavailable",signal\)/)

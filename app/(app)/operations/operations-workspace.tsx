@@ -9,7 +9,7 @@ import {pendingShiftReviewPair} from '@/lib/operations/pending-shift-review'
 import {observeHandoverCandidates,observeHandoverInventory,observeShiftHandovers} from '@/lib/operations/handover-observation'
 import {observeActiveDriverRide,observeDriverAssignments,observeDriverTasks,observeEndedDriverRides} from '@/lib/operations/driver-observation'
 import {confirmedEarlyStartReviews} from '@/lib/operations/early-start-review-list'
-import {findScheduledActiveShift,isExactActiveShift,isOpenWorkSessionReceipt} from '@/lib/operations/active-shift-receipt'
+import {findScheduledActiveShift,isExactActiveShift,isOpenWorkPauseReceipt,isOpenWorkSessionReceipt} from '@/lib/operations/active-shift-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {comparePostgresJsonTimestamps,postgresJsonTimestamp} from '@/lib/postgres-json-timestamp'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
@@ -118,8 +118,9 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const personalWork=!isAdmin&&Boolean(shifts.data?.length||session.data)
   const [workplaces,pause,ownCheckins,ownCheckouts]=await Promise.all([
     readWork(signal=>s.from('workplaces').select('*').in('event_id',operationalEventIds).retry(false).abortSignal(signal)),
-    readWork(signal=>s.from('break_sessions').select('*').eq('user_id',current.id).is('ended_at',null)
-      .retry(false).abortSignal(signal).maybeSingle()),
+    session.data?readWork(signal=>s.from('break_sessions').select('*').eq('user_id',current.id)
+      .eq('work_session_id',session.data!.id).is('ended_at',null).retry(false).abortSignal(signal).maybeSingle())
+      :{data:null,error:null},
     readWork(signal=>s.from('check_ins').select('*').in('event_id',operationalEventIds).eq('user_id',current.id)
       .order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100).retry(false).abortSignal(signal)),
     session.data&&!isAdmin?readWork(signal=>s.from('check_outs').select('*').eq('event_id',session.data!.event_id).eq('user_id',current.id)
@@ -128,6 +129,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   ])
 
   if(workplaces?.error!==null||!Array.isArray(workplaces.data)||pause?.error!==null||
+    (session.data&&!isOpenWorkPauseReceipt(pause.data,session.data))||
     ownCheckins?.error!==null||!Array.isArray(ownCheckins.data)||
     ownCheckouts?.error!==null||!Array.isArray(ownCheckouts.data))
     return readRetry('operations',workReadFailure)
