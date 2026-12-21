@@ -187,6 +187,15 @@ function guestlistWorkbookRows(bytes:Buffer,requireDeclared:boolean):Entry[]{
       throw new GuestlistWorksheetConflict()
      displayed=shared[index]
     }
+   }else if(kind==="b"){
+    // Excel booleans are not seat counts, even when stored as 1 or 0.
+    displayed=rawValue==="1"||rawValue==="true"?"true":
+     rawValue==="0"||rawValue==="false"?"false":null
+   }else if((kind===""||kind==="n")&&/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(rawValue.trim())){
+    // Match the Original runtime's Excel numeric values rather than applying
+    // text-column validation to XML's decimal or exponent representation.
+    const numeric=Number(rawValue)
+    displayed=Number.isFinite(numeric)?String(numeric):null
    }else displayed=xmlText(rawValue)
    cols[col]=displayed===null?null:displayed.slice(0,5000)
   }

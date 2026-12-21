@@ -282,21 +282,23 @@ test('native task photo/document scope attaches two original files once and reco
 })
 
 test('native task attachment rollback removes only observed objects on a definite failure, never an unrelated row',async()=>{
- for(const [options,expectedRemovals] of [
+ for(const [options,expectedRemovals,unconfirmed=false] of [
   [{attachmentWrite:[null,'rejected']},'both'],
-  [{attachmentWrite:[null,'rejected'],attachmentCleanup:'lost'},'unlinked'],
-  [{attachmentWrite:[null,'rejected'],throwOnRemoval:true},'both'],
+  [{attachmentWrite:[null,'rejected'],attachmentCleanup:'lost'},'unlinked',true],
+  [{attachmentWrite:[null,'rejected'],throwOnRemoval:true},'both',true],
   [{failedUpload:'handover.txt'},'linked'],
  ]){
   const f=fixture(options)
   const result=await submit(f,'createTask',{...taskFields,photos:attachments()})
-  assert.equal(result.status,422)
-  assert.equal((await result.json()).refresh,undefined)
+  assert.equal(result.status,unconfirmed?409:422)
+  const body=await result.json()
+  assert.equal(body.refresh,undefined)
+  if(unconfirmed)assert.equal(body.code,'work_attachment_unconfirmed')
   const uploads=f.storage.filter(w=>w.method==='upload'),removed=f.storage.filter(w=>w.method==='remove').map(x=>x.path)
   const [linked,unlinked]=uploads.map(o=>o.path)
   assert.deepEqual(removed,expectedRemovals==='both'?[unlinked,linked]:expectedRemovals==='linked'?[linked]:[unlinked])
-  assert.deepEqual(f.writes.filter(w=>w.method==='DELETE').map(w=>w.table),['work_attachments','tasks'])
-  assert.equal(f.writes.at(-1).params.id,'eq.'+task)
+  assert.deepEqual(f.writes.filter(w=>w.method==='DELETE').map(w=>w.table),unconfirmed?['work_attachments']:['work_attachments','tasks'])
+  if(!unconfirmed)assert.equal(f.writes.at(-1).params.id,'eq.'+task)
  }
 })
 

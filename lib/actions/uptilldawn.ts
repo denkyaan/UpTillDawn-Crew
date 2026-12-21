@@ -49,7 +49,7 @@ import {emergencyDialNumber} from '@/lib/emergency-mode'
 import {parseEmergencyForm} from '@/lib/events/emergency-form-fields'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
 import {archiveEventDocumentAndCleanup,confirmedDocumentWorkplace,confirmUploadedEventDocument,eventDocumentUploadField,uploadEventDocumentOnce,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
-import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentUnconfirmed,type WorkAttachmentDb} from '@/lib/crew/work-attachment-confirmation'
+import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,rollbackAcknowledgedWorkAttachments,requireWorkAttachmentCapacity,WorkAttachmentUnconfirmed,type WorkAttachmentDb} from '@/lib/crew/work-attachment-confirmation'
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
 async function adminClient(){
@@ -149,16 +149,10 @@ async function workPhotoFiles(fd: FormData,document:FormDataEntryValue|null=fd.g
  for(const file of files)await validateUploadSecurity(file)
  return files
 }
-async function rollbackWorkPhotos(s:Awaited<ReturnType<typeof createClient>>,paths:string[]){
- if(!paths.length)return
- try{
-  const receipt=await s.from('work_attachments').delete().in('storage_path',paths).select('storage_path')
-  if(receipt?.error!==null||!Array.isArray(receipt.data))return
-  const requested=new Set(paths)
-  const removed=[...new Set(receipt.data.map(row=>row?.storage_path)
-   .filter((path):path is string=>typeof path==='string'&&requested.has(path)))]
-  if(removed.length)await s.storage.from('work-media').remove(removed)
- }catch{/* Preserve files unless metadata deletion was confirmed. */}
+function rollbackWorkPhotos(s:Awaited<ReturnType<typeof createClient>>,paths:string[]){
+ return rollbackAcknowledgedWorkAttachments(paths,signal=>s.from('work_attachments')
+  .delete().in('storage_path',paths).select('storage_path').retry(false).abortSignal(signal),
+  removed=>s.storage.from('work-media').remove(removed))
 }
 async function uploadWorkPhotos(
  s:Awaited<ReturnType<typeof createClient>>,

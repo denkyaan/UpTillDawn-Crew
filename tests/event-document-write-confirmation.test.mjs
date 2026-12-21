@@ -437,15 +437,16 @@ test('Original and native briefing edits retain uncertain files and delete only 
    const fd=new FormData()
    fd.set('id',receipt);fd.set('title','Stage briefing');fd.set('body','Bring the running order')
    fd.set('briefing_document',new File(['Fixture notes'],'crew.txt',{type:'text/plain'}))
+   const rollbackConfirmed=outcome==='rejected-update-cleanup-confirmed'
    const next=fixture('instruction-edit-'+outcome+'-'+kind),native=fixture('instruction-edit-'+outcome+'-'+kind)
    globalThis.__documentFixtureClient=next.db
    try{
-    await assert.rejects(handlers[operation](fd),outcome==='unconfirmed-update'
-     ?{name:'WorkAttachmentUnconfirmed'}:{message:'Instruction update failed'})
+    await assert.rejects(handlers[operation](fd),rollbackConfirmed
+     ?{message:'Instruction update failed'}:{name:'WorkAttachmentUnconfirmed'})
    }finally{delete globalThis.__documentFixtureClient}
    const [req,id]=request(operation,fd)
    const result=await handlers.nativeFile(req,native.db,id)
-   if(outcome==='unconfirmed-update'){
+   if(!rollbackConfirmed){
     assert.equal(result.status,409)
     assert.match((await result.json()).code,/unconfirmed/)
    }else assert.equal(result.status,422)

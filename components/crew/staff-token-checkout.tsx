@@ -1,6 +1,6 @@
 'use client'
 
-import {useId,useState} from 'react'
+import {useId,useRef,useState} from 'react'
 import {staffCashReturn} from './staff-cash-return-copy'
 import {TokenAmountTile} from './paper-token-register'
 import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
@@ -78,6 +78,7 @@ function TokenSession(props:Props){
 function TokenBasket({tariff,locale,busy,verifyTender,releaseTender,submit}:{tariff:Parameters<typeof tokenCashQuote>[0];locale:Locale;busy:boolean;verifyTender:()=>Promise<boolean>;releaseTender:()=>void;submit:(order:RegisterOrder)=>Promise<boolean>}){
  const [{basket,rejected},setSelection]=useState(()=>({basket:tokenBasketFor(tariff.amounts),rejected:false}))
  const [confirm,setConfirm]=useState(false)
+ const verifyingTender=useRef(false)
  useStaffRegisterTenderGuard(confirm)
  const id=useId()
  const [,,,,,,,,help,quantity,minimum,total,cash,vouchers,clear,checkout,confirmLabel,remainder,limit,below]=copy[locale]
@@ -86,6 +87,7 @@ function TokenBasket({tariff,locale,busy,verifyTender,releaseTender,submit}:{tar
  const euro=(n:number)=>eur(locale,n)
  const settings={...tariff,allowHalf:false}
  function change(index:number,delta:1|-1){
+  if(verifyingTender.current)return
   setSelection(previous=>{
    const next=changeTokenBasket(settings,previous.basket,index,delta)
    const unchanged=next[index]===previous.basket[index]
@@ -94,6 +96,14 @@ function TokenBasket({tariff,locale,busy,verifyTender,releaseTender,submit}:{tar
    }
    return unchanged?previous:{basket:next,rejected:false}
   })
+ }
+ async function beginCheckout(){
+  // Two rapid activations can arrive before React disables the button.
+  // Ignore the second; it is not a failed catalogue or tender check.
+  if(verifyingTender.current||busy||confirm||rejected||quote.status!=='ready')return
+  verifyingTender.current=true
+  try{if(await verifyTender())setConfirm(true)}
+  finally{verifyingTender.current=false}
  }
  return <>
   <p id={id}>{help}</p>
@@ -124,7 +134,7 @@ function TokenBasket({tariff,locale,busy,verifyTender,releaseTender,submit}:{tar
      const order=prepareTokenCashOrder(tariff,basket,quote.cashCents)
      if(order)void submit(order)
     }}>{confirmLabel}</button></>:
-   <><button type="button" disabled={busy} onClick={()=>setSelection({basket:tokenBasketFor(tariff.amounts),rejected:false})}>{clear}</button>
-    <button type="button" disabled={busy||rejected||quote.status!=='ready'} onClick={()=>void verifyTender().then(valid=>{if(valid)setConfirm(true)})}>{checkout}</button></>}
+   <><button type="button" disabled={busy} onClick={()=>{if(!verifyingTender.current)setSelection({basket:tokenBasketFor(tariff.amounts),rejected:false})}}>{clear}</button>
+    <button type="button" disabled={busy||rejected||quote.status!=='ready'} onClick={()=>void beginCheckout()}>{checkout}</button></>}
  </>
 }

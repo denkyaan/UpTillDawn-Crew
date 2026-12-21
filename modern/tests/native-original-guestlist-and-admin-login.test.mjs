@@ -1050,3 +1050,46 @@ test('Worker imports ordinary UTF-16 Excel XML alongside UTF-8 parts without cha
   assert.deepEqual(stored.calls.at(-1).args.p_entries,entries)
  })
 })
+
+test('Worker Excel guest counts preserve numeric values and never treat checkboxes as seats', async t=>{
+ const require=createRequire(new URL('../../package.json',import.meta.url))
+ const Zip=createRequire(require.resolve('exceljs'))('jszip')
+ const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+ const existing=buildXlsx([{name:'Guestlist',rows:[['Naam','Plaatsen','Notities'],['Mina Fixture',2,'Reminder']]}])
+ async function send(countCell,noteCell='<c r="C2" t="inlineStr"><is><t>Reminder</t></is></c>'){
+  const zip=await Zip.loadAsync(existing)
+  const part='xl/worksheets/sheet1.xml'
+  const original=await zip.file(part).async('string')
+  const xml=original.replace(/<c\b[^>]*\br="B2"[^>]*>.*?<\/c>/s,countCell)
+   .replace(/<c\b[^>]*\br="C2"[^>]*>.*?<\/c>/s,noteCell)
+  assert.notEqual(xml,original)
+  zip.file(part,xml)
+  const file=new File([await zip.generateAsync({type:'uint8array',compression:'DEFLATE'})],'counts.xlsx',{type:mime})
+  const stored=db()
+  const response=await nativeGuestlistImport(stored,event,request('/api/guestlist/import',form(file)))
+  return {response,calls:stored.calls}
+ }
+ await t.test('boolean cells and cached boolean calculations need a numeric correction',async()=>{
+  for(const payload of ['<v>1</v>','<v>0</v>','<f>A2&lt;&gt;&quot;&quot;</f><v>1</v>']){
+   const {response,calls}=await send('<c r="B2" t="b">'+payload+'</c>')
+   assert.equal(response.status,400,await response.clone().text())
+   assert.equal((await response.json()).code,'guestlist_invalid_spots')
+   assert.deepEqual(calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
+  }
+ })
+ await t.test('Excel numeric formatting still records the exact whole seat count and keeps boolean notes',async()=>{
+  for(const payload of ['<v>2.00</v>','<v>2E+0</v>','<f>1+1</f><v>+2.0</v>']){
+   const {response,calls}=await send('<c r="B2">'+payload+'</c>','<c r="C2" t="b"><v>1</v></c>')
+   assert.equal(response.status,200,await response.clone().text())
+   assert.deepEqual(calls.at(-1).args.p_entries,[{name:'Mina Fixture',type:'guest',spots:'2',notes:'true',drinks:'',hospitality_notes:''}])
+  }
+ })
+ await t.test('noninteger numbers and textual numeric formatting stay invalid as a count',async()=>{
+  for(const cell of ['<c r="B2" t="n"><v>2.5</v></c>','<c r="B2" t="inlineStr"><is><t>2.0</t></is></c>']){
+   const {response,calls}=await send(cell)
+   assert.equal(response.status,400)
+   assert.equal((await response.json()).code,'guestlist_invalid_spots')
+   assert.deepEqual(calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
+  }
+ })
+})

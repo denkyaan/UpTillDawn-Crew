@@ -227,8 +227,8 @@ test('optional signing connection observations preserve agreement details and ex
   [{configured:true,healthy:true,certificateReady:false,reason:'certificate_unverified'},'certificate could not be verified',true],
   [{configured:true,healthy:true,certificateReady:false,reason:'certificate_missing'},'certificate is not ready',true],
   [{configured:true,healthy:false,certificateReady:false,reason:'unreachable'},'signing server could not be reached',true],
-  [{configured:true,healthy:false,certificateReady:false},'Signing server not ready',false],
-  [new Error('fixture none'), 'Could not check the connection',false],
+  [{configured:true,healthy:false,certificateReady:false},'Signing server not ready',true],
+  [new Error('fixture none'), 'Could not check the connection',true],
  ]){
   const html=await render(ack([]),'en',false,{},{
    connection:()=>connection instanceof Error?Promise.reject(connection):Promise.resolve(connection),
@@ -266,5 +266,26 @@ test('Original agreement draft readiness agrees with the actual fee and timestam
   })
   assert.ok(!invalidApproval.includes(approved))
   assert.doesNotMatch(invalidApproval,/name="recipient_email"/)
+ }
+})
+
+test('Original agreement separates confirmed preparations from an interrupted read and keeps recovery in the active portal',async()=>{
+ const row={id:id(20),agreement_version_id:version1,recipient_email:'prepared@example.invalid',status:'prepared',created_at:stamp}
+ for(const [locale,warning] of [['nl','De ondertekenhistoriek is onvolledig'],['fr','historique des signatures est incomplet'],['en','The signing history is incomplete'],['de','Der Signaturverlauf ist unvollständig']]){
+  for(const admin of [false,true]){
+   const page=async receipt=>render(ack([]),locale,admin,{admin_artist_agreement_signature_requests:receipt})
+   const unknown=await page({data:[row]})
+   assert.ok(unknown.includes(warning),locale)
+   assert.match(unknown,/Fixture artist/)
+   assert.doesNotMatch(unknown,/prepared@example.invalid|name="request_id"/)
+   const reload=unknown.match(/data-signing-history-retry[^>]*href="([^"]+)"/)?.[1]
+   assert.ok(admin?reload?.includes('artists=agreement&amp;booking='+bookingId):reload==='/portals/administration/modules/artists/'+bookingId+'/agreement')
+   const recovered=await page(ack([row]))
+   assert.match(recovered,/prepared@example.invalid/)
+   assert.match(recovered,/name="request_id"/)
+   assert.doesNotMatch(recovered,/data-signing-history-retry/)
+   const empty=await page(ack([]))
+   assert.doesNotMatch(empty,/data-signing-history-retry|name="request_id"/)
+  }
  }
 })

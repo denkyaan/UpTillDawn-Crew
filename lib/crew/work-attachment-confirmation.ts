@@ -88,6 +88,34 @@ export async function confirmWorkInstructionCreation(
   throw new WorkAttachmentUnconfirmed()
 }
 
+/** Roll back only acknowledged file links. An interrupted or partial rollback
+ * means the user must inspect the existing briefing before repeating the save. */
+export async function rollbackAcknowledgedWorkAttachments(
+ paths:readonly string[],deleteLinks:(signal:AbortSignal)=>PromiseLike<LinkResult>,
+ removeObjects:(paths:string[])=>PromiseLike<{error:unknown}>,parent?:AbortSignal,
+){
+ const requested=new Set(paths)
+ if(!requested.size)return
+ try{
+  await withRequestDeadline(6000,async signal=>{
+   const receipt=await deleteLinks(signal)
+   signal.throwIfAborted()
+   if(receipt?.error!==null||!Array.isArray(receipt.data))throw new WorkAttachmentUnconfirmed()
+   const confirmed=new Set<string>()
+   for(const row of receipt.data){
+    const path=row?.storage_path
+    if(typeof path==='string'&&requested.has(path))confirmed.add(path)
+   }
+   if(confirmed.size){
+    const removed=await removeObjects([...confirmed])
+    signal.throwIfAborted()
+    if(removed?.error!==null)throw new WorkAttachmentUnconfirmed()
+   }
+   if(confirmed.size!==requested.size)throw new WorkAttachmentUnconfirmed()
+  },parent)
+ }catch{throw new WorkAttachmentUnconfirmed()}
+}
+
 export async function editWorkWithAttachments(
  paths:readonly string[],expected:{id:string;title:string;body:string},
  edit:(signal:AbortSignal)=>PromiseLike<LinkResult>,cleanup:()=>Promise<unknown>,parent?:AbortSignal,

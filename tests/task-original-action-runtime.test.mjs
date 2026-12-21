@@ -314,13 +314,13 @@ for(const mode of ['confirmed','recovered','rejected','uncertain','unconfirmed-c
    assert.deepEqual(await createTask(form),{saved:true})
    assert.deepEqual(f.effects,['/tasks'])
   }else{
-   await assert.rejects(createTask(form),mode==='uncertain'?/Opslaan is niet bevestigd/:/Media koppelen mislukt/)
+   await assert.rejects(createTask(form),['uncertain','unconfirmed-cleanup'].includes(mode)?{name:'WorkAttachmentUnconfirmed'}:/Media koppelen mislukt/)
    assert.deepEqual(f.effects,[])
   }
   assert.equal(uploads.length,2)
   assert.deepEqual(attached,uploads)
   assert.equal(f.calls.filter(([name])=>name==='upt_create_assigned_task').length,1)
-  assert.deepEqual(taskDeletes,['confirmed','recovered','uncertain'].includes(mode)?[]:[task])
+  assert.deepEqual(taskDeletes,mode==='rejected'?[task]:[])
   assert.deepEqual(metadataDeletes,['confirmed','recovered','uncertain'].includes(mode)?[]:[uploads[0]])
   assert.deepEqual(removed,mode==='rejected'?[uploads[1],uploads[0]]:mode==='unconfirmed-cleanup'?[uploads[1]]:[])
  })

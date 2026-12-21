@@ -1,6 +1,7 @@
 /** Real guestlist upload form and Worker parser. Synthetic signed RPC boundary only. */
 import assert from "node:assert/strict"
 import {createServer} from "node:http"
+import {createRequire} from "node:module"
 import {readFile} from "node:fs/promises"
 import {resolve} from "node:path"
 import {build} from "esbuild"
@@ -23,6 +24,19 @@ const invalidWorkbook=Buffer.from(buildXlsx([{name:"Guestlist",rows:[["Naam","Pl
 const duplicatePosition=invalidWorkbook.indexOf(Buffer.from('r="C2"'))
 assert.ok(duplicatePosition>0)
 Buffer.from('r="B2"').copy(invalidWorkbook,duplicatePosition)
+const testRequire=createRequire(new URL("../../package.json",import.meta.url))
+const Zip=createRequire(testRequire.resolve("exceljs"))("jszip")
+async function countWorkbook(name,countCell){
+ const zip=await Zip.loadAsync(buildXlsx([{name:"Guestlist",rows:[["Naam","Plaatsen","Notitie"],["Synthetic Fixture",2,"Keep the original note"]]}]))
+ const part="xl/worksheets/sheet1.xml"
+ const sheet=await zip.file(part).async("string")
+ const replaced=sheet.replace(/<c\b[^>]*\br="B2"[^>]*>.*?<\/c>/s,countCell)
+ assert.notEqual(replaced,sheet)
+ zip.file(part,replaced)
+ return {...xlsxFile,name,buffer:await zip.generateAsync({type:"nodebuffer",compression:"DEFLATE"})}
+}
+const checkboxWorkbook=await countWorkbook("checkbox.xlsx",'<c r="B2" t="b"><v>1</v></c>')
+const correctedWorkbook=await countWorkbook("corrected-count.xlsx",'<c r="B2" t="n"><v>2.00</v></c>')
 const submits=[],writes=[]
 let receiptMode="valid"
 const evidence=plan.track(built.outputFiles),bundle=built.outputFiles.find(file=>!file.path.endsWith(".map"))
@@ -281,6 +295,24 @@ try{
     {name:"Jürgen Example",type:"guest",spots:"1",notes:"",drinks:"",hospitality_notes:""},
    ]}
    assert.deepEqual(writes.slice(startWrites),[confirmed,confirmed,workbook,namespaced])
+   await file.setInputFiles(checkboxWorkbook)
+   await button.click()
+   await page.getByText(spotsFeedback,{exact:true}).waitFor()
+   assert.equal(await button.isEnabled(),true)
+   assert.equal(await file.evaluate(input=>input.files[0]?.name),checkboxWorkbook.name)
+   assert.equal(page.url(),view)
+   assert.equal(writes.length,startWrites+4)
+   assert.equal(submits.length,startSubmits+8)
+   await file.setInputFiles(correctedWorkbook)
+   const confirmCorrected=page.waitForNavigation()
+   if(mobile)await button.tap();else await button.click()
+   await confirmCorrected
+   assert.equal(page.url(),view)
+   assert.equal(submits.length,startSubmits+9)
+   assert.equal(writes.length,startWrites+5)
+   assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:correctedWorkbook.name,p_entries:[
+    {name:"Synthetic Fixture",type:"guest",spots:"2",notes:"Keep the original note",drinks:"",hospitality_notes:""},
+   ]})
    await evidence?.finish(page)
    assert.deepEqual(errors,[])
    console.log("PASS Main guestlist import form",locale,mobile?"mobile":"desktop")

@@ -495,6 +495,21 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   assert.equal(formatResult.status,200)
   assert.deepEqual(writes.at(-1).p_entries,[{name:'Gast van organisatie',type:'guest',spots:'1',
    notes:'2026-03-01T00:00:00.000Z',drinks:'',hospitality_notes:'false'}])
+  // Spreadsheet checkboxes and calculated booleans are not seat counts.
+  for(const [label,value] of [['checked',true],['unchecked',false],['calculated',{formula:'1=1',result:true}]]){
+   const book=new ExcelJS.Workbook()
+   const sheet=book.addWorksheet('Fictieve gasten')
+   sheet.addRow(['Naam','Plaatsen'])
+   sheet.addRow(['Gast van organisatie',value])
+   const bytes=await book.xlsx.writeBuffer()
+   const priorWrites=writes.length
+   for(const submit of submitters){
+    const response=await submit(request(bytes))
+    assert.equal(response.status,400,label)
+    assert.equal((await response.json()).code,'guestlist_invalid_spots',label)
+   }
+   assert.equal(writes.length,priorWrites,label)
+  }
   const ordered=Buffer.from(await readFile(new URL('../modern/tests/fixtures/guestlist-office-ordered-prefixed.base64',import.meta.url),'utf8'),'base64')
   expectedFileName='guestlist-logical-order.xlsx';expectedMime=mime
   const Zip=fromExcel('jszip')

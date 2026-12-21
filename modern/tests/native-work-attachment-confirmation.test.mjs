@@ -6,7 +6,7 @@ import {finalCrewActionResponse} from '../src/api/native-final-crew-actions.ts'
 const key=n=>'91000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,parent,person,record]=[1,2,3,4,5].map(key)
 const origin='https://fixture.invalid'
-function fixture({reported='lost',observed={},commit=true,updateError=null,updateReceipt="exact",creationReceipt="exact",removeMetadata="confirmed",beforeRead=async()=>{},attachmentCount=()=>({count:0,error:null}),uploadReply}={}){
+function fixture({reported='lost',observed={},commit=true,updateError=null,updateReceipt="exact",creationReceipt="exact",removeMetadata="confirmed",beforeCleanup=async()=>{},beforeStorageRemoval=async()=>{},beforeRead=async()=>{},attachmentCount=()=>({count:0,error:null}),uploadReply}={}){
  const changes=[],reads=[],counts=[],objects=new Set()
  let attachment=null
  const db={
@@ -68,6 +68,7 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
        if(table==='work_attachments'){
         assert.equal(columns,'storage_path')
         assert.deepEqual(filters,[['storage_path',[attachment.storage_path]]])
+        await beforeCleanup(readSignal,noRetry)
         if(removeMetadata==='unavailable')throw Error('Temporary cleanup failure')
         if(removeMetadata==='unconfirmed')return {data:[],error:{code:'502'}}
         const other=key(9)+'/briefing/'+key(8)+'/unrelated.txt'
@@ -95,7 +96,7 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
   storage:{from(bucket){
    assert.equal(bucket,'work-media')
    return {async upload(path){objects.add(path);changes.push(['upload',bucket]);return uploadReply?.(path)??{data:{path,fullPath:'work-media/'+path,id:record},error:null}},
-    async remove(paths){for(const path of paths)objects.delete(path);changes.push(['remove',bucket]);return {error:null}}}
+    async remove(paths){await beforeStorageRemoval(paths);for(const path of paths)objects.delete(path);changes.push(['remove',bucket]);return {error:null}}}
   }},
  }
  return {db,reads,objects,changes,counts}
@@ -198,12 +199,43 @@ for(const [cleanup,files,removed] of [
  test('a rejected briefing edit only removes files whose metadata removal is confirmed: '+cleanup,async()=>{
   const f=fixture({reported:'success',updateError:{code:'23514'},removeMetadata:cleanup})
   const response=await post(f,'updateBriefing')
-  assert.equal(response.status,422)
+  assert.equal(response.status,removed?422:409)
+  if(!removed)assert.equal((await response.json()).code,'work_attachment_unconfirmed')
   assert.deepEqual(f.changes,[['upload','work-media'],['insert','work_attachments'],
    ['update','briefings'],['delete','work_attachments'],...(removed?[['remove','work-media']]:[])])
   assert.equal(f.objects.size,files)
   if(cleanup==='confirmed'||cleanup==='other')assert.ok([...f.objects].some(path=>path.endsWith('/unrelated.txt')))
   assert.equal([...f.objects].some(path=>path.startsWith(actor+'/briefing/'+parent+'/')),!removed)
+ })
+}
+
+for(const stage of ['metadata','storage']){
+ test('a rejected briefing edit releases a stalled attachment rollback at '+stage,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const entered=Promise.withResolvers(),hold=Promise.withResolvers()
+  let setup
+  const pause=(...args)=>{setup=args;entered.resolve();return hold.promise}
+  const f=fixture({reported:'success',updateError:{code:'23514'},...(
+   stage==='metadata'?{beforeCleanup:pause}:{beforeStorageRemoval:pause}
+  )})
+  let settled=false
+  const result=post(f,'updateBriefing').then(response=>{settled=true;return response})
+  try{
+   await entered.promise
+   t.mock.timers.tick(6000)
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(settled,true,'The form must not wait on a stalled rollback')
+   const response=await result
+   assert.equal(response.status,409)
+   assert.equal((await response.json()).code,'work_attachment_unconfirmed')
+   if(stage==='metadata'){
+    assert.equal(setup[0]?.aborted,true)
+    assert.equal(setup[1],true)
+   }else assert.equal(setup[0].length,1)
+  }finally{hold.resolve();await result}
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.changes.filter(([verb,table])=>verb==='delete'&&table==='work_attachments').length,1)
+  assert.equal(f.changes.filter(([verb])=>verb==='remove').length,stage==='metadata'?0:1)
  })
 }
 

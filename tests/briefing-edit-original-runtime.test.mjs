@@ -96,7 +96,7 @@ function creationFixture(t,opts={}){
    assert.fail(name)
   },
   from(table){
-   let fields,body,method
+   let fields,body,method,signal,noRetry
    const filters=[]
    const q={
     select(value){fields=value;return q},
@@ -109,7 +109,7 @@ function creationFixture(t,opts={}){
        assert.equal(filters.length,1)
        assert.equal(filters[0][0],'storage_path')
        log.push(['metadata-delete',filters[0][1]])
-       return Promise.resolve().then(()=>opts.rollback(filters[0][1])).then(resolve,reject)
+       return Promise.resolve().then(()=>opts.rollback(filters[0][1],signal,noRetry)).then(resolve,reject)
       }
       assert.deepEqual(filters,[['id',parent]])
       return Promise.resolve(ok(null)).then(resolve,reject)
@@ -121,8 +121,8 @@ function creationFixture(t,opts={}){
      assert.equal(filters[0][1],parent)
      return Promise.resolve({count:0,error:null}).then(resolve,reject)
     },
-    retry(value){assert.equal(value,false);return q},
-    abortSignal(value){assert.ok(value instanceof AbortSignal);return q},
+    retry(value){assert.equal(value,false);noRetry=true;return q},
+    abortSignal(value){assert.ok(value instanceof AbortSignal);signal=value;return q},
     insert(value){
      body=value;method='insert'
      if(table==='work_attachments'){
@@ -204,7 +204,8 @@ for(const [label,rollback,removed] of [
   const f=creationFixture(t,{rollback,uploads:[undefined,{data:null,error:{message:'fixture upload failure'}}]})
   const form=newForm()
   form.append('photos',new File(['other synthetic instruction'],'fixture.txt',{type:'text/plain'}))
-  await assert.rejects(createBriefing(form),/Media uploaden mislukt/)
+  await assert.rejects(createBriefing(form),removed?/Media uploaden mislukt/:{name:'WorkAttachmentUnconfirmed'})
+  assert.equal(f.log.some(([op,table])=>op==='delete'&&table==='briefings'),removed)
   const uploads=f.log.filter(([op])=>op==='upload').map(([,path])=>path)
   assert.equal(uploads.length,2)
   assert.notEqual(uploads[0],uploads[1])
@@ -213,6 +214,35 @@ for(const [label,rollback,removed] of [
   assert.deepEqual(f.effects,[])
  })
 }
+test('Original briefing releases a stalled rollback without refreshing or deleting the parent',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const entered=Promise.withResolvers(),hold=Promise.withResolvers()
+ let metadataSignal,records
+ const f=creationFixture(t,{uploads:[undefined,{data:null,error:{message:'fixture failure'}}],rollback(paths,signal,noRetry){
+  assert.equal(noRetry,true)
+  metadataSignal=signal
+  records=paths.map(path=>({storage_path:path}))
+  entered.resolve()
+  return hold.promise
+ }})
+ const form=newForm()
+ form.append('photos',new File(['Fixture'],'fixture.txt',{type:'text/plain'}))
+ const result=createBriefing(form)
+ let observed
+ result.catch(error=>{observed=error})
+ try{
+  await entered.promise
+  t.mock.timers.tick(6000)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(observed?.name,'WorkAttachmentUnconfirmed')
+  assert.equal(metadataSignal.aborted,true)
+ }finally{hold.resolve(ok(records));await assert.rejects(result,{name:'WorkAttachmentUnconfirmed'})}
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(f.log.filter(([op])=>op==='metadata-delete').length,1)
+ assert.equal(f.log.some(([op,table])=>op==='storage-remove'||op==='delete'&&table==='briefings'),false)
+ assert.deepEqual(f.effects,[])
+})
+
 test('an unreadable attachment link receipt triggers a scoped read, not a false positive or cleanup',async t=>{
  const f=creationFixture(t,{link:{}})
  await assert.rejects(createBriefing(newForm()),{name:'WorkAttachmentUnconfirmed'})

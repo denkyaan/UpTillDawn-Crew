@@ -6,7 +6,7 @@ import {confirmAssignedTaskCreation,confirmedTaskCleanup,saveTaskAssignments,Tas
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
 import {driverTripShiftEligibility} from "../../../lib/operations/driver-trip-shift-observation.ts"
 import {parseDriverRouteEstimate,parseDriverRoutePoint} from "../../../lib/operations/driver-route-estimate.ts"
-import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentCountUnavailable,workAttachmentCountUnavailableResponse,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
+import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,rollbackAcknowledgedWorkAttachments,requireWorkAttachmentCapacity,WorkAttachmentCountUnavailable,workAttachmentCountUnavailableResponse,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
 import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed,eventDocumentUploadField,uploadEventDocumentOnce} from "../../../lib/crew/event-document-write-confirmation.ts"
@@ -114,13 +114,9 @@ async function attachments(fd:FormData,document:FormDataEntryValue|null=fd.get("
  return files
 }
 type WorkTarget={type:"briefing"|"instruction"|"task";id:string}
-async function cleanup(db:MegaDb,paths:string[]){
- if(!paths.length)return
- try{
-  const {data,error}=await db.from("work_attachments").delete().in("storage_path",paths).select("storage_path")
-  const removed=error?[]:(data??[]).map((row:{storage_path:string})=>row.storage_path).filter((path:string)=>paths.includes(path))
-  if(removed.length)await db.storage.from("work-media").remove(removed)
- }catch{/* Preserve files unless metadata deletion was confirmed. */}
+function cleanup(db:MegaDb,paths:string[],parent:AbortSignal){
+ return rollbackAcknowledgedWorkAttachments(paths,signal=>requestQueryOnce(db.from("work_attachments")
+  .delete().in("storage_path",paths).select("storage_path"),signal),removed=>db.storage.from("work-media").remove(removed),parent)
 }
 async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:File[],parent:AbortSignal){
  if(!files.length)return [] as string[]
@@ -152,7 +148,7 @@ async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:Fil
   return uploaded
  }catch(e){
   if(parent.aborted)throw new WorkAttachmentUnconfirmed()
-  if(!(e instanceof WorkAttachmentUnconfirmed))await cleanup(db,uploaded)
+  if(!(e instanceof WorkAttachmentUnconfirmed))await cleanup(db,uploaded,parent)
   throw e
  }
 }
@@ -202,7 +198,7 @@ async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string,signal
  }else{
   const paths=await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:id!},files,signal)
   await editWorkWithAttachments(paths,{id:id!,...changes},signal=>db.from(table).update(changes)
-   .eq("id",id).select("id,title,body").retry(false).abortSignal(signal).maybeSingle(),()=>cleanup(db,paths),signal)
+   .eq("id",id).select("id,title,body").retry(false).abortSignal(signal).maybeSingle(),()=>cleanup(db,paths,signal),signal)
  }
 }
 type TaskRecipientList={user_id:string}[]

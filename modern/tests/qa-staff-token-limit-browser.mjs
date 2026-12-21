@@ -30,7 +30,12 @@ const {outputFiles}=await build({
  const tariff={revision:1,voucherCents:1000,vouchersPerStrip:5,minimumCents:1000,amounts:[400000,200000,100000]}
  const actorId='29cb844b-19f2-4c88-bffd-36030aca7a63'
  const fail=()=>{window.fixtureTenderCalls=(window.fixtureTenderCalls??0)+1;throw Error('Unexpected attempt')}
- const loadCatalogue=()=>{window.fixtureReads=(window.fixtureReads??0)+1;return Promise.resolve({...scope,tariff,tiles:[]})}
+ const loadCatalogue=()=>{
+  const number=window.fixtureReads=(window.fixtureReads??0)+1
+  const report={...scope,tariff,tiles:[]}
+  if(number===2)return new Promise(resolve=>{window.finishVerification=()=>resolve(report)})
+  return Promise.resolve(report)
+ }
  createRoot(document.querySelector('main')).render(<StaffTokenCheckout {...{actorId,scope,locale,loadCatalogue,transport:{checkout:fail,receipt:fail}}}/>)
  `},
 })
@@ -77,6 +82,17 @@ try{
     console.log('PASS over-limit tile requires explicit decision before the prior amount can be used',locale,mobile?'mobile':'desktop')
    }
    assert.deepEqual(await page.evaluate(()=>[window.fixtureReads,window.fixtureTenderCalls??0]),[1,0])
+   if(!before){
+    const confirmLabels={nl:'Bevestig ontvangen cash',fr:'Confirmer les espèces reçues',en:'Confirm cash received',de:'Bargeldempfang bestätigen'}
+    await checkout.evaluate(button=>{button.click();button.click()})
+    await page.waitForFunction(()=>typeof window.finishVerification==='function')
+    await page.evaluate(()=>window.finishVerification())
+    const confirm=page.getByRole('button',{name:confirmLabels[locale],exact:true})
+    await confirm.waitFor()
+    assert.equal(await page.locator('[data-staff-token-tender-status]').count(),0,'A matched verification must not still show a contradictory warning')
+    assert.deepEqual(await page.evaluate(()=>[window.fixtureReads,window.fixtureTenderCalls??0]),[2,0])
+    console.log('PASS double activation opens one confirmation without a conflicting warning',locale,mobile?'mobile':'desktop')
+   }
    assert.deepEqual(external,[])
    await evidence?.finish(page)
   }finally{await ctx.close()}

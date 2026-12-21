@@ -310,7 +310,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
  const isEmail=(value:unknown):value is string=>hasText(value)&&value.trim().length<=320&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
  const approvedById=new Map(versions.filter(v=>isDate(v.approved_at)&&Number.isSafeInteger(v.version_number)&&v.version_number>0)
   .map(v=>[v.id,v.version_number]))
- const signatureList=!signatureResult.error&&Array.isArray(signatureResult.data)?signatureResult.data:null
+ const signatureList=signatureResult.error===null&&Array.isArray(signatureResult.data)?signatureResult.data:null
  const signatureRequests=signatureList?.filter(r=>eventArtistId(r?.id)&&approvedById.has(r.agreement_version_id)&&
   isEmail(r.recipient_email)&&isDate(r.created_at)&&(r.status==="prepared"||r.status==="cancelled"))??[]
  const signingHistory=observeArtistSigningHistory(ledgerResult,approvedById)
@@ -334,6 +334,8 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
     signingConnection.reason==="certificate_missing"?signingCopy.certificateMissing:null
    :signingConnection.healthy===false&&signingConnection.reason==="unreachable"?signingCopy.unreachable:null
   :null
+ const showSigningConnectionRetry=typeof signingConnection?.configured!=="boolean"||
+  (signingConnection.configured&&(signingConnection.healthy!==true||signingConnection.certificateReady!==true))
  const copy=({
   nl:{back:"Terug naar boeking",title:"Concept boekingsafspraak",warning:"Dit is een intern concept, geen ondertekend contract. Controleer alle voorwaarden en laat beide partijen expliciet akkoord gaan.",artist:"Artiest",agency:"Agentschap",event:"Evenement",performance:"Optreden",fee:"Afgesproken vergoeding",rider:"Rider en afspraken",missing:"Nog niet ingevuld",status:"Boekingsstatus",terms:"Aan te vullen vóór ondertekening",conditions:"Betalingsvoorwaarden, annulering, technische verplichtingen, aansprakelijkheid, toepasselijk recht en handtekeningen zijn nog niet vastgelegd.",noSend:"Dit concept wordt niet automatisch verzonden of ondertekend."},
   fr:{back:"Retour à la réservation",title:"Projet d’accord de réservation",warning:"Document interne non signé. Vérifiez les conditions et obtenez l’accord explicite des deux parties.",artist:"Artiste",agency:"Agence",event:"Événement",performance:"Prestation",fee:"Cachet convenu",rider:"Rider et accords",missing:"Non renseigné",status:"Statut",terms:"À compléter avant signature",conditions:"Les modalités de paiement, l’annulation, les obligations techniques, la responsabilité, le droit applicable et les signatures restent à définir.",noSend:"Ce projet n’est ni envoyé ni signé automatiquement."},
@@ -402,7 +404,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
   <section className="space-y-3 rounded-2xl border p-5">
    <h2 className="font-semibold">{({nl:"Ondertekening voorbereiden",fr:"Préparer la signature",en:"Prepare signing",de:"Unterschrift vorbereiten"} as const)[locale]}</h2>
    <p className="text-sm" data-signing-connection-status>{signingCheckIssue??(typeof signingConnection?.configured!=="boolean"?({nl:"Verbinding met de ondertekeningsserver kon niet worden gecontroleerd.",fr:"Impossible de vérifier la connexion au serveur de signature.",en:"Could not check the connection to the signing server.",de:"Die Verbindung zum Signaturserver konnte nicht geprüft werden."} as const)[locale]:signingConnection.configured?(signingConnection.healthy===true&&signingConnection.certificateReady===true?({nl:"Ondertekeningsserver bereikbaar",fr:"Serveur de signature disponible",en:"Signing server reachable",de:"Signaturserver erreichbar"} as const)[locale]:({nl:"Ondertekeningsserver niet klaar",fr:"Serveur de signature indisponible",en:"Signing server not ready",de:"Signaturserver nicht bereit"} as const)[locale]):({nl:"Ondertekeningsserver nog niet geconfigureerd",fr:"Serveur de signature non configuré",en:"Signing server not configured",de:"Signaturserver noch nicht konfiguriert"} as const)[locale])}</p>
-   {signingCheckIssue&&<a data-signing-connection-retry className="inline-block rounded-lg border px-3 py-2 text-sm" href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}):base+"/"+booking.id+"/agreement"}>{signingCopy.reload}</a>}
+   {showSigningConnectionRetry&&<a data-signing-connection-retry className="inline-block rounded-lg border px-3 py-2 text-sm" href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}):base+"/"+booking.id+"/agreement"}>{signingCopy.reload}</a>}
    {!canDispatch&&<p className="text-sm text-muted-foreground">{({nl:"Automatisch verzenden is nog uitgeschakeld.",fr:"L'envoi automatique est encore désactivé.",en:"Automatic sending is still disabled.",de:"Automatischer Versand ist noch deaktiviert."} as const)[locale]}</p>}
 
    <p className="text-sm">{({nl:"Enkel intern goedgekeurde versies. Dit registreert een voorbereiding en verstuurt nog geen uitnodiging.",fr:"Versions approuvées uniquement. Cette étape prépare une demande sans envoyer d’invitation.",en:"Approved versions only. This records a preparation and does not send an invitation.",de:"Nur genehmigte Versionen. Dies erfasst eine Vorbereitung und versendet keine Einladung."} as const)[locale]}</p>
