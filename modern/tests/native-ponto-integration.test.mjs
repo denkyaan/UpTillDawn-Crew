@@ -420,3 +420,48 @@ test('Ponto rejects incomplete or malformed booked pages before touching the loc
   assert.deepEqual(f.calls.map(x=>x.name),['upt_can_manage_integrations','upt_integration_credentials'])
  })
 })
+
+test('Ponto reports a confirmed empty booked page without creating a local import',async t=>{
+ const f=await makeFixture()
+ const seen=t.mock.method(globalThis,'fetch',async target=>{
+  const url=new URL(target)
+  assert.equal(url.origin,'https://api.myponto.com')
+  if(url.pathname==='/oauth2/token')return Response.json({access_token:'access-token-1234567',scope:'ai pi'})
+  if(url.pathname==='/accounts')return Response.json({data:[{id:account,type:'account'}]})
+  assert.equal(url.pathname,'/accounts/'+account+'/transactions')
+  assert.equal(url.searchParams.get('page[after]'),transaction)
+  return Response.json({data:[],links:{next:null}})
+ })
+ const r=await nativePontoPost(f.db,request({accountId:account,after:transaction}),env)
+ assert.equal(r.status,200)
+ assert.deepEqual(await r.json(),{inserted:0,skipped:0,nextCursor:null})
+ assert.equal(seen.mock.callCount(),3)
+ assert.deepEqual(f.calls.map(x=>x.name),['upt_can_manage_integrations','upt_integration_credentials'])
+})
+
+for(const [stage,status] of [['token',401],['accounts',401],['accounts',503]])test('Ponto account list is not shown as empty after provider '+stage+' returns '+status,async t=>{
+ const f=await makeFixture()
+ let failure=true
+ const seen=t.mock.method(globalThis,'fetch',async target=>{
+  const url=new URL(target)
+  assert.equal(url.origin,'https://api.myponto.com')
+  if(url.pathname==='/oauth2/token'){
+   if(failure&&stage==='token')return Response.json({error:'fixture'}, {status})
+   return Response.json({access_token:'access-token-1234567',scope:'ai pi'})
+  }
+  assert.equal(url.pathname,'/accounts')
+  if(failure)return Response.json({error:'fixture'}, {status})
+  return Response.json({data:[]})
+ })
+ const first=await nativePontoGet(f.db,env)
+ assert.equal(first.status,status)
+ assert.deepEqual(await first.json(),{error:status===401?'ponto_unauthorized':'ponto_unavailable'})
+ const firstRequests=stage==='token'?1:2
+ assert.equal(seen.mock.callCount(),firstRequests)
+ failure=false
+ const afterReload=await nativePontoGet(f.db,env)
+ assert.equal(afterReload.status,200)
+ assert.deepEqual(await afterReload.json(),{accounts:[]})
+ assert.equal(seen.mock.callCount(),firstRequests+2)
+ assert.deepEqual(f.calls.map(x=>x.name),Array(2).fill(['upt_can_manage_integrations','upt_integration_credentials']).flat())
+})

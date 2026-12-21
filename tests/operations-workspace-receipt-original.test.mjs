@@ -722,3 +722,31 @@ test('Original operational alert cards use a verified event sample and retain ot
  assert.doesNotMatch(staff.html,/data-operations-read-retry="alerts"/)
  assert.ok(!staff.reads.includes('upt_operational_alerts'))
 })
+
+test('Original personal pause controls distinguish a confirmed open pause from stale or inconsistent session details',async()=>{
+ const active={id:sessionId,event_id:event,user_id:actor,shift_id:shift,started_at:'2034-01-03T19:00:00.000001Z',ended_at:null}
+ const paused={id:id(70),user_id:actor,work_session_id:sessionId,started_at:'2034-01-03T20:00:00.000001+01:00',ended_at:null}
+ for(const role of ['staff','responsible_lead'])for(const locale of ['nl','en','fr','de']){
+  const show=receipt=>render({work_sessions:acknowledged(active),break_sessions:receipt,upt_work_session_time_summary:acknowledged([])},role,locale)
+  for(const receipt of [
+   {data:null}, acknowledged(undefined), acknowledged({...paused,id:''}),
+   acknowledged({...paused,user_id:id(90)}),acknowledged({...paused,work_session_id:id(91)}),
+   acknowledged({...paused,started_at:'2034-02-31T19:00:00Z'}),
+   acknowledged({...paused,started_at:'2034-01-03T19:00:00.000000Z'}),
+   acknowledged({...paused,ended_at:'2034-01-03T19:01:00Z'}),
+  ]){
+   const unknown=await show(receipt)
+   assert.match(unknown.html,/data-operations-read-retry="operations"[^>]*>.*href=""/,role+' '+locale)
+   assert.equal(unknown.operational,null)
+  }
+  const empty=await show(acknowledged(null))
+  assert.equal(empty.operational.activeBreak,null)
+  assert.doesNotMatch(empty.html,/data-operations-read-retry="operations"/)
+  const recovered=await show(acknowledged(paused))
+  assert.deepEqual(recovered.operational.activeBreak,paused)
+  assert.equal(recovered.operational.activeSession.id,sessionId)
+  assert.doesNotMatch(recovered.html,/data-operations-read-retry="operations"/)
+  const advance=await show(acknowledged({...paused,started_at:'2034-01-03T19:01:00Z'}))
+  assert.equal(advance.operational.activeBreak.started_at,'2034-01-03T19:01:00Z')
+ }
+})

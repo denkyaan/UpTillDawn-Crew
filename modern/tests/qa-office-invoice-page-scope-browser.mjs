@@ -11,6 +11,7 @@ const peppolHintsOnly=process.env.UPT_PEPPOL_FIELD_HINTS_ONLY==='1'
 const peppolPageBefore=process.env.UPT_PEPPOL_PAGE_READ_BEFORE==='1',peppolPageOnly=peppolPageBefore||process.env.UPT_PEPPOL_PAGE_READ_ONLY==='1'
 
 
+const financeLinesOnly=process.env.UPT_FINANCE_LINES_RECEIPT_ONLY==='1'
 const financeScanOnly=process.env.UPT_FINANCE_REGISTER_SCAN_ONLY==='1'
 const financeDeadlineOnly=financeScanOnly||process.env.UPT_FINANCE_REGISTER_DEADLINE_ONLY==='1'
 const unreadableFile={
@@ -99,7 +100,8 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let writes=0, finance=importOnly||financeDeadlineOnly, balanceCase=importOnly?'ready':'duplicate',detailCase=null,importMode='stall'
+   let invalidLines=false
+   let writes=0, finance=importOnly||financeDeadlineOnly||financeLinesOnly, balanceCase=importOnly||financeLinesOnly?'ready':'duplicate',detailCase=null,importMode='stall'
    const imports=[]
    let stalledRead, stalledRequests=0
    let peppolState='ready',peppolGets=0,peppolDownloads=0
@@ -205,6 +207,15 @@ try{
     if(financeDeadlineOnly&&(['admin_counterparties','events','admin_financial_payments','admin_payment_reminders','admin_financial_attachments'].includes(key)||
        key==='admin_financial_documents'&&loc.searchParams.get('kind')?.startsWith('in.'))){
      return r.fulfill({status:200,json:[],headers:{...headers,'content-range':'*/0','access-control-expose-headers':'Content-Range'}})
+    }
+    if(financeLinesOnly&&key==='admin_financial_lines'){
+     assert.equal(loc.searchParams.get('document_id'),'in.('+first.id+','+second.id+')')
+     const line={document_id:first.id,quantity:'1.00',unit_price:'6.25',vat_rate:'21.00',unit_code:null,vat_category:null,vat_exemption_reason:null}
+     const items=[
+      {...line,id:g(800),description:'Later receipt line',created_at:'2026-03-08T11:00:00.000002+01:00'},
+      {...line,id:g(801),description:'Earlier receipt line',created_at:invalidLines?'2026-02-30T10:00:00Z':'2026-03-08T10:00:00.000001Z'},
+     ]
+     return r.fulfill({status:200,json:items,headers:{...headers,'content-range':'0-1/2','access-control-expose-headers':'Content-Range'}})
     }
     if(finance&&key==='admin_financial_lines')return r.fulfill({status:200,json:[],headers:{...headers,'content-range':'*/0','access-control-expose-headers':'Content-Range'}})
     if(finance&&key==='upt_administration_document_balances'){
@@ -438,6 +449,30 @@ try{
     assert.equal(writes,0)
     await evidence?.finish(page)
     console.log('PASS CSV import retains the exact draft/file and retries only on request',locale,mobile?'mobile':'desktop')
+    continue
+   }
+   if(financeLinesOnly){
+    const retryLabel={nl:'Factuurregels opnieuw laden',fr:'Recharger les lignes de facture',en:'Reload invoice lines',de:'Rechnungspositionen erneut laden'}[locale]
+    for(const portal of ['/admin/management/finance',balancePath]){
+     const url=origin+portal+'?conflict=1'
+     const card=page.locator('#finance-document-'+first.id)
+     const lines=card.locator('[data-finance-line]')
+     const guard=page.locator('[data-finance-lines-unavailable]')
+     invalidLines=true
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     await card.waitFor()
+     await guard.getByRole('alert').waitFor()
+     assert.equal(await lines.count(),0)
+     invalidLines=false
+     const retry=guard.getByRole('link',{name:retryLabel,exact:true})
+     await (mobile?retry.tap():retry.click())
+     await lines.first().waitFor()
+     assert.deepEqual(await lines.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-finance-line'))),[g(801),g(800)])
+     await guard.waitFor({state:'hidden'})
+     assert.equal(page.url(),url)
+     assert.equal(writes,0)
+     console.log('PASS routed finance line recovery and precise order',portal,locale,mobile?'mobile':'desktop')
+    }
     continue
    }
    if(financeDeadlineOnly){
