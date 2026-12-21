@@ -3182,7 +3182,7 @@
 {"file":"lib/administration/invoice-line-form.ts","line":6,"kind":"functie","label":"invoiceLineFormText","handler":"invoiceLineFormText"},
 {"file":"lib/administration/invoice-line-form.ts","line":12,"kind":"functie","label":"parseInvoiceLineForm","handler":"parseInvoiceLineForm"},
 {"file":"lib/administration/invoice-register-observation.ts","line":4,"kind":"functie","label":"confirmInvoiceRegisterPage","handler":"confirmInvoiceRegisterPage"},
-{"file":"lib/administration/invoice-register-observation.ts","line":32,"kind":"functie","label":"confirmFinancialDocumentSample","handler":"confirmFinancialDocumentSample"},
+{"file":"lib/administration/invoice-register-observation.ts","line":33,"kind":"functie","label":"confirmFinancialDocumentSample","handler":"confirmFinancialDocumentSample"},
 {"file":"lib/administration/invoice-status.ts","line":8,"kind":"functie","label":"isClosedInvoice","handler":"isClosedInvoice"},
 {"file":"lib/administration/invoice-status.ts","line":11,"kind":"functie","label":"isOverdueInvoice","handler":"isOverdueInvoice"},
 {"file":"lib/administration/knowledge-article-input.ts","line":19,"kind":"functie","label":"knowledgeArticleInput","handler":"knowledgeArticleInput"},

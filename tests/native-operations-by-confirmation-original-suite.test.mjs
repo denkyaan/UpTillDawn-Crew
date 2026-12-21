@@ -48,7 +48,12 @@ function fixture(opts={}){
     reads.push(['approved_profile',{}])
     const selected={select(columns){assert.equal(columns,'id');return selected},
      eq(key,value){assert.equal(value,key==='id'?user:true);return selected},
-     maybeSingle:()=>opts.profile==='offline'?{error:{code:'temporary'}}:ok(opts.profile===null?null:opts.profile??{id:user})}
+     maybeSingle:async()=>{
+      if(opts.profile==='throw')throw new Error('Temporary disconnected profile read')
+      if(opts.profile==='offline')return {data:null,error:{code:'temporary'}}
+      if(opts.profile==='unconfirmed')return {data:{id:user}}
+      return ok(opts.profile===null?null:opts.profile??{id:user})
+     }}
     return selected
    }
    writes.push([name,data])
@@ -197,11 +202,13 @@ test('event promotion task changes require the selected member and action-specif
   {name:'assign to current approved crew member',op:'assign',status:200,reads:assignReads},
   {name:'selected task was removed',op:'assign',opts:{reads:{tasks:null}},status:422,reads:['tasks'],skip:true},
   {name:'selected task no longer event-scoped',op:'assign',opts:{reads:{tasks:{...taskRow,event_id:null}}},status:422,reads:['tasks'],skip:true},
-  {name:'task lookup temporarily unavailable',op:'assign',opts:{reads:{tasks:'offline'}},status:422,reads:['tasks'],skip:true},
+  {name:'task lookup temporarily unavailable',op:'assign',opts:{reads:{tasks:'offline'}},status:503,reads:['tasks'],skip:true},
   {name:'worker removed from roster',op:'assign',opts:{reads:{event_members:null}},status:422,reads:assignReads,skip:true},
-  {name:'member list offline',op:'assign',opts:{reads:{event_members:'offline'}},status:422,reads:assignReads,skip:true},
+  {name:'member list offline',op:'assign',opts:{reads:{event_members:'offline'}},status:503,reads:assignReads,skip:true},
   {name:'crew member approval revoked',op:'assign',opts:{profile:null},status:422,reads:assignReads,skip:true},
-  {name:'crew member approval unavailable',op:'assign',opts:{profile:'offline'},status:422,reads:assignReads,skip:true},
+  {name:'crew member approval unavailable',op:'assign',opts:{profile:'offline'},status:503,reads:assignReads,skip:true},
+  {name:'crew member approval without confirmed read',op:'assign',opts:{profile:'unconfirmed'},status:503,reads:assignReads,skip:true},
+  {name:'crew member approval transport threw',op:'assign',opts:{profile:'throw'},status:503,reads:assignReads,skip:true},
   {name:'definite assignment refusal',op:'assign',opts:{write:invalid},status:422,reads:assignReads},
   {name:'assignment may have saved without proof',op:'assign',opts:{write:ok(null)},status:409,reads:assignReads},
   {name:'assignment response lost',op:'assign',opts:{write:new Error('Local response lost')},status:409,reads:assignReads},
@@ -224,10 +231,29 @@ test('event promotion task changes require the selected member and action-specif
     :['upt_remove_task_assignment',{p_assignment:assignment}]
   assert.deepEqual(desk.writes,row.skip?[]:[expected],row.name)
   if(row.status===200)assert.equal((await result.json()).refresh,true,row.name)
+  if(row.status===503){
+   assert.equal((await result.json()).code,'promotion_task_read_unconfirmed',row.name)
+   assert.equal(result.headers.get('cache-control'),'private, no-store',row.name)
+  }
   if(row.status===409){
    assert.equal((await result.json()).code,row.op==='remove'?'task_removal_unconfirmed':'task_save_unconfirmed',row.name)
    assert.equal(result.headers.get('cache-control'),'private, no-store',row.name)
   }
+ }
+})
+
+test('unavailable promotion assignment eligibility tells Administration no assignment was made in four languages',async()=>{
+ for(const [language,copy] of [
+  ['nl',/niets toegewezen/],['en',/Nothing was assigned/],
+  ['fr',/Aucune affectation/],['de',/nichts zugewiesen/],
+ ]){
+  const desk=fixture({profile:'unconfirmed',reads:{tasks:{id:task,event_id:event},event_members:{user_id:user}}})
+  const result=await submit(desk,promotion+'assignPromotionTask',{task_id:task,user_id:user},language)
+  assert.equal(result.status,503)
+  const data=await result.json()
+  assert.match(data.error,copy)
+  assert.equal(data.refresh,undefined)
+  assert.deepEqual(desk.writes,[])
  }
 })
 

@@ -110,16 +110,17 @@ test('promotion assignment uses the selected event and one approved member',asyn
 })
 test('promotion assignment stops without writing if the task or signed member view is unavailable',async()=>{
  const action=adminSource+'assignPromotionTask'
- for(const [changes,readCount] of [
-  [{eventTask:{id:task,event_id:null,promotion_only:true}},1],
-  [{eventTask:new Error('Task temporarily unavailable')},1],
-  [{member:null},3],
-  [{approved:null},3],
-  [{approved:new Error('Profiles temporarily unavailable')},3],
+ for(const [changes,readCount,status] of [
+  [{eventTask:{id:task,event_id:null,promotion_only:true}},1,422],
+  [{eventTask:new Error('Task temporarily unavailable')},1,503],
+  [{member:null},3,422],
+  [{approved:null},3,422],
+  [{approved:new Error('Profiles temporarily unavailable')},3,503],
  ]){
   const {db,reads,writes}=administrationFixture(changes)
   const response=await finalOperationsActionResponse(request(action,{task_id:task,user_id:crew}),db,action)
-  assert.equal(response.status,422)
+  assert.equal(response.status,status)
+  if(status===503)assert.equal((await response.json()).code,'promotion_task_read_unconfirmed')
   assert.equal(reads.length,readCount)
   assert.deepEqual(writes,[])
  }

@@ -1568,7 +1568,7 @@ test('Main event Promotion task assignment, classification and removal keep the 
   const assign=target==='upt_admin_assign_event_promotion_task',remove=target==='upt_remove_task_assignment'
   for(const [mode,status,control] of [
    ['saved',200],['unconfirmed',409],['rejected',422],
-   ...(assign?[['no current membership',422],['profile unavailable',422],['general task',422]]:[]),
+   ...(assign?[['no current membership',422],['profile unavailable',503],['general task',422]]:[]),
    ...(remove?[['scope moved',422],['general task',422],['ordinary promotion-only task',200]]:[]),
    ...Object.keys(fields).flatMap(key=>[['duplicate',422,key],['file',422,key]]),
   ]){

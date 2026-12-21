@@ -13,17 +13,18 @@ export function confirmInvoiceRegisterPage<T>(
  for(const item of data){
   if(item===null||typeof item!=='object'||Array.isArray(item))return null
   const row=item as Record<string,unknown>
-  if(typeof row.id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(row.id)||seen.has(row.id)||
+  if(typeof row.id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(row.id)||seen.has(row.id.toLowerCase())||
    (row.kind!=='sales_invoice'&&row.kind!=='purchase_invoice')||
-   typeof row.status!=='string'||row.status.length===0||
+   typeof row.status!=='string'||!row.status.trim()||
    (typeof row.gross_amount!=='number'&&!(
     typeof row.gross_amount==='string'&&/^-?\d+(?:\.\d+)?$/.test(row.gross_amount)
    ))||!Number.isFinite(Number(row.gross_amount))||
    (row.currency!==null&&(typeof row.currency!=='string'||!/^[A-Z]{3}$/.test(row.currency))))return null
-  for(const field of ['document_number','due_date','issue_date']){
-   if(row[field]!==null&&typeof row[field]!=='string')return null
+  if(row.document_number!==null&&typeof row.document_number!=='string')return null
+  for(const field of ['due_date','issue_date']){
+   if(row[field]!==null&&!validInvoiceDate(row[field]))return null
   }
-  seen.add(row.id)
+  seen.add(row.id.toLowerCase())
  }
  return {data,count}
 }

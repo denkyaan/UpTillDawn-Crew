@@ -102,11 +102,17 @@ async function promotionModeration(req:Request,write:Parameters<typeof promotion
  return Response.json({code:"promotion_moderation_unconfirmed",error:promotionModerationCopy[locale].unknown},
   {status:409,headers:{"Cache-Control":"private, no-store"}})
 }
-function promotionTaskReadUnavailable(request:Request){
+const promotionTaskAssignmentReadCopy={
+ nl:"De taak en deelname van deze medewerker konden niet worden gecontroleerd. Er is niets toegewezen. Probeer opnieuw.",
+ en:"Could not check the task and this crew member’s eligibility. Nothing was assigned. Try again.",
+ fr:"Impossible de vérifier la tâche et l’éligibilité de cette personne. Aucune affectation n’a été effectuée. Réessayez.",
+ de:"Die Aufgabe und die Teilnahmeberechtigung konnten nicht geprüft werden. Es wurde nichts zugewiesen. Versuche es erneut.",
+} as const
+function promotionTaskReadUnavailable(request:Request,assignment=false){
  const language=request.headers.get("cookie")?.split(";").map(x=>x.trim())
   .find(x=>x.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
  const locale=parseUiLocale(language)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
- return Response.json({code:"promotion_task_read_unconfirmed",error:promotionRestrictionRecovery[locale].verification},
+ return Response.json({code:"promotion_task_read_unconfirmed",error:assignment?promotionTaskAssignmentReadCopy[locale]:promotionRestrictionRecovery[locale].verification},
   {status:503,headers:{"Cache-Control":"private, no-store"}})
 }
 type PromotionAssignmentReply={
@@ -200,19 +206,22 @@ export async function finalOperationsActionResponse(
      break
     }
     const task=uuid(checklistFormText(fd,"task_id")),user=uuid(checklistFormText(fd,"user_id"))
-    await withRequestDeadline(6000,async signal=>{
+    const eligible=await withRequestDeadline(6000,async signal=>{
      const {data:t,error:te}=await client.from("tasks").select("id,event_id").eq("id",task)
       .retry(false).abortSignal(signal).maybeSingle()
      signal.throwIfAborted()
-     if(te||t?.id!==task||!t.event_id)throw Error("Only event promotion tasks")
+     if(te!==null)return null
+     if(t?.id!==task||!t.event_id)return false
      const [member,profile]=await Promise.all([
       client.from("event_members").select("user_id").eq("event_id",t.event_id).eq("user_id",user)
        .retry(false).abortSignal(signal).maybeSingle(),
       requestQueryOnce<{data:{id:string}|null;error:unknown}>((client.rpc("upt_admin_profiles") as unknown as {select:(columns:string)=>{eq:(column:string,value:string)=>{eq:(column:string,value:boolean)=>{maybeSingle:()=>PromiseLike<{data:{id:string}|null;error:unknown}>}}}}).select("id").eq("id",user).eq("approved",true).maybeSingle(),signal)
      ])
-     if(member.error||profile.error||member.data?.user_id!==user||profile.data?.id!==user)throw Error("Approved event member required")
-    },req.signal)
-    if(req.signal.aborted)return failure(503,"action_unavailable")
+     if(member?.error!==null||profile?.error!==null)return null
+     return member.data?.user_id===user&&profile.data?.id===user
+    },req.signal).catch(()=>null)
+    if(req.signal.aborted||eligible===null)return promotionTaskReadUnavailable(req,true)
+    if(!eligible)return failure(422,"action_failed")
     const result=await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_assign_event_promotion_task",{p_task:task,p_user:user}),undefined,false,req.signal)
     if(result==="unconfirmed")throw new TaskSaveUnconfirmed()
     if(result)throw Error("Task assignment failed")
