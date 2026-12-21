@@ -50,6 +50,13 @@ const directoryNotice={
  fr:'Certaines données du personnel sont indisponibles. Réessayez avant de traiter la demande d’une personne non identifiée.',
  de:'Einige Personaldaten konnten nicht geladen werden. Versuche es erneut, bevor du eine unbekannte Person beurteilst.',
 }
+const alertCountsOnly=process.env.UPT_OPERATIONS_ALERT_COUNTS_ONLY==='1'
+const alertCountsCopy={
+ nl:['Bezettingscijfers niet bevestigd.','Pauzeduur of grens niet bevestigd.','Tijd na het geplande einde niet bevestigd.'],
+ en:['Staffing figures not confirmed.','Break duration or limit not confirmed.','Time past scheduled end not confirmed.'],
+ fr:['Effectifs non confirmés.','Durée ou limite de pause non confirmée.','Durée après la fin prévue non confirmée.'],
+ de:['Personalzahlen nicht bestätigt.','Pausendauer oder Grenzwert nicht bestätigt.','Zeit nach dem geplanten Ende nicht bestätigt.'],
+}
 const alertsOnly=process.env.UPT_OPERATIONS_ALERTS_ONLY==='1'
 const alertsBefore=process.env.UPT_OPERATIONS_ALERTS_BEFORE==='1'
 const liveOnly=process.env.UPT_OPERATIONS_LIVE_ONLY==='1'
@@ -187,6 +194,17 @@ try{
       if(outage==='pending-hang')return
       if(outage==='pending-incomplete')return r.fulfill({status:200,json:{unexpected:true},headers})
      }
+     if(alertCountsOnly&&key==='upt_operational_alerts'){
+      const fixture={event_id:two,workplace_id:workplace,shift_id:null,user_id:null,detected_at:events[1].start_at,
+       planned_start:events[1].start_at,planned_end:events[1].end_at,active_staff:null,minimum_staff:null,observed_minutes:null,threshold_minutes:null}
+      const staffing=outage==='confirmed-counts'?{active_staff:0,minimum_staff:2}:{}
+      const durations=outage==='confirmed-counts'?{observed_minutes:72,threshold_minutes:70}:{}
+      return r.fulfill({status:200,json:[
+       {...fixture,...staffing,kind:'understaffed',id:'synthetic-staffing'},
+       {...fixture,...durations,kind:'long-break',id:'synthetic-break'},
+       {...fixture,kind:'shift-overrun',id:'synthetic-overtime'},
+      ],headers:{...headers,'content-range':'0-2/3','access-control-expose-headers':'Content-Range'}})
+     }
      if(key==='upt_operational_alerts'&&outage==='alerts-unreadable')
       return r.fulfill({status:200,json:[null],headers:{...headers,'content-range':'0-0/1','access-control-expose-headers':'Content-Range'}})
      if(key==='upt_operational_alerts'&&liveFixture&&outage!=='alerts'){
@@ -273,6 +291,25 @@ try{
     const target=origin+'/operations'+query
     const office=origin+'/portals/administration/modules/operations'+query
     const start=async path=>{await evidence?.start(page);await goto(path)}
+    if(alertCountsOnly){
+     for(const path of [target,office]){
+      outage='unknown-counts'
+      await start(path)
+      const board=page.locator('[data-operations-alerts]')
+      for(const copy of alertCountsCopy[locale])await board.getByText(copy,{exact:false}).waitFor()
+      assert.doesNotMatch(await board.innerText(),/0\s*\/\s*0|0\s*min.*70\s*min/)
+      outage='confirmed-counts'
+      await goto(path)
+      await board.getByRole('article').filter({hasText:/0\s*\/\s*2/}).waitFor()
+      await board.getByRole('article').filter({hasText:/72.*70/}).waitFor()
+      assert.equal(await board.getByText(alertCountsCopy[locale][0],{exact:true}).count(),0)
+      assert.equal(await board.getByText(alertCountsCopy[locale][1],{exact:true}).count(),0)
+      assert.equal(page.url(),path)
+      console.log(locale,mobile?'mobile':'desktop',new URL(path).pathname,'confirmed and unavailable Operations counts')
+     }
+     assert.deepEqual(changes,[])
+     return
+    }
     const checkEarly=async()=>{
      await page.clock.install()
      for(const [earlyFailure,path] of [['early-hang',target],['early-error',office],['early-null',target],['early-envelope',office],['early-invalid',target],['early-duplicate',office]]){

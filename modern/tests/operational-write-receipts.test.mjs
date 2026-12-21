@@ -404,3 +404,49 @@ test('outbox pauses on an uncertain actor reply even when old account data is at
  assert.deepEqual(calls.filter(([rpc])=>rpc==='upt_send_chat_message_operation_v2').map(([,args])=>args.p_operation),[item.id])
  assert.deepEqual(await chat.pendingText(person),[])
 })
+
+test('a late standalone session or context read cannot dispatch a queued task confirmation',async t=>{
+ const {calls,state}=fixture(t)
+ const initialSession=state.session, initialIdentity=state.identity
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  for(const name of ['session','identity']){
+   const delayed=Promise.withResolvers(), entered=Promise.withResolvers()
+   let signal
+   state.session=name==='session'?()=>{entered.resolve();return delayed.promise}:initialSession
+   state.identity=name==='identity'?()=>({
+    retry(enabled){assert.equal(enabled,false);return this},
+    abortSignal(value){signal=value;return this},
+    then(resolve,reject){entered.resolve();return delayed.promise.then(resolve,reject)},
+   }):initialIdentity
+   state.ack={data:assignment,error:null}
+   calls.length=0
+   const complete=assert.rejects(writes.confirmOwnTask(assignment),/authorization_unavailable/)
+   await entered.promise
+   t.mock.timers.tick(3500)
+   await complete
+   if(name==='identity')assert.equal(signal.aborted,true)
+   delayed.resolve(name==='session'?initialSession:initialIdentity)
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(calls,name==='session'?[['session']]:[['session'],['upt_current_session_context',undefined]])
+  }
+  state.session=initialSession;state.identity=initialIdentity;calls.length=0
+  await writes.confirmOwnTask(assignment)
+  assert.deepEqual(calls,[['session'],['upt_current_session_context',undefined],['upt_confirm_task_assignment',{p_assignment:assignment}]])
+ }finally{t.mock.timers.reset()}
+})
+
+test('normal task transitions accept a differently cased UUID but never accept an incomplete or contradictory state',async t=>{
+ const {state,calls}=fixture(t)
+ const id='10ab0000-0000-4000-8000-000000000005'
+ for(const status of ['NOT STARTED','IN PROGRESS','COMPLETED']){
+  calls.length=0;state.ack={data:id.toUpperCase(),error:null}
+  await writes.updateOwnTaskStatus(id,status)
+  assert.deepEqual(calls.at(-1),['upt_update_task_status',{p_assignment:id,p_status:status}])
+ }
+ for(const receipt of [{data:id,error:{message:'Offline'}},{data:42,error:null},{data:responseId,error:null}]){
+  calls.length=0;state.ack=receipt
+  await assert.rejects(writes.updateOwnTaskStatus(id,'COMPLETED'),/task_status_rejected/)
+  assert.equal(calls.filter(([key])=>key==='upt_update_task_status').length,1)
+ }
+})

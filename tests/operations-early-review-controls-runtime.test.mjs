@@ -689,3 +689,64 @@ test('Original driver stop recovery keeps the exact attempt when refresh tempora
   assert.deepEqual(calls.map(([name])=>name),['upt_stop_driving','upt_driver_set_trip_status'])
  }))
 })
+
+test('live Operations alerts keep report, follow-up, and workplace links in the signed workspace',()=>{
+ const shift={id:'fixture-shift',event_id:'event',workplace_id:'bar',user_id:'crew',scheduled_start:'2030-01-03T19:00:00Z'}
+ const base={event_id:shift.event_id,workplace_id:shift.workplace_id,user_id:shift.user_id,shift_id:shift.id,planned_start:shift.scheduled_start,planned_end:'2030-01-03T23:00:00Z'}
+ const kinds=['responsible-missing','briefing-unread','inventory-low','checklist-overdue','understaffed','late-check-in','no-show','shift-overrun','missing-checkout','long-break']
+ const alerts=kinds.map((kind,index)=>({...base,kind,id:'alert-'+index}))
+ alerts[4]={...alerts[4],workplace_id:'unlisted',active_staff:null,minimum_staff:null}
+ alerts[9]={...alerts[9],user_id:'without-directory-entry',observed_minutes:72,threshold_minutes:70}
+ const start={...base,id:'start',status:'pending',reviewer_kind:'responsible',remote:true,early_reason:'Soundcheck',requested_at:base.planned_start}
+ const stop={...start,id:'stop',status:'pending',reviewer_kind:'admin',requested_at:base.planned_end}
+ const scope={userId:'manager',isAdmin:true,manager:true,personalWork:false,summary:null,summaryAsOf:0,
+  activeSession:null,activeBreak:null,timeReviews:[],crewDirectory:[{id:'crew',full_name:'Crew fixture',phone_number:'+32000000000'}],
+  shifts:[],events:[],workplaces:[{id:'bar',name:'Bar fixture'}],checkins:[start],checkouts:[stop],
+  operationalAlerts:alerts,liveSessions:[{session_id:'paused',user_id:'crew',workplace_name:'Bar fixture',started_at:base.planned_start},
+   {session_id:'working',user_id:'unknown',workplace_name:null,started_at:base.planned_start}],
+  liveBreaks:[{work_session_id:'paused',ended_at:null},{work_session_id:'working',ended_at:base.planned_end}]}
+ const {draw,state}=componentState()
+ globalThis[slot]={hooks:{state},router:{},db:null}
+ const strings=element=>Array.isArray(element)?element.map(strings).join(' '):
+  typeof element==='string'||typeof element==='number'?String(element):element?.props?strings(element.props.children):''
+ const view=options=>draw([],Operations,{...scope,...options})
+ const nodes=(tree,key)=>walk(tree,element=>Object.hasOwn(element.props,key))
+ const links=tree=>nodes(tree,'href').map(item=>item.props.href)
+ const cards=tree=>nodes(tree,'alert').map(({type,props})=>[props.alert.kind,draw([],type,props)])
+ try{
+  for(const [workspace,prefix] of [['crew',''],['administration','/portals/administration/modules']]){
+   const page=view({workspace,focusKind:'inventory-low'})
+   const list=cards(page)
+   assert.equal(list[0][0],'inventory-low')
+   const byKind=new Map(list)
+   assert.equal(byKind.get('inventory-low').props['data-focus-match'],'true')
+   for(const [kind,dest] of [['responsible-missing','workplaces'],['briefing-unread','briefings'],['inventory-low','inventory'],['checklist-overdue','briefings']])
+    assert.deepEqual(links(byKind.get(kind)),[prefix+'/'+dest+'?event=event&focus='+kind+'&workplace=bar&user=crew'])
+   assert.match(strings(byKind.get('understaffed')),/Bezettingscijfers niet bevestigd.*ONDERBEZET/)
+   assert.doesNotMatch(strings(byKind.get('understaffed')),/0\s*\/\s*0/)
+   const staffing=alerts.map(row=>row.kind==='understaffed'?{...row,active_staff:0,minimum_staff:2}:row)
+   assert.match(strings(new Map(cards(view({operationalAlerts:staffing}))).get('understaffed')),/0\s*\/\s*2/)
+   for(const kind of ['late-check-in','no-show'])assert.ok(links(byKind.get(kind)).includes('#operations-approval-start'))
+   for(const kind of ['shift-overrun','missing-checkout'])assert.ok(links(byKind.get(kind)).includes('#operations-approval-stop'))
+   assert.match(strings(byKind.get('long-break')),/Pauze gebruikt: 72 min/)
+   const unknownBreak=alerts.map(row=>row.kind==='long-break'?{...row,observed_minutes:null,threshold_minutes:null}:row)
+   assert.match(strings(new Map(cards(view({operationalAlerts:unknownBreak}))).get('long-break')),/Pauzeduur of grens niet bevestigd/)
+   assert.deepEqual(links(byKind.get('long-break')),[])
+   assert.deepEqual(nodes(page,'data-live-activity').map(x=>x.props['data-live-activity']),['break','work'])
+   assert.equal(nodes(page,'data-live-count').length,1)
+  }
+  const limited=view({isAdmin:false,focusUserId:'crew',pendingApprovalsHaveMore:{in:false,out:true},liveBreaks:null})
+  const limitedCards=new Map(cards(limited))
+  assert.equal(limitedCards.get('missing-checkout').props['data-focus-match'],'true')
+  assert.match(strings(limitedCards.get('missing-checkout')),/Niet alle aanvragen zijn geladen/)
+  assert.doesNotMatch(strings(limitedCards.get('missing-checkout')),/zonder stopaanvraag/)
+  assert.ok(!links(limitedCards.get('missing-checkout')).includes('#operations-approval-stop'))
+  assert.equal(nodes(limited,'data-live-activity').length,0,'Unknown break data must not display an affirmative status')
+  const complete=new Map(cards(view({checkouts:[],focusWorkplaceId:'bar',liveSessions:[]})))
+  assert.match(strings(complete.get('shift-overrun')),/zonder stopaanvraag/)
+  const unknown=view({pendingApprovalsUnavailable:true,liveSessions:null,liveBreaks:null})
+  assert.match(strings(new Map(cards(unknown)).get('no-show')),/De aanvraagstatus is niet beschikbaar/)
+  assert.equal(nodes(unknown,'data-live-count').length,0,'Unavailable roster must not show zero workers')
+  assert.equal(nodes(view({liveSessions:[]}),'data-live-empty').length,1,'Confirmed zero is distinct from unavailable')
+ }finally{delete globalThis[slot]}
+})
