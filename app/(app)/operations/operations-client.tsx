@@ -17,6 +17,7 @@ import {operationalWriteOutcome} from '@/lib/crew-operational-write-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {operationalClock} from '@/lib/events/operational-clock'
 import {parseBrusselsRosterTime,RosterTimeError,type BrusselsClockOccurrence} from '@/lib/administration/roster-local-time'
+import {postgresJsonTimestamp,samePostgresJsonTimestamp} from '@/lib/postgres-json-timestamp'
 class DriverLocationUnavailable extends Error{}
 const driverLocationMessage={
  nl:'Gps-locatie niet beschikbaar. Controleer je locatiemachtiging en probeer opnieuw.',
@@ -270,14 +271,14 @@ function EarlyReviewControls({review,name,locale,held}:{review:Tables<'time_revi
    const {data,error}=await withRequestDeadline(8000,signal=>s.from('time_review_requests')
     .select('id,user_id,shift_id,work_session_id,requested_start,scheduled_start,status,adjusted_start')
     .eq('id',review.id).abortSignal(signal).maybeSingle())
-   if(error||!data||data.id!==review.id||data.user_id!==review.user_id||data.shift_id!==review.shift_id||
+   if(error!==null||!data||data.id!==review.id||data.user_id!==review.user_id||data.shift_id!==review.shift_id||
     data.work_session_id!==review.work_session_id||
-    Date.parse(data.requested_start)!==Date.parse(review.requested_start)||
-    Date.parse(data.scheduled_start)!==Date.parse(review.scheduled_start))throw new Error()
+    !samePostgresJsonTimestamp(data.requested_start,review.requested_start)||
+    !samePostgresJsonTimestamp(data.scheduled_start,review.scheduled_start))throw new Error()
    if(data.status==='pending'&&data.adjusted_start===null){
     setOutcome('ready');setMessage(t.pending)
    }else if((data.status==='approved'&&data.adjusted_start===null)||
-    (data.status==='adjusted'&&data.adjusted_start&&Number.isFinite(Date.parse(data.adjusted_start)))){
+    (data.status==='adjusted'&&postgresJsonTimestamp(data.adjusted_start)!==null)){
     setOutcome('closed');setMessage(t.processed)
    }else throw new Error()
   }catch{setMessage(t.unavailable)}

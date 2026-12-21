@@ -59,6 +59,7 @@ import { createClient } from "@/lib/supabase/crew-server"
 import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access"
 import { currentPortalAssignments } from "@/lib/portal-access-server"
 import {administrationWorkspaceIntro} from "@/lib/administration/workspace-copy"
+import {canPrefillAdministrationDraft} from '@/lib/administration/event-draft-observation'
 import {selectedAdministrationDraft} from '@/lib/administration/event-draft-return'
 import {confirmedDraftReturn} from '@/lib/administration/event-draft-receipt'
 import {unavailableDocumentEvent} from '@/lib/administration/document-event-scope-copy'
@@ -418,20 +419,21 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const eventColumns='id,name,status,start_at,end_at,venue,address,latitude,longitude,created_by'
  const eventReadFailure={data:null,error:true} as const
  const eventRows=slug==="events"?await withRequestDeadline(3400,signal=>supabase.from("events").select(eventColumns)
-  .order("start_at",{ascending:false}).limit(50).retry(false).abortSignal(signal)).catch(()=>eventReadFailure):null
- const confirmedEventRows=!eventRows?.error&&Array.isArray(eventRows?.data)&&eventRows.data.every(item=>eventArtistId(item?.id)&&typeof item?.name==='string')
-  ?eventRows.data:null
+  .order("start_at",{ascending:false,nullsFirst:false}).order("id").limit(50).retry(false).abortSignal(signal)).catch(()=>eventReadFailure):null
+ const confirmedEventRows=confirmedEventSummary(eventRows)
  const draftId=slug==='events'?selectedAdministrationDraft(requestedDraft):null
- const mayEditDraft=(event:{id:string;status:string;created_by:string|null})=>eventArtistId(event.id)===draftId&&event.status==='draft'
+ const mayEditDraft=(event:{status:string;created_by:string|null})=>event.status==='draft'
   &&(event.created_by===current.id||current.isOwner||current.realIsAdmin)
- const listedDraft=confirmedEventRows?.find(mayEditDraft)
+ const listedDraft=confirmedEventRows?.find(event=>eventArtistId(event.id)===draftId&&mayEditDraft(event)&&canPrefillAdministrationDraft(event))
  const olderDraft=draftId&&!listedDraft?await withRequestDeadline(3400,signal=>{
   const request=supabase.from('events').select(eventColumns).eq('id',draftId).eq('status','draft')
   return (current.isOwner||current.realIsAdmin?request:request.eq('created_by',current.id))
    .retry(false).abortSignal(signal).maybeSingle()
  }).catch(()=>eventReadFailure):null
- const exactDraft=!olderDraft?.error&&olderDraft?.data&&mayEditDraft(olderDraft.data)&&typeof olderDraft.data.name==='string'?olderDraft.data:null
- const draftReadUnavailable=Boolean(olderDraft&&(olderDraft.error||(olderDraft.data!==null&&!exactDraft)))
+ const exactDraft=olderDraft?.error===null&&olderDraft.data&&eventArtistId(olderDraft.data.id)===draftId&&
+  mayEditDraft(olderDraft.data)&&canPrefillAdministrationDraft(olderDraft.data)?olderDraft.data:null
+ const draftReadUnavailable=Boolean(olderDraft&&(olderDraft.error!==null||(olderDraft.data!==null&&!exactDraft)))
+ const draftReadUnavailableLabel=({nl:"Het gekozen concept kon niet worden geladen.",fr:"Impossible de charger le brouillon sélectionné.",en:"Unable to load the selected draft.",de:"Der gewählte Entwurf konnte nicht geladen werden."} as const)
  const selectedDraft=listedDraft??exactDraft
  const registerEvents=[...(selectedDraft?[selectedDraft]:[]),...(confirmedEventRows??[]).filter(event=>event.id!==selectedDraft?.id)]
  const notificationPageNumber=listPage(notificationPage,99999)
@@ -651,13 +653,13 @@ export default async function AdministrationModulePage({params,searchParams,admi
    </details>
    <h2 className="text-lg font-semibold">{({nl:"Evenementenregister",fr:"Registre des événements",en:"Event register",de:"Veranstaltungsregister"} as const)[locale]}</h2>
    {confirmedEventRows===null&&<div className="mt-3 space-y-2" data-no-translate><p role="alert" className="text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p><a href="" className="font-semibold">{readRetryLabel}</a></div>}
-   {draftReadUnavailable&&confirmedEventRows!==null&&<div className="mt-3 space-y-2" data-no-translate><p role="alert" data-draft-read-unavailable className="text-sm text-muted-foreground">{({nl:"Het gekozen concept kon niet worden geladen.",fr:"Impossible de charger le brouillon sélectionné.",en:"Unable to load the selected draft.",de:"Der gewählte Entwurf konnte nicht geladen werden."} as const)[locale]}</p><a href="" className="font-semibold">{readRetryLabel}</a></div>}
+   {draftReadUnavailable&&confirmedEventRows!==null&&<div className="mt-3 space-y-2" data-no-translate><p role="alert" data-draft-read-unavailable className="text-sm text-muted-foreground">{draftReadUnavailableLabel[locale]}</p><a href="" className="font-semibold">{readRetryLabel}</a></div>}
    {requestedDraft&&!selectedDraft&&!draftReadUnavailable&&<p role="status" className="mt-3 text-sm text-muted-foreground">{({nl:"Dit concept is niet beschikbaar. Probeer opnieuw of open een concept uit het register.",fr:"Ce brouillon est indisponible. Réessayez ou ouvrez un brouillon du registre.",en:"This draft is unavailable. Try again or open a draft in the register.",de:"Dieser Entwurf ist nicht verfügbar. Versuche es erneut oder öffne einen Entwurf im Register."} as const)[locale]}</p>}
    {registerEvents.length?<ul className="mt-3 divide-y">{registerEvents.map(item=><li key={item.id} className="space-y-2 py-3 text-sm">
      <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></div>
      <p className="text-xs text-muted-foreground">{item.venue||"—"} · {operationalClock(item.start_at,locale)}</p>
      {canUseAdminTools&&<Link prefetch={false} href={eventCommandPath('administration',item.id)} className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Dossier en checklist',fr:'Dossier et liste de contrôle',en:'Event dossier and checklist',de:'Veranstaltungsakte und Checkliste'} as const)[locale]}</Link>}
-     {item.status==="draft"&&(item.created_by===current.id||current.isOwner||current.realIsAdmin)&&<details className="rounded-lg border p-3" open={item.id===selectedDraft?.id?true:undefined}>
+     {mayEditDraft(item)&&canPrefillAdministrationDraft(item)&&<details className="rounded-lg border p-3" open={item.id===selectedDraft?.id?true:undefined}>
       <summary className="cursor-pointer font-semibold text-violet-400">{({nl:"Concept aanpassen",fr:"Modifier le brouillon",en:"Edit draft",de:"Entwurf bearbeiten"} as const)[locale]}</summary>
       <form action={saveAdministrationEventDraft} className="mt-3 grid gap-3 sm:grid-cols-2">
        <input type="hidden" name="event_id" value={item.id}/>
@@ -668,6 +670,10 @@ export default async function AdministrationModulePage({params,searchParams,admi
        <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 font-bold text-white sm:col-span-2">{({nl:"Wijzigingen opslaan",fr:"Enregistrer",en:"Save changes",de:"Änderungen speichern"} as const)[locale]}</button>
       </form>
      </details>}
+     {mayEditDraft(item)&&!canPrefillAdministrationDraft(item)&&item.id!==draftId&&<div data-no-translate className="space-y-1">
+      <p role="alert">{draftReadUnavailableLabel[locale]}</p>
+      <Link prefetch={false} href={'?draft='+item.id} className="font-semibold underline">{readRetryLabel}</Link>
+     </div>}
      {canUseAdminTools&&<Link prefetch={false} href={eventManagementPath('administration',item.id)} data-qa-control="office-event-row" data-office-event-state={item.status==='archived'?'archived':'active'} className="inline-block text-xs font-semibold text-violet-400">{({nl:"Evenement beheren",fr:"Gérer l’événement",en:"Manage event",de:"Veranstaltung verwalten"} as const)[locale]}</Link>}
     </li>)}</ul>:confirmedEventRows!==null&&!draftReadUnavailable?<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>:null}
   </section>}

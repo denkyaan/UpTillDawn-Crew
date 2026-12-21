@@ -25,11 +25,16 @@ const mocks={
     const base=window.review;
     if(window.readMode==='stall')return new Promise(()=>{});
     if(window.readMode==='fail')return Promise.resolve({data:null,error:{message:'Fixture internal data'}});
-    if(window.readMode==='other')return Promise.resolve({data:{...base,shift_id:'wrong-shift'}});
-    if(window.readMode==='malformed')return Promise.resolve({data:{...base,status:'adjusted',adjusted_start:'invalid'}});
-    if(window.readMode==='approved')return Promise.resolve({data:{...base,status:'approved'}});
-    if(window.readMode==='adjusted')return Promise.resolve({data:{...base,status:'adjusted',adjusted_start:'2026-12-05T05:30:00Z'}});
-    return Promise.resolve({data:base});
+    if(window.readMode==='other')return Promise.resolve({data:{...base,shift_id:'wrong-shift'},error:null});
+    if(window.readMode==='changed-request')return Promise.resolve({data:{...base,requested_start:'2026-12-05T05:10:00.001002Z'},error:null});
+    if(window.readMode==='changed-schedule')return Promise.resolve({data:{...base,scheduled_start:'2026-12-05T06:00:00.001002Z'},error:null});
+    if(window.readMode==='partial')return Promise.resolve({data:base});
+    if(window.readMode==='invalid-calendar')return Promise.resolve({data:{...base,status:'adjusted',adjusted_start:'2026-02-31T12:00:00Z'},error:null});
+    if(window.readMode==='same-instant')return Promise.resolve({data:{...base,requested_start:'2026-12-05T06:10:00.001001+01:00'},error:null});
+    if(window.readMode==='malformed')return Promise.resolve({data:{...base,status:'adjusted',adjusted_start:'invalid'},error:null});
+    if(window.readMode==='approved')return Promise.resolve({data:{...base,status:'approved'},error:null});
+    if(window.readMode==='adjusted')return Promise.resolve({data:{...base,status:'adjusted',adjusted_start:'2026-12-05T05:30:00Z'},error:null});
+    return Promise.resolve({data:base,error:null});
    }}}}
  }`,
 }
@@ -38,7 +43,7 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
  import {createRoot} from 'react-dom/client'
  import Operations from './app/(app)/operations/operations-client'
  const shift={id:'shift-fixture',event_id:'event-fixture',workplace_id:'place-fixture',role_name:'Bar',scheduled_start:'2026-12-19T23:30:00Z',scheduled_end:'2026-12-20T03:30:00Z'}
- const review={id:'review-fixture',requested_start:'2026-12-05T05:10:00Z',scheduled_start:'2026-12-05T06:00:00Z',reason:'Soundcheck',user_id:'fixture-worker',shift_id:shift.id,work_session_id:'session-fixture',status:'pending',adjusted_start:null}
+ const review={id:'review-fixture',requested_start:'2026-12-05T05:10:00.001001Z',scheduled_start:'2026-12-05T06:00:00.001001Z',reason:'Soundcheck',user_id:'fixture-worker',shift_id:shift.id,work_session_id:'session-fixture',status:'pending',adjusted_start:null}
  window.review=review
  createRoot(document.querySelector('main')).render(<Operations userId="admin" manager={false} personalWork={true}
   isAdmin summaryAsOf={Date.now()} activeBreak={null} checkins={[]} checkouts={[]} shifts={[shift]} workplaces={[{id:'place-fixture',event_id:'event-fixture',name:'Fixture Bar'}]} events={[{id:'event-fixture',name:'Fictional Venue'}]}
@@ -83,8 +88,8 @@ try{
    const hint=area.locator('p[id="early-review-time-review-fixture"]')
    assert.equal(await date.getAttribute('aria-describedby'),await hint.getAttribute('id'))
    assert.match(await hint.textContent(),/Belgi|belge/i)
-   const asked=area.locator('time[datetime="2026-12-05T05:10:00Z"]')
-   const planned=area.locator('time[datetime="2026-12-05T06:00:00Z"]')
+   const asked=area.locator('time[datetime="2026-12-05T05:10:00.001001Z"]')
+   const planned=area.locator('time[datetime="2026-12-05T06:00:00.001001Z"]')
    assert.match(await asked.textContent(),/06:10:00/)
    assert.match(await planned.textContent(),/07:00:00/)
    const personal=page.locator('article').filter({hasText:'Fictional Venue'})
@@ -105,19 +110,22 @@ try{
    await page.waitForFunction(()=>window.reads.length===1)
    await page.clock.fastForward(9000)
    await msg.filter({hasText:unavailable}).waitFor()
-   for(const readMode of ['fail','other','malformed']){
+   for(const readMode of ['fail','other','malformed','changed-request','changed-schedule','partial','invalid-calendar']){
     await page.evaluate(mode=>window.readMode=mode,readMode)
     await tap(checkStatus)
-    await msg.filter({hasText:unavailable}).waitFor()
+    await page.waitForFunction(({check,approval})=>[...document.querySelectorAll('[data-early-start-reviews] button')].some(
+     button=>[check,approval].includes(button.textContent)&&!button.disabled
+    ),{check,approval})
+    assert.match(await msg.innerText(),new RegExp(unavailable))
     assert.equal(await approve.isDisabled(),true)
    }
-   await page.evaluate(()=>window.readMode='pending')
+   await page.evaluate(()=>window.readMode='same-instant')
    await tap(checkStatus)
    await msg.filter({hasText:pending}).waitFor()
    assert.equal(await adjust.isEnabled(),true)
    assert.equal(await date.inputValue(),'2026-12-05T06:20')
    assert.equal(await page.evaluate(()=>window.calls.length),1)
-   assert.deepEqual(await page.evaluate(()=>window.reads),Array(5).fill({table:'time_review_requests',field:'id',id:'review-fixture'}))
+   assert.deepEqual(await page.evaluate(()=>window.reads),Array(9).fill({table:'time_review_requests',field:'id',id:'review-fixture'}))
    await page.evaluate(()=>window.mode='denied')
    await tap(approve)
    await msg.filter({hasText:invalid}).waitFor()

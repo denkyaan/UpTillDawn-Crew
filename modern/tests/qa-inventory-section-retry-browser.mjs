@@ -60,16 +60,37 @@ try{
      key==='events'?(readMode==='missing-event'?[]:[{id:event,name:'Fixture event',status:'published'},...(includeSecond&&readMode!=='partial-event'?[{id:secondEvent,name:'Fixture second event',status:'published'}]:[])]):
      key==='workplaces'?[{id:workplace,event_id:event,name:'Fixture event workplace',is_active:true},...(includeSecond?[{id:secondWorkplace,event_id:secondEvent,name:'Fixture second workplace',is_active:true}]:[])]:
      key==='inventory_items'&&loc.searchParams.get('select')?.includes('asset_code')?
-       readMode==='malformed-materials'?[null]:[{id:'693ee24d-b568-4733-adc1-abdc6488adac',workplace_id:workplace,name:'Fixture material',category:'Test',total_quantity:3,available_quantity:3,issued_quantity:0,damaged_quantity:0,missing_quantity:0,item_kind:'consumable'}]:
+       readMode==='malformed-materials'?[null]:[{id:'693ee24d-b568-4733-adc1-abdc6488adac',workplace_id:workplace,name:'Fixture material',category:'Test',total_quantity:3,available_quantity:readMode==='balanced-zero'?0:3,issued_quantity:readMode==='contradictory-materials'?2:readMode==='balanced-zero'?1:0,damaged_quantity:readMode==='balanced-zero'?1:0,missing_quantity:readMode==='balanced-zero'?1:0,item_kind:'consumable'}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(value))value=value[0]??null
     return r.fulfill({json:value,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(22000)
+   if(process.env.UPT_STOCK_BALANCE_MODE)readMode='contradictory-materials'
    await page.goto(target,{waitUntil:'domcontentloaded'})
    const retryWorkplace=page.locator('[data-inventory-read-retry="workplaces"]')
    const retryMaterial=page.locator('[data-inventory-read-retry="materials"]')
    const workplaceHeading=page.getByRole('heading',{name:'Fixture event workplace',exact:true})
+   if(process.env.UPT_STOCK_BALANCE_MODE){
+    const material=page.getByText('Fixture material',{exact:true})
+    if(process.env.UPT_STOCK_BALANCE_MODE==='before'){
+     await material.first().waitFor()
+     assert.equal(await retryMaterial.count(),0)
+     console.log('RED contradictory inventory displayed as verified',locale,mobile?'mobile':'desktop')
+    }else{
+     await retryMaterial.getByRole('status').waitFor()
+     assert.equal(await workplaceHeading.count(),1)
+     assert.equal(await material.count(),0)
+     readMode='balanced-zero'
+     await retryMaterial.getByRole('link',{name:retryReadCopy[locale],exact:true}).click()
+     await material.first().waitFor()
+     assert.equal(page.url(),target)
+     assert.equal(await retryMaterial.count(),0)
+     assert.equal(unexpectedActions,0)
+     console.log('PASS contradictory stock stopped; verified zero available shown after same-route retry',locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    await retryWorkplace.getByRole('status').waitFor()
    assert.equal(await page.getByText(emptyWorkplace[locale],{exact:false}).count(),0)
    assert.equal(await workplaceHeading.count(),0)

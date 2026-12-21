@@ -12,7 +12,7 @@ const shared=new URL('app/(app)/portals/administration/modules/[slug]/page.tsx',
 const officeDocs=new URL('app/(app)/portals/administration/modules/documents/page.tsx',root).href
 const officeInventory=new URL('app/(app)/portals/administration/modules/inventory/page.tsx',root).href
 const officeAutomations=new URL('app/(app)/portals/administration/modules/automations/page.tsx',root).href
-const officeEventModules=Object.fromEntries(['marketing','permits','ticketing'].map(name=>['office-'+name,new URL('app/(app)/portals/administration/modules/'+name+'/page.tsx',root).href]))
+const officeEventModules=Object.fromEntries(['marketing','permits','ticketing','events'].map(name=>['office-'+name,new URL('app/(app)/portals/administration/modules/'+name+'/page.tsx',root).href]))
 const choiceRetry=new URL('components/administration/event-choice-read-failure.tsx',root).href
 const observed=new Set([shared,officeDocs,officeInventory,officeAutomations,choiceRetry,...Object.values(wrappers),...Object.values(officeEventModules)])
 const state='globalThis[Symbol.for("upt.admin.module.entry.fixture")]'
@@ -22,6 +22,8 @@ const standIn=(component,markup)=>'import {jsx} from '+react+';export function '
 const defaultStandIn=(name,markup)=>standIn(name,markup)+';export default '+name
 const ticketStandIn=(name,kind)=>defaultStandIn(name,'return jsx("output",{'+JSON.stringify('data-ticket-'+kind)+':props.events.map(row=>row.id).join("|")})')
 const mocks={
+ '@/components/administration/office-admin-operation':standIn('OfficeAdminOperation','return jsx("output",{"data-workspace":props.back})'),
+ '@/components/events/geoapify-place-fields':standIn('GeoapifyPlaceFields','return jsx("output",{"data-fixture-draft-address":props.defaultAddress,"data-fixture-draft-latitude":props.defaultLatitude})'),
  '@/components/administration/provider-mapping-manager':ticketStandIn('ProviderMappingManager','map'),
  '@/components/administration/ticket-import-preview':ticketStandIn('TicketImportPreview','import'),
  '@/components/administration/mapped-ticket-import-preview':ticketStandIn('MappedTicketImportPreview','mapped-import'),
@@ -138,7 +140,7 @@ async function render(name,locale='en',params={},overrides={}){
  },rpc(table){return this.from(table)}}
  globalThis[slot]={locale,actor:office,booking,db}
  try {
-  const view=await pages[name].default({searchParams:Promise.resolve(params)})
+  const view=await pages[name].default(params===null?{}:{searchParams:Promise.resolve(params)})
   return {html:renderToStaticMarkup(view),reads}
  }finally{delete globalThis[slot]}
 }
@@ -496,5 +498,61 @@ test('ticketing keeps its independent sales read but never enables pickers from 
   }
   assert.match(valid.html,/Configured event 50</)
   assert.doesNotMatch(valid.html,/Configured event 51</)
+ }
+})
+
+test('Administration event drafts preserve ordinary pending edits without trusting partial location fields',async()=>{
+ const labels={
+  nl:['Het gekozen concept kon niet worden geladen.','Dit concept is niet beschikbaar.','Geen evenementen gevonden.'],
+  fr:['Impossible de charger le brouillon sélectionné.','Ce brouillon est indisponible.','Aucun événement.'],
+  en:['Unable to load the selected draft.','This draft is unavailable.','No events found.'],
+  de:['Der gewählte Entwurf konnte nicht geladen werden.','Dieser Entwurf ist nicht verfügbar.','Keine Veranstaltungen gefunden.'],
+ }
+ const pending={...eventRow,id:id(81),name:'Fixture draft',status:'draft',created_by:actor,end_at:'2030-01-03T22:00:00Z',
+  venue:'Fixture Hall',address:'Fixture street 15',latitude:0,longitude:10}
+ const other={...pending,id:id(82),status:'published',name:'Fixture other event'}
+ const {address:unsentAddress,...partial}=pending
+ assert.ok(unsentAddress)
+ const management=await render('office-events','en',{view:'management'})
+ assert.match(management.html,/data-workspace="events"/)
+ assert.deepEqual(management.reads,[])
+ const register=await render('office-events','en',null,{events:ack([pending])})
+ assert.match(register.html,/name="event_id"/)
+ for(const [locale,[unavailable,missing,empty]] of Object.entries(labels)){
+  const fields={draft:pending.id}
+  const bad=await render('office-events',locale,fields,{events:ack([partial,other]),'events:exact':ack(partial)})
+  assert.ok(bad.html.includes(unavailable),locale)
+  assert.match(bad.html,/href=""/)
+  assert.match(bad.html,/Fixture other event/)
+  assert.doesNotMatch(bad.html,/name="event_id"|data-fixture-draft-address=/)
+  const notSelected=await render('office-events',locale,{create:'1'},{events:ack([partial,other])})
+  assert.match(notSelected.html,new RegExp('href="\\?draft='+pending.id))
+  assert.doesNotMatch(notSelected.html,/name="event_id"/)
+  assert.match(notSelected.html,/id="administration-event-draft" open=""/)
+  const recovered=await render('office-events',locale,fields,{events:ack([partial,other]),'events:exact':ack(pending)})
+  assert.match(recovered.html,/data-fixture-draft-address="Fixture street 15" data-fixture-draft-latitude="0"/)
+  assert.match(recovered.html,/name="event_id"/)
+  assert.equal((recovered.html.match(/Fixture draft<\/span>/g)||[]).length,1)
+  assert.deepEqual(recovered.reads.map(read=>read.key),['events','events:exact'])
+  for(const exact of [failed,{data:pending},{data:null},ack({...pending,latitude:null}),
+   ack({...pending,start_at:'2030-02-30T00:00:00Z'}),ack({...pending,id:id(83)})]){
+   const noWrite=await render('office-events',locale,fields,{events:ack([other]),'events:exact':exact})
+   assert.ok(noWrite.html.includes(unavailable),locale)
+   assert.match(noWrite.html,/Fixture other event/)
+   assert.doesNotMatch(noWrite.html,/name="event_id"/)
+  }
+  const exactMissing=await render('office-events',locale,fields,{events:ack([]),'events:exact':ack(null)})
+  assert.ok(exactMissing.html.includes(missing),locale)
+  assert.ok(exactMissing.html.includes(empty),locale)
+  assert.doesNotMatch(exactMissing.html,/href=""/)
+  const locationCleared={...pending,venue:null,address:null,latitude:null,longitude:null}
+  const listed=await render('office-events',locale,fields,{events:ack([locationCleared])})
+  assert.deepEqual(listed.reads.map(read=>read.key),['events'])
+  assert.match(listed.html,/name="event_id"/)
+  assert.doesNotMatch(listed.html,/href=""/)
+  const readUnavailable=await render('office-events',locale,fields,{events:failed,'events:exact':ack(pending)})
+  assert.match(readUnavailable.html,/href=""/)
+  assert.match(readUnavailable.html,/name="event_id"/)
+  assert.doesNotMatch(readUnavailable.html,/Fixture other event/)
  }
 })

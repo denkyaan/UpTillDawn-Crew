@@ -35,3 +35,18 @@ test('stock needs complete scoped rows; verified zero and an empty collection st
  assert.equal(confirmInventoryMaterialRows([material,material],['bar']),null)
  assert.equal(confirmInventoryMaterialRows(null,['bar']),null)
 })
+
+test('stock reconciles all four buckets with the exact total rather than showing contradictory balances',()=>{
+ assert.deepEqual(confirmInventoryMaterialRows([material],['bar']),[material])
+ assert.deepEqual(confirmInventoryMaterialRows([{...material,total_quantity:0,available_quantity:0,
+  issued_quantity:0,damaged_quantity:0,missing_quantity:0}],['bar'])?.map(row=>row.total_quantity),[0])
+ for(const row of [
+  {...material,total_quantity:3},
+  {...material,total_quantity:5},
+  {...material,available_quantity:1},
+  {...material,issued_quantity:0},
+  {...material,damaged_quantity:2},
+  {...material,missing_quantity:0},
+  {...material,total_quantity:Number.MAX_SAFE_INTEGER,available_quantity:Number.MAX_SAFE_INTEGER},
+ ])assert.equal(confirmInventoryMaterialRows([material,{...row,id:'second'}],['bar']),null)
+})

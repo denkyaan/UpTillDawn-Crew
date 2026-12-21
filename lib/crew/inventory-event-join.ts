@@ -32,7 +32,8 @@ export function confirmInventoryMaterialRows(value:unknown,workplaceIds:readonly
   if(!row||typeof row.id!=='string'||!row.id||ids.has(row.id)||typeof row.workplace_id!=='string'||!scope.has(row.workplace_id)||
    typeof row.name!=='string'||(row.item_kind!=='asset'&&row.item_kind!=='consumable')||
    ![row.total_quantity,row.available_quantity,row.issued_quantity,row.damaged_quantity,row.missing_quantity]
-    .every(quantity=>Number.isSafeInteger(quantity)&&quantity>=0))return null
+    .every(quantity=>Number.isSafeInteger(quantity)&&quantity>=0)||
+   row.total_quantity!==row.available_quantity+row.issued_quantity+row.damaged_quantity+row.missing_quantity)return null
   ids.add(row.id)
  }
  return value
