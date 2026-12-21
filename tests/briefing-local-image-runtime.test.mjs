@@ -776,3 +776,29 @@ test('both text and Office briefing previews declare when operational instructio
   assert.equal(await input.arrayBuffer().then(data=>data.byteLength),input.size)
  }
 })
+
+test('mislabelled mobile photo exports fail with the standard format error before decoder or OCR',async t=>{
+ const {calls}=browserFixture(t)
+ for(const [locale,declared,bytes] of [
+  ['nl','image/webp',jpeg],
+  ['fr','',png],
+  ['en','application/octet-stream',[82,73,70,70,4,0,0,0,255,216,255,224]],
+  ['de','image/webp',[82,73,70,70,4,0,0,0]],
+ ]){
+  await assert.rejects(importBriefingLocally(file('crew.webp',declared,bytes),locale),{message:'Invalid image signature'})
+ }
+ assert.deepEqual(calls,[])
+})
+
+test('compressed Office briefings keep good media after an unreadable optional photo',async()=>{
+ const type='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+ const archive=new Zip().file('word/document.xml','<w:document><w:p><w:r><w:t>Collect radios at the entrance</w:t></w:r></w:p></w:document>')
+  .file('word/media/photo1.webp',Buffer.from(jpeg))
+  .file('word/media/photo2.webp',Buffer.from(webp))
+  .file('word/media/photo3.png',Buffer.from(png))
+ const bytes=await archive.generateAsync({type:'uint8array',compression:'DEFLATE'})
+ const draft=await importBriefingLocally(new File([bytes],'arrival.docx',{type}),'en')
+ assert.equal(draft.instructions,'Collect radios at the entrance')
+ assert.deepEqual(draft.images.map(image=>[image.name,image.type]),[['photo2.webp','image/webp'],['photo3.png','image/png']])
+ assert.deepEqual(new Uint8Array(await draft.images[0].arrayBuffer()),new Uint8Array(webp))
+})

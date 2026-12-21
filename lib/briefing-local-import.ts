@@ -321,7 +321,11 @@ function imageType(name:string,bytes:Uint8Array){
  const ext=/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase()
  if((ext==="jpg"||ext==="jpeg")&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255)return "image/jpeg"
  if(ext==="png"&&bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71)return "image/png"
- if(ext==="webp"&&validUtf8(bytes.subarray(0,4))==="RIFF"&&validUtf8(bytes.subarray(8,12))==="WEBP")return "image/webp"
+ if(ext==="webp"&&bytes.length>=12){
+  // The container signature is binary, not a document to decode as UTF-8.
+  const signature=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
+  if(signature.getUint32(0)===0x52494646&&signature.getUint32(8)===0x57454250)return "image/webp" // RIFF … WEBP
+ }
  return null
 }
 async function officeTextAndImages(file:File,locale:BriefingLocale,signal:AbortSignal):Promise<{text:string;images:File[];missingWorksheetText:boolean;clipped:boolean}>{
