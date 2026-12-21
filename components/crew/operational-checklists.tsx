@@ -37,13 +37,29 @@ export type ChecklistWorkplaceOption={
   label:string
 }
 
-async function checklistLabels<Row>(ids:string[],read:(chunk:string[])=>PromiseLike<{data:Row[]|null}>,deadline:AbortSignal){
-  const rows:Row[]=[]
-  for(let offset=0;offset<ids.length&&!deadline.aborted;offset+=100){
-    const {data}=await read(ids.slice(offset,offset+100))
-    if(Array.isArray(data))rows.push(...data.filter(row=>row!==null&&typeof row==='object'))
-  }
-  return rows
+async function checklistLabels<Row extends {id:string;name:string}>(
+ ids:string[],read:(chunk:string[],signal:AbortSignal)=>PromiseLike<{data:Row[]|null;error:unknown}>,deadline:AbortSignal,
+){
+ const rows:Row[]=[]
+ try{
+  return await withRequestDeadline(3500,async signal=>{
+   for(let offset=0;offset<ids.length;offset+=100){
+    const chunk=ids.slice(offset,offset+100)
+    const {data,error}=await read(chunk,signal)
+    signal.throwIfAborted()
+    if(error!==null||!Array.isArray(data))continue
+    const observed=new Map<string,Row>()
+    const ambiguous=new Set<string>()
+    for(const row of data){
+     if(!row||!chunk.includes(row.id)||typeof row.name!=='string'||!row.name.trim())continue
+     if(observed.has(row.id))ambiguous.add(row.id)
+     else observed.set(row.id,row)
+    }
+    for(const [id,row] of observed)if(!ambiguous.has(id))rows.push(row)
+   }
+   return rows
+  },deadline)
+ }catch{return rows}
 }
 
 function kindLabel(kind:string){
@@ -110,8 +126,8 @@ export async function OperationalChecklistPanel({
   const eventIds=[...new Set(visibleChecklists.map(row=>row.event_id))]
   const workplaceIds=[...new Set([...workplaceOptions.map(option=>option.id),...visibleChecklists.map(row=>row.workplace_id)])]
   const [workplaceRows,eventRows,items,{data:templates,error:templateError}]=await Promise.all([
-    checklistLabels(workplaceIds,ids=>s.from('workplaces').select('id,name,catalog_workplace_id').in('id',ids).abortSignal(deadline),deadline),
-    checklistLabels(eventIds,ids=>s.from('events').select('id,name').in('id',ids).abortSignal(deadline),deadline),
+    checklistLabels(workplaceIds,(ids,signal)=>s.from('workplaces').select('id,name,catalog_workplace_id').in('id',ids).retry(false).abortSignal(signal),deadline),
+    checklistLabels(eventIds,(ids,signal)=>s.from('events').select('id,name').in('id',ids).retry(false).abortSignal(signal),deadline),
     checklistIds.length?withRequestDeadline(7000,signal=>readChecklistItemPages(checklistIds,(ids,from,to)=>s.from('checklist_items')
       .select('id,checklist_id,label,required,requires_photo,sort_order,completed_at,completed_by,photo_path',{count:'exact'})
       .in('checklist_id',ids).order('sort_order').order('id').range(from,to).retry(false).abortSignal(signal),signal),deadline)
@@ -134,7 +150,10 @@ export async function OperationalChecklistPanel({
     </div>
 
     {canManage&&<ChecklistTemplatePanel
-      workplaces={workplaceOptions.map(option=>({...option,catalogWorkplaceId:workplacesById.get(option.id)?.catalog_workplace_id??null}))}
+      workplaces={workplaceOptions.map(option=>{
+        const catalog=workplacesById.get(option.id)?.catalog_workplace_id
+        return {...option,catalogWorkplaceId:catalog===null||typeof catalog==='string'&&catalog.trim()?catalog:undefined}
+      })}
       templates={templatesUnavailable?[]:(templates||[]).filter(row=>!kinds||kinds.includes(row.kind as ChecklistKind))} failed={templatesUnavailable} locale={locale} expanded={templatesExpanded}/>}
 
     {canManage&&workplaceOptions.length>0&&<details data-checklist-create data-no-translate className="rounded-xl border p-3">

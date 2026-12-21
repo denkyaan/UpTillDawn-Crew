@@ -15,12 +15,14 @@ const {outputFiles}=await build({outfile:'fixture.js',...plan.buildOptions,absWo
  import {TokenAmountTile} from './components/crew/paper-token-register'
  const locale=new URL(location.href).searchParams.get('locale')
  const sale=async()=>{window.sales++;return false}
- window.sales=0
+ const bulk=new URL(location.href).searchParams.has('bulk')
+ window.sales=0;window.cashChecks=[]
  function Tokens(){const [count,setCount]=useState(0);return <TokenAmountTile amount="€10" quantity="Fixture" helpId="help" count={count} change={delta=>setCount(c=>Math.max(0,c+delta))}/>}
  function Register(){return <>
   <div id="outside">Not a cashier control</div>
   <div id="bar"><PaperBarRegister products={[{id:'cola',name:'Fixture cola',available:5,menu:'softs',vouchers:2}]} locale={locale} recordOrder={sale}/></div>
-  <div id="merch"><MerchTileRegister products={[{id:'shirt',name:'Fixture shirt',available:5,menu:'t-shirts',priceCents:500}]} locale={locale} recordOrder={sale}/></div>
+  <div id="merch"><MerchTileRegister products={[{id:'shirt',name:'Fixture shirt',available:bulk?1002:5,menu:'t-shirts',priceCents:500}]} locale={locale} recordOrder={sale}
+   cashOnly={bulk} checkCash={bulk?async lines=>{window.cashChecks.push(lines);return 'matching'}:undefined}/></div>
   <div id="tokens"><Tokens/></div>
  </>}
  createRoot(document.querySelector('main')).render(<Register/>)
@@ -34,16 +36,41 @@ try{
   try{
    const page=await context.newPage()
    const unexpected=[]
-   const path=origin+'/?locale='+locale
+   const bulk=process.env.UPT_STAFF_MERCH_LIMIT
+   const path=origin+'/?locale='+locale+(bulk?'&bulk=1':'')
    await page.route('**/*',r=>{
     const url=r.request().url()
     if(url===path)return r.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/fixture.css"><main></main><script src="/fixture.js"></script>'})
-    if(url===bundleUrl)return r.fulfill({contentType:'text/javascript',body:Buffer.from(output('.js'))})
+    if(url===bundleUrl)return r.fulfill({contentType:'text/javascript; charset=utf-8',body:Buffer.from(output('.js'))})
     if(url===origin+'/fixture.css')return r.fulfill({contentType:'text/css',body:Buffer.from(output('.css'))})
     unexpected.push(url);return r.abort()
    })
    await evidence?.start(page)
    await page.goto(path)
+   if(bulk){
+    const merch=page.locator('#merch')
+    const tile=merch.getByRole('button',{name:/^Fixture shirt,/})
+    await tile.waitFor()
+    await tile.evaluate(el=>{for(let i=0;i<1001;i++)el.click()})
+    const amount=bulk==='before'?1001:1000
+    await page.waitForFunction(expected=>document.querySelector('#merch button[data-selected="true"]')?.getAttribute('aria-label')?.endsWith(': '+expected),amount)
+    const cash=merch.getByRole('button',{name:{nl:'Cash',en:'Cash',fr:'Espèces',de:'Bar'}[locale],exact:true})
+    if(bulk==='before')assert.equal(await cash.isDisabled(),true,'an impossible basket has blocked cash confirmation')
+    else{
+     assert.equal(await cash.isEnabled(),true)
+     await tile.press('-')
+     assert.match(await tile.getAttribute('aria-label'),/: 999$/)
+     await tile.press('Enter')
+     assert.match(await tile.getAttribute('aria-label'),/: 1000$/)
+     await cash.click()
+     assert.deepEqual(await page.evaluate(()=>window.cashChecks),[[{productId:'shirt',quantity:1000,price:500}]])
+    }
+    assert.deepEqual(unexpected,[])
+    assert.equal(await page.evaluate(()=>window.sales),0)
+    await evidence?.finish(page)
+    console.log(bulk==='before'?'RED merchandise basket exceeds the signed receipt limit':'PASS cash-only merchandise quantity matches its signed receipt limit',locale,mobile?'mobile':'desktop')
+    continue
+   }
    const touch=mobile?await context.newCDPSession(page):null
    for(const [section,label] of [['bar','^Fixture cola,'],['merch','^Fixture shirt,'],['tokens','^€10, Fixture:']]){
     const tile=page.locator('#'+section).getByRole('button',{name:new RegExp(label)})

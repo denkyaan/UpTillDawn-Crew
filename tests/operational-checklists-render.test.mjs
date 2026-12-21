@@ -6,21 +6,22 @@ import ts from 'typescript'
 import {renderToStaticMarkup} from 'react-dom/server'
 
 const file=new URL('../components/crew/operational-checklists.tsx',import.meta.url).href
+const templatePanel=new URL('../components/crew/checklist-template-panel.tsx',import.meta.url).href
 const slot=Symbol.for('upt.checklist.render.fixture')
 const state='globalThis[Symbol.for("upt.checklist.render.fixture")]'
 const jsx=JSON.stringify(import.meta.resolve('react/jsx-runtime'))
-const actions=['addOperationalChecklistItem','closeOperationalChecklist','completeOperationalChecklistItem','createOperationalChecklist',
+const actions=['applyOperationalChecklistTemplate','addOperationalChecklistItem','closeOperationalChecklist','completeOperationalChecklistItem','createOperationalChecklist',
  'removeOperationalChecklistItem','reopenOperationalChecklist','reopenOperationalChecklistItem']
 const stubs={
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
  '@/lib/actions/uptilldawn':actions.map(name=>'export const '+name+'=()=>{throw Error("unexpected checklist write")}').join(';'),
  './task-create-form':'import {jsx} from '+jsx+';export function ConfirmedWriteForm({children,submitLabel}){return jsx("form",{children:[children,jsx("button",{children:submitLabel})]})}',
- './checklist-template-panel':'import {jsx} from '+jsx+';export function ChecklistTemplatePanel({templates,failed,locale}){return jsx("output",{"data-template-locale":locale,"data-template-failed":failed,"data-template-count":templates.length})}',
+ './checklist-template-panel':'import {jsx} from '+jsx+';import {ChecklistTemplatePanel as Actual} from '+JSON.stringify(templatePanel)+';export function ChecklistTemplatePanel(props){return jsx("output",{"data-template-locale":props.locale,"data-template-failed":props.failed,"data-template-count":props.templates.length,children:jsx(Actual,props)})}',
 }
 const root=new URL('../',import.meta.url)
 const hook=registerHooks({
  resolve(id,context,next){
-  if(context.parentURL===file&&Object.hasOwn(stubs,id))return {url:'data:text/javascript,'+encodeURIComponent(stubs[id]),shortCircuit:true}
+  if((context.parentURL===file||context.parentURL===templatePanel)&&Object.hasOwn(stubs,id))return {url:'data:text/javascript,'+encodeURIComponent(stubs[id]),shortCircuit:true}
   if(id.startsWith('@/'))return next(new URL(id.slice(2)+'.ts',root).href,context)
   if(id.startsWith('.')&&!/\.[a-z]+$/i.test(id)&&context.parentURL?.startsWith(root.href)){
    const candidate=new URL(id+'.ts',context.parentURL)
@@ -29,7 +30,7 @@ const hook=registerHooks({
   return next(id,context)
  },
  load(url,context,next){
-  if(url!==file)return next(url,context)
+  if(url!==file&&url!==templatePanel)return next(url,context)
   return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{
    jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,inlineSources:true,inlineSourceMap:true,
   }}).outputText}
@@ -178,4 +179,66 @@ test('confirmed checklist pages retain the last required item after the server p
  assert.deepEqual(reads.filter(row=>row.table==='checklist_items').map(row=>row.filters.find(([method])=>method==='range')),[
   ['range',0,99],['range',100,199],
  ])
+})
+
+test('workplace metadata outages never make a site-specific checklist template look genuinely absent',async()=>{
+ const catalog=id(41),scoped={id:template,catalog_workplace_id:catalog,kind:'opening',title:'Fixture Bar opening template'}
+ const global={...scoped,id:id(42),catalog_workplace_id:null,title:'Fixture global template'}
+ const translations={
+  nl:['De checklisttemplates konden niet worden geladen.','Voor deze werkplek is geen passend template beschikbaar.','Opnieuw proberen'],
+  fr:['Impossible de charger les modèles de checklist.','Aucun modèle correspondant n’est disponible pour ce poste.','Réessayer'],
+  en:['Could not load checklist templates.','No matching template is available for this workplace.','Try again'],
+  de:['Checklistenvorlagen konnten nicht geladen werden.','Für diesen Arbeitsplatz ist keine passende Vorlage verfügbar.','Erneut versuchen'],
+ }
+ for(const [locale,[unavailable,none,retry]] of Object.entries(translations)){
+  for(const workplaces of [failed,ack([]),{data:[{id:workplace,name:'Fixture Bar'}]},ack([{id:workplace,name:'Fixture Bar'}]),
+   ()=>Promise.reject(Error('Fixture connection interrupted'))]){
+   const {html}=await render({locale,overrides:{workplaces,operational_checklist_templates:ack([scoped,global])}})
+   assert.ok(html.includes(unavailable),locale)
+   assert.ok(html.includes('>'+retry+'</a>'))
+   assert.ok(!html.includes(none))
+   assert.match(html,/Fixture opening|Fixture operating procedure/)
+   assert.match(html,/Fixture inspect stock/)
+   assert.match(html,/Fixture global template/)
+   assert.doesNotMatch(html,/Fixture Bar opening template|Fixture connection interrupted/)
+  }
+  const knownNotMapped=await render({locale,overrides:{operational_checklist_templates:ack([scoped])}})
+  assert.ok(knownNotMapped.html.includes(none))
+  assert.ok(!knownNotMapped.html.includes(unavailable))
+  const recovered=await render({locale,overrides:{
+   workplaces:ack([{id:workplace,name:'Fixture Bar',catalog_workplace_id:catalog}]),
+   operational_checklist_templates:ack([scoped,global]),
+  }})
+  assert.match(recovered.html,/Fixture Bar opening template/)
+  assert.match(recovered.html,/Fixture global template/)
+  assert.ok(!recovered.html.includes(unavailable))
+  const eventLabelUnavailable=await render({locale,overrides:{events:()=>Promise.reject(Error('Fixture unavailable labels'))}})
+  assert.match(eventLabelUnavailable.html,/Fixture inspect stock/)
+  assert.doesNotMatch(eventLabelUnavailable.html,/Fixture unavailable labels/)
+ }
+})
+
+test('a slow optional workplace catalogue cannot hold checklist work past its retry window',async t=>{
+ const started=Promise.withResolvers(),transport=Promise.withResolvers()
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const catalog=id(43)
+  const rendering=render({overrides:{
+   workplaces:()=>{started.resolve();return transport.promise},
+   operational_checklist_templates:ack([{id:template,catalog_workplace_id:catalog,kind:'opening',title:'Fixture mapped checklist'}]),
+  }})
+  await started.promise
+  await new Promise(setImmediate)
+  t.mock.timers.tick(3500)
+  const view=await rendering
+  assert.match(view.html,/Could not load checklist templates/)
+  assert.match(view.html,/Fixture inspect stock/)
+  assert.doesNotMatch(view.html,/Fixture mapped checklist/)
+  transport.resolve(ack([{id:workplace,name:'Fixture Bar',catalog_workplace_id:catalog}]))
+  await new Promise(setImmediate)
+  assert.doesNotMatch(view.html,/Fixture mapped checklist/)
+ }finally{
+  transport.resolve(ack([]))
+  t.mock.timers.reset()
+ }
 })

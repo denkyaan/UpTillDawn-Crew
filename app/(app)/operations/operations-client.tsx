@@ -17,7 +17,7 @@ import {operationalWriteOutcome} from '@/lib/crew-operational-write-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {operationalClock} from '@/lib/events/operational-clock'
 import {parseBrusselsRosterTime,RosterTimeError,type BrusselsClockOccurrence} from '@/lib/administration/roster-local-time'
-import {postgresJsonTimestamp,samePostgresJsonTimestamp} from '@/lib/postgres-json-timestamp'
+import {earlyReviewStatus,earlyReviewWrite} from '@/lib/operations/early-review-receipt'
 class DriverLocationUnavailable extends Error{}
 const driverLocationMessage={
  nl:'Gps-locatie niet beschikbaar. Controleer je locatiemachtiging en probeer opnieuw.',
@@ -268,19 +268,15 @@ function EarlyReviewControls({review,name,locale,held}:{review:Tables<'time_revi
   submitting.current=true
   setBusy(true)
   try{
-   const {data,error}=await withRequestDeadline(8000,signal=>s.from('time_review_requests')
+   const result=await withRequestDeadline(8000,signal=>s.from('time_review_requests')
     .select('id,user_id,shift_id,work_session_id,requested_start,scheduled_start,status,adjusted_start')
     .eq('id',review.id).abortSignal(signal).maybeSingle())
-   if(error!==null||!data||data.id!==review.id||data.user_id!==review.user_id||data.shift_id!==review.shift_id||
-    data.work_session_id!==review.work_session_id||
-    !samePostgresJsonTimestamp(data.requested_start,review.requested_start)||
-    !samePostgresJsonTimestamp(data.scheduled_start,review.scheduled_start))throw new Error()
-   if(data.status==='pending'&&data.adjusted_start===null){
+   const status=earlyReviewStatus(result,review)
+   if(status==='pending'){
     setOutcome('ready');setMessage(t.pending)
-   }else if((data.status==='approved'&&data.adjusted_start===null)||
-    (data.status==='adjusted'&&postgresJsonTimestamp(data.adjusted_start)!==null)){
+   }else if(status==='closed'){
     setOutcome('closed');setMessage(t.processed)
-   }else throw new Error()
+   }else setMessage(t.unavailable)
   }catch{setMessage(t.unavailable)}
   finally{submitting.current=false;setBusy(false)}
  }
@@ -299,11 +295,12 @@ function EarlyReviewControls({review,name,locale,held}:{review:Tables<'time_revi
   submitting.current=true
   setBusy(true);setMessage('')
   try{
-   const {data,error}=await withRequestDeadline(20000,signal=>s.rpc('upt_admin_review_early_start',
+   const result=await withRequestDeadline(20000,signal=>s.rpc('upt_admin_review_early_start',
     {p_review:review.id,p_start:parsed?.toISOString()}).abortSignal(signal))
-   if(error?.code==='P0001'&&(error.message==='Ongeldige gecorrigeerde starttijd.'||error.message==='Starttijd kan niet na de eindtijd liggen.')){
+   const receipt=earlyReviewWrite(result,review.id)
+   if(receipt==='invalidRange'){
     setMessage(t.invalidRange)
-   }else if(!error&&data===review.id){
+   }else if(receipt==='confirmed'){
     setOutcome('closed');setMessage(t.saved)
     router.refresh()
    }else{

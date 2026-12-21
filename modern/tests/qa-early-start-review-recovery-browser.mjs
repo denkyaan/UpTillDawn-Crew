@@ -18,6 +18,7 @@ const mocks={
    window.calls.push({name,args});
    if(window.mode==='stall')return new Promise(()=>{});
    if(window.mode==='wrong')return Promise.resolve({data:'other-review',error:null});
+   if(window.mode==='partial-write')return Promise.resolve({data:args.p_review});
    if(window.mode==='denied')return Promise.resolve({error:{code:'P0001',message:'Ongeldige gecorrigeerde starttijd.'}});
    return Promise.resolve({data:args.p_review,error:null});
   }}},from(table){return {select(){return this},eq(field,id){window.reads.push({table,field,id});return this},
@@ -158,6 +159,14 @@ try{
    assert.equal(await page.evaluate(()=>window.refreshes),1)
    assert.equal(await approve.isDisabled(),true)
    assert.equal(await checkStatus.count(),0)
+   await page.reload()
+   await approve.waitFor()
+   await page.evaluate(()=>window.mode='partial-write')
+   await tap(approve)
+   await page.waitForFunction(()=>window.calls.length===1)
+   await page.waitForFunction(()=>Boolean(document.querySelector('[data-early-start-reviews] [role="status"]')?.textContent))
+   assert.match(await msg.innerText(),new RegExp(uncertain))
+   assert.equal(await page.evaluate(()=>window.refreshes),0)
    await evidence?.finish(page)
    for(const mode of ['approved','adjusted']){
     await page.reload()

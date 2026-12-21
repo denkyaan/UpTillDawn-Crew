@@ -8,7 +8,7 @@ const templateCopy = {
   de: { heading: 'Checklistenvorlage anwenden', hint: 'Wähle eine gespeicherte Checkliste für diesen Arbeitsplatz.', field: 'Checklistenvorlage', choose: 'Vorlage auswählen', apply: 'Anwenden', noMatch: 'Für diesen Arbeitsplatz ist keine passende Vorlage verfügbar.', failed: 'Checklistenvorlagen konnten nicht geladen werden. Lade die Seite neu und versuche es erneut.', retry: 'Erneut versuchen', kinds: { opening: 'Öffnung', closing: 'Schließung', safety: 'Sicherheit', custom: 'Benutzerdefiniert' } },
 } as const
 
-type Workplace = { id: string; eventId: string; label: string; catalogWorkplaceId: string | null }
+type Workplace = { id: string; eventId: string; label: string; catalogWorkplaceId?: string | null }
 type Template = { id: string; catalog_workplace_id: string | null; kind: string; title: string }
 
 export function ChecklistTemplatePanel({
@@ -29,8 +29,13 @@ export function ChecklistTemplatePanel({
       <div className="mt-3 grid gap-3">
         {workplaces.map(workplace => {
           const choices = templates.filter(template => !template.catalog_workplace_id || template.catalog_workplace_id === workplace.catalogWorkplaceId)
+          const scopeUnconfirmed=workplace.catalogWorkplaceId===undefined&&templates.some(template=>Boolean(template.catalog_workplace_id))
+          const retryScope=scopeUnconfirmed&&<div className="text-sm text-muted-foreground">
+            <p role="status">{copy.failed}</p><a href="" className="underline">{copy.retry}</a>
+          </div>
           if (!choices.length) return <div key={workplace.id} className="rounded-lg border p-3">
-            <b>{workplace.label}</b><p className="text-sm text-muted-foreground">{copy.noMatch}</p>
+            <b>{workplace.label}</b>
+            {retryScope||<p className="text-sm text-muted-foreground">{copy.noMatch}</p>}
           </div>
           const controlId = 'checklist-template-' + workplace.id
           const helpId = controlId + '-help'
@@ -38,6 +43,7 @@ export function ChecklistTemplatePanel({
             <input type="hidden" name="event_id" value={workplace.eventId}/>
             <input type="hidden" name="workplace_id" value={workplace.id}/>
             <b>{workplace.label}</b>
+            {retryScope}
             <div className="grid gap-1">
               <label htmlFor={controlId}>{copy.field}</label>
               <select id={controlId} name="template_id" aria-describedby={helpId} required defaultValue="" className="rounded-lg border bg-background p-3">

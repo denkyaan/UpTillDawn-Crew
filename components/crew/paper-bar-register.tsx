@@ -283,7 +283,7 @@ function TileRegister(props:RegisterProps){
   setFailed(false)
   setCart(previous=>{
    const current=previous.basket.get(product.id)??0
-   const next=barTileQuantity(current,signedBar?Math.min(product.available,1000):product.available,delta)
+   const next=barTileQuantity(current,signedBar||cashOnly?Math.min(product.available,1000):product.available,delta)
    if(next===current)return previous
    const copy=new Map(previous.basket)
    if(next===0)copy.delete(product.id)
