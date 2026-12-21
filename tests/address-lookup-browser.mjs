@@ -17,10 +17,16 @@ const {outputFiles}=await build({
  import {AddressAutocomplete} from "./components/crew/address-autocomplete"
  import {BillingAddressFields} from "./components/administration/billing-address-fields"
  import {DriverTransportForm} from "./components/crew/driver-transport-form"
+ document.addEventListener("submit",event=>{
+  if(!["event","profile"].includes(event.target.id))return
+  event.preventDefault()
+  const form=event.target
+  form.dataset.saved=(form.dataset.saved||"")+new FormData(form).get("address")+"|"
+ })
  createRoot(document.querySelector("main")).render(<>
- <form id="event"><GeoapifyPlaceFields defaultVenue="Named Hall" defaultAddress="Existing private address" defaultLatitude={50} defaultLongitude={4}/></form>
+ <form id="event"><button type="submit" className="fixture-save">Save event</button><GeoapifyPlaceFields defaultVenue="Named Hall" defaultAddress="Existing private address" defaultLatitude={50} defaultLongitude={4}/></form>
  <form id="template"><GeoapifyPlaceFields withCoordinates={false}/></form>
- <form id="profile"><AddressAutocomplete name="address" defaultValue="Existing home"/></form>
+ <form id="profile"><button type="submit" className="fixture-save">Save profile</button><AddressAutocomplete name="address" defaultValue="Existing home"/></form>
  <form id="billing"><BillingAddressFields locale={document.documentElement.lang} defaults={{street_address:"Private billing address",postal_code:"9000",city:"Existing city",country_code:"BE"}}/></form>
  <section id="driver"><DriverTransportForm shiftId="11111111-1111-4111-8111-111111111111"/></section>
  </>)
@@ -43,6 +49,7 @@ const server=createServer((req,res)=>{
    if(parsed===null){res.statusCode=502;return res.end(JSON.stringify({error:unavailableGeoapifySuggestions}))}
    return res.end(JSON.stringify({results:parsed}))
   }
+  if(q?.startsWith("Manual fixture no match"))return res.end(JSON.stringify({results:[]}))
   if(q?.startsWith("Broken search")&&writes.filter(([text])=>text===q).length===1){
    return res.end(JSON.stringify({results:{incorrect:"not an array"}}))
   }
@@ -204,6 +211,32 @@ try{
     assert.equal(await input.inputValue(),broken)
     if(query==="Event")assert.equal(await value(event,"latitude"),"","bad or retried results are not selected")
     if(query==="Billing")assert.equal(await value(billing,"postal_code"),"1000")
+   }
+   const noMatchLabel={nl:"Geen adressen gevonden.",fr:"Aucune adresse trouvée.",en:"No addresses found.",de:"Keine Adressen gefunden."}
+   for(const [form,input,kind] of [[event,address,"event"],[profile,profileAddress,"profile"]]){
+    const empty="Manual fixture no match "+kind+" "+lang+" "+mobile
+    const broken="Broken search manual "+kind+" "+lang+" "+mobile
+    await input.fill(empty)
+    await input.press("Enter")
+    assert.equal(await form.getAttribute("data-saved"),null,"no save during debounce")
+    await form.getByText(kind==="event"?{nl:"Geen locaties gevonden.",fr:"Aucun lieu trouvé.",en:"No places found.",de:"Keine Orte gefunden."}[lang]:noMatchLabel[lang],{exact:true}).waitFor({timeout:2000})
+    await input.press("Enter")
+    assert.equal(await form.getAttribute("data-saved"),empty+"|",kind+" can save a typed address after no results")
+    await input.fill(broken)
+    await form.locator("[data-address-lookup-failed]").waitFor({timeout:2000})
+    await input.press("Enter")
+    assert.equal(await form.getAttribute("data-saved"),empty+"|"+broken+"|",kind+" can save a typed address after an outage")
+    await input.fill("A")
+    await input.press("Enter")
+    assert.equal(await form.getAttribute("data-saved"),empty+"|"+broken+"|A|",kind+" does not wait on a lookup that will not run")
+    await input.fill("Selectable fixture "+kind+" "+lang)
+    await form.getByRole("option").waitFor({timeout:2000})
+    await input.press("Enter")
+    assert.equal(await form.getAttribute("data-saved"),empty+"|"+broken+"|A|","a visible result must not submit by itself")
+    await input.press("ArrowDown")
+    await input.press("Enter")
+    assert.equal(await value(form,"address"),"Fixture street 3, 1000")
+    assert.equal(await form.getAttribute("data-saved"),empty+"|"+broken+"|A|","selecting a result does not submit")
    }
    const serviceQuery="Provider incomplete "+lang+" "+mobile
    await profileAddress.fill(serviceQuery)

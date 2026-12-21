@@ -382,7 +382,11 @@ test('Next provider reports distinguish valid empty snapshots, temporary failure
   assert.match(res.headers.get('content-type'),/^text\/csv/)
   assert.ok((await res.text()).length>0)
  }
- await error(await nextProvider.GET(get(providerPath,'?export=wrong')),400,'invalid_export')
+ for(const query of ['?export=wrong','?export=net&export=exceptions','?export=exceptions&export=exceptions','?export=net&export=']){
+  const refused=await nextProvider.GET(get(providerPath,query))
+  assert.equal(refused.headers.get('content-disposition'),null)
+  await error(refused,400,'invalid_export')
+ }
  assert.deepEqual(f.log,[{snapshot:true},{snapshot:true},{snapshot:true}])
  fixture(t,{snapshot:null})
  await error(await nextProvider.GET(get(providerPath)),503,'reconciliation_unavailable_or_too_large')

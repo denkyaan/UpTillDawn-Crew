@@ -520,6 +520,24 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[
    {name:'Mina Example',type:'guest',spots:'4',notes:'Stage accueil',drinks:'',hospitality_notes:''},
   ]})
+  const strict=await Zip.loadAsync(ordered)
+  for(const name of Object.keys(strict.files)){
+   const part=strict.file(name)
+   if(!part||!name.endsWith('.xml')&&!name.endsWith('.rels'))continue
+   const xml=await part.async('string')
+   strict.file(name, xml
+    .replaceAll('http://schemas.openxmlformats.org/spreadsheetml/2006/main','http://purl.oclc.org/ooxml/spreadsheetml/main')
+    .replaceAll('http://schemas.openxmlformats.org/officeDocument/2006/relationships','http://purl.oclc.org/ooxml/officeDocument/relationships'))
+  }
+  const strictFixture=await strict.generateAsync({type:'nodebuffer',compression:'DEFLATE'})
+  for(const [label,submit] of [['Original',POST],['Worker',req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]]){
+   const response=await submit(request(strictFixture))
+   const body=await response.json()
+   assert.equal(response.status,200,label+' '+JSON.stringify(body))
+   assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[
+    {name:'Mina Example',type:'guest',spots:'4',notes:'Stage accueil',drinks:'',hospitality_notes:''},
+   ]})
+  }
   const emptyShared=await Zip.loadAsync(ordered)
   const sheetNs='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
   emptyShared.file('xl/sharedStrings.xml',`<x:sst xmlns:x="${sheetNs}"><x:si/><x:si><x:r><x:t/></x:r><x:r><x:t>Zoë &amp; Nély</x:t></x:r></x:si><x:si><x:t>Artist</x:t></x:si></x:sst>`)

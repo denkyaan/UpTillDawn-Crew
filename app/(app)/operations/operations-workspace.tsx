@@ -11,6 +11,7 @@ import {observeActiveDriverRide,observeDriverAssignments,observeDriverTasks,obse
 import {confirmedEarlyStartReviews} from '@/lib/operations/early-start-review-list'
 import {findScheduledActiveShift,isExactActiveShift,isOpenWorkSessionReceipt} from '@/lib/operations/active-shift-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
+import {postgresJsonTimestamp} from '@/lib/postgres-json-timestamp'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
 import type { Tables, Database } from '@/types/crew-database'
@@ -26,6 +27,15 @@ function observeTimeSummary<T>(receipt:{data:T[]|null;error:unknown}|null,valid:
 }
 
 const isElapsedSeconds=(value:number)=>Number.isSafeInteger(value)&&value>=0
+type DriverDashboardRow=Database['public']['Functions']['upt_driver_dashboard']['Returns'][number]
+const nullableDriverLabel=(value:unknown)=>value===null||typeof value==='string'
+function observedDriverDashboard(receipt:{data:DriverDashboardRow[]|null;error:unknown}|null){
+ if(receipt?.error!==null||!Array.isArray(receipt.data))return null
+ if(!receipt.data.every(row=>row&&typeof row.user_id==='string'&&row.user_id.trim()&&
+   typeof row.driving==='boolean'&&nullableDriverLabel(row.driver_name)&&nullableDriverLabel(row.passenger_name)&&
+   nullableDriverLabel(row.address)&&(row.eta_at===null||postgresJsonTimestamp(row.eta_at)!==null)))return null
+ return receipt.data
+}
 
 export async function OperationsWorkspace({searchParams,workspace='crew'}:{searchParams?:OperationsSearch;workspace?:OperationsWorkspaceKind}){
   const params=searchParams?await searchParams:{}
@@ -255,9 +265,9 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     de:'Einige Fahrtdaten konnten nicht geprüft werden. Versuche es erneut, um die fehlenden Informationen zu laden.',
   }[locale]
 
-  const driverDashboards=await driverDashboardRead??[]
-  const driverDashboard=driverDashboards.flatMap(result=>!result?.error&&Array.isArray(result?.data)?result.data:[])
-  const driverDashboardUnavailable=driverDashboards.some(result=>Boolean(result?.error)||!Array.isArray(result?.data))
+  const driverDashboards=(await driverDashboardRead??[]).map(observedDriverDashboard)
+  const driverDashboard=driverDashboards.flatMap(rows=>rows??[])
+  const driverDashboardUnavailable=driverDashboards.some(rows=>rows===null)
   const driverDashboardRetryNotice={
     nl:'Niet alle ritgegevens konden worden geladen. De getoonde ritgegevens zijn wel beschikbaar.',
     en:'Some trip details could not be loaded. The displayed trip details are still available.',

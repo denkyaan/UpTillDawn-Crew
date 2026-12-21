@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import {createRequire} from "node:module"
 import {readFileSync} from "node:fs"
 import {normalizeSpreadsheetElementNames} from '../../lib/spreadsheet-element-names.ts'
 import {buildXlsx} from "../src/api/worker-xlsx.ts"
@@ -849,4 +850,35 @@ test('guestlist import keeps displayed text without appending Excel pronunciatio
    ])
   })
  }
+})
+
+test('Worker imports the declared first Strict Excel sheet and rejects ambiguous or mismatched relationships before writing',async t=>{
+ const require=createRequire(new URL("../../package.json",import.meta.url))
+ const Zip=createRequire(require.resolve("exceljs"))("jszip")
+ const sheet="http://purl.oclc.org/ooxml/spreadsheetml/main"
+ const strict="http://purl.oclc.org/ooxml/officeDocument/relationships"
+ const transitional="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+ const pack="http://schemas.openxmlformats.org/package/2006/relationships"
+ for(const scenario of ["strict relationship","wrong relationship type","two relationship IDs"])await t.test(scenario,async()=>{
+  const zip=new Zip()
+  const ambiguity=scenario==="two relationship IDs"?' legacy:id="second"':""
+  zip.file("xl/workbook.xml",`<x:workbook xmlns:x="${sheet}" xmlns:k="${strict}" xmlns:legacy="${transitional}"><x:sheets><x:sheet name="Gasten" k:id="first"${ambiguity}/></x:sheets></x:workbook>`)
+  const rel=scenario==="wrong relationship type"?transitional:strict
+  zip.file("xl/_rels/workbook.xml.rels",`<Relationships xmlns="${pack}"><Relationship Id="first" Target="worksheets/guests.xml" Type="${rel}/worksheet"/><Relationship Id="second" Target="worksheets/sheet1.xml" Type="${transitional}/worksheet"/></Relationships>`)
+  for(const [path,name] of [["guests","Mina Fixture"],["sheet1","Niet importeren"]])
+   zip.file(`xl/worksheets/${path}.xml`,`<x:worksheet xmlns:x="${sheet}"><x:sheetData><x:row><x:c t="inlineStr"><x:is><x:t>Naam</x:t></x:is></x:c></x:row><x:row><x:c t="inlineStr"><x:is><x:t>${name}</x:t></x:is></x:c></x:row></x:sheetData></x:worksheet>`)
+  const file=new File([await zip.generateAsync({type:"uint8array"})],"strict.xlsx",{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"})
+  const store=db()
+  const response=await nativeGuestlistImport(store,event,request("/api/guestlist/import",form(file)))
+  const writes=store.calls.filter(row=>row.name==="upt_guestlist_import")
+  if(scenario==="strict relationship"){
+   assert.equal(response.status,200)
+   assert.equal(writes.length,1)
+   assert.deepEqual(writes[0].args.p_entries.map(row=>row.name),["Mina Fixture"])
+  }else{
+   assert.equal(response.status,400)
+   assert.match((await response.json()).error,/Ongeldig Excel-werkblad/)
+   assert.deepEqual(writes,[])
+  }
+ })
 })

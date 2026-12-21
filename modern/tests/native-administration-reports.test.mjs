@@ -113,6 +113,16 @@ test("provider reconciliation report and BOTH CSV variants retain source outputs
   }else assert.deepEqual(await response.json(),{report:expected,transactionCount:1,eventPayRecordedCoverage:[]})
  }
 })
+test("Worker refuses ambiguous reconciliation formats before requesting or exporting transactions",async()=>{
+ for(const query of ["?export=net&export=exceptions","?export=exceptions&export=exceptions","?export=net&export="]){
+  const f=dbFixture()
+  const response=await administrationReportResponse(f.db,"provider-transactions",origin+query)
+  assert.equal(response.status,400,query)
+  assert.equal(response.headers.get("content-disposition"),null)
+  assert.deepEqual(await response.json(),{error:"invalid_export"})
+  assert.deepEqual(f.calls,[["rpc","upt_can_manage_administration"]])
+ }
+})
 test("provider reports never export malformed enum or calendar receipts",async()=>{
  for(const patch of [{category:["tickets"]},{status:["paid"]},{occurred_at:"2026-02-31T12:00:00Z"}]){
   for(const query of ["","?export=net","?export=exceptions"]){

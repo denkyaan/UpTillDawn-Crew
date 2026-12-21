@@ -1,4 +1,4 @@
-import {normalizeSpreadsheetElementNames} from '../../../lib/spreadsheet-element-names.ts'
+import {normalizeSpreadsheetElementNames,spreadsheetNamespaces} from '../../../lib/spreadsheet-element-names.ts'
 // Original Admin guestlist import on the separate Hono/Workers Free candidate.
 // All original formats stay supported. CSV/TXT/XLSX parse locally; rich PDFs,
 // office docs, and photos use only the original optional Cloudflare AI binding.
@@ -78,8 +78,10 @@ function textNodes(s:string){
  return [...s.matchAll(/<rPh(?:\s[^>]*?)?(?:\/>|>[\s\S]*?<\/rPh>)|<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g)]
   .map(v=>xmlText(v[1]??"")).join("")
 }
-const spreadsheetNamespace="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-const workbookLinkNamespace="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+const workbookLinkNamespaces=[
+ "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+ "http://purl.oclc.org/ooxml/officeDocument/relationships",
+]
 const packageLinkNamespace="http://schemas.openxmlformats.org/package/2006/relationships"
 function workbookTags(xml:string){
  const body=xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>/g,"")
@@ -89,10 +91,11 @@ function workbookNamespaces(attrs:string){
  return new Map([...attrs.matchAll(/\sxmlns(?::([A-Za-z_][\w.-]*))?\s*=\s*(["'])(.*?)\2/g)]
   .map(([,prefix,,uri])=>[prefix??"",uri]))
 }
-function workbookTag(tag:string,attrs:string,localName:string,namespace:string,inherited:ReadonlyMap<string,string>){
+function workbookTag(tag:string,attrs:string,localName:string,namespace:string|readonly string[],inherited:ReadonlyMap<string,string>){
  const [prefix,local]=tag.includes(":")?tag.split(":"):["",tag]
  if(local!==localName)return false
- return (workbookNamespaces(attrs).get(prefix)??inherited.get(prefix))===namespace
+ const declared=workbookNamespaces(attrs).get(prefix)??inherited.get(prefix)??""
+ return typeof namespace==="string"?declared===namespace:namespace.includes(declared)
 }
 function firstWorksheet(bytes:Buffer,parts:Map<string,Part>,requireDeclared:boolean){
  const workbook=extract(bytes,parts.get("xl/workbook.xml"),256_000)
@@ -102,14 +105,18 @@ function firstWorksheet(bytes:Buffer,parts:Map<string,Part>,requireDeclared:bool
  const [book,...bookTags]=workbookTags(workbook),[links,...linkTags]=workbookTags(rels)
  const workbookNs=workbookNamespaces(book?.[2]??"")
  const packageNs=workbookNamespaces(links?.[2]??"")
- const sheet=bookTags.find(([,tag,attrs])=>workbookTag(tag,attrs,"sheet",spreadsheetNamespace,workbookNs))
+ const sheet=bookTags.find(([,tag,attrs])=>workbookTag(tag,attrs,"sheet",spreadsheetNamespaces,workbookNs))
  const sheetNs=new Map([...workbookNs,...workbookNamespaces(sheet?.[2]??"")])
- const id=sheet&&[...sheetNs].flatMap(([prefix,uri])=>
-  prefix&&uri===workbookLinkNamespace?[attr(sheet[2],prefix.replace(/[.]/g,"\\.")+":id")]:[]).find(Boolean)
- const relations=id?linkTags.filter(([,tag,attrs])=>
-  workbookTag(tag,attrs,"Relationship",packageLinkNamespace,packageNs)&&attr(attrs,"Id")===id):[]
+ const sheetLinks=sheet?[...sheetNs].flatMap(([prefix,uri])=>{
+  if(!prefix||!workbookLinkNamespaces.includes(uri))return []
+  const id=attr(sheet[2],prefix.replace(/[.]/g,"\\.")+":id")
+  return id?[{id,uri}]:[]
+ }):[]
+ const link=sheetLinks.length===1?sheetLinks[0]:null
+ const relations=link?linkTags.filter(([,tag,attrs])=>
+  workbookTag(tag,attrs,"Relationship",packageLinkNamespace,packageNs)&&attr(attrs,"Id")===link.id):[]
  const relation=relations.length===1?relations[0]:null
- if(!relation||attr(relation[2],"Type")!==workbookLinkNamespace+"/worksheet")throw Error("Ongeldig Excel-werkblad.")
+ if(!relation||!link||attr(relation[2],"Type")!==link.uri+"/worksheet")throw Error("Ongeldig Excel-werkblad.")
  const target=attr(relation[2],"Target")
  // Never substitute sheet1 for unresolved advertised metadata or select a
  // different guestlist just because the physical ZIP entry comes first.

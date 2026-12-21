@@ -36,8 +36,9 @@ export async function administrationReportResponse(
    const mappings=await readProviderMappingSnapshot(db,{signal:requestSignal})
    return mappings===null?reply({error:"mapping_read_failed"},503):reply({mappings,canActivate:true})
   }
-  const format=new URL(requestUrl).searchParams.get("export")
-  if(format!==null&&format!=="net"&&format!=="exceptions")
+  const formats=new URL(requestUrl).searchParams.getAll("export")
+  const [format]=formats
+  if(formats.length>1||(format!==undefined&&format!=="net"&&format!=="exceptions"))
    return reply({error:"invalid_export"},400)
   const data=await readProviderTransactionSnapshot(db,{signal:requestSignal})
   if(!data)return reply({error:"reconciliation_unavailable_or_too_large"},503)

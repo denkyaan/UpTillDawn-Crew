@@ -9,6 +9,17 @@ export const addressLookupProviderNotice={
  de:'(Suchtext an NGI/IGN oder Geoapify)',
 } as const
 
+export function isAddressLookupQuery(value:string):boolean{
+ const length=value.trim().length
+ return length>=2&&length<=200
+}
+
+/** While a search can still return choices, Enter stays in the picker.
+ * A known empty/unavailable result must leave the parent form usable. */
+export function addressLookupConsumesEnter(query:string,settled:boolean,hasSuggestions:boolean):boolean{
+ return isAddressLookupQuery(query)&&(!settled||hasSuggestions)
+}
+
 export type AddressSuggestion={
  id:string;name:string;formatted:string;addressLine1:string;addressLine2:string
  latitude:number;longitude:number;resultType:string

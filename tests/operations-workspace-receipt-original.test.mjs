@@ -61,7 +61,8 @@ async function render(overrides={},role='responsible_lead',locale='en',options={
   }
   return q
  },rpc(name,args){
-  const scoped=Object.hasOwn(responses,name+':'+args?.p_workplace)?name+':'+args.p_workplace:name
+  const id=name==='upt_driver_dashboard'?args?.p_event:args?.p_workplace
+  const scoped=Object.hasOwn(responses,name+':'+id)?name+':'+id:name
   return this.from(scoped)
  }}
  globalThis[slot]=ctx
@@ -406,4 +407,36 @@ test('Original Operations does not show unverified or malformed work/driver tota
  assert.doesNotMatch(fresh.html,/data-operations-read-retry=/)
  assert.equal(fresh.operational.summary,work)
  assert.equal(fresh.operational.driverSummary,drive)
+})
+
+test('Original Backstage keeps confirmed driver cards on screen when another event returns incomplete or invalid data',async()=>{
+ const alternate=id(85)
+ const card={user_id:id(86),driver_name:'Fixture driver',trip_status:'planned',passenger_name:null,address:null,
+  eta_at:null,started_at:null,driving:false,total_km:0}
+ const other={...card,user_id:id(87),driver_name:'Second fixture driver',eta_at:'2030-01-04T20:01:00+00:00',
+  started_at:'2030-01-04T20:00:00+00:00',driving:true}
+ const options={workspace:'administration',params:{event:undefined}}
+ const first='upt_driver_dashboard:'+event,second='upt_driver_dashboard:'+alternate
+ const reads={events:acknowledged([{id:event,name:'Event fixture'},{id:alternate,name:'Second event'}]),
+  time_review_requests:acknowledged([]),upt_visible_operational_profiles:acknowledged([]),[second]:acknowledged([other])}
+ for(const receipt of [{data:[card]}, {data:[card],error:false},{data:[card],error:{message:'unavailable'}},
+  {data:null,error:null},acknowledged([card,null]),acknowledged([{...card,user_id:'  '}]),
+  acknowledged([{...card,driving:'false'}]),acknowledged([{...card,driver_name:7}]),
+  acknowledged([{...card,passenger_name:{}}]),acknowledged([{...card,address:['Fixture']}]),
+  acknowledged([{...card,eta_at:'2030-02-30T09:30:00Z'}])]){
+  const f=await render({...reads,[first]:receipt},'admin','en',options)
+  assert.match(f.html,/data-operations-read-retry="driver-dashboard"/)
+  assert.match(f.html,/displayed trip details are still available/)
+  assert.deepEqual(f.operational.driverDashboard,[other])
+  assert.ok(f.reads.includes(first)&&f.reads.includes(second))
+ }
+ for(const [role,workspace] of [['admin','administration'],['responsible_lead','crew']]){
+  const f=await render({...reads,[first]:acknowledged([card])},role,'en',{workspace,params:{event}})
+  assert.doesNotMatch(f.html,/data-operations-read-retry="driver-dashboard"/)
+  assert.deepEqual(f.operational.driverDashboard,[card])
+  assert.ok(!f.reads.includes(second))
+ }
+ const knownEmpty=await render({...reads,[first]:acknowledged([])},'admin','en',{workspace:'administration',params:{event}})
+ assert.doesNotMatch(knownEmpty.html,/data-operations-read-retry="driver-dashboard"/)
+ assert.deepEqual(knownEmpty.operational.driverDashboard,[])
 })

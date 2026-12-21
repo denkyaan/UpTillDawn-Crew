@@ -203,3 +203,23 @@ test('Original and Worker declared worksheet preserve display names separately f
   assert.deepEqual((await nativeGuestlistXlsx(file)).map(row=>row.name),['山田 太郎','鈴木 花子'],scenario)
  }
 })
+
+test('Strict Excel roster follows its declared first sheet and keeps shared notes in both import paths',async()=>{
+ const strictSheet='http://purl.oclc.org/ooxml/spreadsheetml/main'
+ const strictOffice='http://purl.oclc.org/ooxml/officeDocument/relationships'
+ const sheet=worksheet(header+'<row><c r="A2" t="s"><v>0</v></c><c r="D2" t="s"><v>1</v></c></row>')
+  .replace(sheetNs,strictSheet).replace(/<(\/?)([a-zA-Z]+)/g,'<$1x:$2').replace('xmlns=','xmlns:x=')
+ const shared=`<s:sst xmlns:s="${strictSheet}"><s:si><s:t>Fictieve gast</s:t></s:si><s:si><s:t>Side door</s:t></s:si></s:sst>`
+ const expected=[{...blankOptional,name:'Fictieve gast',notes:'Side door'}]
+ for(const compression of ['STORE','DEFLATE']){
+  const file=await workbook({sheet,shared,compression,custom:true,
+   main:workbookXml.replace(sheetNs,strictSheet).replace(officeNs,strictOffice),
+   relations:links('worksheets/lijst.xml').replaceAll(officeNs,strictOffice),
+  })
+  assert.deepEqual(await nativeGuestlistXlsx(file),expected)
+  assert.deepEqual(guestlistDeclaredWorksheetRows(await file.arrayBuffer()),expected)
+  const desk=fixture()
+  assert.deepEqual(await submit(desk,file),[200,{inserted:1,duplicates:0,supplemented:0}])
+  assert.deepEqual(desk.writes.map(row=>row.p_entries),[expected])
+ }
+})

@@ -54,8 +54,8 @@ function normalizeBriefingTextNamespaces(xml:string){
  const prefixes=new Map<string,string>()
  for(const [,prefix,,uri] of root[1].matchAll(/\sxmlns(?::([A-Za-z_][\w.-]*))?\s*=\s*(["'])(.*?)\2/g)){
   const spelling=prefix??""
-  if(uri==="http://schemas.openxmlformats.org/wordprocessingml/2006/main"&&spelling!=="w")prefixes.set(spelling,"w")
-  if(uri==="http://schemas.openxmlformats.org/drawingml/2006/main"&&spelling!=="a")prefixes.set(spelling,"a")
+  if(spelling!=="w"&&(uri==="http://schemas.openxmlformats.org/wordprocessingml/2006/main"||uri==="http://purl.oclc.org/ooxml/wordprocessingml/main"))prefixes.set(spelling,"w")
+  if(spelling!=="a"&&(uri==="http://schemas.openxmlformats.org/drawingml/2006/main"||uri==="http://purl.oclc.org/ooxml/drawingml/main"))prefixes.set(spelling,"a")
  }
  if(!prefixes.size)return xml
  return xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(\/?)(?:([A-Za-z_][\w.-]*):)?(p|t|br|cr|tab)(?=[\s/>])/g,

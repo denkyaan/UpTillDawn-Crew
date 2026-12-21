@@ -3,7 +3,7 @@
 import { useEffect,useId,useRef,useState } from "react"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
-import {addressLookupProviderNotice,fetchAddressSuggestions,type AddressSuggestion} from "@/lib/address-suggestions"
+import {addressLookupConsumesEnter,addressLookupProviderNotice,isAddressLookupQuery,fetchAddressSuggestions,type AddressSuggestion} from "@/lib/address-suggestions"
 export type {AddressSuggestion} from "@/lib/address-suggestions"
 
 export function AddressAutocomplete({
@@ -57,7 +57,7 @@ export function AddressAutocomplete({
   },[locale])
 
   useEffect(()=>{
-    if(!onlineLookup||!focused||!edited||value.trim().length<2||value.trim().length>200)return
+    if(!onlineLookup||!focused||!edited||!isAddressLookupQuery(value))return
     const controller=new AbortController()
     lookup.current=controller
     const timer=window.setTimeout(async()=>{
@@ -148,8 +148,8 @@ export function AddressAutocomplete({
       }}
       onKeyDown={e=>{
         if(e.nativeEvent.isComposing)return
-        if(e.key==="Enter"&&onlineLookup&&edited&&focused){
-          // Do not save an enclosing form while the address is still in lookup.
+        if(e.key==="Enter"&&onlineLookup&&edited&&focused&&
+          addressLookupConsumesEnter(value,lookupDone||error,suggestions.length>0)){
           e.preventDefault()
           const chosen=suggestions[active]
           if(chosen)choose(chosen)

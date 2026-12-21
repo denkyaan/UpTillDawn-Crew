@@ -14,8 +14,9 @@ const dbClient=(db:unknown)=>db as SupabaseClient
 export async function GET(request:Request){
  const access=await administrationAccess(request.signal)
  if(!access.ok)return reply({error:'access_denied'},access.status)
- const format=new URL(request.url).searchParams.get('export')
- if(format!==null&&!['net','exceptions'].includes(format))return reply({error:'invalid_export'},400)
+ const formats=new URL(request.url).searchParams.getAll('export')
+ const [format]=formats
+ if(formats.length>1||(format!==undefined&&!['net','exceptions'].includes(format)))return reply({error:'invalid_export'},400)
  const data=await readProviderTransactionSnapshot(dbClient(access.db),{signal:request.signal})
  if(!data)return reply({error:'reconciliation_unavailable_or_too_large'},503)
  let report

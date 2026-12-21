@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
 
-import {addressLookupProviderNotice,fetchAddressSuggestions,type AddressSuggestion} from "@/lib/address-suggestions"
+import {addressLookupConsumesEnter,addressLookupProviderNotice,isAddressLookupQuery,fetchAddressSuggestions,type AddressSuggestion} from "@/lib/address-suggestions"
 
 const localCopy={
  nl:{venue:"Locatie",address:"Adres",venueSearch:"Zoek locatie",addressSearch:"Zoek adres",loading:"Locaties zoeken…",empty:"Geen locaties gevonden.",unavailable:"Online zoeken is niet beschikbaar. Vul de locatie en het adres handmatig in.",manual:"Locatie en adres kun je handmatig invullen.",maps:"Open adres in Google Maps",lookup:"Online locatie- en adressuggesties gebruiken (optioneel; kan API-verbruik veroorzaken)",latitude:"Breedtegraad (optioneel, handmatig)",longitude:"Lengtegraad (optioneel, handmatig)",hint:"Locatie en adres kun je zonder API handmatig invullen. Voor GPS-check-in zijn geverifieerde coördinaten nodig; zonder coördinaten kan de GPS-afstandscontrole niet werken. Online suggesties zijn optioneel."},
@@ -80,7 +80,7 @@ export function GeoapifyPlaceFields({
 
   useEffect(()=>{
     // Manual fields are the free/offline default; lookup is explicit opt-in.
-    if(!onlineLookup||!focused||!edited||query.trim().length<2||query.trim().length>200)return
+    if(!onlineLookup||!focused||!edited||!isAddressLookupQuery(query))return
     const controller=new AbortController()
     lookup.current=controller
     const timer=window.setTimeout(async()=>{
@@ -184,9 +184,8 @@ export function GeoapifyPlaceFields({
 
   const handleKeyDown=(event:React.KeyboardEvent<HTMLInputElement>)=>{
     if(event.nativeEvent.isComposing)return
-    if(event.key==="Enter"&&onlineLookup&&edited&&focused){
-      // A lookup is not permission to submit the parent event form.
-      // Enter is reserved for choosing an explicitly highlighted result.
+    if(event.key==="Enter"&&onlineLookup&&edited&&focused&&
+      addressLookupConsumesEnter(query,lookupDone||error,suggestions.length>0)){
       event.preventDefault()
       const chosen=suggestions[activeIndex]
       if(chosen)selectSuggestion(chosen)
@@ -210,7 +209,7 @@ export function GeoapifyPlaceFields({
   }
 
   const suggestionList=(field:Field)=>{
-    if(!onlineLookup||!edited||error||focused!==field||query.trim().length<2||query.trim().length>200)return null
+    if(!onlineLookup||!edited||error||focused!==field||!isAddressLookupQuery(query))return null
     const listId=field==="venue"?venueListId:addressListId
     return <div id={listId} className="absolute z-30 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl" role="listbox" tabIndex={-1}>
       {loading&&<p className="p-3 text-sm text-muted-foreground">{t.loading}</p>}

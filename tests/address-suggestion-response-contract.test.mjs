@@ -142,3 +142,12 @@ test('an oversized address response stops reading immediately even if the body s
   await lookup
  }
 })
+
+test('Enter only belongs to the address picker during search or while a suggestion can be selected',async()=>{
+ const {addressLookupConsumesEnter}=await import('../lib/address-suggestions.ts')
+ for(const [query,settled,hasSuggestions,expected] of [
+  ['',false,false,false],[' A ',false,false,false],[' AB ',false,false,true],
+  [' AB ',true,false,false],[' AB ',true,true,true],[' AB ',false,true,true],
+  ['a'.repeat(200),false,false,true],['a'.repeat(201),false,false,false],
+ ])assert.equal(addressLookupConsumesEnter(query,settled,hasSuggestions),expected)
+})
