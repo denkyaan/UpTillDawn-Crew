@@ -424,7 +424,9 @@ function DriverControls({s,busy,run,activeSessionId,eventId,userId,activeDriving
  const attemptedTask=tasks.find(task=>task.task_id===startFeedback?.task)
  const startPending=Boolean(startFeedback&&startFeedback.phase!=='available'&&
   (startFeedback.phase!=='complete'||(!endedRides.some(ride=>ride.id===startFeedback.id)&&attemptedTask?.status!=='completed')))
- const showStartFeedback=!activeDriving&&startFeedback&&selected?.task_id===startFeedback.task
+ // When a refreshed task list omits the attempted trip, keep the exact
+ // recovery control visible while the start is held.
+ const showStartFeedback=!activeDriving&&startFeedback&&(startPending||selected?.task_id===startFeedback.task)
  const [stopFeedback,setStopFeedback]=useState<{id:string;phase:'unknown'|'active'|'closed'|'complete'}|null>(null)
  const stopPhase=stopFeedback?.id===rideId?stopFeedback?.phase:undefined
  const stopHeld=stopPhase==='unknown'||stopPhase==='closed'||stopPhase==='complete'

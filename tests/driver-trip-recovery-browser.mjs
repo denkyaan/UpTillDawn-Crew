@@ -30,12 +30,15 @@ const buildFixture=buildOptions=>build({...buildOptions,stdin:{sourcefile:'fixtu
  import {createRoot} from 'react-dom/client'
  import Operations from './app/(app)/operations/operations-client'
  const {ride,status}=JSON.parse(document.body.dataset.state)
- createRoot(document.querySelector('main')).render(<Operations userId="driver" manager={false} personalWork={true}
+ const root=createRoot(document.querySelector('main'))
+ const render=(showTask=true)=>root.render(<Operations userId="driver" manager={false} personalWork={true}
  isAdmin={false} summaryAsOf={Date.now()} activeBreak={null} checkins={[]} checkouts={[]} shifts={[]} workplaces={[]} events={[]}
  liveSessions={[]} liveBreaks={[]} crewDirectory={[]} timeReviews={[]} operationalAlerts={[]} isDriverSession={true}
  activeSession={{id:"work",started_at:"2026-12-05T05:10:00Z",event_id:"event",shift_id:"shift"}} summary={null}
  activeDriverSession={ride&&!ride.ended_at?ride:null} endedDriverRides={ride&&ride.ended_at?[ride]:[]}
- driverTasks={[{task_id:"task",direction:"pickup",status,passenger_name:"QA",passenger_phone:"",address:"Test",scheduled_at:"2026-12-05T05:15:00Z",expected_km:10}]}/>)
+ driverTasks={showTask?[{task_id:"task",direction:"pickup",status,passenger_name:"QA",passenger_phone:"",address:"Test",scheduled_at:"2026-12-05T05:15:00Z",expected_km:10}]:[]}/>)
+ render()
+ window.addEventListener("fixture-task-feed",event=>render(event.detail))
 `},jsx:'automatic',bundle:true,write:false,platform:'browser',plugins:[fixture]})
 let ride=null,status='planned',failPhase='driving',access=true
 let stopMode='close',wrongRide=false,stallCheck=false,loseTaskReceipt=false,startMode='known'
@@ -228,6 +231,14 @@ try{
  assert.equal(await start.isDisabled(),true)
  assert.equal(await trip.isDisabled(),true)
  assert.equal(count('start_driving'),1)
+ // A same-page refresh can temporarily omit the attempted task. The held
+ // start still needs its exact read-only recovery control.
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('fixture-task-feed',{detail:false})))
+ await trip.waitFor({state:'detached'})
+ assert.equal(await checkStart.count(),1,'Do not strand an unconfirmed start when the refreshed task feed omits it')
+ assert.equal(count('start_driving'),1)
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('fixture-task-feed',{detail:true})))
+ await trip.waitFor()
  access=false
  await activate(checkStart)
  await page.waitForFunction(()=>!document.querySelector('[data-action="driver-check-start"]').disabled)
@@ -238,8 +249,13 @@ try{
  await page.waitForFunction(()=>!document.querySelector('[data-action="driver-check-start"]').disabled)
  assert.equal(await start.isDisabled(),true,'Another active ride in the same shift must block manual retry')
  ride=null
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('fixture-task-feed',{detail:false})))
+ await trip.waitFor({state:'detached'})
  await activate(checkStart)
  await checkStart.waitFor({state:'detached'})
+ assert.equal(count('start_driving'),1,'Recovery while the task is absent remains read-only')
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('fixture-task-feed',{detail:true})))
+ await trip.waitFor()
  assert.equal(await start.isEnabled(),true,'Exact assigned active work with no matching/competing ride permits retry')
  assert.equal(count('start_driving'),1,'Reading signed state must not start a ride')
  startMode='lost'
