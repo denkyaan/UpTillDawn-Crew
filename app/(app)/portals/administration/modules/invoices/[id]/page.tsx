@@ -9,6 +9,7 @@ import {requestUiLocale} from "@/lib/server-locale"
 import {financialAmountCents,invalidFinanceSettlementIssue,reconcileFinanceInvoice,totalFinancialCents} from "@/lib/administration/finance-reconciliation"
 
 import {withRequestDeadline} from "@/lib/request-deadline"
+import {postgresJsonTimestamp} from "@/lib/postgres-json-timestamp"
 
 const unreadInvoiceResult={data:null,error:new Error('invoice_read_unconfirmed'),count:null} as const
 const emptyInvoicePage={data:[],error:null,count:null} as const
@@ -75,7 +76,7 @@ export default async function InvoiceDetails({params,adminTool=false}:{params:Pr
  const creditNotes=confirmedInvoiceSample(creditFirst)
  const paymentsError=payments===null
  const remindersError=reminders===null||reminders.some(row=>!Number.isSafeInteger(row.reminder_number)||row.reminder_number<1||
-  typeof row.created_at!=="string"||!Number.isFinite(Date.parse(row.created_at))||typeof row.subject!=="string")
+  postgresJsonTimestamp(row.created_at)===null||typeof row.subject!=="string")
  const creditNotesError=creditNotes===null
  const [paymentTotals,creditTotals]=await Promise.all([
   invoiceHistoryRemainder(payments,paymentCount,(from,to,signal)=>supabase.from("admin_financial_payments").select("id,amount",{count:"exact"}).eq("document_id",id).order("paid_on",{ascending:false}).order("id",{ascending:false}).range(from,to).retry(false).abortSignal(signal)),

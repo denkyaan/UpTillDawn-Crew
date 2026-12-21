@@ -1569,7 +1569,7 @@ test('Main event Promotion task assignment, classification and removal keep the 
   for(const [mode,status,control] of [
    ['saved',200],['unconfirmed',409],['rejected',422],
    ...(assign?[['no current membership',422],['profile unavailable',503],['general task',422]]:[]),
-   ...(remove?[['scope moved',422],['general task',422],['ordinary promotion-only task',200]]:[]),
+   ...(remove?[['scope moved',422],['general task',422],['ordinary promotion-only task',200],['assignment read unavailable',503],['removed task read unavailable',503]]:[]),
    ...Object.keys(fields).flatMap(key=>[['duplicate',422,key],['file',422,key]]),
   ]){
    const reads=[],writes=[]
@@ -1599,10 +1599,12 @@ test('Main event Promotion task assignment, classification and removal keep the 
     }
     assert.equal(req.method,'GET')
     if(name==='task_assignments'){
+     if(mode==='assignment read unavailable')return Response.json({code:'57014'},{status:400})
      assert.equal(url.searchParams.get('id'),'eq.'+workplace)
      return Response.json([{id:workplace,task_id:localTask,portal_scope:mode==='scope moved'?'event_operations':'promotion'}])
     }
     if(name==='tasks'){
+     if(mode==='removed task read unavailable')return Response.json({code:'57014'},{status:400})
      assert.equal(url.searchParams.get('id'),'eq.'+localTask)
      return Response.json([{id:localTask,event_id:['general task','ordinary promotion-only task'].includes(mode)?null:event,
       promotion_only:mode==='ordinary promotion-only task'}])
@@ -1625,8 +1627,9 @@ test('Main event Promotion task assignment, classification and removal keep the 
    assert.equal(result.refresh===true,status===200,label)
    assert.deepEqual(writes,['saved','unconfirmed','rejected','ordinary promotion-only task'].includes(mode)?[args]:[],label)
    const expectedReads=control?[]:assign?['tasks',...(mode==='general task'?[]:['event_members','upt_admin_profiles'])]:
-    remove?['task_assignments',...(mode==='scope moved'?[]:['tasks'])]:[]
+    remove?['task_assignments',...(['scope moved','assignment read unavailable'].includes(mode)?[]:['tasks'])]:[]
    assert.deepEqual(reads.sort(),expectedReads.sort(),label)
+   if(status===503)assert.equal(result.code,'promotion_task_read_unconfirmed',label)
    if(status===409)assert.equal(result.code,remove?'task_removal_unconfirmed':'task_save_unconfirmed',label)
   }
  }

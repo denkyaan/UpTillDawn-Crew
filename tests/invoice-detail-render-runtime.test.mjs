@@ -267,3 +267,17 @@ test('Original due status separates confirmed settlement from past-due invoices 
   }
  }
 })
+
+test('Original invoice details do not treat impossible reminder dates as accounting history',async()=>{
+ const copies={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
+ for(const admin of [false,true])for(const [locale,retry] of Object.entries(copies)){
+  const malformed=await render({admin,locale,overrides:{reminder:read([{...reminder,created_at:'2030-02-30T20:00:00Z'}])}})
+  assert.ok(malformed.html.includes('>'+retry+'</a>'))
+  assert.doesNotMatch(malformed.html,/#7 · 2030-02-30|Fixture reminder/)
+  assert.match(malformed.html,/Fixture bank entry|Fixture settlement/)
+  assert.match(malformed.html,/aria-valuenow="25"/)
+  const valid=await render({admin,locale,overrides:{reminder:read([{...reminder,created_at:'2032-02-29T20:00:00.123456+01:00'}])}})
+  assert.match(valid.html,/#7 · 2032-02-29/)
+  assert.doesNotMatch(valid.html,/href=""/)
+ }
+})

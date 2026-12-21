@@ -108,11 +108,17 @@ const promotionTaskAssignmentReadCopy={
  fr:"Impossible de vérifier la tâche et l’éligibilité de cette personne. Aucune affectation n’a été effectuée. Réessayez.",
  de:"Die Aufgabe und die Teilnahmeberechtigung konnten nicht geprüft werden. Es wurde nichts zugewiesen. Versuche es erneut.",
 } as const
-function promotionTaskReadUnavailable(request:Request,assignment=false){
+const promotionTaskRemovalReadCopy={
+ nl:"De toewijzing kon niet worden gecontroleerd. Er is niets verwijderd. Probeer opnieuw.",
+ en:"Could not check the assignment. Nothing was removed. Try again.",
+ fr:"Impossible de vérifier cette affectation. Aucune affectation n’a été retirée. Réessayez.",
+ de:"Die Zuweisung konnte nicht geprüft werden. Es wurde nichts entfernt. Versuche es erneut.",
+} as const
+function promotionTaskReadUnavailable(request:Request,operation?:"assign"|"remove"){
  const language=request.headers.get("cookie")?.split(";").map(x=>x.trim())
   .find(x=>x.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
  const locale=parseUiLocale(language)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
- return Response.json({code:"promotion_task_read_unconfirmed",error:assignment?promotionTaskAssignmentReadCopy[locale]:promotionRestrictionRecovery[locale].verification},
+ return Response.json({code:"promotion_task_read_unconfirmed",error:operation==="assign"?promotionTaskAssignmentReadCopy[locale]:operation==="remove"?promotionTaskRemovalReadCopy[locale]:promotionRestrictionRecovery[locale].verification},
   {status:503,headers:{"Cache-Control":"private, no-store"}})
 }
 type PromotionAssignmentReply={
@@ -220,7 +226,7 @@ export async function finalOperationsActionResponse(
      if(member?.error!==null||profile?.error!==null)return null
      return member.data?.user_id===user&&profile.data?.id===user
     },req.signal).catch(()=>null)
-    if(req.signal.aborted||eligible===null)return promotionTaskReadUnavailable(req,true)
+    if(req.signal.aborted||eligible===null)return promotionTaskReadUnavailable(req,"assign")
     if(!eligible)return failure(422,"action_failed")
     const result=await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_assign_event_promotion_task",{p_task:task,p_user:user}),undefined,false,req.signal)
     if(result==="unconfirmed")throw new TaskSaveUnconfirmed()
@@ -229,18 +235,23 @@ export async function finalOperationsActionResponse(
    }
    case "removePromotionAssignment":{
     const assignment=uuid(checklistFormText(fd,"assignment_id"))
-    await withRequestDeadline(6000,async signal=>{
+    const eligible=await withRequestDeadline(6000,async signal=>{
      const {data,error}=await client.from("task_assignments").select("id,task_id,portal_scope")
       .eq("id",assignment).retry(false).abortSignal(signal).maybeSingle()
      signal.throwIfAborted()
-     if(error||data?.id!==assignment||data.portal_scope==="event_operations")throw Error("Promotion assignment missing")
+     if(error!==null)return null
+     if(data?.id!==assignment||data.portal_scope==="event_operations")return false
+     if(data.portal_scope!==null&&data.portal_scope!=="promotion")return null
      const task=await client.from("tasks").select("id,event_id,promotion_only").eq("id",data.task_id)
       .retry(false).abortSignal(signal).maybeSingle()
-     if(task.error||task.data?.id!==data.task_id)throw Error("Task missing")
+     if(task?.error!==null)return null
+     if(task.data?.id!==data.task_id)return false
      // Source delegates general promotion tasks to the original general RPC.
-     if(task.data.event_id===null&&!task.data.promotion_only)throw Error("General task not promotable")
-    },req.signal)
-    if(req.signal.aborted)return failure(503,"action_unavailable")
+     if(task.data.event_id===null)return task.data.promotion_only===true
+     return typeof task.data.event_id==="string"&&task.data.event_id.length>0?true:null
+    },req.signal).catch(()=>null)
+    if(req.signal.aborted||eligible===null)return promotionTaskReadUnavailable(req,"remove")
+    if(!eligible)return failure(422,"action_failed")
     if(!await confirmTaskAssignmentRemoval(signal=>platformRpcOnce(client,"upt_remove_task_assignment",{p_assignment:assignment},signal),8000,req.signal))throw Error("Task removal rejected")
     break
    }

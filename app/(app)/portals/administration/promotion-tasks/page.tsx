@@ -129,14 +129,21 @@ export default async function AdministrationPromotionTasks({searchParams,adminVi
  const assignmentsByTask=new Map<string,Array<{id:string;user_id:string;status:string;confirmed_at:string|null;portal_scope:string|null}>>()
  for(const assignment of visiblePromotionAssignments){const group=assignmentsByTask.get(assignment.task_id)??[];group.push({id:assignment.id,user_id:assignment.user_id,status:assignment.status,confirmed_at:assignment.confirmed_at,portal_scope:assignment.portal_scope});assignmentsByTask.set(assignment.task_id,group)}
  const membershipPages:Array<{event_id:string;user_id:string}>=[]
+ const membershipKeys=new Set<string>()
+ let expectedMembershipTotal:number|null=null
  let membersError=false
  let memberListTruncated=false
  if((actor.realIsAdmin||actor.isOwner)&&eventIds.length){
   for(let offset=0;offset<10000;offset+=1000){
    const {data,error:pageError,count:memberTotal}=await read(db.from("event_members").select("event_id,user_id",{count:"exact"}).in("event_id",eventIds).order("event_id").order("user_id").range(offset,offset+999),member=>eventIds.includes(member.event_id)&&hasText(member.user_id),{countOffset:offset})
    if(pageError||memberTotal===null){membersError=true;break}
+   if(expectedMembershipTotal!==null&&memberTotal!==expectedMembershipTotal){membersError=true;break}
+   expectedMembershipTotal=memberTotal
+   const keys=(data??[]).map(member=>JSON.stringify([member.event_id,member.user_id]))
+   if(new Set(keys).size!==keys.length||keys.some(key=>membershipKeys.has(key))){membersError=true;break}
+   keys.forEach(key=>membershipKeys.add(key))
    membershipPages.push(...(data??[]))
-   if(membershipPages.length>=memberTotal)break
+   if(membershipPages.length===memberTotal)break
    if((data?.length??0)<1000){memberListTruncated=true;break}
    if(offset===9000)memberListTruncated=true
   }

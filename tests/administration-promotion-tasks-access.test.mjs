@@ -117,7 +117,9 @@ test('promotion task server actions apply the same owner exception as admin page
 test('event membership paging compares exact count before reporting overflow',()=>{
  assert.ok(page.includes('.select("event_id,user_id",{count:"exact"}).in("event_id",eventIds)'))
  assert.ok(page.includes('if(pageError||memberTotal===null){membersError=true;break}'))
- assert.ok(page.includes('if(membershipPages.length>=memberTotal)break'))
+ assert.ok(page.includes('if(membershipPages.length===memberTotal)break'))
+ assert.ok(page.includes('expectedMembershipTotal!==null&&memberTotal!==expectedMembershipTotal'))
+ assert.ok(page.includes('keys.some(key=>membershipKeys.has(key))'))
  assert.ok(page.includes('if((data?.length??0)<1000){memberListTruncated=true;break}'))
 })
 

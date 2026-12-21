@@ -127,21 +127,25 @@ test('promotion assignment stops without writing if the task or signed member vi
 })
 test('promotion removal follows the selected assignment and allows only promotion context',async()=>{
  const action=adminSource+'removePromotionAssignment'
- for(const [changes,allowed,readCount] of [
-  [{},true,2],
-  [{eventTask:{id:task,event_id:null,promotion_only:true}},true,2],
-  [{eventTask:{id:task,event_id:null,promotion_only:false}},false,2],
-  [{eventTask:new Error('Task temporarily unavailable')},false,2],
-  [{assignmentRow:{task_id:task,portal_scope:'event_operations'}},false,1],
-  [{assignmentRow:null},false,1],
+ for(const [changes,status,readCount] of [
+  [{},200,2],
+  [{eventTask:{id:task,event_id:null,promotion_only:true}},200,2],
+  [{eventTask:{id:task,event_id:null,promotion_only:false}},422,2],
+  [{eventTask:new Error('Task temporarily unavailable')},503,2],
+  [{assignmentRow:{task_id:task,portal_scope:'event_operations'}},422,1],
+  [{assignmentRow:null},422,1],
+  [{assignmentRow:{id:assignment,task_id:task}},503,1],
+  [{assignmentRow:{id:assignment,task_id:task,portal_scope:null}},200,2],
+  [{eventTask:{id:task,promotion_only:false}},503,2],
  ]){
   const {db,reads,writes}=administrationFixture(changes)
   const response=await finalOperationsActionResponse(request(action,{assignment_id:assignment}),db,action)
-  assert.equal(response.status,allowed?200:422)
+  assert.equal(response.status,status)
+  if(status===503)assert.equal((await response.json()).code,'promotion_task_read_unconfirmed')
   assert.equal(reads.length,readCount)
   assert.deepEqual(reads[0].filters,[['id',assignment]])
   if(readCount===2)assert.deepEqual(reads[1].filters,[['id',task]])
-  assert.deepEqual(writes,allowed?[['upt_remove_task_assignment',{p_assignment:assignment}]]:[])
+  assert.deepEqual(writes,status===200?[['upt_remove_task_assignment',{p_assignment:assignment}]]:[])
  }
 })
 

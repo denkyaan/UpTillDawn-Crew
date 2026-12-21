@@ -216,6 +216,8 @@ test('event promotion task changes require the selected member and action-specif
   {name:'existing general promotion assignment can be removed',op:'remove',opts:{reads:{tasks:{...taskRow,event_id:null,promotion_only:true}}},status:200,reads:removeReads},
   {name:'general operations assignment cannot be removed here',op:'remove',opts:{reads:{tasks:{...taskRow,event_id:null}}},status:422,reads:removeReads,skip:true},
   {name:'entry reclassified from promotion to event operations',op:'remove',opts:{reads:{task_assignments:{...assignmentRow,portal_scope:'event_operations'}}},status:422,reads:['task_assignments'],skip:true},
+  {name:'assignment lookup unavailable',op:'remove',opts:{reads:{task_assignments:'offline'}},status:503,reads:['task_assignments'],skip:true},
+  {name:'assigned task lookup unavailable',op:'remove',opts:{reads:{tasks:'offline'}},status:503,reads:removeReads,skip:true},
   {name:'selected assignment removed in another tab',op:'remove',opts:{reads:{task_assignments:null}},status:422,reads:['task_assignments'],skip:true},
   {name:'selected task removed in another tab',op:'remove',opts:{reads:{tasks:null}},status:422,reads:removeReads,skip:true},
   {name:'definite removal refusal',op:'remove',opts:{write:invalid},status:422,reads:removeReads},
@@ -249,6 +251,21 @@ test('unavailable promotion assignment eligibility tells Administration no assig
  ]){
   const desk=fixture({profile:'unconfirmed',reads:{tasks:{id:task,event_id:event},event_members:{user_id:user}}})
   const result=await submit(desk,promotion+'assignPromotionTask',{task_id:task,user_id:user},language)
+  assert.equal(result.status,503)
+  const data=await result.json()
+  assert.match(data.error,copy)
+  assert.equal(data.refresh,undefined)
+  assert.deepEqual(desk.writes,[])
+ }
+})
+
+test('unavailable promotion assignment removal does not change anything and gives localized recovery',async()=>{
+ for(const [language,copy] of [
+  ['nl',/niets verwijderd/],['en',/Nothing was removed/],
+  ['fr',/Aucune affectation n’a été retirée/],['de',/nichts entfernt/],
+ ]){
+  const desk=fixture({reads:{task_assignments:'offline'}})
+  const result=await submit(desk,promotion+'removePromotionAssignment',{assignment_id:assignment},language)
   assert.equal(result.status,503)
   const data=await result.json()
   assert.match(data.error,copy)

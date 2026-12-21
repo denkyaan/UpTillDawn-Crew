@@ -249,3 +249,44 @@ test('Original counterparty directory renders verified list and editor states in
   if(alerts.some(alert=>alert!=='missing'))assert.ok(hrefs.includes(''))
  }
 })
+
+test('Original promotion picker requires a stable exact roster across pages before offering assignment',async()=>{
+ const event='f0000000-0000-4000-8000-000000000001',task='f0000000-0000-4000-8000-000000000002'
+ const member=i=>'e0000000-0000-4000-8000-'+String(i).padStart(12,'0')
+ const members=Array.from({length:1001},(_,i)=>({event_id:event,user_id:member(i)}))
+ for(const mode of ['complete','different total','duplicate','incomplete','unavailable']){
+  const reads=[]
+  const record=(data,count=data.length)=>({data,count,error:null})
+  const query=(table,load)=>{let offset=0;let selected=[]
+   const q={select(){return q},eq(){return q},in(_field,list){selected=list;return q},order(){return q},limit(){return q},
+    range(from){offset=from;return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);reads.push([table,offset]);return Promise.resolve(load(offset,selected))}}
+   return q
+  }
+  const db={
+   from(table){return query(table,offset=>{
+    if(table==='tasks')return record([{id:task,title:'Flyer briefing',description:null,event_id:event,workplace_id:null,created_at:'2026-03-01T10:00:00Z',updated_at:'2026-03-01T10:00:00Z',promotion_only:false}])
+    if(table==='events')return record([{id:event,name:'Friday show'}])
+    if(table==='task_assignments')return record([])
+    assert.equal(table,'event_members')
+    if(offset===0)return record(members.slice(0,1000),mode==='different total'?1002:1001)
+    if(mode==='unavailable')return {data:null,count:null,error:{code:'timeout'}}
+    if(mode==='incomplete')return record([],1001)
+    return record([mode==='duplicate'?members[0]:members[1000]],1001)
+   })},
+   rpc(name){return query(name,(_offset,selected)=>{
+    if(name==='upt_admin_promotion_task_members')return record([{user_id:member(0),full_name:'Crew 0'}])
+    assert.equal(name,'upt_visible_operational_profiles')
+    return record(selected.map(id=>({id,full_name:'Crew '+id.slice(-4)})))
+   })},
+  }
+  const page=loadPage(directory+'administration/promotion-tasks/page.tsx',db)
+  const tree=await page({searchParams:Promise.resolve({})})
+  const nodes=elements(tree)
+  assert.ok(renderedText(tree).includes('Flyer briefing'),mode)
+  assert.deepEqual(reads.filter(r=>r[0]==='event_members').map(r=>r[1]),[0,1000],mode)
+  const picker=nodes.find(x=>x.type==='select'&&x.props?.name==='user_id')
+  assert.equal(Boolean(picker),mode==='complete',mode)
+  if(mode==='complete')assert.ok(elements(picker).some(x=>x.props?.value===member(0)))
+  else assert.ok(nodes.some(x=>x.type==='a'&&renderedText(x)==='Try again'),mode)
+ }
+})
