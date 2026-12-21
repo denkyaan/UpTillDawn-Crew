@@ -8,16 +8,7 @@ import { requestTimeoutMs } from '@/lib/request-timeout-policy'
 import { setArtistHospitality } from '@/lib/actions/guestlist'
 import {useConfirmedFieldDraft} from './use-confirmed-field-draft'
 
-export type ArtistChecklistRow={
-  guestlist_entry_id:string
-  event_id:string
-  drinks:string|null
-  hospitality_notes:string|null
-  drinks_ready:boolean
-  artist_received:boolean
-  drinks_ready_at:string|null
-  artist_received_at:string|null
-}
+import {isArtistBackstageChecklistRow,observeArtistBackstageChecklist,type ArtistChecklistRow} from '@/lib/events/artist-backstage-observation'
 
 type ArtistArrival={id:string;name:string;spots_checked_in:number}
 type ArrivalSource='live'|'snapshot'|'unknown'
@@ -49,14 +40,6 @@ function isArtist(value:unknown,eventId:string):value is ArtistArrival{
   return p.event_id===eventId&&p.is_active===true&&p.entry_type==='artist'&&
     typeof p.id==='string'&&typeof p.name==='string'&&typeof p.spots_checked_in==='number'&&
     Number.isInteger(p.spots_checked_in)&&p.spots_checked_in>=0&&p.spots_checked_in<=100
-}
-
-function isChecklist(value:unknown,eventId:string):value is ArtistChecklistRow{
-  if(!value||typeof value!=='object')return false
-  const p=value as Record<string,unknown>
-  return p.event_id===eventId&&typeof p.guestlist_entry_id==='string'&&typeof p.drinks_ready==='boolean'&&
-    typeof p.artist_received==='boolean'&&(p.drinks===null||typeof p.drinks==='string')&&
-    (p.hospitality_notes===null||typeof p.hospitality_notes==='string')
 }
 
 function replaceRow<T>(items:T[],value:T,identity:(item:T)=>string):T[]{
@@ -130,11 +113,11 @@ export function BackstageArtistChecklist({
         ])
         const [guest,checklist]=await Promise.race([queries,deadline])
         if(readRef.current!==controller||controller.signal.aborted)return
-        if(guest.error||checklist.error||!Array.isArray(guest.data)||!Array.isArray(checklist.data)||
-           guest.count!==guest.data.length||checklist.count!==checklist.data.length||
-           !guest.data.every(artist=>isArtist(artist,eventId))||!checklist.data.every(row=>isChecklist(row,eventId))||
-           new Set(guest.data.map(artist=>artist.id)).size!==guest.data.length||
-           new Set(checklist.data.map(row=>row.guestlist_entry_id)).size!==checklist.data.length){
+        const verifiedChecklist=checklist.error===null?observeArtistBackstageChecklist(checklist.data,eventId):null
+        if(guest.error||!Array.isArray(guest.data)||!verifiedChecklist||
+           guest.count!==guest.data.length||checklist.count!==verifiedChecklist.length||
+           !guest.data.every(artist=>isArtist(artist,eventId))||
+           new Set(guest.data.map(artist=>artist.id)).size!==guest.data.length){
           setSource('unknown')
           return
         }
@@ -147,7 +130,7 @@ export function BackstageArtistChecklist({
           return
         }
         setArrivals(guest.data)
-        setRows(checklist.data)
+        setRows(verifiedChecklist)
         setSource(live.current?'live':'snapshot')
         return
       }
@@ -195,7 +178,7 @@ export function BackstageArtistChecklist({
           return
         }
         const next=payload.new
-        if(!isChecklist(next,eventId))return
+        if(!isArtistBackstageChecklistRow(next,eventId))return
         revision.current++
         setRows(current=>replaceRow(current,next,row=>row.guestlist_entry_id))
       })

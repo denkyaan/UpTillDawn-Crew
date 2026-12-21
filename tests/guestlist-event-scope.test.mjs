@@ -84,7 +84,8 @@ test('Original guestlist verifies event, entries, backstage checklist and settin
   events:read([event]),
   event_guestlist_entries:read([{id:other,event_id:id,name:'Fixture artist',entry_type:'artist',spots_total:2,spots_checked_in:1,
    notes:null,source:'manual',source_document_name:null,last_checked_in_at:null,arrival_notified_at:null}]),
-  artist_backstage_checklists:read([{guestlist_entry_id:other,event_id:id,drinks:'Water',drinks_ready:false,artist_received:false}]),
+  artist_backstage_checklists:read([{guestlist_entry_id:other,event_id:id,drinks:'Water',hospitality_notes:null,
+   drinks_ready:false,artist_received:false,drinks_ready_at:null,artist_received_at:null}]),
   workplaces:read([{id:workplace,name:'Fixture backstage'}]),event_guestlist_settings:read({backstage_workplace_id:workplace}),
  }
  for(const locale of ['nl','en','fr','de'])for(const [table,section] of [

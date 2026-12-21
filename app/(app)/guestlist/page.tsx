@@ -4,7 +4,8 @@ import {createClient} from '@/lib/supabase/crew-server'
 import {setBackstageWorkplace} from '@/lib/actions/guestlist'
 import {GuestlistEntranceClient} from '@/components/crew/guestlist-entrance-client'
 import {guestlistEntryList} from '@/lib/guestlist-entry-observation'
-import {BackstageArtistChecklist,type ArtistChecklistRow} from '@/components/crew/backstage-artist-checklist'
+import {BackstageArtistChecklist} from '@/components/crew/backstage-artist-checklist'
+import {observeArtistBackstageChecklist} from '@/lib/events/artist-backstage-observation'
 import {GuestlistImportForm} from '@/components/crew/guestlist-import-form'
 import {GuestlistCreateForm} from '@/components/crew/guestlist-create-form'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
@@ -116,10 +117,8 @@ export default async function GuestlistPage({
 
   const verifiedEntries=entriesResult?.error===null?guestlistEntryList(entriesResult.data,selected.id):null
   const guestlistLoadError=verifiedEntries===null
-  const backstageLoadError=checklistResult?.error!==null||!Array.isArray(checklistResult?.data)||
-    checklistResult.data.some(row=>!row||row.event_id!==selected.id)
+  const checklist=checklistResult?.error===null?observeArtistBackstageChecklist(checklistResult.data,selected.id):null
   const entries=verifiedEntries??[]
-  const checklist=(backstageLoadError?[]:checklistResult!.data) as ArtistChecklistRow[]
   const artists=entries.filter(entry=>entry.entry_type==='artist').map(entry=>({
     id:entry.id,
     name:entry.name,
@@ -225,7 +224,7 @@ export default async function GuestlistPage({
       canManage={isAdmin}
     />}
 
-    {backstageLoadError?<GuestlistReadRetry part="backstage" message={copy.backstageFailed} retry={copy.retry}/>:
+    {checklist===null?<GuestlistReadRetry part="backstage" message={copy.backstageFailed} retry={copy.retry}/>:
     !guestlistLoadError&&(isAdmin||checklist.length>0)&&<BackstageArtistChecklist
       key={'backstage-'+selected.id}
       eventId={selected.id}

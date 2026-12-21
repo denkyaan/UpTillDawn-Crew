@@ -32,7 +32,7 @@ const server=createServer(async(req,res)=>{
   requests.push(p)
   let result=persisted[p.p_event]??{}
   if(p.name!=='upt_admin_event_lifecycle_set'||p.p_step==='budget'){
-   res.setHeader('content-type','application/json');res.end(JSON.stringify({data:null,error:true}));return
+   res.setHeader('content-type','application/json');res.end(JSON.stringify({data:null,error:{code:"22023"}}));return
   }
   if(p.p_state==='open')delete result[p.p_step]
   else result[p.p_step]={state:p.p_state,updatedAt:'2026-12-04T20:00:00Z'}

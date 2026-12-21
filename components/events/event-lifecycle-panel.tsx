@@ -2,7 +2,9 @@
 
 import {useRef,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
-import {eventSteps,lifecycleProgress,phases,parseEventConfirmations,suggestedLocalDay,type automaticEventSteps,type EventConfirmations,type EventStep,type StepState} from '@/lib/events/event-lifecycle-checklist'
+import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from '@/lib/request-deadline'
+import {observeEventLifecycleReceipt,type LifecycleReply} from '@/lib/events/event-lifecycle-receipt'
+import {eventSteps,lifecycleProgress,phases,suggestedLocalDay,type automaticEventSteps,type EventConfirmations,type EventStep,type StepState} from '@/lib/events/event-lifecycle-checklist'
 import {phaseTitles,pickLifecycle,stepLabels,type LifecycleLocale} from '@/lib/events/event-lifecycle-copy'
 import type {EventCommandWorkspace} from '@/lib/events/event-command-navigation'
 import {eventLifecycleDestination} from '@/lib/events/event-lifecycle-navigation'
@@ -33,20 +35,26 @@ const ui={
  cash:['Kassaverantwoordelijke','Register lead','Responsable caisse','Kassenleitung'],
  unavailable:['Bevestigingen konden niet worden geladen. Vernieuw de pagina.','Confirmations could not be loaded. Refresh the page.','Impossible de charger les confirmations. Actualisez la page.','Bestätigungen konnten nicht geladen werden. Seite neu laden.'],
  failure:['Niet opgeslagen. Probeer opnieuw.','Not saved. Try again.','Non enregistré. Réessayez.','Nicht gespeichert. Erneut versuchen.'],
- unconfirmed:['Opslaan niet bevestigd. Probeer opnieuw.','Save not confirmed. Try again.','Enregistrement non confirmé. Réessayez.','Speichern nicht bestätigt. Versuche es erneut.'],
+ unconfirmed:['Opslaan niet bevestigd. Controleer eerst de status.','Save not confirmed. Check its status first.','Enregistrement non confirmé. Vérifiez d’abord son statut.','Speichern nicht bestätigt. Prüfe zuerst den Status.'],
+ check:['Status controleren','Check status','Vérifier le statut','Status prüfen'],
+ checked:['Status gecontroleerd. Er is niets opnieuw opgeslagen.','Status checked. No change was saved again.','Statut vérifié. Aucune modification n’a été enregistrée à nouveau.','Status geprüft. Es wurde nichts erneut gespeichert.'],
  retry:['Opnieuw proberen','Try again','Réessayer','Erneut versuchen'],
  saved:['Opgeslagen.','Saved.','Enregistré.','Gespeichert.'],
  local:['Open onderdeel','Open section','Ouvrir la rubrique','Bereich öffnen'],
 } as const
 
-type Rpc=(name:'upt_admin_event_lifecycle_set',args:{p_event:string;p_step:EventStep;p_state:StepState})=>PromiseLike<{data:unknown;error:unknown}>
+type Rpc=(name:'upt_admin_event_lifecycle_set'|'upt_admin_event_lifecycle_get',args:{
+ p_event:string;p_step?:EventStep;p_state?:StepState
+})=>CancellableQuery<LifecycleReply>
+type Attempt={step:EventStep;state:StepState}
 
 export function EventLifecyclePanel({event,locale,automatic,initial,unavailable,workspace='crew'}:{event:{id:string;status:string;startAt:string;endAt:string};
  locale:LifecycleLocale;automatic:ReturnType<typeof automaticEventSteps>;initial:EventConfirmations;unavailable:boolean;workspace?:EventCommandWorkspace}){
  const [manual,setManual]=useState(initial)
  const [pending,setPending]=useState<EventStep|null>(null)
- const [result,setResult]=useState<{step:EventStep;message:'saved'|'failure'|'unconfirmed'}|null>(null)
+ const [result,setResult]=useState<{step:EventStep;message:'saved'|'failure'|'unconfirmed'|'checked'}|null>(null)
  const busy=useRef(false)
+ const held=useRef<Attempt|null>(null)
  const t=(key:keyof typeof ui)=>pickLifecycle(ui[key],locale)
  const text=(step:EventStep)=>pickLifecycle(stepLabels[step],locale)
  const viewOnly=event.status==='archived'||event.status==='cancelled'||unavailable
@@ -54,18 +62,37 @@ export function EventLifecyclePanel({event,locale,automatic,initial,unavailable,
  const unverifiedAutomatic=progress.entries.some(x=>x.source==='automatic'&&x.state==='unknown')
  const unknown=progress.entries.some(x=>x.state==='unknown')
  const nextPhase=progress.next?eventSteps[progress.next].phase:null
+ function ask(name:Parameters<Rpc>[0],args:Parameters<Rpc>[1]){
+  return withRequestDeadline(8000,signal=>requestQueryOnce((createClient().rpc as unknown as Rpc)(name,args),signal))
+ }
+ function hold(attempt:Attempt){
+  held.current=attempt
+  setResult({step:attempt.step,message:'unconfirmed'})
+ }
  async function setStep(step:EventStep,state:StepState){
-  if(viewOnly||busy.current||eventSteps[step].source!=='manual')return
+  if(viewOnly||busy.current||held.current||eventSteps[step].source!=='manual')return
   busy.current=true;setPending(step);setResult(null)
+  const attempt={step,state}
   try{
-   const response=await (createClient().rpc as unknown as Rpc)('upt_admin_event_lifecycle_set',{p_event:event.id,p_step:step,p_state:state})
-   if(response.error)throw Error('checklist update refused')
-   const receipt=parseEventConfirmations(response.data)
-   if(!receipt||(receipt[step]?.state??'open')!==state){
-    setResult({step,message:'unconfirmed'});return
-   }
-   setManual(receipt);setResult({step,message:'saved'})
-  }catch{setResult({step,message:'failure'})}
+   const response=await ask('upt_admin_event_lifecycle_set',{p_event:event.id,p_step:step,p_state:state})
+   const observed=observeEventLifecycleReceipt(response,attempt)
+   if(observed.kind==='rejected'){setResult({step,message:'failure'});return}
+   if(observed.kind==='unconfirmed'){hold(attempt);return}
+   setManual(observed.confirmations);setResult({step,message:'saved'})
+  }catch{hold(attempt)}
+  finally{busy.current=false;setPending(null)}
+ }
+ async function recheck(){
+  const attempt=held.current
+  if(!attempt||busy.current)return
+  busy.current=true;setPending(attempt.step)
+  try{
+   const observed=observeEventLifecycleReceipt(await ask('upt_admin_event_lifecycle_get',{p_event:event.id}))
+   if(observed.kind!=='confirmed')return
+   setManual(observed.confirmations)
+   held.current=null
+   setResult({step:attempt.step,message:(observed.confirmations[attempt.step]?.state??'open')===attempt.state?'saved':'checked'})
+  }catch{/* Leave the same retry action available without replaying the save. */}
   finally{busy.current=false;setPending(null)}
  }
  return <section aria-labelledby="event-checklist-title" className="space-y-4 rounded-2xl border p-4 sm:p-5" data-event-lifecycle>
@@ -100,9 +127,13 @@ export function EventLifecyclePanel({event,locale,automatic,initial,unavailable,
         <p className="font-semibold">{title}</p>
         <p className="text-xs text-muted-foreground">{t(x.owner)} · {t(x.source==='automatic'?'auto':'manual')}{due?' · '+t('deadline')+' '+due:''}</p>
         {href&&<a href={href} className="text-xs font-semibold underline">{t('local')}</a>}
-        {result?.step===x.id&&<p role={result.message==='saved'?'status':'alert'} className="text-sm">{t(result.message)}</p>}
+        {result?.step===x.id&&<div className="space-y-1">
+         <p role={result.message==='saved'||result.message==='checked'?'status':'alert'} className="text-sm">{t(result.message)}</p>
+         {result.message==='unconfirmed'&&<button type="button" disabled={pending!==null} onClick={()=>void recheck()}
+          className="rounded-lg border px-3 py-2 text-sm font-semibold">{t('check')}</button>}
+        </div>}
        </div>
-       {x.source==='manual'&&!viewOnly?<select aria-label={title} value={x.state} disabled={pending!==null} className="rounded-lg border bg-background p-2"
+       {x.source==='manual'&&!viewOnly?<select aria-label={title} value={x.state} disabled={pending!==null||result?.message==='unconfirmed'} className="rounded-lg border bg-background p-2"
         onChange={event=>void setStep(x.id,event.currentTarget.value as StepState)}>
         {(['open','complete','blocked',...(x.optional?['not_applicable']:[])] as StepState[]).map(state=><option key={state} value={state}>{t(state)}</option>)}
        </select>:<span className="rounded-lg border px-3 py-1 text-sm font-semibold">{t(x.state)}</span>}

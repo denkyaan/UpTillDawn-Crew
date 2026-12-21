@@ -15,6 +15,9 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at:ex,expires_in:3600,user:actor}
 const unavailable=(r,headers)=>r.fulfill({status:503,headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'},json:{message:'unavailable'}})
 const malformedGuestBefore=process.env.UPT_GUESTLIST_MALFORMED_ROW_BEFORE==='1'
+const backstageOnly=process.env.UPT_GUESTLIST_BACKSTAGE_MALFORMED_ONLY==='1'
+const backstageBefore=backstageOnly&&process.env.UPT_GUESTLIST_BACKSTAGE_MALFORMED_BEFORE==='1'
+const guestId='693ee24d-b568-4733-adc1-abdc6488adac'
 const workplace='ae2331f8-a3ff-4072-9805-75289af461f6'
 let site, evidence, writes=0, checks=0
 const server=createServer(async(req,res)=>{
@@ -36,11 +39,13 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const retryLabels={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
- for(const [locale,retry] of Object.entries(retryLabels))for(const mobile of [false,true]){
+ for(const [locale,retry] of (backstageBefore?Object.entries(retryLabels).slice(0,1):Object.entries(retryLabels)))
+ for(const mobile of (backstageBefore?[false]:[false,true])){
   const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   try{
    writes=0;checks=0
    let readMode=mobile?'entries-hang':'entries-error'
+   if(backstageOnly)readMode='backstage-flag-string'
    const route='/guestlist?event='+event+'&workplace='+workplace
    const target=site+route
    const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,real_is_admin:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
@@ -63,6 +68,14 @@ try{
      ],headers})
     }
     if(readMode==='backstage-error'&&key==='artist_backstage_checklists')return unavailable(r,headers)
+    if(backstageOnly&&key==='artist_backstage_checklists'){
+     const fixture={guestlist_entry_id:guestId,event_id:event,drinks:'Fixture waters',hospitality_notes:null,
+      drinks_ready:false,artist_received:false,drinks_ready_at:null,artist_received_at:null}
+     const rows=readMode==='backstage-duplicate'?[fixture,{...fixture,drinks_ready:true}]:[readMode==='backstage-flag-string'?
+      {...fixture,drinks_ready:'false'}:readMode==='backstage-invalid-time'?{...fixture,drinks_ready_at:'2034-02-31T12:00:00Z'}:
+      readMode==='backstage-metadata-object'?{...fixture,hospitality_notes:{draft:'Unconfirmed fixture'}}:fixture]
+     return r.fulfill({json:rows,headers:{...headers,'access-control-expose-headers':'Content-Range','content-range':`0-${rows.length-1}/${rows.length}`}})
+    }
     if(readMode==='settings-error'&&key==='event_guestlist_settings')return unavailable(r,headers)
     assert.ok(method==='GET'||method==='HEAD'||loc.pathname.includes('/rpc/'),'no hosted write')
     let value=key==='upt_current_session_context'||key==='upt_current_profile'?[profile]:loc.pathname==='/auth/v1/user'?actor:
@@ -71,7 +84,7 @@ try{
      key==='events'?[{id:event,name:'Fixture event',status:'published',start_at:'2034-01-01T10:00:00Z',end_at:'2034-01-01T12:00:00Z'}]:
      key==='workplaces'?[{id:workplace,event_id:event,name:'Fixture event workplace',is_active:true}]:
      key==='event_guestlist_entries'&&readMode!=='empty'?
-       [{id:'693ee24d-b568-4733-adc1-abdc6488adac',event_id:readMode==='wrong-event'?workplace:event,name:'Fixture new guest',entry_type:'guest',spots_total:1,spots_checked_in:0,notes:null,source:'manual',source_document_name:null,last_checked_in_at:null,arrival_notified_at:null}]:
+       [{id:guestId,event_id:readMode==='wrong-event'?workplace:event,name:'Fixture new guest',entry_type:backstageOnly?'artist':'guest',spots_total:1,spots_checked_in:0,notes:null,source:'manual',source_document_name:null,last_checked_in_at:null,arrival_notified_at:null,is_active:true}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(value))value=value[0]??null
     return r.fulfill({json:value,headers})
@@ -81,6 +94,37 @@ try{
    const warning=part=>page.locator('[data-guestlist-read-retry="'+part+'"]')
    const guest=page.locator('#artist-693ee24d-b568-4733-adc1-abdc6488adac')
    const zeros=page.getByText('0/0',{exact:true})
+   if(backstageOnly){
+    const ready=page.locator('[data-backstage-flag=drinks]')
+    for(const mode of (backstageBefore?['backstage-flag-string']:
+     ['backstage-flag-string','backstage-duplicate','backstage-invalid-time','backstage-metadata-object'])){
+     readMode=mode
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     await guest.waitFor()
+     if(backstageBefore){
+      await ready.waitFor()
+      assert.equal(await ready.isChecked(),true)
+      assert.equal(await warning('backstage').count(),0)
+      console.log('REPRO unchecked artist drinks falsely appear ready when the checklist receives a string instead of a flag')
+      break
+     }
+     await warning('backstage').getByRole('status').waitFor()
+     assert.equal(await ready.count(),0)
+     assert.equal(await page.locator('[data-app-error=true]').count(),0)
+     readMode='ok'
+     const link=warning('backstage').getByRole('link',{name:retry,exact:true})
+     if(mobile)await link.tap();else await link.click()
+     await ready.waitFor()
+     assert.equal(await ready.isChecked(),false)
+     await guest.waitFor()
+     assert.equal(page.url(),target)
+     assert.equal(await warning('backstage').count(),0)
+     assert.equal(writes,0)
+    }
+    if(!backstageBefore)console.log('PASS invalid backstage statuses stay unconfirmed and same-event retry restores the checklist',locale,mobile?'mobile':'desktop')
+    await evidence?.finish(page)
+    continue
+   }
    if(malformedGuestBefore){
     readMode='entries-partial'
     await page.goto(target,{waitUntil:'domcontentloaded'})
