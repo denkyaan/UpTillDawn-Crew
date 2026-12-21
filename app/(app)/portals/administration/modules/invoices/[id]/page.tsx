@@ -8,7 +8,8 @@ import {notFound,redirect} from "next/navigation"
 import {requestUiLocale} from "@/lib/server-locale"
 import {financialAmountCents,invalidFinanceSettlementIssue,reconcileFinanceInvoice,totalFinancialCents} from "@/lib/administration/finance-reconciliation"
 
-import {comparePostgresJsonTimestamps,postgresJsonTimestamp} from "@/lib/postgres-json-timestamp"
+import {confirmedFinancePaymentHistory,confirmedFinanceReminderSummary} from "@/lib/administration/finance-history-rows"
+import {comparePostgresJsonTimestamps} from "@/lib/postgres-json-timestamp"
 import {withRequestDeadline} from "@/lib/request-deadline"
 
 const unreadInvoiceResult={data:null,error:new Error('invoice_read_unconfirmed'),count:null} as const
@@ -71,12 +72,12 @@ export default async function InvoiceDetails({params,adminTool=false}:{params:Pr
  const {count:paymentCount}=paymentFirst
  const {count:reminderTotal}=reminderFirst
  const {count:creditNoteCount}=creditFirst
- const payments=confirmedInvoiceSample(paymentFirst)
+ const paymentSample=confirmedInvoiceSample(paymentFirst)
+ const payments=paymentSample?.every(confirmedFinancePaymentHistory)?paymentSample:null
  const reminders=confirmedInvoiceSample(reminderFirst)
  const creditNotes=confirmedInvoiceSample(creditFirst)
  const paymentsError=payments===null
- const remindersError=reminders===null||reminders.some((row,index)=>!Number.isSafeInteger(row.reminder_number)||row.reminder_number<1||
-  postgresJsonTimestamp(row.created_at)===null||typeof row.subject!=="string"||
+ const remindersError=reminders===null||reminders.some((row,index)=>!confirmedFinanceReminderSummary(row)||
   (index>0&&(comparePostgresJsonTimestamps(reminders[index-1].created_at,row.created_at)??0)<0))
  const creditNotesError=creditNotes===null
  const [paymentTotals,creditTotals]=await Promise.all([
@@ -101,7 +102,8 @@ export default async function InvoiceDetails({params,adminTool=false}:{params:Pr
  const centsOrNull=(value:unknown)=>{try{return financialAmountCents(value)}catch{return null}}
  const sumOrNull=(values:readonly unknown[])=>{try{return totalFinancialCents(values)}catch{return null}}
  const invoiceCents=centsOrNull(doc.gross_amount)
- const paidCents=!paymentsError&&paymentTotals.error===null&&complete(payments,paymentTotals.data,paymentCount,paymentTotals.count)?
+ const paidCents=!paymentsError&&paymentTotals.error===null&&complete(payments,paymentTotals.data,paymentCount,paymentTotals.count)&&
+  paymentTotals.data?.every(payment=>(centsOrNull(payment.amount)??0)>0)?
   sumOrNull([...(payments??[]),...(paymentTotals.data??[])].map(payment=>payment.amount)):null
  const completePaymentHistory=paidCents!==null
  const paymentOnly=invoiceCents!==null&&paidCents!==null?reconcileFinanceInvoice(invoiceCents,paidCents,0,doc.status):null

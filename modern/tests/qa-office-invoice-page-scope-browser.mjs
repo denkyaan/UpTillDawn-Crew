@@ -12,6 +12,7 @@ const peppolPageBefore=process.env.UPT_PEPPOL_PAGE_READ_BEFORE==='1',peppolPageO
 
 
 const financeLinesOnly=process.env.UPT_FINANCE_LINES_RECEIPT_ONLY==='1'
+const historyRowsOnly=process.env.UPT_INVOICE_HISTORY_ROWS_ONLY==='1'
 const financeScanOnly=process.env.UPT_FINANCE_REGISTER_SCAN_ONLY==='1'
 const financeDeadlineOnly=financeScanOnly||process.env.UPT_FINANCE_REGISTER_DEADLINE_ONLY==='1'
 const unreadableFile={
@@ -175,11 +176,12 @@ try{
      if(failed)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(key==='admin_payment_reminders'){
       assert.equal(loc.searchParams.get('document_id'),'eq.'+first.id)
-      return r.fulfill({status:200,json:[{id:g(800),reminder_number:1,subject:'Reminder fixture',status:'draft',created_at:'2026-03-08T10:00:00Z'}],headers:counts(0,0,1)})
+      return r.fulfill({status:200,json:[{id:g(800),reminder_number:1,subject:'Reminder fixture',recipient_email:detailCase==='bad-reminder-row'?'Not an address':'fixture@example.invalid',status:'draft',created_at:'2026-03-08T10:00:00Z'}],headers:counts(0,0,1)})
      }
      if(key==='admin_financial_payments'){
       assert.equal(loc.searchParams.get('document_id'),'eq.'+first.id)
       const page=range?(detailCase==='duplicate-payment'?[paymentRows[0]]:paymentRows.slice(100)):paymentRows.slice(0,100)
+      if(!range&&detailCase==='bad-payment-row')page[0]={...page[0],paid_on:'2026-02-30'}
       return r.fulfill({status:200,json:page,headers:counts(range,range+page.length-1,detailCase==='capped-payments'?1001:range&&detailCase==='changed-count'?102:101)})
      }
      assert.equal(loc.searchParams.get('original_invoice_id'),'eq.'+first.id)
@@ -515,6 +517,36 @@ try{
       }finally{hold.release.resolve();stalledRead=null}
      }
      console.log('PASS finance register scoped deadline and same-portal retries',portal,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
+   if(historyRowsOnly){
+    const [retry,,unavailable,outstanding]=detailLabels[locale]
+    for(const portal of ['/admin/management/invoices','/portals/administration/modules/invoices']){
+     const url=origin+portal+'/'+first.id+'?source=accounting'
+     const combined=page.locator('[data-invoice-combined]')
+     const retryLink=page.getByRole('link',{name:retry,exact:true})
+     const reminder=page.getByText('Reminder fixture',{exact:true})
+     for(const bad of ['bad-payment-row','bad-reminder-row']){
+      detailCase=bad
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      await retryLink.waitFor()
+      if(bad==='bad-payment-row'){
+       await reminder.waitFor()
+       await combined.getByText(unavailable,{exact:true}).waitFor()
+       assert.equal(await page.getByText('2026-02-30',{exact:false}).count(),0)
+      }else{
+       await combined.getByText(outstanding,{exact:true}).waitFor()
+       assert.equal(await reminder.count(),0)
+      }
+      detailCase='ok'
+      await (mobile?retryLink.tap():retryLink.click())
+      await reminder.waitFor()
+      await combined.getByText(outstanding,{exact:true}).waitFor()
+      assert.equal(page.url(),url)
+      assert.equal(writes,0)
+     }
+     console.log('PASS invalid invoice history rows recover in the same portal',portal,locale,mobile?'mobile':'desktop')
     }
     continue
    }

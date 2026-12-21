@@ -231,11 +231,10 @@ test('invoice details distinguish approved credit, due state and missing, invali
   if(/unavailable|unconfirmed|unknown|legacy|no invoice|void with/.test(name))assert.doesNotMatch(html,/role="progressbar"/,name)
  }
  const {html}=await render({overrides:{
-  payment:read([{...payment,bank_reference:null,note:null,paid_on:null}]),
-  reminder:read([{...reminder,recipient_email:null}],1),
+  payment:read([{...payment,bank_reference:null,note:null}]),
   credit:read([{...credit,document_number:null}]),
  }})
- for(const label of ['Bank reference','Paid on','Recipient','Document number'])assert.ok(html.includes(label+': —'))
+ for(const label of ['Bank reference','Document number'])assert.ok(html.includes(label+': —'))
 })
 
 test('Original due status separates confirmed settlement from past-due invoices and uncertain balances in both portals',async()=>{
@@ -331,5 +330,45 @@ test('Original invoice details do not present drafts or invoices in review as co
    assert.match(html,/Fixture reminder/)
    assert.doesNotMatch(html,/href=""/)
   }
+ }
+})
+
+test('invoice detail never presents an impossible payment date or unconfirmed reminder as a recorded fact',async()=>{
+ for(const admin of [false,true])for(const locale of ['nl','en','fr','de']){
+  for(const entry of [{...payment,paid_on:'2030-02-30'},{...payment,paid_on:null},{...payment,bank_reference:99},{...payment,amount:0}]){
+   const {html}=await render({admin,locale,overrides:{payment:read([entry])}})
+   assert.match(html,/href=""/)
+   assert.doesNotMatch(html,/Fixture settlement|role="progressbar"/)
+   assert.match(html,/FIX-CREDIT-07/)
+   assert.match(html,/Fixture reminder/)
+  }
+  for(const entry of [{...reminder,reminder_number:10},{...reminder,subject:'  '},
+   {...reminder,recipient_email:'not an email'},{...reminder,recipient_email:null},{...reminder,status:'unconfirmed'}]){
+   const {html}=await render({admin,locale,overrides:{reminder:read([entry])}})
+   assert.match(html,/href=""/)
+   assert.doesNotMatch(html,/#7 ·|#10 ·|Fixture reminder/)
+   assert.match(html,/Fixture settlement/)
+   assert.match(html,/FIX-CREDIT-07/)
+   assert.match(html,/role="progressbar"/)
+  }
+  const recovered=await render({admin,locale})
+  assert.match(recovered.html,/Fixture settlement/)
+  assert.match(recovered.html,/Fixture reminder/)
+  assert.doesNotMatch(recovered.html,/href=""/)
+ }
+})
+
+test('older totals with a zero payment cannot erase verified recent rows or confirm an incomplete balance',async()=>{
+ const rows=Array.from({length:101},(_,index)=>({...payment,id:id(index+700),amount:0.01}))
+ for(const admin of [true,false]){
+  const paymentReceipt=amount=>range=>range?read([{id:rows[100].id,amount}],101):read(rows.slice(0,100),101)
+  const failed=await render({admin,overrides:{payment:paymentReceipt(0)}})
+  assert.match(failed.html,/Fixture settlement/)
+  assert.match(failed.html,/Fixture reminder/)
+  assert.match(failed.html,/href=""/)
+  assert.doesNotMatch(failed.html,/role="progressbar"/)
+  const fresh=await render({admin,overrides:{payment:paymentReceipt(0.01)}})
+  assert.match(fresh.html,/role="progressbar"/)
+  assert.doesNotMatch(fresh.html,/href=""/)
  }
 })
