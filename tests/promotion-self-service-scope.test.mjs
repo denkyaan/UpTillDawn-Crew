@@ -53,7 +53,16 @@ function fixture({user={},assignment='allowed',shift='ongoing',locale='nl'}={}){
   const q={retry(){return q},abortSignal(value){signal=value;return q},then(resolve,reject){
    calls.push({name,filters,signal})
    const error=(name==='upt_my_portal_assignments'&&assignment==='error')||(name==='upt_current_work_context'&&shift==='error')
-   return Promise.resolve({data:data[name]??null,error:error?{message:'Fixture unavailable'}:null}).then(resolve,reject)
+   let rows=data[name]??null
+   let count
+   if(name==='incidents'){
+    const selected=filters.find(([method,column])=>method==='in'&&column==='event_id')?.[2]
+    const personal=filters.find(([method])=>method==='or')?.[1]
+    if(selected)rows=rows.filter(row=>selected.includes(row.event_id))
+    if(personal===`reporter_id.eq.${actor},user_id.eq.${actor}`)rows=rows.filter(row=>row.reporter_id===actor||row.user_id===actor)
+    if(filters.some(([method,,options])=>method==='select'&&options?.count==='exact'))count=rows.length
+   }
+   return Promise.resolve({data:rows,error:error?{message:'Fixture unavailable'}:null,count}).then(resolve,reject)
   }}
   for(const method of ['select','neq','eq','lte','gte','order','limit','in','or'])q[method]=(...args)=>{filters.push([method,...args]);return q}
   return q
@@ -108,6 +117,7 @@ test('Promotion Help verifies membership and active scope, even for an account t
   assert.equal(calls.some(c=>c.name==='responsible_assignments'),false)
   const incidentRead=calls.find(c=>c.name==='incidents')
   assert.ok(incidentRead?.signal instanceof AbortSignal)
+  assert.ok(incidentRead.filters.some(([method,,options])=>method==='select'&&options?.count==='exact'))
   assert.deepEqual(incidentRead?.filters.slice(-2),[
    ['in','event_id',[event]],['or','reporter_id.eq.'+actor+',user_id.eq.'+actor],
   ])

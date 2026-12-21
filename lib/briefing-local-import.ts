@@ -26,6 +26,17 @@ const officeTypes:Record<string,{extension:string;prefix:string}>={
 const langs:Record<"nl"|"fr"|"en"|"de",LocalOcrLang>={nl:"nld",fr:"fra",en:"eng",de:"deu"}
 
 function validUtf8(bytes:Uint8Array){return new TextDecoder("utf-8",{fatal:true}).decode(bytes)}
+function unicodeEncoding(bytes:Uint8Array){
+ return bytes[0]===0xff&&bytes[1]===0xfe?"utf-16le":
+  bytes[0]===0xfe&&bytes[1]===0xff?"utf-16be":"utf-8"
+}
+function decodeOfficeXml(bytes:Uint8Array){
+ // XML parts may use UTF-16 when accompanied by their explicit byte-order marker.
+ const xml=new TextDecoder(unicodeEncoding(bytes),{fatal:true}).decode(bytes)
+ if(xml.includes("\0"))throw Error("Invalid Office XML text")
+ return xml
+}
+
 function decodedXml(value:string){
  const named:Record<string,string>={"&amp;":"&","&lt;":"<","&gt;":">","&quot;":'"',"&apos;":"'"}
  // Replacements are text, not additional XML references to interpret.
@@ -236,7 +247,7 @@ async function declaredOfficeParts(bytes:Uint8Array,entries:Entry[],signal:Abort
  if(!manifest&&!links)return null
  if(!manifest||!links)throw Error(spec.incomplete)
  const [document,relationships]=await Promise.all([manifest,links].map(async entry=>
-  validUtf8(await unpack(bytes,entry,MAX_OFFICE_METADATA,signal))))
+  decodeOfficeXml(await unpack(bytes,entry,MAX_OFFICE_METADATA,signal))))
  const declared:{id:string;namespace:string}[]=[]
  let foundList=false
  for(const {node,parents} of officeMetadataTags(document,spec.invalid)){
@@ -326,7 +337,7 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
  for(const entry of xmlEntries){
   total+=entry.uncompressed
   if(total>MAX_OFFICE_TOTAL)throw Error("Office text too large")
-  const xml=visibleOfficeXml(validUtf8(await unpack(bytes,entry,MAX_OFFICE_ENTRY,signal)))
+  const xml=visibleOfficeXml(decodeOfficeXml(await unpack(bytes,entry,MAX_OFFICE_ENTRY,signal)))
   xmls.set(entry.name,format.extension==="xlsx"?normalizeSpreadsheetElementNames(xml):xml)
  }
  // Every shared-string entry occupies one index, even when it is empty.
@@ -423,8 +434,7 @@ export async function importBriefingLocally(file:File,locale:"nl"|"fr"|"en"|"de"
    deadline.throwIfAborted()
    // Excel and other Office apps can export text with an explicit Unicode BOM.
    // Attached text is converted back to UTF-8; content and filename stay intact.
-   const encoding=bytes[0]===0xff&&bytes[1]===0xfe?"utf-16le":
-    bytes[0]===0xfe&&bytes[1]===0xff?"utf-16be":"utf-8"
+   const encoding=unicodeEncoding(bytes)
    const content=new TextDecoder(encoding,{fatal:true}).decode(bytes)
    if(content.includes("\0"))throw Error("Invalid text file")
    return {content,reencode:encoding!=="utf-8"}

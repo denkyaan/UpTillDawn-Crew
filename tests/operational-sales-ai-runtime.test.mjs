@@ -42,12 +42,12 @@ test('Admin AI scopes operations and validates legacy financial samples before m
   }
   let modelAnswer='local fixture only',rejectModel=false,failedSource=null,failedWithRows=false,crowdedGuestlist=false,manyArtists=false,ignoreSourceScope=false,unconfirmedSource=null,extraArtist=null,extraBackstage=null,ignoreArtistScope=false
   const calls=[]
-  let eventsOverride
+  let eventsOverride, unexpectedEventRows, alertRows=[]
   let adminReceipt={data:true,error:null}
   let modelBinding=undefined
   const ai={run:async(_model,input)=>{posted=JSON.parse(input.messages[1].content);if(rejectModel)throw Error('local provider failure');return {response:modelAnswer}}}
   const db={
-   rpc:name=>({retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal);return Promise.resolve(name==='upt_is_admin'?adminReceipt:failedSource===name?{error:{code:'unavailable'},data:failedWithRows?[{name:'unconfirmed'}]:null}:{error:null,data:name==='upt_recovery_readiness'?{physicalRestoreProof:'pending'}:[]})}}),
+   rpc:name=>({retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal);return Promise.resolve(name==='upt_is_admin'?adminReceipt:failedSource===name?{error:{code:'unavailable'},data:failedWithRows?[{name:'unconfirmed'}]:null}:{error:null,data:name==='upt_recovery_readiness'?{physicalRestoreProof:'pending'}:alertRows})}}),
    from(table){
     let event,limit=Infinity,fields,scopeKey,entryType
     const orders=[]
@@ -67,6 +67,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
       if(extraArtist&&table==='event_guestlist_entries')fixture.push(extraArtist)
       if(extraBackstage&&table==='artist_backstage_checklists')fixture.push(extraBackstage)
       const data=error&&!failedWithRows?null:fixture.filter(r=>(!event||r[scopeKey]===event||(selling&&ignoreSalesScope)||(ignoreSourceScope&&['incidents','artist_backstage_checklists'].includes(table))||(ignoreArtistScope&&r===extraArtist))&&(!entryType||r.entry_type===entryType)).slice(0,limit)
+      if(!error&&unexpectedEventRows?.[table])data.push(...unexpectedEventRows[table])
       return done(table===unconfirmedSource?{data}:{data,error:error?{code:'unavailable'}:null})
      }}
     return qb
@@ -93,6 +94,29 @@ test('Admin AI scopes operations and validates legacy financial samples before m
   }
   try{
    const confirmedOther={id:newer,name:'Confirmed other event'}
+   for(const locale of ['nl','fr','en','de']){
+    unexpectedEventRows={
+     incidents:[{event_id:null,category:'confirmed general incident'},{category:'unscoped incident'}],
+     inventory_items:[{...selectedInventory,event_id:7,name:'unscoped stock'}],
+     event_guestlist_entries:[{...selectedArtist,entry_type:'guest',event_id:' ',name:'unscoped guest'}],
+     artist_backstage_checklists:[{...selectedBackstage,event_id:undefined}],
+    }
+    const selectedAlert={event_id:current,kind:'understaffed'}
+    alertRows=[selectedAlert,{event_id:newer,kind:'confirmed other event'},{kind:'unknown event'}]
+    const withIncompleteScope=await read(locale)
+    assert.deepEqual(withIncompleteScope.operationalAlerts,[selectedAlert])
+    assert.deepEqual(withIncompleteScope.openIncidents,[selectedIncident])
+    assert.deepEqual(withIncompleteScope.inventoryExceptions,[selectedInventory])
+    assert.deepEqual(withIncompleteScope.guestlist,[selectedArtist])
+    assert.deepEqual(withIncompleteScope.backstageHospitality,[selectedBackstage])
+    assert.deepEqual(withIncompleteScope.unavailableSources,['operationalAlerts','incidents','inventory','guestlist','backstage'])
+    const globalScope=await read(locale,false)
+    assert.ok(globalScope.openIncidents.some(row=>row.category==='confirmed general incident'))
+    assert.ok(!globalScope.openIncidents.some(row=>row.category==='unscoped incident'))
+    assert.ok(globalScope.unavailableSources.includes('incidents'))
+   }
+   unexpectedEventRows=undefined
+   alertRows=[]
    for(const locale of ['nl','en','fr','de']){
     eventsOverride=[selectedEvent,{...selectedEvent,name:'Obsolete event title'},confirmedOther]
     const scopedReceipt=await read(locale)

@@ -42,7 +42,7 @@ const row=(identity,message)=>({id:identity,event_id:event,workplace_id:workplac
 const recent=row(id(5),'Synthetic recent report'),selected=row(older,'Synthetic older report')
 const complete=Array.from({length:500},(_,index)=>row(id(index+100),'Filler report'))
 const firstDossierSample=[recent,...complete.slice(0,99)]
-const reply=(data,count=null)=>({data,count,error:null})
+const reply=(data,count=Array.isArray(data)?data.length:null)=>({data,count,error:null})
 function render(hold,locale='fr'){
  const pages=[]
  const db={
@@ -125,12 +125,13 @@ function scenario({role='staff',locale='en',params={},officeHelp=false,promotion
    in(...args){filters.push(['in',...args]);return q},
    or(...args){filters.push(['or',...args]);return q},
    neq(...args){filters.push(['neq',...args]);return q},
-   limit(){return q},order(...args){filters.push(['order',...args]);return q},lte(){return q},gte(){return q},
+   limit(n){filters.push(['limit',n]);return q},order(...args){filters.push(['order',...args]);return q},lte(){return q},gte(){return q},
    abortSignal(value){signal=value;return q},
    then(resolve,reject){
     assert.ok(signal instanceof AbortSignal)
     reads.push({table,filters})
-    return Promise.resolve(tableRows[table]).then(resolve,reject)
+    const receipt=tableRows[table]
+    return Promise.resolve(typeof receipt==='function'?receipt(filters):receipt).then(resolve,reject)
    },
   }
   return q
@@ -188,7 +189,7 @@ test('personal Help presents a known no-shift result without falling back to oth
 
 test('Promotion Help keeps its current assigned event and workplace in its personal reporting view',async()=>{
  const scoped=scenario({role:'responsible_lead',promotionHelp:true,params:{event:otherEvent,scope:'dossier'},result:{
-  shifts:reply([]),upt_current_work_context:reply([liveContext]),
+  events:reply(members.slice(0,1)),shifts:reply([]),upt_current_work_context:reply([liveContext]),
   incidents:reply([ownReport,{...selected,reporter_id:actor,event_id:otherEvent,workplace_id:otherWorkplace}]),
  }})
  const html=await scoped.output
@@ -369,4 +370,39 @@ test('Admin sees localized incident availability only when the event list is con
   assert.ok(interrupted.includes(retry),locale)
   assert.match(interrupted,/data-incident-read-retry="context"/)
  }
+})
+
+test('Original live incident views verify the latest scoped sample without losing independent help controls',async()=>{
+ const copies={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
+ const completeSample=Array.from({length:100},(_,i)=>({...row(id(1000+i),'Fixture live report '+i),reporter_id:actor}))
+ for(const [role,promotionHelp,officeHelp] of [
+  ['admin',false,false],['responsible_lead',false,false],['staff',false,true],['staff',true,false],
+ ])for(const [locale,retry] of Object.entries(copies)){
+  const opts={role,locale,promotionHelp,officeHelp}
+  const scoped=scenario({...opts,result:{events:reply(members.slice(0,1)),incidents:filters=>{
+   assert.ok(filters.some(([method,column,ids])=>method==='in'&&column==='event_id'&&JSON.stringify(ids)===JSON.stringify([event])))
+   assert.ok(filters.some(([method,columns,options])=>method==='select'&&columns.includes('created_at')&&options?.count==='exact'))
+   assert.ok(filters.some(([method,size])=>method==='limit'&&size===100))
+   if(role==='staff')assert.ok(filters.some(([method,expression])=>method==='or'&&expression.includes('reporter_id.eq.'+actor)))
+   return reply(completeSample,104)
+  }}})
+  const completeHtml=await scoped.output
+  assert.match(completeHtml,/Fixture live report 99/)
+  assert.match(completeHtml,/data-fixture-emergency-event/)
+  assert.doesNotMatch(completeHtml,/data-incident-read-retry="list"/)
+  for(const receipt of [reply([],1),reply([ownReport],2),reply([],null),reply([ownReport,ownReport],2),reply(completeSample.slice(0,99),104)]){
+   const {output}=scenario({...opts,result:{events:reply(members.slice(0,1)),incidents:receipt}})
+   const html=await output
+   assert.match(html,new RegExp('data-incident-read-retry="list"[^>]*>.*?href=""[^>]*>'+retry+'<'))
+   assert.match(html,/data-fixture-emergency-event/)
+   assert.doesNotMatch(html,/Geen help oproepen|Synthetic recent report|Fixture live report/)
+   if(role!=='admin')assert.match(html,/data-fixture-report-workplace/)
+  }
+  const empty=await scenario({...opts,result:{events:reply(members.slice(0,1)),incidents:reply([],0)}}).output
+  assert.match(empty,/Geen help oproepen/)
+  assert.doesNotMatch(empty,/data-incident-read-retry="list"/)
+ }
+ const unconfirmed=scenario({role:'admin',result:{events:unavailable}})
+ assert.match(await unconfirmed.output,/data-incident-read-retry="context"/)
+ assert.ok(!unconfirmed.reads.some(read=>read.table==='incidents'))
 })

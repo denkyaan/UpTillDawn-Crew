@@ -67,7 +67,7 @@ test('admin AI receives active event context and audit exposes mutation detail',
   ])
   assert.match(assistant,/eventId/)
   assert.match(route,/activeEventId/)
-  assert.match(route,/inEvent/)
+  assert.match(route,/incidentScope=operationalEventScopedRows\(confirmedRows\(incidents,incidentsError\),eventId,true\)/)
   assert.match(audit,/Wijzigingslog/)
   assert.match(audit,/metadata/)
   assert.match(auditMigration,/jsonb_build_object\('old',v_old,'new',v_new\)/)

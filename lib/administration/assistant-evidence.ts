@@ -82,6 +82,25 @@ function withoutAmbiguousObservations<T>(rows:readonly T[],keyOf:(row:T)=>string
  return {rows:incomplete?rows.filter(row=>{const key=keyOf(row);return key!==null&&!duplicates.has(key)}):rows,incomplete}
 }
 
+const eventIdentity=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+
+/** A row with unknown scope is incomplete, not evidence that the event has
+ * nothing to report. Only incidents support explicit organisation-wide rows. */
+export function operationalEventScopedRows<T extends {event_id?:unknown}>(
+ rows:readonly T[],eventId?:string,allowGlobal=false,
+){
+ let incomplete=false
+ const scoped=rows.filter(row=>{
+  if(allowGlobal&&row.event_id===null)return eventId===undefined
+  if(typeof row.event_id!=='string'||!eventIdentity.test(row.event_id)){
+   incomplete=true
+   return false
+  }
+  return !eventId||row.event_id.toLowerCase()===eventId
+ })
+ return {rows:scoped,incomplete}
+}
+
 export function operationalEventEvidence<T extends {id?:unknown}>(rows:readonly T[],eventId?:string){
  const inScope=eventId?rows.filter(row=>typeof row.id!=='string'||!row.id.trim()||row.id.toLowerCase()===eventId):rows
  return withoutAmbiguousObservations(inScope,row=>typeof row.id==='string'&&row.id.trim()?row.id.toLowerCase():null)

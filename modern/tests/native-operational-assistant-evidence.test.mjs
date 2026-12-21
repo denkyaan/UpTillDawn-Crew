@@ -11,16 +11,18 @@ const okay=data=>({data,error:null})
 const offline=()=>({data:null,error:{message:'fixture unavailable'}})
 const make=(url,body,signal)=>new Request(MAIN_ORIGIN+url,{method:'POST',
  headers:{Origin:MAIN_ORIGIN,'Content-Type':'application/json'},body:JSON.stringify(body),signal})
-function dbFixture({unavailable=false,partial=false,conflictingBackstage=false}={}){
+function dbFixture({unavailable=false,partial=false,conflictingBackstage=false,incompleteScope=false}={}){
  const reads=[]
  const source=(table,columns,filters)=>{
   reads.push({table,columns,filters})
   if(unavailable)return offline()
   if(table==='events')return okay([{id:one,name:'Fictional first event'},{id:two,name:'Fictional second event'}])
+  if(table==='incidents'&&incompleteScope)return okay([{event_id:null,category:'general incident'}, {category:'unknown event incident'}, {event_id:one,category:'event incident'}])
   if(table==='inventory_items')return okay([
    {event_id:one,name:'Spares OK',available_quantity:12,reorder_threshold:3,missing_quantity:0,damaged_quantity:0},
    {event_id:one,name:'Bottles low',available_quantity:3,reorder_threshold:3,missing_quantity:0,damaged_quantity:0},
    {event_id:two,name:'Broken sign',available_quantity:8,reorder_threshold:3,missing_quantity:0,damaged_quantity:1},
+   ...(incompleteScope?[{event_id:'',name:'Unassigned',available_quantity:0,reorder_threshold:1,missing_quantity:0,damaged_quantity:0}]:[]),
   ])
   if(table==='event_guestlist_entries'){
    const artist=filters.some(([k,v])=>k==='entry_type'&&v==='artist')
@@ -115,6 +117,24 @@ test('a malformed duplicate backstage status stays unknown without hiding other 
   })
   assert.equal(result.status,200)
   assert.deepEqual(await result.json(),{answer:response})
+ }
+})
+
+test('unknown event identities degrade data without hiding confirmed event and general incidents',async()=>{
+ const {db}=dbFixture({incompleteScope:true})
+ for(const eventId of [one,undefined]){
+  const result=await nativeOperationalAdminAssistant(db,make('/api/admin-assistant',{message:'Que faut-il vérifier ?',locale:'fr',eventId}),{
+   run:async(_model,input)=>{
+    const {context}=JSON.parse(input.messages.at(-1).content)
+    assert.deepEqual(context.openIncidents.map(row=>row.category),eventId?['event incident']:['general incident','event incident'])
+    assert.deepEqual(context.inventoryExceptions.map(row=>row.name),eventId?['Bottles low']:['Bottles low','Broken sign'])
+    assert.ok(context.unavailableSources.includes('incidents'))
+    assert.ok(context.unavailableSources.includes('inventory'))
+    return {response:'Vérifie les données manquantes.'}
+   },
+  })
+  assert.equal(result.status,200)
+  assert.deepEqual(await result.json(),{answer:'Vérifie les données manquantes.'})
  }
 })
 

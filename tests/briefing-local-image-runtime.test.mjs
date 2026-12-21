@@ -727,3 +727,47 @@ test('XLSX declared order still respects the 100 XML part budget including share
  assert.equal(lines.length,99)
  assert.equal(lines.at(-1),'Instruction 3')
 })
+
+test('Office briefing XML accepts standard BOM-marked Unicode parts without replacing accents or emoji',async t=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const office='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+ const pkg='http://schemas.openxmlformats.org/package/2006/relationships'
+ const word='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+ const slides='http://schemas.openxmlformats.org/presentationml/2006/main'
+ const drawing='http://schemas.openxmlformats.org/drawingml/2006/main'
+ const sheet='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+ function encoded(xml,little){
+  const payload=Buffer.from('<?xml version="1.0" encoding="UTF-16"?>'+xml,'utf16le')
+  return little?Buffer.concat([Buffer.from([0xff,0xfe]),payload]):
+   Buffer.concat([Buffer.from([0xfe,0xff]),payload.swap16()])
+ }
+ const wordPart='<w:document xmlns:w="'+word+'"><w:body><w:p><w:r><w:t>Équipe 🧰</w:t></w:r></w:p><w:p><w:r><w:t>Entrée 19:00</w:t></w:r></w:p></w:body></w:document>'
+ const wordType='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+ const cases=[
+  ['briefing.docx',wordType,[['word/document.xml',encoded(wordPart,true)]]],
+  ['slides.pptx','application/vnd.openxmlformats-officedocument.presentationml.presentation',[
+   ['ppt/presentation.xml',encoded('<presentation xmlns="'+slides+'" xmlns:r="'+office+'"><sldIdLst><sldId id="256" r:id="main"/></sldIdLst></presentation>',false)],
+   ['ppt/_rels/presentation.xml.rels','<Relationships xmlns="'+pkg+'"><Relationship Id="main" Type="'+office+'/slide" Target="slides/opening.xml"/></Relationships>'],
+   ['ppt/slides/opening.xml',encoded('<p:sld xmlns:p="'+slides+'" xmlns:a="'+drawing+'"><a:p><a:r><a:t>Équipe 🧰</a:t></a:r></a:p><a:p><a:r><a:t>Entrée 19:00</a:t></a:r></a:p></p:sld>',true)],
+  ]],
+  ['roster.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',[
+   ['xl/workbook.xml','<workbook xmlns="'+sheet+'" xmlns:r="'+office+'"><sheets><sheet name="Crew" sheetId="1" r:id="main"/></sheets></workbook>'],
+   ['xl/_rels/workbook.xml.rels',encoded('<Relationships xmlns="'+pkg+'"><Relationship Id="main" Type="'+office+'/worksheet" Target="worksheets/crew.xml"/></Relationships>',false)],
+   ['xl/sharedStrings.xml',encoded('<sst xmlns="'+sheet+'"><si><t>Équipe 🧰</t></si></sst>',false)],
+   ['xl/worksheets/crew.xml','<worksheet xmlns="'+sheet+'"><sheetData><row><c t="s"><v>0</v></c></row><row><c t="inlineStr"><is><t>Entrée 19:00</t></is></c></row></sheetData></worksheet>'],
+  ]],
+ ]
+ const file=async(name,type,parts)=>{
+  const archive=new Zip()
+  for(const [path,value] of parts)archive.file(path,value)
+  return new File([await archive.generateAsync({type:'uint8array',compression:'DEFLATE'})],name,{type})
+ }
+ for(const [name,type,parts] of cases)await t.test(name,async()=>{
+  const result=await importBriefingLocally(await file(name,type,parts),'fr')
+  assert.deepEqual(result,{title:'Équipe 🧰',instructions:'Équipe 🧰\nEntrée 19:00',images:[]})
+ })
+ await t.test('a truncated Unicode part is not partially imported',async()=>{
+  const unsafe=encoded(wordPart,true).subarray(0,-1)
+  await assert.rejects(importBriefingLocally(await file('briefing.docx',wordType,[['word/document.xml',unsafe]]),'fr'))
+ })
+})

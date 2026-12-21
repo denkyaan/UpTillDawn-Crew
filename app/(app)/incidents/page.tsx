@@ -60,7 +60,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   if(dossierEvent)eventQuery.eq('id',dossierEvent).limit(1)
   if(!dossierEvent||!isAdmin)eventQuery.lte('start_at',now).gte('end_at',now)
   const incidentColumns='id,user_id,reporter_id,message,status,created_at,acknowledged_at,resolved_at,escalated_at,escalation_reason,event_id,workplace_id,photo_path,category,urgency,people_involved,action_taken'
-  const incidentQuery=s.from('incidents').select(incidentColumns,dossier?{count:'exact'}:undefined).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100)
+  const incidentQuery=s.from('incidents').select(incidentColumns,{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100)
   if(dossierEvent)incidentQuery.eq('event_id',dossierEvent)
   const contextRead=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>
     withRequestDeadline(4200,load).catch(error=>({data:null,error}))
@@ -79,25 +79,37 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     const eventIds=[...new Set([...own.map(row=>row.event_id),...ongoing.map(row=>row.event_id)])]
     if(!eventIds.length)return noShift()
     eventQuery.in('id',eventIds)
-    incidentQuery.in('event_id',eventIds).or(`reporter_id.eq.${user.id},user_id.eq.${user.id}`)
     emergencyQuery.in('event_id',eventIds)
   }
 
+  const eventRead=contextRead(signal=>eventQuery.abortSignal(signal)).then(result=>
+    observeIncidentRows(result,event=>hasHelpId(event.id)&&typeof event.name==='string'))
+  const incidentRead=(async()=>{
+    if(!dossier){
+      // Apply the live event and personal scopes before ordering/limiting.
+      // Older reports from other events must not crowd out today's queue.
+      const currentEvents=await eventRead
+      if(!currentEvents)return {data:null,error:true,count:null}
+      if(!currentEvents.length)return {data:[],error:null,count:0}
+      incidentQuery.in('event_id',[...new Set(currentEvents.map(event=>event.id))])
+      if(!manager)incidentQuery.or(`reporter_id.eq.${user.id},user_id.eq.${user.id}`)
+    }
+    return withRequestDeadline(5000,signal=>incidentQuery.abortSignal(signal)).catch(error=>({data:null,error,count:null}))
+  })()
   const [
-    {data:events,error:eventError},
+    knownEvents,
     {data:incidents,error,count:incidentCount},
     {data:shifts,error:shiftError},
     {data:currentContexts,error:currentContextError},
     {data:emergencyRows,error:emergencyError},
   ]=await Promise.all([
-    contextRead(signal=>eventQuery.abortSignal(signal)),
-    withRequestDeadline(5000,signal=>incidentQuery.abortSignal(signal)).catch(error=>({data:null,error,count:null})),
+    eventRead,
+    incidentRead,
     promotionContext?.[0]??contextRead(ownShifts),
     promotionContext?.[1]??contextRead(currentWork),
     dossier?{data:[],error:null}:withRequestDeadline(4200,signal=>emergencyQuery.abortSignal(signal)).catch(error=>({data:null,error})),
   ])
 
-  const knownEvents=observeIncidentRows({data:events,error:eventError},event=>hasHelpId(event.id)&&typeof event.name==='string')
   const knownShifts=observeIncidentRows({data:shifts,error:shiftError},shiftRow)
   const knownContexts=observeIncidentRows({data:currentContexts,error:currentContextError},shiftRow)
   type Report=NonNullable<typeof incidents>[number]
@@ -105,11 +117,13 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     (incident.event_id===null||hasHelpId(incident.event_id))&&typeof incident.message==='string'&&typeof incident.status==='string'&&
     postgresJsonTimestamp(incident.created_at)&&[incident.acknowledged_at,incident.resolved_at,incident.escalated_at]
       .every(time=>time==null||postgresJsonTimestamp(time)!==null))
-  const knownIncidents=observeIncidentRows({data:incidents,error},validIncident)
+  const sample=observeIncidentRows({data:incidents,error},validIncident)
+  const knownIncidents=sample&&incidentCount!==null&&Number.isSafeInteger(incidentCount)&&incidentCount>=0&&
+    sample.length===Math.min(incidentCount,100)&&new Set(sample.map(report=>report.id)).size===sample.length?sample:null
   const scopedEvent=dossierEvent?knownEvents?.find(event=>event.id===dossierEvent):null
   if(dossier&&!knownEvents)return dossierUnavailable(true)
   if(dossier&&!scopedEvent)return dossierUnavailable(false)
-  if(dossier&&(!knownIncidents||incidentCount===null||!Number.isSafeInteger(incidentCount)||incidentCount<0||knownIncidents.length!==Math.min(incidentCount,100)))return dossierUnavailable(true)
+  if(dossier&&!knownIncidents)return dossierUnavailable(true)
   const activeEventIds=new Set(knownEvents?.map(event=>event.id))
   const activeShifts=(knownShifts??[]).filter(shift=>activeEventIds.has(shift.event_id))
   const currentContext=knownContexts?.find(row=>!promotionHelp||activeEventIds.has(row.event_id))||null

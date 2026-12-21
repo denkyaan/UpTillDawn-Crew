@@ -130,6 +130,10 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
  }}],define:{'process.env.NODE_ENV':'"production"'}})
 const bundle=outputFiles.find(file=>!file.path.endsWith('.map')),evidence=plan.track(outputFiles)
 const wordLayoutOnly=process.argv.includes('--word-layout-only')
+const unicodeOfficeOnly=process.argv.includes('--unicode-office-only')
+const unicodeWordXml='<?xml version="1.0" encoding="UTF-16"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Équipe 🧰</w:t></w:r></w:p><w:p><w:r><w:t>Entrée à 19:00</w:t></w:r></w:p></w:body></w:document>'
+const unicodeWord={name:'programme.docx',mimeType:docx.mimeType,
+ buffer:makeZip([['word/document.xml',Buffer.concat([Buffer.from([0xfe,0xff]),Buffer.from(unicodeWordXml,'utf16le').swap16()])]])}
 const unicodeTextOnly=process.argv.includes('--unicode-text-only')
 const unicodeText='Équipe 🧰\r\nOuverture\t18:30\r\nRemettre le badge à Zoë.'
 const unicodeTextFile={name:'programme.txt',mimeType:'application/octet-stream',
@@ -180,6 +184,23 @@ try{
     assert.deepEqual(unexpected,[])
     await evidence?.finish(page)
     console.log(JSON.stringify({locale,mobile,unicodeBriefingAttachmentVerified:true,externalRequests:0}))
+    continue
+   }
+   if(unicodeOfficeOnly){
+    await input.setInputFiles(unicodeWord)
+    await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Équipe 🧰')
+    const instructions='Équipe 🧰\nEntrée à 19:00'
+    assert.equal(await body.inputValue(),instructions)
+    const actual=await input.evaluate(async field=>Array.from(new Uint8Array(await field.files[0].arrayBuffer())))
+    assert.deepEqual(Buffer.from(actual),unicodeWord.buffer,'the Office attachment stays byte-for-byte unchanged')
+    const save=page.getByRole('button',{name:'Save fixture',exact:true})
+    await (mobile?save.tap():save.click())
+    assert.equal(await page.evaluate(()=>window.submittedMime),unicodeWord.mimeType)
+    assert.deepEqual(await page.evaluate(()=>window.submitted),[[instructions,unicodeWord.name,[]]])
+    assert.deepEqual(await page.evaluate(()=>window.ocr),[])
+    assert.deepEqual(unexpected,[])
+    await evidence?.finish(page)
+    console.log(JSON.stringify({locale,mobile,unicodeOfficeXmlVerified:true,externalRequests:0}))
     continue
    }
    if(wordLayoutOnly){
