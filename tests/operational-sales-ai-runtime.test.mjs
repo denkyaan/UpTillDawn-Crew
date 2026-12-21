@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
 import {nativeOperationalAdminAssistant as native} from '../modern/src/api/native-final-ai-assistants.ts'
-import {withoutAmbiguousOperationalIdentities} from '../lib/administration/assistant-evidence.ts'
+import {operationalBackstageEvidence,withoutAmbiguousOperationalIdentities} from '../lib/administration/assistant-evidence.ts'
 
 const current='a1111111-1111-4111-8111-111111111111'
 const newer='22222222-2222-4222-8222-222222222222'
@@ -213,6 +213,16 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    assert.deepEqual(duplicateBackstage.backstageHospitality,[])
    assert.equal(duplicateBackstage.artistPresence[0].backstage,null)
    assert.ok(duplicateBackstage.unavailableSources.includes('backstage'))
+   // A bad later observation with a known identity also prevents confirmation.
+   // Preserve the artist's independent check-in while backstage remains unknown.
+   for(const locale of ['nl','en','fr','de']){
+    extraBackstage={...selectedBackstage,artist_received:'false'}
+    const incomplete=await read(locale)
+    assert.deepEqual(incomplete.backstageHospitality,[])
+    assert.equal(incomplete.artistPresence[0].present,true)
+    assert.equal(incomplete.artistPresence[0].backstage,null)
+    assert.ok(incomplete.unavailableSources.includes('backstage'))
+   }
    extraBackstage=null
    contextRows.artist_backstage_checklists=[500,selectedBackstage]
    extraArtist={...selectedArtist,id:'other-event-artist',event_id:newer,name:'Other event fixture artist'}
@@ -475,4 +485,14 @@ test('ambiguous operational observations do not remove a confirmed row from anot
  assert.deepEqual(withoutAmbiguousOperationalIdentities([expected,unrelated],row=>row.id),{
   rows:[expected,unrelated],incomplete:false,
  })
+})
+
+test('backstage proof distinguishes a confirmed empty list, partial status, and duplicate identity',()=>{
+ const received={event_id:current,guestlist_entry_id:'artist-1',artist_received:true}
+ const waiting={...received,guestlist_entry_id:'artist-2',artist_received:false}
+ const other={...received,event_id:newer}
+ assert.deepEqual(operationalBackstageEvidence([]),{rows:[],incomplete:false})
+ assert.deepEqual(operationalBackstageEvidence([received,waiting,other]),{rows:[received,waiting,other],incomplete:false})
+ assert.deepEqual(operationalBackstageEvidence([received,{...waiting,artist_received:null},other]),{rows:[received,other],incomplete:true})
+ assert.deepEqual(operationalBackstageEvidence([received,{...received,artist_received:'false'},waiting,other]),{rows:[waiting,other],incomplete:true})
 })

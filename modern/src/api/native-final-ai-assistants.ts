@@ -7,7 +7,7 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {z} from "zod"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
-import {assistantExactCount,assistantSample,hasAssistantEvidence,readAssistantDatabaseQuery,readOperationalSource,operationalArtistSample,operationalEventEvidence,operationalInventoryEvidence,withoutAmbiguousOperationalIdentities} from "../../../lib/administration/assistant-evidence.ts"
+import {assistantExactCount,assistantSample,hasAssistantEvidence,readAssistantDatabaseQuery,readOperationalSource,operationalArtistSample,operationalEventEvidence,operationalInventoryEvidence,operationalBackstageEvidence,withoutAmbiguousOperationalIdentities} from "../../../lib/administration/assistant-evidence.ts"
 import {operationalSalesFields,operationalRegisterFields,operationalSalesLimit,operationalRegisterLimit,
   operationalSalesSample,operationalRegisterSample,operationalSalesClassification} from '../../../lib/sales/operational-ai-sample.ts'
 import type {NativeTranslationAI} from "./native-push-translation.ts"
@@ -179,7 +179,7 @@ export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:
   const registerSample=operationalRegisterSample(registers,registersError,eventId)
   const inEvent=<T extends {event_id?:string|null}>(rows:T[])=>eventId?rows.filter(row=>row.event_id===eventId):rows
   const guestEvidence=withoutAmbiguousOperationalIdentities(inEvent(confirmedRows(guestlist,guestlistError)),row=>row.id)
-  const backstageEvidence=withoutAmbiguousOperationalIdentities(inEvent(confirmedRows(backstage,backstageError)),row=>typeof row.artist_received==='boolean'?row.guestlist_entry_id:null)
+  const backstageEvidence=operationalBackstageEvidence(inEvent(confirmedRows(backstage,backstageError)))
   const inventoryEvidence=operationalInventoryEvidence(inEvent(confirmedRows(inventory,inventoryError)))
   const artistPresence=operationalArtistSample(artistsError?null:artists,backstageEvidence.rows,eventId)
   const eventEvidence=operationalEventEvidence(confirmedRows(events,eventsError),eventId)

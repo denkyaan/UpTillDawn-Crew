@@ -11,7 +11,7 @@ const okay=data=>({data,error:null})
 const offline=()=>({data:null,error:{message:'fixture unavailable'}})
 const make=(url,body,signal)=>new Request(MAIN_ORIGIN+url,{method:'POST',
  headers:{Origin:MAIN_ORIGIN,'Content-Type':'application/json'},body:JSON.stringify(body),signal})
-function dbFixture({unavailable=false,partial=false}={}){
+function dbFixture({unavailable=false,partial=false,conflictingBackstage=false}={}){
  const reads=[]
  const source=(table,columns,filters)=>{
   reads.push({table,columns,filters})
@@ -29,6 +29,10 @@ function dbFixture({unavailable=false,partial=false}={}){
   if(table==='artist_backstage_checklists')return okay([
    {event_id:one,guestlist_entry_id:person,artist_received:true},
    {event_id:two,guestlist_entry_id:person,artist_received:null},
+   ...(conflictingBackstage?[
+    {event_id:one,guestlist_entry_id:person,artist_received:'false'},
+    {event_id:one,guestlist_entry_id:'10000000-0000-4000-8000-000000000004',artist_received:false},
+   ]:[]),
   ])
   if(table==='upt_operational_alerts')return okay([{event_id:two,summary:'Fixture low stock'}])
   if(table==='upt_recovery_readiness')return partial?offline():okay({confirmed:true})
@@ -93,6 +97,24 @@ test('global operational overview keeps both events and sends only observed inve
   assert.equal(modelCalls,1)
   assert.equal(reads.length,10)
   assert.ok(reads.every((read)=>read.filters.every(([k])=>k!=='event_id'&&k!=='id')))
+ }
+})
+
+test('a malformed duplicate backstage status stays unknown without hiding other confirmed information',async()=>{
+ for(const [locale,[message,response]] of Object.entries(localized)){
+  const {db}=dbFixture({conflictingBackstage:true})
+  const result=await nativeOperationalAdminAssistant(db,make('/api/admin-assistant',{message,locale,eventId:one}),{
+   run:async(_model,input)=>{
+    const {context}=JSON.parse(input.messages.at(-1).content)
+    assert.deepEqual(context.backstageHospitality,[{event_id:one,guestlist_entry_id:'10000000-0000-4000-8000-000000000004',artist_received:false}])
+    assert.deepEqual(context.artistPresence,[{eventId:one,name:'Fixture A',present:false,checkedIn:0,totalSpots:2,backstage:null}])
+    assert.ok(context.unavailableSources.includes('backstage'))
+    assert.ok(!context.unavailableSources.includes('artistPresence'))
+    return {response}
+   },
+  })
+  assert.equal(result.status,200)
+  assert.deepEqual(await result.json(),{answer:response})
  }
 })
 

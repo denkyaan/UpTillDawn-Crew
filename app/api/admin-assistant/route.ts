@@ -1,4 +1,4 @@
-import {readOperationalSource,readAssistantDatabaseQuery,operationalArtistSample,operationalEventEvidence,operationalInventoryEvidence,withoutAmbiguousOperationalIdentities} from "@/lib/administration/assistant-evidence"
+import {readOperationalSource,readAssistantDatabaseQuery,operationalArtistSample,operationalEventEvidence,operationalInventoryEvidence,operationalBackstageEvidence,withoutAmbiguousOperationalIdentities} from "@/lib/administration/assistant-evidence"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { z } from 'zod'
@@ -75,7 +75,7 @@ export async function POST(request:Request){
   const registerSample=operationalRegisterSample(registers,registersError,eventId)
   const inEvent=<T extends {event_id?:string|null}>(rows:T[])=>eventId?rows.filter(row=>row.event_id===eventId):rows
   const guestEvidence=withoutAmbiguousOperationalIdentities(inEvent(confirmedRows(guestlist,guestlistError)),row=>row.id)
-  const backstageEvidence=withoutAmbiguousOperationalIdentities(inEvent(confirmedRows(backstage,backstageError)),row=>typeof row.artist_received==='boolean'?row.guestlist_entry_id:null)
+  const backstageEvidence=operationalBackstageEvidence(inEvent(confirmedRows(backstage,backstageError)))
   const inventoryEvidence=operationalInventoryEvidence(inEvent(confirmedRows(inventory,inventoryError)))
   const artistPresence=operationalArtistSample(artistsError?null:artists,backstageEvidence.rows,eventId)
   const eventEvidence=operationalEventEvidence(confirmedRows(events,eventsError),eventId)

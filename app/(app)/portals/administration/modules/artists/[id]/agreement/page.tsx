@@ -280,16 +280,23 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
  const bookingQuery=db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law,updated_at").eq("id",id)
  if(adminEvent)bookingQuery.eq("event_id",adminEvent)
  const {data:booking,error}=await observe(signal=>bookingQuery.retry(false).abortSignal(signal).maybeSingle())
- if(error)return unavailable()
+ if(error!==null)return unavailable()
  if(!booking||booking.id!==id||(adminEvent&&booking.event_id!==adminEvent))notFound()
  const [eventResult,agencyResult,revisionResult]=await Promise.all([
   observe(signal=>db.from("events").select("name,start_at").eq("id",booking.event_id).retry(false).abortSignal(signal).maybeSingle()),
   booking.agency_contact_id?observe(signal=>db.from("admin_counterparties").select("name,email").eq("id",booking.agency_contact_id!).retry(false).abortSignal(signal).maybeSingle()):{data:null,error:null},
   observe(signal=>db.from("admin_artist_agreement_versions").select("id,version_number,created_at,created_by,approved_at,snapshot").eq("booking_id",id).order("version_number",{ascending:false}).limit(20).retry(false).abortSignal(signal)),
  ])
- if(eventResult.error||agencyResult.error||revisionResult.error||!Array.isArray(revisionResult.data))return unavailable()
+ if(eventResult.error!==null||agencyResult.error!==null||revisionResult.error!==null||!Array.isArray(revisionResult.data))return unavailable()
  const versions=revisionResult.data
- if(versions.some(v=>!eventArtistId(v?.id)))return unavailable()
+ const observedVersionIds=new Set<string>(),observedVersionNumbers=new Set<number>()
+ for(const version of versions){
+  const versionId=eventArtistId(version?.id)
+  if(!versionId||!Number.isSafeInteger(version.version_number)||version.version_number<1||
+   observedVersionIds.has(versionId)||observedVersionNumbers.has(version.version_number))return unavailable()
+  observedVersionIds.add(versionId)
+  observedVersionNumbers.add(version.version_number)
+ }
  const versionIds=versions.map(v=>v.id)
  const [signatureResult,ledgerResult]=versionIds.length?await Promise.all([
   observe(signal=>db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,recipient_email,created_at,status")

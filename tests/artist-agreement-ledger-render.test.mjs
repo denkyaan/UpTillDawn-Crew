@@ -7,6 +7,7 @@ import {renderToStaticMarkup} from 'react-dom/server'
 
 const file=new URL('../app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx',import.meta.url).href
 const slot=Symbol.for('upt.artist.ledger.fixture'),state='globalThis[Symbol.for("upt.artist.ledger.fixture")]'
+const unavailableFile=new URL('../components/administration/administration-unavailable.tsx',import.meta.url).href
 const fixtures={
  'next/link':'import {createElement} from '+JSON.stringify(import.meta.resolve('react'))+';export default props=>createElement("a",props)',
  'next/navigation':'export function redirect(path){throw Error("REDIRECT:"+path)};export function notFound(){throw Error("NOT_FOUND")}',
@@ -14,10 +15,9 @@ const fixtures={
  '@/lib/actions/auth':'export const getCurrentUser=async()=>'+state+'.actor',
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
  '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
- '@/components/administration/administration-unavailable':'export const AdministrationUnavailable=()=>{throw Error("Unexpected full-page block")}',
  '@/components/administration/artist-agreement-snapshot-form':'export const ArtistAgreementSnapshotForm=({children})=>children',
  '@/components/administration/signing-status-check':'import {createElement} from '+JSON.stringify(import.meta.resolve('react'))+';export const SigningStatusCheck=({versionId})=>createElement("button",{"data-fixture-check":versionId})',
- '@/lib/administration/documenso':'export const checkSigningConnection=async()=>({configured:false});export const signingDispatchEnabled=()=>false',
+ '@/lib/administration/documenso':'export const checkSigningConnection=()=>'+state+'.connection();export const signingDispatchEnabled=()=>false',
  '@/lib/administration/contract-signing-refresh':'export function refreshContractSigningStatus(){throw Error("Unexpected refresh")}',
  '@/lib/administration/contract-approval-verifier':'export function createApprovedArtistVersionVerifier(){throw Error("Unexpected approval read")}',
 }
@@ -26,6 +26,7 @@ const hook=registerHooks({
  resolve(id,context,next){
   if(context.parentURL&&decodeURI(context.parentURL)===file&&Object.hasOwn(fixtures,id))
    return {url:'data:text/javascript,'+encodeURIComponent(fixtures[id]),shortCircuit:true}
+  if(id==='@/components/administration/administration-unavailable')return next(unavailableFile,context)
   if(id.startsWith('@/'))return next(new URL(id.slice(2)+'.ts',root).href,context)
   if(id.startsWith('.')&&!/\.[a-z]+$/i.test(id)&&context.parentURL?.startsWith(root.href)){
    const candidate=new URL(id+'.ts',context.parentURL)
@@ -34,7 +35,7 @@ const hook=registerHooks({
   return next(id,context)
  },
  load(url,context,next){
-  if(decodeURI(url)!==file)return next(url,context)
+  if(decodeURI(url)!==file&&url!==unavailableFile)return next(url,context)
   return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{
    jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,inlineSources:true,inlineSourceMap:true,
   }}).outputText}
@@ -52,19 +53,21 @@ const receipt=(iid,document_version,status='sent',signed_pdf_path=null)=>({
 })
 const signedPath=(versionId,version)=>'artist/'+versionId+'/v'+version+'/signed-'+'a'.repeat(64)+'.pdf'
 const versions=[versionRow(version2,2),versionRow(version1,1)]
-async function render(ledger,locale='en',admin=false){
- const replies={
-  admin_artist_bookings:ack({id:bookingId,event_id:eventId,agency_contact_id:agencyId,artist_name:'Fixture artist',status:'confirmed',
+const booking={id:bookingId,event_id:eventId,agency_contact_id:agencyId,artist_name:'Fixture artist',status:'confirmed',
    performance_at:stamp,fee_amount:140,currency:'EUR',internal_notes:null,rider_notes:'Fixture rider',updated_at:stamp,
-   agreement_payment_terms:'Fixture',agreement_cancellation_terms:'Fixture',agreement_liability_terms:'Fixture',agreement_governing_law:'Fixture'}),
+   agreement_payment_terms:'Fixture',agreement_cancellation_terms:'Fixture',agreement_liability_terms:'Fixture',agreement_governing_law:'Fixture'}
+async function render(ledger,locale='en',admin=false,overrides={},options={}){
+ const replies={
+  admin_artist_bookings:ack(booking),
   events:ack({name:'Fixture event',start_at:stamp}),
   admin_counterparties:ack({name:'Fixture agency',email:'bookings@example.invalid'}),
   admin_artist_agreement_versions:ack(versions),
   admin_artist_agreement_signature_requests:ack([]),
-  administration_contract_signing_requests:ledger,
+  administration_contract_signing_requests:ledger,...overrides,
  }
- const ctx={actor:{id:user,realIsAdmin:true,isAdmin:true,approved:true,isOwner:false},locale,db:{from(table){
+ const ctx={actor:{id:user,realIsAdmin:true,isAdmin:true,approved:true,isOwner:false},locale,connection:()=>options.connection?.()??Promise.resolve({configured:false}),db:{from(table){
   assert.ok(Object.hasOwn(replies,table),table)
+  options.reads?.push(table)
   const q={select(){return q},eq(){return q},order(){return q},limit(){return q},in(){return q},
    retry(value){assert.equal(value,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
    maybeSingle(){return q},then(resolve,reject){return Promise.resolve(replies[table]).then(resolve,reject)}}
@@ -120,4 +123,118 @@ test('Ambiguous ledger and missing acknowledgements retain independent agreement
  const empty=await render(ack([]))
  assert.doesNotMatch(empty,/The signing history is incomplete/)
  assert.deepEqual(states(empty),[])
+})
+
+const headings={nl:'Concept boekingsafspraak',fr:'Projet d’accord de réservation',en:'Booking agreement draft',de:'Entwurf der Buchungsvereinbarung'}
+const retryLabels={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
+test('agreement recovery keeps the current portal after an unacknowledged or contradictory version list',async()=>{
+ for(const [locale,heading] of Object.entries(headings))for(const admin of [false,true]){
+  for(const payload of [
+   {data:versions}, ack([{id:version1,snapshot:{uncertain:true}}]),
+   ack([{...versions[0],version_number:0}]),
+   ack([versions[0],{...versions[1],version_number:2}]),ack([versions[0],{...versions[0],version_number:4}]),
+  ]){
+   const reads=[]
+   const failed=await render(ack([]),locale,admin,{admin_artist_agreement_versions:payload},{reads})
+   assert.ok(failed.includes('href=""'),locale)
+   assert.ok(failed.includes(retryLabels[locale]),locale)
+   assert.doesNotMatch(failed,/Fixture artist|name="version_id"/)
+   assert.ok(!reads.includes('admin_artist_agreement_signature_requests'))
+  }
+  const recovered=await render(ack([]),locale,admin)
+  assert.ok(recovered.includes(heading),locale)
+  assert.match(recovered,/Fixture artist/)
+  assert.match(recovered,/Fixture agency/)
+  assert.match(recovered,/Fixture event/)
+  assert.match(recovered,/<strong>2<\/strong>.*<strong>1<\/strong>/)
+  assert.doesNotMatch(recovered,/href=""/)
+ }
+})
+
+test('Original agreement distinguishes absent booking, missing event/agency information, and timed-out read receipts',async()=>{
+ const failure={data:null,error:{code:'timeout'}}
+ const base='/portals/administration/modules/artists/'+bookingId
+ for(const admin of [false,true]){
+  const missingBooking=render(ack([]),'en',admin,{admin_artist_bookings:ack(null)})
+  await assert.rejects(missingBooking,{message:'NOT_FOUND'})
+  for(const name of ['admin_artist_bookings','events','admin_counterparties','admin_artist_agreement_versions']){
+   for(const receipt of [failure,{data:null}]){
+    const reads=[]
+    const html=await render(ack([]),'en',admin,{[name]:receipt},{reads,connection:()=>assert.fail('Unconfirmed required reads must not check service readiness')})
+    assert.match(html,/href=""[^>]*>Try again</)
+    assert.ok(html.includes(admin?'You are still in this event in Admin.':'You are still in Administration.'))
+    assert.doesNotMatch(html,/Fixture artist/)
+    assert.ok(!reads.includes('admin_artist_agreement_signature_requests'))
+   }
+  }
+  const reads=[]
+  const empty=await render(ack([]),'en',admin,{
+   admin_artist_bookings:ack({...booking,status:'negotiating',agency_contact_id:null,fee_amount:null,performance_at:null,
+    rider_notes:null,agreement_payment_terms:null,agreement_cancellation_terms:null,agreement_liability_terms:null,agreement_governing_law:null}),
+   events:ack(null),admin_artist_agreement_versions:ack([]),
+  },{reads})
+  assert.match(empty,/Fixture artist/)
+  assert.match(empty,/<li>Agency<\/li>/)
+  assert.match(empty,/<li>Event<\/li>/)
+  assert.match(empty,/<li>Agreed fee<\/li>/)
+  assert.match(empty,/Save conditions/)
+  assert.doesNotMatch(empty,/Save new draft version|name="recipient_email"|data-signing-history-retry/)
+  assert.deepEqual(reads,['admin_artist_bookings','events','admin_artist_agreement_versions'])
+  const filled=await render(ack([]),'en',admin,{admin_artist_agreement_versions:ack([])})
+  assert.match(filled,/Save new draft version/)
+  assert.doesNotMatch(filled,/data-signing-history-retry|name="recipient_email"/)
+  if(!admin)assert.ok(filled.includes('href="'+base+'"'))
+ }
+})
+
+test('Original agreement renders confirmed version eligibility and identifies pending versions without signing',async()=>{
+ const pending={...versionRow(version2,2),approved_at:null,created_by:id(8),snapshot:{note:'Fixture snapshot'}}
+ for(const admin of [false,true]){
+  const current=await render(ack([]),'en',admin,{
+   admin_artist_bookings:ack({...booking,status:'negotiating'}),
+   admin_artist_agreement_versions:ack([pending,versions[1]]),
+   admin_artist_agreement_signature_requests:ack([
+     {id:id(20),agreement_version_id:version1,recipient_email:'prepared@example.invalid',status:'prepared',created_at:stamp},
+     {id:id(21),agreement_version_id:version1,recipient_email:'cancelled@example.invalid',status:'cancelled',created_at:stamp},
+   ]),
+  })
+  assert.match(current,/Save conditions/)
+  assert.match(current,/Save new draft version/)
+  assert.match(current,/Fixture snapshot/)
+  assert.match(current,/Approve internally/)
+  assert.match(current,/Internally approved/)
+  assert.match(current,/Print preview/)
+  assert.match(current,/name="recipient_email"[^>]*value="bookings@example.invalid"/)
+  assert.match(current,/prepared@example.invalid.*Cancel preparation/)
+  assert.match(current,/cancelled@example.invalid.*Cancelled/)
+  assert.doesNotMatch(current,/data-signing-history-retry/)
+  if(admin)assert.ok(current.includes('artists=signing&amp;booking='+bookingId))
+  const own=await render(ack([]),'en',admin,{
+   admin_artist_bookings:ack({...booking,status:'cancelled'}),
+   admin_artist_agreement_versions:ack([{...pending,created_by:user}]),
+  })
+  assert.match(own,/Awaiting another approver/)
+  assert.doesNotMatch(own,/Save new draft version|Save conditions|name="recipient_email"|>Approve internally</)
+  const missingAddress=await render(ack([]),'en',admin,{admin_counterparties:ack({name:'Fixture agency',email:null})})
+  assert.match(missingAddress,/First add a valid agency email address/)
+  assert.doesNotMatch(missingAddress,/name="recipient_email"/)
+ }
+})
+
+test('optional signing connection observations preserve agreement details and expose retry on confirmed temporary states',async()=>{
+ for(const [connection,copy,retry] of [
+  [{configured:true,healthy:true,certificateReady:true},'Signing server reachable',false],
+  [{configured:true,healthy:true,certificateReady:false,reason:'certificate_unverified'},'certificate could not be verified',true],
+  [{configured:true,healthy:true,certificateReady:false,reason:'certificate_missing'},'certificate is not ready',true],
+  [{configured:true,healthy:false,certificateReady:false,reason:'unreachable'},'signing server could not be reached',true],
+  [{configured:true,healthy:false,certificateReady:false},'Signing server not ready',false],
+  [new Error('fixture none'), 'Could not check the connection',false],
+ ]){
+  const html=await render(ack([]),'en',false,{},{
+   connection:()=>connection instanceof Error?Promise.reject(connection):Promise.resolve(connection),
+  })
+  assert.ok(html.includes(copy),copy)
+  assert.match(html,/Fixture artist/)
+  assert.equal(html.includes('data-signing-connection-retry'),retry)
+ }
 })

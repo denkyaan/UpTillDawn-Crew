@@ -97,6 +97,13 @@ export function withoutAmbiguousOperationalIdentities<T extends {event_id?:unkno
  })
 }
 
+/** A malformed status can still identify a duplicate; check identities before status. */
+export function operationalBackstageEvidence<T extends {event_id?:unknown;guestlist_entry_id?:unknown;artist_received?:unknown}>(rows:readonly T[]){
+ const sample=withoutAmbiguousOperationalIdentities(rows,row=>row.guestlist_entry_id)
+ const confirmed=sample.rows.filter(row=>typeof row.artist_received==='boolean')
+ return {rows:confirmed,incomplete:sample.incomplete||confirmed.length!==sample.rows.length}
+}
+
 const artistSampleLimit=100
 type CandidateArtist={id?:unknown,event_id?:unknown,name?:unknown,entry_type?:unknown,spots_total?:unknown,spots_checked_in?:unknown}
 type CandidateBackstage={event_id?:unknown,guestlist_entry_id?:unknown,artist_received?:unknown}
