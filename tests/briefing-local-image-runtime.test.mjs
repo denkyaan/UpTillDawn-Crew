@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createRequire,registerHooks} from 'node:module'
+import {registerHooks} from 'node:module'
 import {readFile} from 'node:fs/promises'
-import ExcelJS from 'exceljs'
+import {BriefingZipFixture as Zip} from './helpers/briefing-zip-fixture.mjs'
 import {verifiedOcrFileType} from '../lib/administration/cloudmersive-ocr.ts'
 
+const officeFixtures=new URL('../modern/tests/fixtures/',import.meta.url)
 const marker='__uptBriefingFixtureRecognize'
 const stub='data:text/javascript,'+encodeURIComponent('export const recognizeLocally=(...args)=>globalThis.'+marker+'(...args)')
 const hook=registerHooks({resolve(specifier,context,nextResolve){
@@ -236,16 +237,7 @@ test('Office files locally preserve exact extracted briefing text and up to five
 })
 
 test('styled empty spreadsheet cells never consume the next instruction in a local briefing import',async()=>{
- const book=new ExcelJS.Workbook()
- const sheet=book.addWorksheet('Crew planning')
- sheet.getCell('A1').font={bold:true}
- sheet.getCell('B1').value='Opening checklist'
- sheet.getCell('C1').numFmt='0.00'
- sheet.getCell('D1').value='Collect crew passes'
- sheet.getCell('E1').font={bold:true}
- sheet.getCell('A2').value='Bring the radio'
- sheet.getCell('B2').value=12
- const bytes=await book.xlsx.writeBuffer()
+ const bytes=await readFile(new URL("briefing-styled-cells.xlsx",officeFixtures))
  const input=new File([bytes],'crew-planning.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
  const result=await importBriefingLocally(input,'en')
  assert.equal(result.title,'Opening checklist | Collect crew passes')
@@ -324,15 +316,8 @@ test('Original local OCR receives the language for a PDF and never returns a lat
 
 test('Original local spreadsheet briefing keeps rich text, cached calculations and tab order in both ordinary storage formats',async t=>{
  const {calls}=browserFixture(t)
- for(const [useSharedStrings,compression] of [[true,'DEFLATE'],[false,'STORE']]){
-  const book=new ExcelJS.Workbook()
-  const plan=book.addWorksheet('Avondplanning')
-  plan.addRow([])
-  plan.addRow([{richText:[{text:'Draai & '},{text:'controleer 🎧',font:{bold:true}}]},'Voor 18 uur'])
-  plan.addRow(['Crew tellen',{formula:'6+4',result:10},0])
-  const staff=book.addWorksheet('Ploeg')
-  staff.addRow(['Ô entrée', 'Répéter'])
-  const bytes=await book.xlsx.writeBuffer({useSharedStrings,zip:{compression}})
+ for(const compression of ['DEFLATE','STORE']){
+  const bytes=await readFile(new URL('briefing-roster-'+compression.toLowerCase()+'.xlsx',officeFixtures))
   const name='crew_avondplanning.xlsx'
   const result=await importBriefingLocally(new File([bytes],name,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'nl')
   assert.deepEqual(result,{
@@ -346,7 +331,6 @@ test('Original local spreadsheet briefing keeps rich text, cached calculations a
 
 
 test('Word briefing drafts preserve intentional line breaks and tabs inside a paragraph',async()=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const archive=new Zip()
  archive.file('word/document.xml',`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
  <w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="1800"/></w:tabs></w:pPr><w:r><w:t>Opening checklist</w:t><w:br/><w:t>Collect the radio</w:t><w:cr/><w:t>Gate</w:t><w:tab/><w:t>East</w:t></w:r></w:p>
@@ -360,7 +344,6 @@ test('Word briefing drafts preserve intentional line breaks and tabs inside a pa
 })
 
 test('Office briefing previews decode XML once, preserving literal entity examples in crew instructions',async()=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const office='application/vnd.openxmlformats-officedocument.'
  const expected=['Départ & retour','Literal &amp; and &lt; in the instructions','Literal &#233; and a genuine é','Speaker’s note: "OK" 🎧']
  const encoded=['Départ &amp; retour','Literal &#38;amp; and &#x26;lt; in the instructions',
@@ -388,7 +371,6 @@ test('Office briefing previews decode XML once, preserving literal entity exampl
 })
 
 test('PowerPoint briefing drafts preserve intentional soft breaks in slide text and presenter notes',async()=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const type='application/vnd.openxmlformats-officedocument.presentationml.presentation'
  const namespace='xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
  for(const [path,root] of [['slides/slide1.xml','sld'],['notesSlides/notesSlide1.xml','notes']]){
@@ -407,7 +389,6 @@ test('PowerPoint briefing drafts preserve intentional soft breaks in slide text 
 })
 
 test('offline Office briefings read equivalent Word and PowerPoint namespace spellings',async t=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const office='application/vnd.openxmlformats-officedocument.'
  const word='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
  const drawing='http://schemas.openxmlformats.org/drawingml/2006/main'
@@ -431,7 +412,6 @@ test('offline Office briefings read equivalent Word and PowerPoint namespace spe
 })
 
 test('offline Office briefings read Strict Open XML Word, PowerPoint and Excel text',async t=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const office='application/vnd.openxmlformats-officedocument.'
  const word='http://purl.oclc.org/ooxml/wordprocessingml/main'
  const drawing='http://purl.oclc.org/ooxml/drawingml/main'
@@ -457,7 +437,6 @@ test('offline Office briefings read Strict Open XML Word, PowerPoint and Excel t
 })
 
 test('PowerPoint briefing headings come from the slides before presenter notes',async()=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const archive=new Zip()
  const drawing='http://schemas.openxmlformats.org/drawingml/2006/main'
  const presentation='http://schemas.openxmlformats.org/presentationml/2006/main'
@@ -479,7 +458,6 @@ test('PowerPoint briefing headings come from the slides before presenter notes',
 })
 
 test('XLSX briefing keeps display names without pronunciation notes in shared or inline cells',async()=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
  for(const [prefix,namespace,compression] of [
   ['', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main','STORE'],
@@ -503,7 +481,6 @@ test('XLSX briefing keeps display names without pronunciation notes in shared or
 })
 
 test('embedded notes never exhaust the bounded PowerPoint scan before primary slides',async()=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const archive=new Zip()
  for(let n=100;n>=1;n--){
   archive.file('ppt/notesSlides/notesSlide'+n+'.xml','<a:p><a:r><a:t>Reminder '+n+'</a:t></a:r></a:p>')
@@ -521,7 +498,6 @@ test('embedded notes never exhaust the bounded PowerPoint scan before primary sl
 })
 
 test('PowerPoint briefing uses the presentation’s actual slide order, not the original numbered slide parts',async()=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const type='application/vnd.openxmlformats-officedocument.presentationml.presentation'
  for(const [main,links,compression] of [
   ['http://schemas.openxmlformats.org/presentationml/2006/main','http://schemas.openxmlformats.org/officeDocument/2006/relationships','STORE'],
@@ -549,7 +525,6 @@ test('PowerPoint briefing uses the presentation’s actual slide order, not the 
 })
 
 test('declared PowerPoint order uses the existing 100-part scan limit before notes',async()=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const archive=new Zip()
  const main='http://schemas.openxmlformats.org/presentationml/2006/main'
  const links='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -572,7 +547,6 @@ test('declared PowerPoint order uses the existing 100-part scan limit before not
 })
 
 test('incomplete declared presentation order does not silently substitute a different slide',async()=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const archive=new Zip()
  const main='http://schemas.openxmlformats.org/presentationml/2006/main'
  const links='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -587,7 +561,6 @@ test('incomplete declared presentation order does not silently substitute a diff
 })
 
 test('declared PowerPoint slide parts can have descriptive export filenames',async()=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const archive=new Zip()
  const main='http://schemas.openxmlformats.org/presentationml/2006/main'
  const links='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -613,7 +586,6 @@ test('declared PowerPoint slide parts can have descriptive export filenames',asy
 })
 
 test('incomplete or empty PowerPoint metadata never promotes a leftover slide to the briefing',async(t)=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const main='http://schemas.openxmlformats.org/presentationml/2006/main'
  const links='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
  const base='<presentation xmlns="'+main+'" xmlns:r="'+links+'">'
@@ -644,7 +616,6 @@ test('incomplete or empty PowerPoint metadata never promotes a leftover slide to
 })
 
 test('Office briefing suggestions skip editorial comments and keep literal CDATA in visible text',async t=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const word='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
  const drawing='http://schemas.openxmlformats.org/drawingml/2006/main'
  for(const [extension,part,xml,mime] of [
@@ -660,7 +631,6 @@ test('Office briefing suggestions skip editorial comments and keep literal CDATA
 })
 
 test('offline XLSX briefing uses actual workbook tab order and skips chart-only or undeclared parts',async t=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
  for(const [namespace,office,compression] of [
   ['http://schemas.openxmlformats.org/spreadsheetml/2006/main','http://schemas.openxmlformats.org/officeDocument/2006/relationships','STORE'],
@@ -689,7 +659,6 @@ test('offline XLSX briefing uses actual workbook tab order and skips chart-only 
 })
 
 test('incomplete XLSX workbook order cannot silently import an undeclared worksheet as a title',async()=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
  const office='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
  const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -706,7 +675,6 @@ test('incomplete XLSX workbook order cannot silently import an undeclared worksh
 })
 
 test('XLSX declared order still respects the 100 XML part budget including shared text',async()=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const archive=new Zip()
  const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
  const office='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -729,7 +697,6 @@ test('XLSX declared order still respects the 100 XML part budget including share
 })
 
 test('Office briefing XML accepts standard BOM-marked Unicode parts without replacing accents or emoji',async t=>{
- const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
  const office='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
  const pkg='http://schemas.openxmlformats.org/package/2006/relationships'
  const word='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
@@ -770,4 +737,18 @@ test('Office briefing XML accepts standard BOM-marked Unicode parts without repl
   const unsafe=encoded(wordPart,true).subarray(0,-1)
   await assert.rejects(importBriefingLocally(await file('briefing.docx',wordType,[['word/document.xml',unsafe]]),'fr'))
  })
+})
+
+test('Excel checklist booleans remain readable without turning adjacent numerical counts into booleans',async()=>{
+ const bytes=await readFile(new URL("briefing-checklist-booleans.xlsx",officeFixtures))
+ const workbook=new File([bytes],'crew-checklist.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+ for(const [locale,yes,no] of [
+  ['nl','WAAR','ONWAAR'],['fr','VRAI','FAUX'],['en','TRUE','FALSE'],['de','WAHR','FALSCH'],
+ ]){
+  assert.deepEqual(await importBriefingLocally(workbook,locale),{
+   title:'Crew sign-in checklist',
+   instructions:['Crew sign-in checklist','Radio checked | '+yes+' | 1','Water stocked | '+no+' | 0','Lights tested | '+yes+' | 1'].join('\n'),
+   images:[],
+  },locale)
+ }
 })

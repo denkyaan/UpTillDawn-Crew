@@ -845,3 +845,33 @@ test('Original inventory verifies the exact lookahead window and returns from a 
   assert.ok(trulyEmpty.html.includes('href="'+base+'?page=1&amp;event='+event+'"'))
  }
 })
+
+test('Original Documents never opens an empty picker and restores the current portal after the event catalogue recovers',async()=>{
+ const labels={
+  nl:['Geen evenementen beschikbaar voor documenten.','Open documenten'],
+  fr:['Aucun événement disponible pour les documents.','Ouvrir les documents'],
+  en:['No events are available for documents.','Open documents'],
+  de:['Keine Veranstaltungen für Dokumente verfügbar.','Dokumente öffnen'],
+ }
+ for(const name of ['documents','officeDocs'])for(const [locale,[emptyLabel,button]] of Object.entries(labels)){
+  const empty=await render(name,locale,{}, {events:ack([])})
+  assert.ok(empty.html.includes(emptyLabel),locale)
+  assert.ok(!empty.html.includes(button),locale)
+  assert.doesNotMatch(empty.html,/select name="event"|href=""/)
+  assert.ok(!empty.reads.some(read=>read.key==='workplaces'))
+  const interrupted=await render(name,locale,{}, {events:failed})
+  assert.match(interrupted.html,/href=""/)
+  assert.ok(!interrupted.html.includes(emptyLabel),locale)
+  assert.ok(!interrupted.html.includes(button),locale)
+  const recovered=await render(name,locale,{event})
+  assert.ok(!recovered.html.includes(emptyLabel),locale)
+  assert.ok(recovered.html.includes(button),locale)
+  assert.match(recovered.html,/select name="event"|Fixture workplace/)
+  assert.match(recovered.html,/Fixture workplace/)
+  assert.doesNotMatch(recovered.html,/href=""/)
+  const older=await render(name,locale,{event},{events:ack([]),'events:exact':ack(eventRow)})
+  assert.ok(!older.html.includes(emptyLabel),locale)
+  assert.match(older.html,/Fixture workplace/)
+  assert.deepEqual(older.reads.filter(read=>read.key.startsWith('events')).map(read=>read.key),['events','events:exact'])
+ }
+})

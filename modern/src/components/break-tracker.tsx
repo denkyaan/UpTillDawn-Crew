@@ -1,4 +1,4 @@
-import {useEffect,useState} from "react"
+import {useEffect,useRef,useState} from "react"
 import {useSession} from "../lib/session"
 import {usePrivateQuery} from "../lib/use-private-query"
 import type {WorkSession} from "../lib/operational-reads"
@@ -15,11 +15,17 @@ export default function BreakTracker({session}:{session:WorkSession}){
  const id=session.id
  const [now,setNow]=useState(()=>Date.now())
  const [busy,setBusy]=useState(false)
+ const committing=useRef(false)
+ const [lastSubmittedBreaks,setLastSubmittedBreaks]=useState<OwnBreak[]|null>(null)
  const [notice,setNotice]=useState("")
  const breaks=usePrivateQuery<OwnBreak[]>(uid,"own-breaks:"+id,signal=>ownSessionBreaks(uid,id,signal))
  const summary=usePrivateQuery<TimeSummary>(uid,"own-time-summary:"+id,signal=>ownSessionTimeSummary(id,signal))
  const active=session.ended_at===null
  const activeBreak=breaks.data?.find(b=>b.ended_at===null)||null
+ // Wait for a fresh read before offering the same action after an uncertain
+ // reply. A successful refresh returns a different, confirmed snapshot.
+ const waitingForBreaks=lastSubmittedBreaks!==null&&breaks.data===lastSubmittedBreaks
+ const refresh=()=>{breaks.refresh();summary.refresh();setNow(Date.now())}
  useEffect(()=>{
   if(!active||!activeBreak)return
   const timer=window.setInterval(()=>{if(!document.hidden)setNow(Date.now())},60000)
@@ -27,36 +33,38 @@ export default function BreakTracker({session}:{session:WorkSession}){
  },[active,activeBreak?.id])
  const alert=active&&activeBreak?breakAlert(activeBreak.started_at,now):"none"
  async function change(action:"start"|"stop"){
-  if(!MIGRATION_WRITES_ENABLED||busy||!active||breaks.loading||Boolean(breaks.error))return
+  if(!MIGRATION_WRITES_ENABLED||committing.current||busy||waitingForBreaks||!active||breaks.loading||breaks.error||!breaks.data)return
   if(action==="start"&&activeBreak)return
   if(action==="stop"&&!activeBreak)return
+  committing.current=true
+  setLastSubmittedBreaks(breaks.data)
   setBusy(true);setNotice("")
   try{
    if(action==="start")await startOwnBreak(id)
    else await stopOwnBreak(activeBreak!.id)
    setNotice(t.breakDone)
   }catch{setNotice(t.breakError)}
-  finally{breaks.refresh();summary.refresh();setNow(Date.now());setBusy(false)}
+  finally{refresh();committing.current=false;setBusy(false)}
  }
  return <section className="card"><div className="row"><h2>{t.breakTitle}</h2>
-  <Refresh onClick={()=>{breaks.refresh();summary.refresh();setNow(Date.now())}}/></div>
-  <WhenLoading loading={breaks.loading} error={breaks.error}>
+  <Refresh onClick={refresh} label={t.breakRefresh}/></div>
+  <WhenLoading loading={breaks.loading} error={breaks.error} loadingLabel={t.breakLoading} failureLabel={t.breakReadError}>
    <p>{activeBreak?t.breakActive:t.breakIdle}</p>
    {alert!=="none"&&<p role="status" className="notice">{alert==="five_minutes"?t.breakReminder:t.breakOver}</p>}
    {MIGRATION_WRITES_ENABLED&&active&&<button type="button" className="primary"
-    disabled={busy||breaks.loading||Boolean(breaks.error)}
+    disabled={busy||waitingForBreaks||breaks.loading||Boolean(breaks.error)||!breaks.data}
     onClick={()=>void change(activeBreak?"stop":"start")}>
-    {busy?t.breakBusy:activeBreak?t.breakStop:t.breakStart}
+    {busy||waitingForBreaks?t.breakBusy:activeBreak?t.breakStop:t.breakStart}
    </button>}
   </WhenLoading>
   {notice&&<p role="status">{notice}</p>}
-  <WhenLoading loading={summary.loading} error={summary.error}>
+  <WhenLoading loading={summary.loading} error={summary.error} loadingLabel={t.hoursLoading} failureLabel={t.hoursReadError}>
    {summary.data&&<><h3>{t.summary}</h3><dl>
-    <dt>{t.gross}</dt><dd>{formatWorkDuration(summary.data.gross_seconds)}</dd>
-    <dt>{t.pause}</dt><dd>{formatWorkDuration(summary.data.break_seconds)}</dd>
-    <dt>{t.allowance}</dt><dd>{formatWorkDuration(summary.data.break_allowance_seconds)}</dd>
-    <dt>{t.excess}</dt><dd>{formatWorkDuration(summary.data.excess_break_seconds)}</dd>
-    <dt>{t.net}</dt><dd>{formatWorkDuration(summary.data.net_payable_seconds)}</dd>
+    <dt>{t.gross}</dt><dd>{formatWorkDuration(summary.data.gross_seconds,locale)}</dd>
+    <dt>{t.pause}</dt><dd>{formatWorkDuration(summary.data.break_seconds,locale)}</dd>
+    <dt>{t.allowance}</dt><dd>{formatWorkDuration(summary.data.break_allowance_seconds,locale)}</dd>
+    <dt>{t.excess}</dt><dd>{formatWorkDuration(summary.data.excess_break_seconds,locale)}</dd>
+    <dt>{t.net}</dt><dd>{formatWorkDuration(summary.data.net_payable_seconds,locale)}</dd>
    </dl></>}
   </WhenLoading>
   <p className="muted">{t.disclaimer}</p>

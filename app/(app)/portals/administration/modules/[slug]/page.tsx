@@ -623,7 +623,8 @@ export default async function AdministrationModulePage({params,searchParams,admi
     <p role="alert" className="text-sm text-red-500">{u.notAvailable}</p>
     <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{readRetryLabel}</a>
    </div>}
-   {(documentEvents!==null||documentEventChoices.length>0)&&<form method="get" className="flex flex-wrap items-end gap-3">
+   {documentEvents!==null&&!documentEventChoices.length&&!documentScopeReadFailed&&<p role="status" data-no-translate className="text-sm text-muted-foreground">{({nl:"Geen evenementen beschikbaar voor documenten.",fr:"Aucun événement disponible pour les documents.",en:"No events are available for documents.",de:"Keine Veranstaltungen für Dokumente verfügbar."} as const)[locale]}</p>}
+   {documentEventChoices.length>0&&<form method="get" className="flex flex-wrap items-end gap-3">
     <label className="grid flex-1 gap-1 text-sm">{({nl:"Kies een evenement",fr:"Choisissez un événement",en:"Choose an event",de:"Veranstaltung wählen"} as const)[locale]}
      <select name="event" defaultValue={documentEventId??""} className="rounded-lg border bg-background p-3" required><option value="">{({nl:"Evenement kiezen…",fr:"Choisir un événement…",en:"Select an event…",de:"Veranstaltung auswählen…"} as const)[locale]}</option>{documentEventChoices.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select>
     </label>

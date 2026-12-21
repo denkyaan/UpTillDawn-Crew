@@ -8,6 +8,7 @@ import {recognizeLocally,type LocalOcrLang} from "./administration/local-documen
 import {withRequestDeadline} from "./request-deadline.ts"
 import {normalizeSpreadsheetElementNames,spreadsheetNamespaces} from "./spreadsheet-element-names.ts"
 
+type BriefingLocale="nl"|"fr"|"en"|"de"
 export type BriefingImportResult={title:string;instructions:string;images:File[];normalizedAttachment?:File}
 const MAX_FILE=20*1024*1024
 const MAX_OFFICE_ENTRY=8*1024*1024
@@ -23,7 +24,7 @@ const officeTypes:Record<string,{extension:string;prefix:string}>={
  "application/vnd.openxmlformats-officedocument.presentationml.presentation":{extension:"pptx",prefix:"ppt/"},
  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":{extension:"xlsx",prefix:"xl/"},
 }
-const langs:Record<"nl"|"fr"|"en"|"de",LocalOcrLang>={nl:"nld",fr:"fra",en:"eng",de:"deu"}
+const langs:Record<BriefingLocale,LocalOcrLang>={nl:"nld",fr:"fra",en:"eng",de:"deu"}
 
 function validUtf8(bytes:Uint8Array){return new TextDecoder("utf-8",{fatal:true}).decode(bytes)}
 function unicodeEncoding(bytes:Uint8Array){
@@ -95,7 +96,13 @@ function spreadsheetTextNodes(xml:string){
  // part of crew names or operational instructions.
  return textNodes(xml.replace(/<rPh(?=[\s/>])[^>]*?(?:\/>|>[\s\S]*?<\/rPh>)/g,""))
 }
-function spreadsheetLines(xml:string,strings:string[]){
+const spreadsheetBooleanLabels={
+ nl:{'1':'WAAR','0':'ONWAAR'},
+ fr:{'1':'VRAI','0':'FAUX'},
+ en:{'1':'TRUE','0':'FALSE'},
+ de:{'1':'WAHR','0':'FALSCH'},
+} as const
+function spreadsheetLines(xml:string,strings:string[],locale:BriefingLocale){
  const rows=xml.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)
  const output:string[]=[]
  for(const [,row] of rows){
@@ -112,7 +119,9 @@ function spreadsheetLines(xml:string,strings:string[]){
    const index=value?.trim()??""
    const text=type==="s"
     ?(/^[0-9]+$/.test(index)?strings[Number(index)]??"":"")
-    :type==="inlineStr"?spreadsheetTextNodes(content):value?decodedXml(value):""
+    :type==="inlineStr"?spreadsheetTextNodes(content)
+    :type==="b"&&(index==="1"||index==="0")?spreadsheetBooleanLabels[locale][index]
+    :value?decodedXml(value):""
    if(text.trim())cells.push(text.trim())
   }
   if(cells.length)output.push(cells.join(" | "))
@@ -307,7 +316,7 @@ function imageType(name:string,bytes:Uint8Array){
  if(ext==="webp"&&validUtf8(bytes.subarray(0,4))==="RIFF"&&validUtf8(bytes.subarray(8,12))==="WEBP")return "image/webp"
  return null
 }
-async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:string;images:File[]}>{
+async function officeTextAndImages(file:File,locale:BriefingLocale,signal:AbortSignal):Promise<{text:string;images:File[]}>{
  const format=officeTypes[file.type]
  if(!format||!file.name.toLowerCase().endsWith("."+format.extension))throw Error("Unsupported Office file")
  const bytes=new Uint8Array(await file.arrayBuffer())
@@ -345,7 +354,7 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
  let text=""
  for(const [name,xml] of xmls){
   if(name==="xl/sharedStrings.xml")continue
-  text+=(format.extension==="xlsx"?spreadsheetLines(xml,strings):documentLines(xml))+"\n"
+  text+=(format.extension==="xlsx"?spreadsheetLines(xml,strings,locale):documentLines(xml))+"\n"
   if(text.length>MAX_TEXT)break
  }
  const images:File[]=[]
@@ -412,7 +421,7 @@ const localTypesByExtension:Record<string,string>=Object.assign(
  Object.fromEntries(Object.entries(officeTypes).map(([type,{extension}])=>[extension,type])),
  {txt:"text/plain",csv:"text/csv",pdf:"application/pdf",png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp"},
 )
-export async function importBriefingLocally(file:File,locale:"nl"|"fr"|"en"|"de",signal?:AbortSignal):Promise<BriefingImportResult>{
+export async function importBriefingLocally(file:File,locale:BriefingLocale,signal?:AbortSignal):Promise<BriefingImportResult>{
  signal?.throwIfAborted()
  if(!file||file.size<1||file.size>MAX_FILE)throw Error("Briefing must be 20 MB or smaller")
  const original=file
@@ -425,7 +434,7 @@ export async function importBriefingLocally(file:File,locale:"nl"|"fr"|"en"|"de"
  let text=""
  let images:File[]=[]
  if(officeTypes[file.type]){
-  const result=await withRequestDeadline(15_000,deadline=>officeTextAndImages(file,deadline),signal)
+  const result=await withRequestDeadline(15_000,deadline=>officeTextAndImages(file,locale,deadline),signal)
   text=result.text;images=result.images
  }else if(file.type==="text/plain"||file.type==="text/csv"){
   if(!/\.(txt|csv)$/i.test(file.name))throw Error("Invalid text extension")

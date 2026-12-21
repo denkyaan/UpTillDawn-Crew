@@ -4,7 +4,6 @@ import {readFile} from 'node:fs/promises'
 import {deflateRawSync} from 'node:zlib'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
-import ExcelJS from 'exceljs'
 import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 function makeZip(files){
@@ -57,16 +56,12 @@ const imageOnlyCopy={
  en:'Images attached. No text was imported.',
  de:'Bilder hinzugefügt. Es wurde kein Text importiert.',
 }
-const workbook=new ExcelJS.Workbook()
-const worksheet=workbook.addWorksheet('Crew planning')
-worksheet.getCell('A1').font={bold:true}
-worksheet.getCell('B1').value='Opening checklist'
-worksheet.getCell('C1').numFmt='0.00'
-worksheet.getCell('D1').value='Collect crew passes'
-worksheet.getCell('A2').value='Bring the radio'
-worksheet.getCell('B2').value=12
 const spreadsheet={name:'crew-planning.xlsx',mimeType:'application/octet-stream',
- buffer:Buffer.from(await workbook.xlsx.writeBuffer())}
+ buffer:await readFile(new URL('./fixtures/briefing-styled-cells.xlsx',import.meta.url))}
+const checklistSpreadsheet={name:'crew-checklist.xlsx',mimeType:'application/octet-stream',
+ buffer:await readFile(new URL('./fixtures/briefing-checklist-booleans.xlsx',import.meta.url))}
+const checklistBooleanCopy={nl:['WAAR','ONWAAR'],fr:['VRAI','FAUX'],en:['TRUE','FALSE'],de:['WAHR','FALSCH']}
+const checklistSpreadsheetOnly=process.env.QA_CHECKLIST_BOOLEAN_ONLY==='1'
 const sharedSpreadsheet={name:'crew-shared-text.xlsx',mimeType:'application/octet-stream',
  buffer:makeZip([
   ['xl/sharedStrings.xml','<x:sst xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:si/><x:si><x:t>Opening steps</x:t></x:si><x:si><x:t>Unlock staff entrance</x:t></x:si><x:si><x:t>Pick up the radios</x:t></x:si></x:sst>'],
@@ -146,6 +141,16 @@ async function verifyWordDraft(page,input,body,save,mobile,manualImages){
  await (mobile?save.tap():save.click())
  assert.deepEqual(await page.evaluate(()=>window.submitted.at(-1)),[value,'crew-blank-runs.docx',manualImages])
 }
+async function verifyChecklistSpreadsheet(page,input,body,save,mobile,locale,manualImages){
+ const [yes,no]=checklistBooleanCopy[locale]
+ const instructions=['Crew sign-in checklist','Radio checked | '+yes+' | 1','Water stocked | '+no+' | 0','Lights tested | '+yes+' | 1'].join('\n')
+ await input.setInputFiles(checklistSpreadsheet)
+ await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Crew sign-in checklist')
+ assert.equal(await body.inputValue(),instructions)
+ assert.equal(await input.evaluate(field=>field.files[0]?.type),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+ await (mobile?save.tap():save.click())
+ assert.deepEqual(await page.evaluate(()=>window.submitted.at(-1)),[instructions,'crew-checklist.xlsx',manualImages])
+}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,[retry,warning,remove,mediaWarning]] of Object.entries(copy))for(const mobile of [false,true]){
@@ -170,6 +175,14 @@ try{
    assert.equal(await page.getByText(bodyLabel,{exact:true}).isVisible(),true)
    assert.match(await input.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent),/20/)
    assert.ok((await body.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent)).length>20)
+   if(checklistSpreadsheetOnly){
+    await verifyChecklistSpreadsheet(page,input,body,page.getByRole('button',{name:'Save fixture',exact:true}),mobile,locale,[])
+    assert.deepEqual(await page.evaluate(()=>window.ocr),[])
+    assert.deepEqual(unexpected,[])
+    await evidence?.finish(page)
+    console.log(JSON.stringify({locale,mobile,checklistBooleanVerified:true,externalRequests:0}))
+    continue
+   }
    if(unicodeTextOnly){
     await input.setInputFiles(unicodeTextFile)
     await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Équipe 🧰')
@@ -373,6 +386,7 @@ try{
    assert.equal(await body.inputValue(),'Opening steps | Unlock staff entrance\nPick up the radios')
    await (mobile?saveWhileReading.tap():saveWhileReading.click())
    assert.deepEqual(await page.evaluate(()=>window.submitted.at(-1)),['Opening steps | Unlock staff entrance\nPick up the radios','crew-shared-text.xlsx',['manual.png']])
+   await verifyChecklistSpreadsheet(page,input,body,saveWhileReading,mobile,locale,['manual.png'])
    await verifyWordDraft(page,input,body,saveWhileReading,mobile,['manual.png'])
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)

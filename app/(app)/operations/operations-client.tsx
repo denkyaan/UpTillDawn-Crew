@@ -57,6 +57,7 @@ type Props={workspace?:OperationsWorkspaceKind;userId:string;shifts:Tables<'shif
 export default function OperationsClient(p:Props){
  const router=useRouter();const [busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejectionReasons,setRejectionReasons]=useState<Record<string,string>>({}),[alertNow,setAlertNow]=useState(0)
  const s=useMemo(()=>createClient(),[])
+ const workQueueBusy=useRef(false)
  const driverWriteBusy=useRef(false)
  const attendanceBusy=useRef(false)
  const attendanceHold=useRef(new Set<string>())
@@ -92,7 +93,13 @@ export default function OperationsClient(p:Props){
   activeBreak:p.activeBreak?{id:p.activeBreak.id,work_session_id:p.activeBreak.work_session_id,started_at:p.activeBreak.started_at}:null,
   checkins:p.checkins.filter(x=>x.user_id===p.userId).map(x=>({event_id:x.event_id,workplace_id:x.workplace_id,status:x.status})),
  }).catch(()=>{})},[p.userId,p.events,p.workplaces,p.shifts,p.activeSession,p.activeBreak,p.checkins])
- async function run(action:()=>Promise<void>){if(busy)return;setBusy(true);setMsg('');try{await action();router.refresh()}catch{setMsg('Actie niet bevestigd. Controleer je verbinding en huidige status.')}finally{setBusy(false)}}
+ async function run(action:()=>Promise<void>){
+  if(workQueueBusy.current||busy)return
+  workQueueBusy.current=true;setBusy(true);setMsg('')
+  try{await action();router.refresh()}
+  catch{setMsg('Actie niet bevestigd. Controleer je verbinding en huidige status.')}
+  finally{workQueueBusy.current=false;setBusy(false)}
+ }
  async function runDriver(action:()=>Promise<void>){
   if(driverWriteBusy.current||busy)return
   driverWriteBusy.current=true;setBusy(true);setMsg('')

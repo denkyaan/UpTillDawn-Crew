@@ -19,7 +19,7 @@ const fixtures={
  'next/link':'export default function Link(){return null}',
  'next/navigation':'export const useRouter=()=>'+state+'.router',
  '@/lib/supabase/crew-client':'export const createClient=()=>'+state+'.db',
- '@/lib/crew-queue':'export function enqueue(){throw Error("unexpected queue")}',
+ '@/lib/crew-queue':'export function enqueue(...args){const handler='+state+'.enqueue;if(!handler)throw Error("unexpected queue");return handler(...args)}',
  '@/lib/crew-offline-snapshot':'export function saveOperationsSnapshot(){throw Error("unexpected save")}',
 }
 const hook=registerHooks({
@@ -609,4 +609,44 @@ test('actual Original Operations focuses only explicitly selected crew/workplace
    }
   }
  }finally{delete globalThis[slot]}
+})
+
+test('Original ordinary break and station actions do not repeat while local storage is pending',async t=>{
+ const liveMoment=Date.parse('2034-01-03T19:30:00Z')
+ t.mock.method(Date,'now',()=>liveMoment)
+ for(const mode of ['break-start','break-stop','transition']){
+  const {draw,state}=componentState(),slots=[],calls=[]
+  const pending=Promise.withResolvers()
+  let writes=pending.promise,refreshes=0
+  globalThis[slot]={hooks:{state},db:{},router:{refresh(){refreshes++}},enqueue(...args){calls.push(args);return writes}}
+  try{
+   const work={id:'fixture-work',event_id:'fixture-event',shift_id:'fixture-original',started_at:'2034-01-03T19:00:00Z'}
+   const shift={id:'fixture-alternate',event_id:work.event_id,workplace_id:'fixture-next',scheduled_start:work.started_at,scheduled_end:'2034-01-03T20:00:00Z',status:'published'}
+   const view=()=>draw(slots,Operations,{workspace:'crew',userId:'fixture-crew',manager:false,personalWork:true,
+    activeSession:work,activeBreak:mode==='break-stop'?{id:'fixture-break'}:null,activeWorkplaceId:'fixture-current',
+    summary:null,summaryAsOf:liveMoment,timeReviews:[],crewDirectory:[],shifts:[shift,{...shift,id:'fixture-duplicate'},{...shift,id:'fixture-other',event_id:'fixture-other'}],
+    events:[],workplaces:[],checkins:[],checkouts:[],operationalAlerts:[],liveSessions:null,liveBreaks:null})
+   const selected=()=>control(view(),'button',props=>mode==='transition'?String(props.children).includes('OVERGANG BEVESTIGEN'):props['data-action']===mode)
+   assert.equal(walk(view(),element=>element.type==='button'&&String(element.props.children).includes('OVERGANG BEVESTIGEN')).length,1)
+   const staleClick=selected().props.onClick
+   const first=staleClick()
+   const second=staleClick()
+   const expected=mode==='transition'?['transition',{session_id:work.id,workplace_id:shift.workplace_id}]:
+    mode==='break-stop'?['stop_break',{break_id:'fixture-break'}]:['start_break',{session_id:work.id}]
+   assert.deepEqual(calls,[['fixture-crew',...expected]],mode)
+   assert.equal(selected().props.disabled,true)
+   pending.reject(Error('Fixture local queue unavailable'))
+   await Promise.all([first,second])
+   await new Promise(setImmediate)
+   assert.equal(refreshes,0)
+   assert.match(control(view(),'p',p=>p.role==='status').props.children,/Actie niet bevestigd/)
+   assert.equal(selected().props.disabled,false)
+   writes=Promise.resolve()
+   await selected().props.onClick()
+   await new Promise(setImmediate)
+   assert.equal(calls.length,2)
+   assert.equal(refreshes,1)
+   assert.match(control(view(),'p',p=>p.role==='status').props.children,/Actie bewaard/)
+  }finally{pending.resolve();delete globalThis[slot]}
+ }
 })
