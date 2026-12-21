@@ -281,3 +281,30 @@ test('Original invoice details do not treat impossible reminder dates as account
   assert.doesNotMatch(valid.html,/href=""/)
  }
 })
+
+test('Original invoice does not present an impossible or misordered reminder as the latest booking',async()=>{
+ for(const admin of [false,true])for(const [locale,retry] of [['nl','Opnieuw proberen'],['fr','Réessayer'],['en','Try again'],['de','Erneut versuchen']]){
+  const older={...reminder,id:id(15),reminder_number:6,subject:'Older fixture reminder',created_at:'2030-01-04T20:00:00.000001Z'}
+  const newer={...reminder,subject:'Newer fixture reminder',created_at:'2030-01-04T21:00:00.000002+01:00'}
+  for(const rows of [
+   [{...newer,created_at:'2030-02-30T20:00:00Z'},older],
+   [{...newer,created_at:'2030-01-04'},older],
+   [older,newer],
+  ]){
+   const unconfirmed=await render({admin,locale,overrides:{reminder:read(rows)}})
+   assert.ok(unconfirmed.html.includes('href=""'),locale)
+   assert.ok(unconfirmed.html.includes('>'+retry+'</a>'),locale)
+   assert.doesNotMatch(unconfirmed.html,/Newer fixture reminder|Older fixture reminder|#7 · 2030-/)
+   assert.match(unconfirmed.html,/FIX-INVOICE-04/)
+   assert.match(unconfirmed.html,/Fixture bank entry/)
+   assert.match(unconfirmed.html,/FIX-CREDIT-07/)
+  }
+  const recovered=await render({admin,locale,overrides:{reminder:read([newer,older])}})
+  assert.match(recovered.html,/#7 · 2030-01-04/)
+  assert.match(recovered.html,/Newer fixture reminder.*Older fixture reminder/)
+  assert.doesNotMatch(recovered.html,/href=""/)
+  const tied=await render({admin,locale,overrides:{reminder:read([{...newer,created_at:older.created_at},older])}})
+  assert.match(tied.html,/Newer fixture reminder/)
+  assert.doesNotMatch(tied.html,/href=""/)
+ }
+})

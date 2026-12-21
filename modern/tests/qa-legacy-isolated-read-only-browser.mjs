@@ -3,6 +3,8 @@ import {resolve} from 'node:path'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
+import {copy} from '../src/shared/i18n.ts'
+import {crewWorkspaceCopy} from '../src/shared/crew-workspace-copy.ts'
 import {timekeepingCopy} from '../src/shared/timekeeping-copy.ts'
 import {adminOverviewText} from '../src/shared/admin-overview-copy.ts'
 
@@ -127,30 +129,30 @@ try{
      await heading('Fixture profile')
      assert.equal(await page.locator('form').count(),0)
      await page.evaluate(()=>window.blockedTable='upt_own_profile_details')
-     await button('Vernieuwen')
+     await button(copy(locale).refresh)
      await page.getByRole('alert').waitFor({timeout:5000})
      assert.equal(await page.getByRole('heading',{name:'Fixture profile'}).count(),0)
      await page.evaluate(()=>window.blockedTable='')
-     await button('Vernieuwen')
+     await button(copy(locale).refresh)
      await heading('Fixture profile')
     })
     await check('/crew','ready',async()=>{
      await page.getByText('Fixture shift',{exact:true}).waitFor({timeout:5000})
-     await button('Gewerkte uren');await heading(timekeepingCopy(locale).breakTitle)
+     await button(crewWorkspaceCopy(locale).hours);await heading(timekeepingCopy(locale).breakTitle)
      const summary=page.locator('section.card').filter({has:page.getByRole('heading',{name:timekeepingCopy(locale).breakTitle,exact:true})}).last()
      await summary.getByRole('alert').waitFor({timeout:5000})
      assert.equal(await summary.locator('dl').count(),0,'contradictory time must not be presented as confirmed')
      assert.equal(await page.evaluate(()=>window.reads.filter(key=>key==='upt_work_session_time_summary').length),1)
      await page.evaluate(()=>window.confirmedTime=true)
-     const refresh=summary.getByRole('button',{name:'Vernieuwen',exact:true})
+     const refresh=summary.getByRole('button',{name:timekeepingCopy(locale).breakRefresh,exact:true})
      await (mobile?refresh.tap():refresh.click())
      await heading(timekeepingCopy(locale).summary)
      const net=summary.getByText(timekeepingCopy(locale).net,{exact:true})
-     assert.equal(await net.locator('xpath=following-sibling::dd[1]').innerText(),'1u 30m')
+     assert.equal(await net.locator('xpath=following-sibling::dd[1]').innerText(),locale==='nl'?'1u 30m':'1h 30m')
      assert.equal(await summary.getByRole('alert').count(),0)
      assert.equal(await page.evaluate(()=>window.reads.filter(key=>key==='upt_work_session_time_summary').length),2)
-     await button('Timesheets');await heading('Mijn uren indienen')
-     await button('Materiaal');await heading(borrowed)
+     await button(crewWorkspaceCopy(locale).timesheets);await heading('Mijn uren indienen')
+     await button(crewWorkspaceCopy(locale).equipment);await heading(borrowed)
      assert.equal(await page.getByRole('button',{name:'Timesheet indienen',exact:true}).count(),0)
     })
     await check('/operations','ready',async()=>{

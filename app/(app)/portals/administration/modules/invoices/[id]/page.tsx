@@ -8,8 +8,8 @@ import {notFound,redirect} from "next/navigation"
 import {requestUiLocale} from "@/lib/server-locale"
 import {financialAmountCents,invalidFinanceSettlementIssue,reconcileFinanceInvoice,totalFinancialCents} from "@/lib/administration/finance-reconciliation"
 
+import {comparePostgresJsonTimestamps,postgresJsonTimestamp} from "@/lib/postgres-json-timestamp"
 import {withRequestDeadline} from "@/lib/request-deadline"
-import {postgresJsonTimestamp} from "@/lib/postgres-json-timestamp"
 
 const unreadInvoiceResult={data:null,error:new Error('invoice_read_unconfirmed'),count:null} as const
 const emptyInvoicePage={data:[],error:null,count:null} as const
@@ -75,8 +75,9 @@ export default async function InvoiceDetails({params,adminTool=false}:{params:Pr
  const reminders=confirmedInvoiceSample(reminderFirst)
  const creditNotes=confirmedInvoiceSample(creditFirst)
  const paymentsError=payments===null
- const remindersError=reminders===null||reminders.some(row=>!Number.isSafeInteger(row.reminder_number)||row.reminder_number<1||
-  postgresJsonTimestamp(row.created_at)===null||typeof row.subject!=="string")
+ const remindersError=reminders===null||reminders.some((row,index)=>!Number.isSafeInteger(row.reminder_number)||row.reminder_number<1||
+  postgresJsonTimestamp(row.created_at)===null||typeof row.subject!=="string"||
+  (index>0&&(comparePostgresJsonTimestamps(reminders[index-1].created_at,row.created_at)??0)<0))
  const creditNotesError=creditNotes===null
  const [paymentTotals,creditTotals]=await Promise.all([
   invoiceHistoryRemainder(payments,paymentCount,(from,to,signal)=>supabase.from("admin_financial_payments").select("id,amount",{count:"exact"}).eq("document_id",id).order("paid_on",{ascending:false}).order("id",{ascending:false}).range(from,to).retry(false).abortSignal(signal)),

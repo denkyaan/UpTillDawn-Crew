@@ -86,7 +86,8 @@ test('Original work and handover controls wait for explicit acknowledgement of t
   ['workplaces','operations'],['check_ins','operations'],
   ['responsible_assignments:event_id,workplace_id','scope'],
  ])for(const error of [undefined,false,0,'']){
-  const f=await render({[table]:{data:ops[table],error}})
+  const activeForPause=table==='break_sessions'?{work_sessions:acknowledged({id:sessionId,event_id:event,user_id:actor,shift_id:shift,started_at:mark,ended_at:null})}:{}
+  const f=await render({...activeForPause,[table]:{data:ops[table],error}})
   assert.match(f.html,new RegExp('data-operations-read-retry="'+part+'"'),table)
   assert.match(f.html,/href=""/,table)
   assert.equal(f.operational,null,table)
@@ -646,8 +647,35 @@ test('Original operational directory distinguishes full pages, failed late pages
     assert.deepEqual(fixture.operational.crewDirectory,[])
     assert.equal(fixture.operational.crewDirectoryUnavailable,true)
     assert.deepEqual(fixture.operational.liveSessions,[])
-    assert.ok(fixture.operational.shifts.length)
+    assert.equal(fixture.operational.personalWork,role!=='admin')
+    assert.equal(fixture.operational.shifts.length,role==='admin'?0:1)
    }
   }
  }
+})
+
+test('Original manager overview does not depend on unrelated personal attendance and pause reads',async()=>{
+ const interrupted={data:null,error:{message:'fixture cannot read personal history'}}
+ const ready={time_review_requests:acknowledged([]),upt_visible_operational_profiles:acknowledged([]),upt_manager_live_sessions:acknowledged([liveShift(12)]),live_breaks:acknowledged([]),'check_ins:pending':acknowledged([]),'check_outs:pending':acknowledged([])}
+ for(const workspace of ['crew','administration'])for(const locale of ['nl','en','fr','de']){
+  const admin=await render({...ready,shifts:interrupted,break_sessions:interrupted,check_ins:interrupted,check_outs:interrupted},'admin',locale,{workspace})
+  assert.ok(admin.operational,workspace+' '+locale)
+  assert.equal(admin.operational.personalWork,false)
+  assert.equal(admin.operational.activeBreak,null)
+  assert.deepEqual(admin.operational.liveSessions,[liveShift(12)])
+  assert.doesNotMatch(admin.html,/data-operations-read-retry="operations"/)
+  for(const name of ['shifts','break_sessions','check_ins','check_outs'])assert.ok(!admin.reads.includes(name),name)
+ }
+ const scheduled=await render({break_sessions:interrupted},'staff')
+ assert.equal(scheduled.operational.personalWork,true)
+ assert.equal(scheduled.operational.activeBreak,null)
+ assert.ok(!scheduled.reads.includes('break_sessions'))
+ const active={id:sessionId,event_id:event,user_id:actor,shift_id:shift,started_at:mark,ended_at:null}
+ const uncertain=await render({work_sessions:acknowledged(active),break_sessions:interrupted},'staff')
+ assert.match(uncertain.html,/data-operations-read-retry="operations"/)
+ assert.equal(uncertain.operational,null)
+ const recovered=await render({work_sessions:acknowledged(active),upt_work_session_time_summary:acknowledged([])},'staff')
+ assert.equal(recovered.operational.personalWork,true)
+ assert.equal(recovered.operational.activeBreak,null)
+ assert.ok(recovered.scopes.some(([table,column,value])=>table==='break_sessions'&&column==='ended_at'&&value===null))
 })

@@ -34,6 +34,12 @@ const {outputFiles}=await build({
 const evidence=plan.track(outputFiles)
 const compiled=outputFiles.find(x=>x.path.endsWith('.js')).contents
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+const localizedShell={
+ nl:['Mijn planning en uren','Crewoverzicht','Mijn diensten','In afwachting','Geen gegevens beschikbaar voor je huidige toegang.','Gegevens tijdelijk onbereikbaar.'],
+ fr:['Mon planning et mes heures','Espace équipe','Mes services','En attente','Aucune donnée disponible pour votre niveau d’accès.','Données temporairement indisponibles.'],
+ en:['My schedule and work hours','Crew overview','My shifts','Pending','No data available for your current access.','Data temporarily unavailable.'],
+ de:['Mein Dienstplan und meine Arbeitszeit','Teamübersicht','Meine Schichten','Ausstehend','Für deinen aktuellen Zugriff sind keine Daten verfügbar.','Daten vorübergehend nicht verfügbar.'],
+}
 const now='2026-12-21T20:00:00.000Z'
 const shift=(id,start,end,extra={})=>({id,event_id:'fixture-event',role_name:id,scheduled_start:start,scheduled_end:end,status:'scheduled',response_status:'pending',...extra})
 const rows=[
@@ -69,6 +75,10 @@ try{
     const t=copy(locale)
     const button=(r,label)=>row(r).getByRole('button',{name:label,exact:true})
     await row('Future').waitFor()
+    const [title,nav,shifts,pending,empty,error]=localizedShell[locale]
+    await page.getByRole('heading',{name:title,exact:true}).waitFor()
+    await page.getByRole('navigation',{name:nav,exact:true}).getByRole('button',{name:shifts,exact:true}).waitFor()
+    assert.equal(await row('Future').getByText(pending,{exact:true}).count(),1)
     if(process.env.UPT_SHIFT_WINDOW_BEFORE==='1'){
      for(const name of ['Ended','Unknown end','Reversed'])assert.equal(await button(name,t.confirmShift).count(),1,name)
      console.log('RED impossible Worker shift decisions are visible',locale,mobile?'mobile':'desktop')
@@ -90,13 +100,13 @@ try{
     if(await button('Started',t.confirmShift).count())await button('Started',t.confirmShift).click()
     assert.deepEqual(await page.evaluate(()=>window.writes),[])
     await page.evaluate(()=>window.unavailable=true)
-    const refresh=page.getByRole('button',{name:'Vernieuwen',exact:true})
+    const refresh=page.getByRole('button',{name:t.refresh,exact:true})
     await refresh.click()
-    await page.getByRole('alert').waitFor()
+    await page.getByRole('alert').filter({hasText:error}).waitFor()
     assert.equal(await page.getByRole('button',{name:t.confirmShift,exact:true}).count(),0)
     await page.evaluate(()=>{window.unavailable=false;window.shifts=[]})
     await refresh.click()
-    await page.getByText('Geen gegevens beschikbaar voor je huidige toegang.').waitFor()
+    await page.getByText(empty,{exact:true}).waitFor()
     await page.evaluate(()=>{window.now=Date.parse('2026-12-21T20:00:00Z');window.shifts=[{
      id:'recovered',event_id:'fixture-event',role_name:'Recovered',status:'scheduled',
      scheduled_start:'2026-12-21T21:00:00Z',scheduled_end:'2026-12-21T22:00:00Z',

@@ -10,24 +10,26 @@ import {useLocale} from "../lib/use-locale"
 import {LocalCsvExport} from "../components/local-csv-export"
 import {DataList,Refresh,Timestamp,WhenLoading} from "../components/data-ui"
 import {timekeepingCopy} from "../shared/timekeeping-copy"
+import {crewWorkspaceCopy,crewWorkStatus} from "../shared/crew-workspace-copy"
 import {shiftResponseWindow} from "../../../lib/crew/shift-response-window.ts"
 import {postgresJsonTimestamp} from "../../../lib/postgres-json-timestamp.ts"
 
 type View="shifts"|"checkins"|"hours"|"timesheets"|"equipment"
 export default function Crew(){
  const {identity}=useSession(),uid=identity!.id
+ const ui=crewWorkspaceCopy(useLocale().locale)
  const [view,setView]=useState<View>("shifts")
- return <><h1>Mijn planning en uren</h1><p className="muted">Lokaal gerenderd. Actuele gegevens rechtstreeks via Supabase en bestaande toegangsregels.</p>
- <nav className="nav" aria-label="Crewoverzicht">
-  {([["shifts","Mijn diensten"],["checkins","Check-ins"],["hours","Gewerkte uren"],["timesheets","Timesheets"],["equipment","Materiaal"]] as const)
+ return <><h1>{ui.title}</h1><p className="muted">{ui.note}</p>
+ <nav className="nav" aria-label={ui.nav}>
+  {([["shifts",ui.shifts],["checkins",ui.checkIns],["hours",ui.hours],["timesheets",ui.timesheets],["equipment",ui.equipment]] as const)
    .map(([key,title])=><button key={key} type="button" className={view===key?"primary":""} aria-pressed={view===key} onClick={()=>setView(key)}>{title}</button>)}
  </nav>
  <div style={{paddingTop:"1rem"}}>
-  {view==="shifts"?<Shifts uid={uid}/>:view==="checkins"?<Checkins uid={uid}/>:view==="hours"?<Hours uid={uid}/>:view==="timesheets"?<Suspense fallback="Timesheets laden…"><TimesheetWorkspace/><HistoryPanel kind="time-reviews"/></Suspense>:<Suspense fallback="Materiaal laden…"><HistoryPanel kind="issued-items"/><HistoryPanel kind="settlements"/></Suspense>}
+  {view==="shifts"?<Shifts uid={uid}/>:view==="checkins"?<Checkins uid={uid}/>:view==="hours"?<Hours uid={uid}/>:view==="timesheets"?<Suspense fallback={ui.timesheetsLoading}><TimesheetWorkspace/><HistoryPanel kind="time-reviews"/></Suspense>:<Suspense fallback={ui.equipmentLoading}><HistoryPanel kind="issued-items"/><HistoryPanel kind="settlements"/></Suspense>}
  </div></>
 }
 function Shifts({uid}:{uid:string}){
- const {t}=useLocale()
+ const {locale,t}=useLocale(),ui=crewWorkspaceCopy(locale)
  const r=usePrivateQuery<Shift[]>(uid,"own-shifts",signal=>ownShifts(uid,signal))
  const [busy,setBusy]=useState<string|null>(null)
  const [error,setError]=useState(false)
@@ -74,16 +76,16 @@ function Shifts({uid}:{uid:string}){
   try{await confirmOwnShift(id);r.refresh()}catch{setError(true)}
   finally{setBusy(null)}
  }
- return <section className="card"><div className="row"><h2>Mijn diensten</h2><div className="row"><Refresh onClick={r.refresh}/>
+ return <section className="card"><div className="row"><h2>{ui.shifts}</h2><div className="row"><Refresh onClick={r.refresh}/>
   <LocalCsvExport kind="shifts" rows={r.loading||r.error?null:r.data?.map(x=>[x.role_name,x.scheduled_start,x.scheduled_end,x.response_status||x.status])??null}/></div></div>
   {error&&<p role="alert" className="error">{t.shiftUpdateFailed}</p>}
   <WhenLoading loading={r.loading} error={r.error}>
    <DataList empty={!r.data?.length}>{r.data?.map(shift=>{
     const decision=responseWindow(shift,Date.now())
     return <li key={shift.id}>
-    <div className="row"><strong>{shift.role_name||shift.shift_kind||"Dienst"}</strong><span className="muted">{shift.response_status||shift.status}</span></div>
-    <p>Van <Timestamp value={shift.scheduled_start}/> tot <Timestamp value={shift.scheduled_end}/></p>
-    <p className="muted">Evenement {shift.event_id.slice(0,8)}</p>
+    <div className="row"><strong>{shift.role_name||shift.shift_kind||ui.shift}</strong><span className="muted">{crewWorkStatus(shift.response_status||shift.status,locale)}</span></div>
+    <p>{ui.from} <Timestamp value={shift.scheduled_start}/> {ui.to} <Timestamp value={shift.scheduled_end}/></p>
+    <p className="muted">{ui.event} {shift.event_id.slice(0,8)}</p>
     {writesAvailable()&&decision.canConfirm&&!shift.confirmed_at&&
      <button className="primary" disabled={busy!==null} onClick={()=>void confirm(shift.id)}>{t.confirmShift}</button>}
     {writesAvailable()&&decision.canChange&&shift.response_status!=="declined"&&
@@ -102,37 +104,38 @@ function Shifts({uid}:{uid:string}){
         onClick={()=>{setDeclining(shift.id);setDeclineReason("");setError(false)}}>{t.declineShift}</button>)}
    </li>})}</DataList>
   </WhenLoading>
-  {!writesAvailable()&&<p className="muted">Shiftbevestigingen zijn tijdelijk alleen-lezen in deze migratiekandidaat.</p>}
+  {!writesAvailable()&&<p className="muted">{ui.shiftReadOnly}</p>}
  </section>
 }
 function Checkins({uid}:{uid:string}){
- const {locale}=useLocale(),t=timekeepingCopy(locale)
+ const {locale}=useLocale(),t=timekeepingCopy(locale),ui=crewWorkspaceCopy(locale)
  const r=usePrivateQuery<CheckIn[]>(uid,"own-checkins",signal=>ownCheckIns(uid,signal))
  const outs=usePrivateQuery<CheckOut[]>(uid,"own-checkouts",signal=>ownCheckOuts(uid,signal))
- return <section className="card"><div className="row"><h2>Mijn check-ins</h2><Refresh onClick={r.refresh}/></div>
+ return <section className="card"><div className="row"><h2>{ui.ownCheckIns}</h2><Refresh onClick={r.refresh}/></div>
  <WhenLoading loading={r.loading} error={r.error}><DataList empty={!r.data?.length}>{r.data?.map(item=><li key={item.id}>
-  <div className="row"><strong>{item.type||"Aanvraag"}</strong><span className="muted">{item.status}</span></div>
-  <p>Aangevraagd <Timestamp value={item.requested_at}/></p>
-  {item.decided_at&&<p>Beslist <Timestamp value={item.decided_at}/></p>}
+  <div className="row"><strong>{item.type||ui.request}</strong><span className="muted">{crewWorkStatus(item.status,locale)}</span></div>
+  <p>{ui.requested} <Timestamp value={item.requested_at}/></p>
+  {item.decided_at&&<p>{ui.decided} <Timestamp value={item.decided_at}/></p>}
  </li>)}</DataList></WhenLoading>
  <div className="row"><h3>{t.pendingOut}</h3><Refresh onClick={outs.refresh}/></div>
  <WhenLoading loading={outs.loading} error={outs.error}>
   <DataList empty={!outs.data?.length}>{outs.data?.map(item=><li key={item.id}>
-   <div className="row"><strong>{t.checkOut}</strong><span className="muted">{item.status}</span></div>
+   <div className="row"><strong>{t.checkOut}</strong><span className="muted">{crewWorkStatus(item.status,locale)}</span></div>
    <p><Timestamp value={item.requested_at}/>{item.decided_at&&<> · <Timestamp value={item.decided_at}/></>}</p>
    {item.status==="pending"&&<p className="muted">{t.notStopped}</p>}
   </li>)}</DataList>
  </WhenLoading>
- <p className="muted">Nieuwe GPS/QR-check-ins vereisen de bestaande verificatieflow en zijn nog niet overgezet.</p></section>
+ <p className="muted">{ui.requestNote}</p></section>
 }
 function Hours({uid}:{uid:string}){
+ const {locale}=useLocale(),ui=crewWorkspaceCopy(locale)
  const r=usePrivateQuery<WorkSession[]>(uid,"own-work-hours",signal=>ownHours(uid,signal))
  const selected=(r.data||[]).find(item=>item.ended_at===null)||(r.data||[])[0]
- return <section className="card"><div className="row"><h2>Mijn werkregistraties</h2><Refresh onClick={r.refresh}/></div>
+ return <section className="card"><div className="row"><h2>{ui.workRecords}</h2><Refresh onClick={r.refresh}/></div>
  <WhenLoading loading={r.loading} error={r.error}><DataList empty={!r.data?.length}>{r.data?.map(item=><li key={item.id}>
-  <div className="row"><strong>Werkregistratie</strong><span className="muted">{item.status}</span></div>
-  <p>Start <Timestamp value={item.started_at}/> · Einde <Timestamp value={item.ended_at}/></p>
+  <div className="row"><strong>{ui.workRecord}</strong><span className="muted">{crewWorkStatus(item.status,locale)}</span></div>
+  <p>{ui.start} <Timestamp value={item.started_at}/> · {ui.end} <Timestamp value={item.ended_at}/></p>
  </li>)}</DataList></WhenLoading>
- {selected&&<Suspense fallback="Pauze en uren laden…"><BreakTracker key={selected.id} session={selected}/></Suspense>}
- <p className="muted">Geen loon- of overurenberekening uit ruwe registraties: de officiële timesheetgoedkeuring blijft in het bestaande systeem.</p></section>
+ {selected&&<Suspense fallback={ui.breaksLoading}><BreakTracker key={selected.id} session={selected}/></Suspense>}
+ <p className="muted">{ui.hoursNote}</p></section>
 }

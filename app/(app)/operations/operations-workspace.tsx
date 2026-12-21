@@ -81,7 +81,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const candidateEvents=eventRead.data
   const candidateEventIds=candidateEvents.map(event=>event.id)
   const [shifts,responsibility]=await Promise.all([
-    candidateEventIds.length
+    !isAdmin&&candidateEventIds.length
       ?readWork(signal=>s.from('shifts').select('*').eq('user_id',current.id)
         .in('event_id',candidateEventIds).neq('status','cancelled')
         .lte('scheduled_start',startWindowEnd).gte('scheduled_end',now)
@@ -120,10 +120,10 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const [workplaces,pause,ownCheckins,ownCheckouts]=await Promise.all([
     readWork(signal=>s.from('workplaces').select('*').in('event_id',operationalEventIds).retry(false).abortSignal(signal)),
     session.data?readWork(signal=>s.from('break_sessions').select('*').eq('user_id',current.id)
-      .eq('work_session_id',session.data!.id).is('ended_at',null).retry(false).abortSignal(signal).maybeSingle())
-      :{data:null,error:null},
-    readWork(signal=>s.from('check_ins').select('*').in('event_id',operationalEventIds).eq('user_id',current.id)
-      .order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100).retry(false).abortSignal(signal)),
+      .eq('work_session_id',session.data!.id).is('ended_at',null)
+      .retry(false).abortSignal(signal).maybeSingle()):{data:null,error:null},
+    personalWork?readWork(signal=>s.from('check_ins').select('*').in('event_id',operationalEventIds).eq('user_id',current.id)
+      .order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100).retry(false).abortSignal(signal)):{data:[],error:null},
     session.data&&!isAdmin?readWork(signal=>s.from('check_outs').select('*').eq('event_id',session.data!.event_id).eq('user_id',current.id)
       .eq('status','pending').order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100)
       .retry(false).abortSignal(signal)):{data:[],error:null},

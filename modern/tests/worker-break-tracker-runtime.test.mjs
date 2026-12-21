@@ -17,7 +17,7 @@ const aliases={
 }
 const hook=registerHooks({
  resolve(id,context,next){
-  if(context.parentURL!==url)return next(id,context)
+  if(context.parentURL!==url&&!context.parentURL?.endsWith("/components/data-ui.tsx"))return next(id,context)
   if(Object.hasOwn(aliases,id))return {url:'data:text/javascript,'+encodeURIComponent(aliases[id]),shortCircuit:true}
   if(!id.startsWith('.'))return next(id,context)
   return next(new URL(id+(id==='./data-ui'?'.tsx':'.ts'),url).href,context)
