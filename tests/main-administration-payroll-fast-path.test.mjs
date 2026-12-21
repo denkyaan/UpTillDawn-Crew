@@ -12,6 +12,7 @@ import {readAutomationRuns,readAutomationTasks} from '../lib/administration/auto
 
 import {confirmedPayrollEventPage} from '../lib/administration/payroll-event-page.ts'
 import {confirmedArtistRegister} from '../lib/administration/artist-register-observation.ts'
+import {confirmedReportTimesheetCount,reportTimesheetSampleSize} from '../lib/administration/report-timesheet-sample.ts'
 
 const eventId=index=>'11111111-2222-4333-8444-'+String(index).padStart(12,'0')
 
@@ -45,8 +46,8 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:eventId(
    assert.ok(slug==='staff'?table==='events':['reports','automations','marketing'].includes(slug)&&['events','admin_automation_runs','tasks','timesheets'].includes(table))
    return table==='events'?query:{
     select(fields){calls.push('select:'+fields);return this},
-    order(col,options){calls.push('order:'+col+':'+options.ascending);return this},
-    limit(n){calls.push('limit:'+n);const response=Promise.resolve({data:Object.hasOwn(automation,table)?automation[table]:[]});return Object.assign(response,{retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);calls.push('abort-signal:'+table);return response}})},
+    order(col,options={ascending:true}){calls.push('order:'+col+':'+options.ascending);return this},
+    limit(n){calls.push('limit:'+n);const response=Promise.resolve({data:Object.hasOwn(automation,table)?automation[table]:[],error:null});return Object.assign(response,{retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);calls.push('abort-signal:'+table);return response}})},
    }
   }})},
   '@/lib/portal-access-server':{currentPortalAssignments:async()=>{calls.push('assignments');return {data:[],error:null}}},
@@ -59,6 +60,7 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:eventId(
   '@/lib/administration/inventory-material-page':{confirmInventoryEventLabels:()=>null,confirmInventoryMaterialPage:()=>null},
   '@/lib/administration/payroll-event-page':{confirmedPayrollEventPage},
   '@/lib/administration/artist-register-observation':{confirmedArtistRegister},
+  '@/lib/administration/report-timesheet-sample':{confirmedReportTimesheetCount,reportTimesheetSampleSize},
   '@/lib/list-query':{listPage},
   '@/lib/request-deadline':{withRequestDeadline},
   '@/lib/administration/automation-observations':{readAutomationRuns,readAutomationTasks},
@@ -87,6 +89,7 @@ test('shared Admin reports, automations and marketing render existing data and s
    const html=await page.render()
    assert.ok(html.includes('href="'+(adminTool?'/admin':'/portals/administration')+'"'))
    assert.deepEqual(page.calls.filter(call=>call.startsWith('table:')).map(call=>call.slice(6)),expectedTables)
+   if(slug==='reports')assert.deepEqual(page.calls.filter(call=>/^(select|order|limit|abort-signal):/.test(call)),['select:id,status','order:id:true','limit:100','abort-signal:timesheets'])
    if(slug==='automations')assert.deepEqual(page.calls.filter(call=>call.startsWith('abort-signal:')),['abort-signal:admin_automation_runs','abort-signal:tasks'])
    if(slug==='marketing'){
     const prefix=adminTool?'/admin/management/':'/portals/administration/'

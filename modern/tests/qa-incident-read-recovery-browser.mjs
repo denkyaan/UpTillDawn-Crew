@@ -48,6 +48,8 @@ const mediaPartialOnly=process.env.UPT_INCIDENT_MEDIA_PARTIAL_ONLY==='1'
 const mediaDeadlineOnly=process.env.UPT_INCIDENT_MEDIA_DEADLINE_ONLY==='1'
 const mediaBefore=process.env.UPT_INCIDENT_MEDIA_BEFORE==='1'
 const priorTargetOnly=process.env.UPT_INCIDENT_TARGET_BEFORE==='1', targetOnly=process.env.UPT_INCIDENT_TARGET_ONLY==='1'||priorTargetOnly
+const targetDeadlineOnly=process.env.UPT_INCIDENT_TARGET_DEADLINE_ONLY==='1'
+const targetDeadlineBefore=targetDeadlineOnly&&process.env.UPT_INCIDENT_TARGET_DEADLINE_BEFORE==='1'
 const olderPhoto='fixture/older.png',recentPhoto='fixture/recent.png'
 const olderFixtures=Array.from({length:100},(_,i)=>({
  ...incident('8c89a000-0000-4000-8000-'+String(i+1).padStart(12,'0'),two,'Synthetic recent incident '+i),
@@ -77,8 +79,8 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const before=process.env.UPT_INCIDENT_RECOVERY_BEFORE==='1'
  for(const [locale,retry] of Object.entries(labels)){
-  if((deadlineBefore||malformedEmergencyBefore||malformedHelpBefore)&&locale!=='nl')continue
-  await Promise.all((before||deadlineBefore||malformedEmergencyBefore||malformedHelpBefore?[false]:[false,true]).map(async mobile=>{
+  if((deadlineBefore||malformedEmergencyBefore||malformedHelpBefore||targetDeadlineBefore)&&locale!=='nl')continue
+  await Promise.all((before||deadlineBefore||malformedEmergencyBefore||malformedHelpBefore||targetDeadlineBefore?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,timezoneId:'America/New_York',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
@@ -152,6 +154,7 @@ try{
        assert.equal(loc.searchParams.get('or'),role==='staff'?'(reporter_id.eq.'+actorId+',user_id.eq.'+actorId+')':null)
        const offset=Number(loc.searchParams.get('offset')||0)
        targetReads.push([incoming,offset])
+       if(targetCase==='held'&&offset>0)return
        const old={...bravo,photo_path:olderPhoto,...(targetCase==='outside'?{user_id:unavailable,reporter_id:unavailable}:{})}
        const rows=offset===0?Array.from({length:500},(_,index)=>
         ({...olderFixtures[index%100],id:'e193b000-0000-4000-8000-'+String(index+1).padStart(12,'0')})):
@@ -216,6 +219,46 @@ try{
     }
     const target=origin+'/incidents'+query
     const office=origin+'/portals/administration/modules/incidents'+query+'&help=1'
+    if(targetDeadlineOnly){
+     await page.clock.install()
+     const secondPage=request=>{
+      const url=new URL(request.url())
+      return url.pathname==='/rest/v1/incidents'&&url.searchParams.get('order')==='id.asc'&&url.searchParams.get('offset')==='500'
+     }
+     const scenarios=[['responsible_lead',target],['admin',office]]
+     for(const [activeRole,url] of (targetDeadlineBefore?scenarios.slice(0,1):scenarios)){
+      role=activeRole;targetCase='held';targetReads.length=0;signedBatches.length=0
+      const started=page.waitForRequest(secondPage)
+      const interrupted=targetDeadlineBefore?null:page.waitForEvent('requestfailed',{predicate:secondPage})
+      await start(url)
+      await started
+      await page.clock.fastForward(6500)
+      const panel=page.locator('[data-incident-target-retry]')
+      if(targetDeadlineBefore){
+       await assert.rejects(panel.waitFor({timeout:2200}),{name:'TimeoutError'})
+       assert.equal(await page.getByText('Synthetic recent incident 0',{exact:true}).count(),0)
+       assert.deepEqual(targetReads,[['eq.'+two,0],['eq.'+two,500]])
+       console.log('REPRO held second incident page blocks both the older link and recent reports')
+       return
+      }
+      assert.match((await interrupted).failure()?.errorText??'',/abort/i)
+      await panel.getByRole('alert').waitFor()
+      await page.getByText('Synthetic recent incident 0',{exact:true}).waitFor()
+      assert.equal(await list.count(),0)
+      assert.deepEqual(targetReads,[['eq.'+two,0],['eq.'+two,500]])
+      assert.deepEqual(signedBatches,[[recentPhoto]])
+      assert.equal(page.url(),url)
+      targetCase='older'
+      await touch(panel.getByRole('link',{name:retry,exact:true}))
+      await online(url)
+      assert.equal(await panel.count(),0)
+      assert.deepEqual(targetReads,[['eq.'+two,0],['eq.'+two,500],['eq.'+two,0],['eq.'+two,500]])
+      assert.deepEqual(writes,[])
+      await evidence?.finish(page)
+      console.log('PASS stalled older incident does not block the list and recovers on the same route',activeRole,locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
     if(contextDeadlineOnly){
      role='staff'
      const history=()=>page.evaluate(()=>location.pathname+location.search)

@@ -154,12 +154,13 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     const expectedWorkplace=notificationTargetId(params.workplace)
     const permittedWorkplace=!isResponsible||Boolean(expectedWorkplace&&responsiblePairs.has(`${expectedEvent}:${expectedWorkplace}`))
     if(expectedEvent&&activeEventIds.has(expectedEvent)&&permittedWorkplace&&(params.workplace===undefined||expectedWorkplace)){
-      const scopedRows=await readCompleteRowPages((from,to)=>{
+      const scopedRows=await withRequestDeadline(4200,signal=>readCompleteRowPages((from,to)=>{
         const query=s.from('incidents').select(incidentColumns,{count:'exact'}).eq('event_id',expectedEvent)
         if(expectedWorkplace)query.eq('workplace_id',expectedWorkplace)
         if(!manager)query.or(`reporter_id.eq.${user.id},user_id.eq.${user.id}`)
-        return query.order('id').range(from,to)
-      },row=>row&&row.event_id===expectedEvent&&(!expectedWorkplace||row.workplace_id===expectedWorkplace)?row.id:null).catch(()=>null)
+        return query.order('id').retry(false).abortSignal(signal).range(from,to)
+      },row=>row&&row.event_id===expectedEvent&&(!expectedWorkplace||row.workplace_id===expectedWorkplace)?row.id:null,
+      'incident_target_unavailable',signal)).catch(()=>null)
       if(!scopedRows)targetReadFailed=true
       else {
         const allowed=findResponsibleNotificationTarget(scopedRows.filter(canShowIncident),requestedIncident,params,i=>i)

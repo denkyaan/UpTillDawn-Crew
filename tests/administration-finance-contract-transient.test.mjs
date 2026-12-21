@@ -1,3 +1,4 @@
+import {observeArtistSigningHistory} from '../lib/administration/artist-signing-history.ts'
 import * as artistAgreement from '../lib/administration/artist-agreement-snapshot.ts'
 import * as financeWorkspace from '../lib/administration/finance-workspace.ts'
 import {test} from 'node:test'
@@ -27,6 +28,7 @@ function extract(path,grants=transient,role=staff,additionalExport='',overrides=
  const bindings={
   '@/lib/administration/finance-workspace':financeWorkspace,
   '@/lib/administration/artist-agreement-snapshot':artistAgreement,
+  '@/lib/administration/artist-signing-history':{observeArtistSigningHistory},
   '@/lib/events/event-artist-workspace':artistWorkspace,
   '@/lib/request-deadline':{withRequestDeadline},
   '@/lib/actions/auth':{getCurrentUser:async()=>role},
@@ -144,7 +146,7 @@ test('missing required artist data keeps the selected workspace on retry; missin
   admin_counterparties:noError({name:'Fixture agency',email:'fixture@example.invalid'}),
   admin_artist_agreement_versions:noError([{id:version,version_number:1,created_at:stamp,approved_at:stamp,snapshot:{fixture:true}}]),
   admin_artist_agreement_signature_requests:noError([]),
-  administration_contract_signing_requests:noError([{document_id:version,document_version:1,status:'sent',envelope_id:null,signed_pdf_path:null}]),
+  administration_contract_signing_requests:noError([{document_id:version,document_version:1,status:'sent',envelope_id:'fixture-envelope',signed_pdf_path:null}]),
  }
  for(const inAdmin of [false,true])for(const bad of Object.keys(good)){
   const reads=[]

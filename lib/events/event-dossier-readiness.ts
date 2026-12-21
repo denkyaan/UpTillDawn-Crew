@@ -1,3 +1,5 @@
+import {readCompleteRowPages} from '../complete-row-pages.ts'
+
 export type ReadinessDetails={
  missingResponsibles:Array<{workplaceId:string;name:string}>
  missingBriefings:Array<{workplaceId:string;name:string}>
@@ -86,6 +88,23 @@ export function recordedGrossMinutes(sessions:readonly {started_at:string;ended_
   if(!Number.isSafeInteger(elapsed))return null
  }
  return Math.round(elapsed/60000)
+}
+
+type EventCrewReportPage<T>={data:T[]|null;count:number|null;error:unknown}
+
+/** Keep signed event report reads bounded without mistaking the server's row
+ * cap for a complete event. A subsequent page must confirm the same count. */
+export async function readEventCrewReportPages<T extends {id:string}>(
+ load:(from:number,to:number,signal:AbortSignal)=>PromiseLike<EventCrewReportPage<T>>,
+ signal:AbortSignal,
+){
+ const unavailable='event_crew_report_pages_unavailable'
+ const data=await readCompleteRowPages(async (from,to)=>{
+  const reply=await load(from,to,signal)
+  if(reply?.error!==null)throw Error(unavailable)
+  return reply
+ },row=>row?.id,unavailable,signal)
+ return {data,count:data.length,error:null}
 }
 
 type EventCrewReportRead={data:readonly unknown[]|null;count:number|null;error:unknown}

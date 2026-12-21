@@ -1,4 +1,5 @@
 import {confirmedBankPayments,confirmedBankReminders} from "@/lib/administration/bank-payment-observation"
+import {confirmedReportTimesheetCount,reportTimesheetSampleSize} from "@/lib/administration/report-timesheet-sample"
 import {VerifiedXlsxDownload} from '@/components/administration/verified-xlsx-download'
 import {readAutomationRuns,readAutomationTasks} from "@/lib/administration/automation-observations"
 import {confirmedArtistRegister} from '@/lib/administration/artist-register-observation'
@@ -337,10 +338,8 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const confirmedAutomationRuns=readAutomationRuns(automationRuns)
  const confirmedAutomationTasks=readAutomationTasks(automationTaskRows)
  const reportTimesheetRows=slug==="reports"?await withRequestDeadline(6500,signal=>
-  supabase.from("timesheets").select("id,status").limit(100).retry(false).abortSignal(signal)).catch(()=>null):null
- const reportTimesheetCount=reportTimesheetRows?.error===null&&Array.isArray(reportTimesheetRows.data)&&
-  reportTimesheetRows.data.length<=100&&reportTimesheetRows.data.every(row=>row&&typeof row.id==="string"&&typeof row.status==="string")
-  ?reportTimesheetRows.data.length:null
+  supabase.from("timesheets").select("id,status").order("id").limit(reportTimesheetSampleSize).retry(false).abortSignal(signal)).catch(()=>null):null
+ const reportTimesheetCount=confirmedReportTimesheetCount(reportTimesheetRows)
  const [paymentRows,reminderRows]=slug==="banking"?await Promise.all([
   withRequestDeadline(3250,signal=>supabase.from("admin_financial_payments").select("id,amount,paid_on").order("paid_on",{ascending:false}).order("id").limit(50).retry(false).abortSignal(signal)).catch(()=>null),
   withRequestDeadline(3250,signal=>supabase.from("admin_payment_reminders").select("id,status,subject,recipient_email").order("created_at",{ascending:false}).order("id").limit(50).retry(false).abortSignal(signal)).catch(()=>null),

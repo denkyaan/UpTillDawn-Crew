@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/crew-client'
 import { AddressAutocomplete } from '@/components/crew/address-autocomplete'
+import {profileWorkplaceChoice} from '@/lib/crew/profile-workplace-choice'
+import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
 
 type ProfileValues = {
   full_name?: string | null
@@ -29,6 +31,13 @@ const PHOTO_UNCONFIRMED={
   en:'The photo upload was not confirmed. Your profile was not changed. Try again.',
   fr:'L’envoi de la photo n’a pas été confirmé. Votre profil n’a pas été modifié. Réessayez.',
   de:'Das Hochladen des Fotos wurde nicht bestätigt. Dein Profil wurde nicht geändert. Versuche es erneut.',
+} as const
+
+const WORKPLACE_CHOICE={
+ nl:{missing:'Vorige werkplek niet meer beschikbaar. Kies zelf een nieuwe werkplek voordat je je profiel opslaat.',empty:'Geen werkplekken beschikbaar. Probeer opnieuw of vraag je beheerder om een werkplek toe te voegen.',retry:'Opnieuw proberen'},
+ en:{missing:'Previous workplace is no longer available. Choose a replacement before saving your profile.',empty:'No workplaces available. Try again or ask your administrator to add one.',retry:'Try again'},
+ fr:{missing:'Votre ancien poste n’est plus disponible. Choisissez un autre poste avant d’enregistrer votre profil.',empty:'Aucun poste disponible. Réessayez ou demandez à votre administrateur d’en ajouter un.',retry:'Réessayer'},
+ de:{missing:'Dein bisheriger Arbeitsplatz ist nicht mehr verfügbar. Wähle einen Ersatz, bevor du dein Profil speicherst.',empty:'Keine Arbeitsplätze verfügbar. Versuche es erneut oder bitte deine Administration, einen hinzuzufügen.',retry:'Erneut versuchen'},
 } as const
 
 export function ProfileForm({
@@ -55,6 +64,15 @@ export function ProfileForm({
   const copy = SAVE_RECOVERY[locale]
   const [requiredCompletion, setRequiredCompletion] = useState(false)
   const router = useRouter()
+  const workplaceCopy=WORKPLACE_CHOICE[locale]
+  const workplacePlaceholder=translateRuntimeUi('Kies een werkplek',locale)
+  const [workplaceDraft,setWorkplaceDraft]=useState<{saved:typeof preferredWorkplaceId;value:string}|null>(null)
+  const storedWorkplace=profileWorkplaceChoice(preferredWorkplaceId,workplaceOptions)
+  const selectedWorkplace=workplaceDraft&&workplaceDraft.saved===preferredWorkplaceId
+    ?profileWorkplaceChoice(workplaceDraft.value,workplaceOptions):storedWorkplace
+  const workplaceWarning=selectedWorkplace.kind==='empty'?'empty':
+    selectedWorkplace.kind==='missing'?'missing':null
+
 
   useEffect(() => {
     const lifecycle=new AbortController()
@@ -69,10 +87,14 @@ export function ProfileForm({
   return <form data-own-profile-form className="space-y-4" onSubmit={async e => {
     e.preventDefault()
     if (saving.current || recovery) return
+    const form = new FormData(e.currentTarget)
+    if(!isAdminProfile&&(!selectedWorkplace.value||form.get('preferred_workplace')!==selectedWorkplace.value)){
+      setMsg(workplaceWarning?workplaceCopy[workplaceWarning]:workplacePlaceholder)
+      return
+    }
     saving.current = true
     setBusy(true)
     setMsg('')
-    const form = new FormData(e.currentTarget)
     const s = createClient()
     const file = form.get('photo')
     let uploadedPath: string | null = null
@@ -178,16 +200,21 @@ export function ProfileForm({
       <label className="block">Rijksregisternummer<input name="national_register" required autoComplete="off" maxLength={32} defaultValue={initial.national_register_number || ''} className="mt-1 block w-full rounded-xl border bg-background p-3"/></label>
       <label className="block">IBAN<input name="iban" required autoComplete="off" maxLength={34} defaultValue={initial.iban || ''} className="mt-1 block w-full rounded-xl border bg-background p-3 uppercase"/></label>
       <label className="block">Voorkeur werkplek
-        <select name="preferred_workplace" required defaultValue={preferredWorkplaceId||''} className="mt-1 block w-full rounded-xl border bg-background p-3">
-          <option value="" disabled>Kies een werkplek</option>
+        <select name="preferred_workplace" required value={selectedWorkplace.value} disabled={selectedWorkplace.kind==='empty'}
+          onChange={event=>setWorkplaceDraft({saved:preferredWorkplaceId,value:event.target.value})} className="mt-1 block w-full rounded-xl border bg-background p-3">
+          <option value="" disabled data-no-translate>{workplacePlaceholder}</option>
           {workplaceOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}
         </select>
       </label>
+      {workplaceWarning&&<div data-profile-workplace-choice={workplaceWarning} data-no-translate className="text-sm text-muted-foreground">
+        <p role="status">{workplaceCopy[workplaceWarning]}</p>
+        {workplaceWarning==='empty'&&<a href="" className="underline">{workplaceCopy.retry}</a>}
+      </div>}
       <p className="text-xs text-muted-foreground">Deze voorkeur helpt de planning en wordt gebruikt om bij uitval automatisch de eerstvolgende geschikte wachtlijstkandidaat voor dezelfde werkplek te kiezen.</p>
     </>}
     <label className="block">Permanente profielfoto<input name="photo" type="file" required={!initial.profile_photo_url} accept="image/jpeg,image/png,image/webp" className="mt-1 block w-full rounded-xl border bg-background p-3"/></label>
     {!isAdminProfile&&<p className="text-xs text-muted-foreground">Adres, geboortedatum, rijksregisternummer en IBAN zijn enkel zichtbaar voor admin.</p>}
-    <button disabled={busy||Boolean(recovery)} className="w-full rounded-xl bg-violet-600 p-3 font-bold">{busy ? 'OPSLAAN…' : 'PROFIEL OPSLAAN'}</button>
+    <button disabled={busy||Boolean(recovery)||!isAdminProfile&&selectedWorkplace.kind==='empty'} className="w-full rounded-xl bg-violet-600 p-3 font-bold">{busy ? 'OPSLAAN…' : 'PROFIEL OPSLAAN'}</button>
     {msg && <p role="status">{msg}</p>}
     {recovery&&<div data-profile-save-recovery={recovery} className="space-y-2 rounded-xl border p-3">
       <p role="alert">{copy[recovery]} {copy.help}</p>

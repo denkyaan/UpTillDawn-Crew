@@ -1,4 +1,5 @@
 import {artistAgreementWriteReceipt} from "@/lib/administration/artist-agreement-write-receipt"
+import {observeArtistSigningHistory} from "@/lib/administration/artist-signing-history"
 import {completeArtistAgreementTerms,confirmedArtistSnapshotSources,parseArtistAgreementTerms,artistAgreementField} from "@/lib/administration/artist-agreement-snapshot"
 import {ArtistAgreementSnapshotForm} from "@/components/administration/artist-agreement-snapshot-form"
 import {isBookingNotesStatus} from "@/lib/administration/booking-notes-status"
@@ -304,13 +305,8 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
  const signatureList=!signatureResult.error&&Array.isArray(signatureResult.data)?signatureResult.data:null
  const signatureRequests=signatureList?.filter(r=>eventArtistId(r?.id)&&approvedById.has(r.agreement_version_id)&&
   isEmail(r.recipient_email)&&isDate(r.created_at)&&(r.status==="prepared"||r.status==="cancelled"))??[]
- type SigningRow={document_id:string;document_version:number;status:string;envelope_id:string|null;signed_pdf_path:string|null}
- const ledgerList=!ledgerResult.error&&Array.isArray(ledgerResult.data)?ledgerResult.data as unknown as SigningRow[]:null
- const signingRows=ledgerList?.filter(r=>r&&approvedById.get(r.document_id)===r.document_version&&
-  Number.isSafeInteger(r.document_version)&&["draft","sent","completed","rejected","cancelled"].includes(r.status)&&
-  (r.envelope_id===null||(typeof r.envelope_id==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(r.envelope_id)))&&
-  (r.signed_pdf_path===null||(r.status==="completed"&&hasText(r.signed_pdf_path))))??[]
- const signingHistoryIncomplete=signatureList?.length!==signatureRequests.length||ledgerList?.length!==signingRows.length
+ const signingHistory=observeArtistSigningHistory(ledgerResult,approvedById)
+ const signingHistoryIncomplete=signatureList?.length!==signatureRequests.length||signingHistory.incomplete
  // Signing readiness is supplementary: the confirmed internal agreement
  // remains usable when the status endpoint fails.
  const [signingConnection,locale]=await Promise.all([
@@ -404,9 +400,10 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
    <p className="text-sm">{({nl:"Enkel intern goedgekeurde versies. Dit registreert een voorbereiding en verstuurt nog geen uitnodiging.",fr:"Versions approuvées uniquement. Cette étape prépare une demande sans envoyer d’invitation.",en:"Approved versions only. This records a preparation and does not send an invitation.",de:"Nur genehmigte Versionen. Dies erfasst eine Vorbereitung und versendet keine Einladung."} as const)[locale]}</p>
    {activeBooking&&!agencyEmail&&approvedById.size>0&&<p role="status" className="text-sm">{({nl:"Vul eerst een geldig e-mailadres voor het agentschap in bij de boeking.",fr:"Renseignez d’abord une adresse e-mail valide pour l’agence dans la réservation.",en:"First add a valid agency email address to the booking.",de:"Zuerst eine gültige E-Mail-Adresse der Agentur in der Buchung hinterlegen."} as const)[locale]}</p>}
    {activeBooking&&agencyEmail&&versions.filter(version=>approvedById.has(version.id)).map(version=><ArtistAgreementSnapshotForm mode="signature" locale={locale} reloadHref={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}):base+"/"+booking.id+"/agreement"} key={version.id} action={prepareSignature} className="flex flex-wrap items-end gap-2 rounded-lg border p-3"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="version_id" value={version.id}/><label className="flex-1 text-sm">{({nl:"Ontvanger",fr:"Destinataire",en:"Recipient",de:"Empfänger"} as const)[locale]} · {version.version_number}<input type="email" name="recipient_email" required maxLength={320} value={agencyEmail} readOnly className="mt-1 w-full rounded-lg border bg-background p-2"/></label><button className="rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:"Voorbereiden",fr:"Préparer",en:"Prepare",de:"Vorbereiten"} as const)[locale]}</button></ArtistAgreementSnapshotForm>)}
-   {signingHistoryIncomplete&&<p role="status" className="text-sm">{({nl:"De ondertekenhistoriek is onvolledig. Herlaad deze pagina om opnieuw te controleren.",fr:"L’historique des signatures est incomplet. Rechargez cette page pour vérifier à nouveau.",en:"The signing history is incomplete. Reload this page to check again.",de:"Der Signaturverlauf ist unvollständig. Diese Seite neu laden, um erneut zu prüfen."} as const)[locale]}</p>}
+   {signingHistoryIncomplete&&<div className="space-y-2"><p role="status" className="text-sm">{({nl:"De ondertekenhistoriek is onvolledig. Herlaad deze pagina om opnieuw te controleren.",fr:"L’historique des signatures est incomplet. Rechargez cette page pour vérifier à nouveau.",en:"The signing history is incomplete. Reload this page to check again.",de:"Der Signaturverlauf ist unvollständig. Diese Seite neu laden, um erneut zu prüfen."} as const)[locale]}</p>
+    <a data-signing-history-retry className="inline-block rounded-lg border px-3 py-2 text-sm" href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}):base+"/"+booking.id+"/agreement"}>{signingCopy.reload}</a></div>}
    <div className="space-y-2 text-sm" aria-label={({nl:"Ondertekenstatus Documenso",fr:"Statut de signature Documenso",en:"Documenso signing status",de:"Documenso-Signaturstatus"} as const)[locale]}>
-    {signingRows.map(record=><div key={record.document_id} className="rounded-lg border p-3">
+    {signingHistory.rows.map(record=><div key={record.document_id} className="rounded-lg border p-3">
      <p className="font-semibold" data-signing-ledger-state={record.status}>{({nl:"Ondertekenstatus",fr:"État de signature",en:"Signing status",de:"Signaturstatus"} as const)[locale]} · v{record.document_version}: {record.status}</p>
      <p className="text-muted-foreground">{record.signed_pdf_path?({nl:"Ondertekend document gearchiveerd",fr:"Document signé archivé",en:"Signed document archived",de:"Signiertes Dokument archiviert"} as const)[locale]:({nl:"Nog geen ondertekend document in archief",fr:"Aucun document signé archivé",en:"No signed document archived yet",de:"Noch kein signiertes Dokument archiviert"} as const)[locale]}</p>
      {record.envelope_id&&<SigningStatusCheck refreshAction={refreshSigning} locale={locale}

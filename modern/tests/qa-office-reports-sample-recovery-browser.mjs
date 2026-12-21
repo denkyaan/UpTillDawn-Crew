@@ -34,11 +34,14 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const retryLabels={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
- for(const [locale,retry] of Object.entries(retryLabels))for(const mobile of [false,true])for(const path of ['/admin/management/reports','/portals/administration/modules/reports']){
+ const before=process.env.UPT_REPORT_SAMPLE_BEFORE==='1'
+ const paths=['/admin/management/reports','/portals/administration/modules/reports']
+ for(const [locale,retry] of (before?Object.entries(retryLabels).slice(0,1):Object.entries(retryLabels)))
+ for(const mobile of (before?[false]:[false,true]))for(const path of (before?paths.slice(0,1):paths)){
   const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   try{
    writes=0
-   let reads=0, mode='error'
+   let reads=0, mode=before?'duplicate':'error'
    const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,real_is_admin:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:site},{name:'uptilldawn-language',value:locale,url:site},{name:'uptilldawn-language-source',value:'account',url:site}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
@@ -50,7 +53,11 @@ try{
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     if(key==='timesheets'&&loc.searchParams.get('select')==='id,status'){
      reads++
-     return r.fulfill({headers,json:mode==='error'?{partial:true}:mode==='empty'?[]:[{id:event,status:'approved'}]})
+     if(!before)assert.equal(loc.searchParams.get('order'),'id.asc','the sample must be consistent across requests')
+     assert.equal(loc.searchParams.get('limit'),'100')
+     const fixture={id:event,status:'approved'}
+     return r.fulfill({headers,json:mode==='error'?{partial:true}:mode==='empty'?[]:mode==='duplicate'?
+      [fixture,{id:event.toUpperCase(),status:'locked'}]:mode==='unknown-status'?[{...fixture,status:'pending-database-response'}]:[fixture]})
     }
     assert.ok(method==='GET'||method==='HEAD'||loc.pathname.includes('/rpc/'),'no hosted write')
     let value=key==='upt_current_session_context'||key==='upt_current_profile'?[profile]:loc.pathname==='/auth/v1/user'?actor:
@@ -70,6 +77,12 @@ try{
    assert.equal(page.url(),target)
    const suffix={nl:'werkstaten in deze steekproef (maximaal 100)',fr:'feuilles dans cet échantillon (100 maximum)',en:'timesheets in this sample (up to 100)',de:'Arbeitszeitnachweise in dieser Stichprobe (maximal 100)'}[locale]
    const count=number=>page.getByText(number+' '+suffix,{exact:true})
+   if(before){
+    await count(2).waitFor()
+    assert.equal(await page.getByRole('link',{name:retry,exact:true}).count(),0)
+    console.log('REPRO report counted the same timesheet twice when the read was inconsistent')
+    continue
+   }
    assert.equal(await count(0).count(),0)
     const link=page.getByRole('link',{name:retry,exact:true})
     await link.waitFor()
@@ -81,6 +94,21 @@ try{
     assert.equal(page.url(),target)
     assert.equal(writes,0)
     await evidence?.finish(page)
+    for(const inconsistent of ['duplicate','unknown-status']){
+     mode=inconsistent
+     await evidence?.start(page)
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     await link.waitFor()
+     for(const number of [0,1,2])assert.equal(await count(number).count(),0)
+     await evidence?.finish(page)
+     await evidence?.start(page)
+     mode='ok'
+     if(mobile)await link.tap();else await link.click()
+     await count(1).waitFor()
+     assert.equal(page.url(),target)
+     assert.equal(writes,0)
+     await evidence?.finish(page)
+    }
     await evidence?.start(page)
     mode='empty'
     await page.goto(target,{waitUntil:'domcontentloaded'})

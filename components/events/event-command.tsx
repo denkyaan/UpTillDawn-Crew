@@ -11,7 +11,7 @@ import {automaticEventSteps,closingChecklistEvidence,parseEventConfirmations,typ
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {requestUiLocale} from '@/lib/server-locale'
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
-import {dossierRetryCopy,endReportCopy,eventAlertCopy,exactOperationalAlerts,exactPlannedCrewCount,exactWorkedCrewSummary,mayRetryEventDossier,parseEventCommandSnapshot,parseEventReadinessDetails} from '@/lib/events/event-dossier-readiness'
+import {dossierRetryCopy,endReportCopy,eventAlertCopy,exactOperationalAlerts,exactPlannedCrewCount,exactWorkedCrewSummary,mayRetryEventDossier,parseEventCommandSnapshot,parseEventReadinessDetails,readEventCrewReportPages} from '@/lib/events/event-dossier-readiness'
 import {parseOwnRegisterAdminReport,type OwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
 import {EventRegisterTotal} from '@/components/events/event-register-total'
 import {legacyEventRevenueLabel} from '@/lib/events/event-register-copy'
@@ -87,8 +87,12 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
  let postEvent:{plannedCrew:number|null;attendedCrew:number|null;grossMinutes:number|null;hasOpenSession:boolean;incidentCount:number|null}|null=null
  if(isAdmin&&closed){
   const [plannedRead,sessionsRead,incidentsRead,registerResult]=await Promise.all([
-   boundedDossierRead(signal=>s.from('shifts').select('id,event_id,user_id',{count:'exact'}).eq('event_id',id).neq('status','cancelled').neq('response_status','declined').abortSignal(signal)),
-   boundedDossierRead(signal=>s.from('work_sessions').select('id,event_id,user_id,started_at,ended_at',{count:'exact'}).eq('event_id',id).abortSignal(signal)),
+   boundedDossierRead(signal=>readEventCrewReportPages((from,to,pageSignal)=>
+    s.from('shifts').select('id,event_id,user_id',{count:'exact'}).eq('event_id',id).neq('status','cancelled').neq('response_status','declined')
+     .order('id').range(from,to).retry(false).abortSignal(pageSignal),signal)),
+   boundedDossierRead(signal=>readEventCrewReportPages((from,to,pageSignal)=>
+    s.from('work_sessions').select('id,event_id,user_id,started_at,ended_at',{count:'exact'}).eq('event_id',id)
+     .order('id').range(from,to).retry(false).abortSignal(pageSignal),signal)),
    boundedDossierRead(signal=>s.from('incidents').select('id',{count:'exact',head:true}).eq('event_id',id).abortSignal(signal)),
    archived||snapshot.event.id!==id?null:boundedDossierRead(signal=>s.rpc('upt_own_register_admin_report',{p_event:id}).abortSignal(signal)),
   ])
