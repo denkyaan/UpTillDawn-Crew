@@ -223,7 +223,7 @@ test('Original native availability and decline actions handle omitted, blank and
  for(const [fields,want,locale] of [
   [{},undefined,'nl'],
   [{reason:'   '},undefined,'fr'],
-  [{reason:'  '+ 'É'.repeat(1002)},'É'.repeat(1000),'fr'],
+  [{reason:'  '+ '😃'.repeat(1000)},'😃'.repeat(1000),'fr'],
   [{reason:'  Kein Anschluss '},'Kein Anschluss','de'],
  ]){
   const desk=fixture({role:'staff'})
@@ -233,14 +233,19 @@ test('Original native availability and decline actions handle omitted, blank and
    p_event:event,p_response:'cannot',p_setup:false,p_breakdown:true,p_reason:want,
   }]])
  }
- for(const fields of [{shift_id:shift},{shift_id:shift,reason:'   '}]){
+ const tooLong=fixture({role:'staff'})
+ assert.equal((await submit(tooLong,'setEventAvailability',{...values,reason:'É'.repeat(1001)})).status,422)
+ assert.deepEqual(tooLong.sends,[])
+ for(const fields of [{shift_id:shift},{shift_id:shift,reason:'   '},
+  {shift_id:shift,reason:'😃é'},{shift_id:shift,reason:'A'.repeat(501)}]){
   const desk=fixture({role:'staff'})
   assert.equal((await submit(desk,'declineShift',fields)).status,422)
   assert.deepEqual(desk.sends,[])
  }
  const desk=fixture({role:'staff'})
- assert.equal((await submit(desk,'declineShift',{shift_id:shift,reason:' '+ 'A'.repeat(530)})).status,200)
- assert.deepEqual(desk.sends,[['upt_respond_shift',{p_shift:shift,p_response:'declined',p_reason:'A'.repeat(500)}]])
+ const full='🎵'.repeat(500)
+ assert.equal((await submit(desk,'declineShift',{shift_id:shift,reason:' '+full})).status,200)
+ assert.deepEqual(desk.sends,[['upt_respond_shift',{p_shift:shift,p_response:'declined',p_reason:full}]])
 })
 
 test('an Original roster transport returning a plain promise still saves a handover exactly once',async()=>{

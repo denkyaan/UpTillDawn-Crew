@@ -1,3 +1,5 @@
+import {rosterReasonLength} from "./crew/roster-form-control.ts"
+
 export type AvailabilityStatus = 'available' | 'unavailable' | 'preferred'
 export type ShiftResponse = 'pending' | 'accepted' | 'declined'
 
@@ -24,7 +26,7 @@ export function canAcceptShift(response: ShiftResponseRecord): boolean {
 }
 
 export function declineRequiresReason(response: ShiftResponseRecord): boolean {
-  return response.response === 'declined' && !response.reason?.trim()
+  return response.response === 'declined' && rosterReasonLength(response.reason ?? '') < 3
 }
 
 /** A response can only be submitted against an open, non-expired shift invitation. */

@@ -108,19 +108,25 @@ async function finalAgreementsAction(
    const bookingQuery=client.from("admin_artist_bookings")
     .select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law")
     .eq("id",booking)
-   const {data,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).single()
+   const observed=await Promise.resolve().then(()=>
+    (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).single()
+   ).catch(()=>null)
    signal.throwIfAborted()
-   if(error!==null||data?.id!==booking||(adminEvent&&data.event_id!==adminEvent)||
+   if(observed?.error!==null)return failure(503,"agreement_snapshot_unavailable")
+   const {data}=observed
+   if(data?.id!==booking||(adminEvent&&data.event_id!==adminEvent)||
       !isBookingNotesStatus(data.status)||data.status==="cancelled"||!completeArtistAgreementTerms(data))
     throw Error("Incomplete agreement")
-   const [agency,event,previous]=await Promise.all([
+   const sources=await Promise.resolve().then(()=>Promise.all([
     client.from("admin_counterparties").select("id,name,email")
      .eq("id",data.agency_contact_id).retry(false).abortSignal(signal).maybeSingle(),
     client.from("events").select("id,name,start_at").eq("id",data.event_id).retry(false).abortSignal(signal).maybeSingle(),
     client.from("admin_artist_agreement_versions").select("booking_id,version_number").eq("booking_id",booking)
      .order("version_number",{ascending:false}).limit(1).retry(false).abortSignal(signal).maybeSingle()
-   ])
+   ])).catch(()=>null)
    signal.throwIfAborted()
+   if(!sources||sources.some(source=>source?.error!==null))return failure(503,"agreement_snapshot_unavailable")
+   const [agency,event,previous]=sources
    const confirmed=confirmedArtistSnapshotSources(data,agency,event,previous)
    if(!confirmed)throw Error("Unverifiable agreement snapshot")
    const snapshot={...data,...confirmed.fields},version=confirmed.version

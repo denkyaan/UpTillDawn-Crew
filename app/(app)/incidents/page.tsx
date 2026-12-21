@@ -14,6 +14,7 @@ import {incidentMetadataLabel,incidentTimeFormatter} from '@/lib/events/incident
 import {incidentDossierCopy} from '@/lib/events/incident-dossier-copy'
 import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import {hasHelpId,observeIncidentRows} from '@/lib/events/incident-observations'
+import {comparePostgresJsonTimestamps} from '@/lib/postgres-json-timestamp'
 import {readIncidentMedia} from '@/lib/crew/incident-media'
 
 export const dynamic='force-dynamic'
@@ -59,7 +60,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   if(dossierEvent)eventQuery.eq('id',dossierEvent).limit(1)
   if(!dossierEvent||!isAdmin)eventQuery.lte('start_at',now).gte('end_at',now)
   const incidentColumns='id,user_id,reporter_id,message,status,created_at,acknowledged_at,resolved_at,escalated_at,escalation_reason,event_id,workplace_id,photo_path,category,urgency,people_involved,action_taken'
-  const incidentQuery=s.from('incidents').select(incidentColumns,dossier?{count:'exact'}:undefined).order('created_at',{ascending:false}).limit(100)
+  const incidentQuery=s.from('incidents').select(incidentColumns,dossier?{count:'exact'}:undefined).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100)
   if(dossierEvent)incidentQuery.eq('event_id',dossierEvent)
   const contextRead=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>
     withRequestDeadline(4200,load).catch(error=>({data:null,error}))
@@ -105,7 +106,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const scopedEvent=dossierEvent?knownEvents?.find(event=>event.id===dossierEvent):null
   if(dossier&&!knownEvents)return dossierUnavailable(true)
   if(dossier&&!scopedEvent)return dossierUnavailable(false)
-  if(dossier&&(!knownIncidents||incidentCount===null||!Number.isSafeInteger(incidentCount)||incidentCount<knownIncidents.length))return dossierUnavailable(true)
+  if(dossier&&(!knownIncidents||incidentCount===null||!Number.isSafeInteger(incidentCount)||incidentCount<0||knownIncidents.length!==Math.min(incidentCount,100)))return dossierUnavailable(true)
   const activeEventIds=new Set(knownEvents?.map(event=>event.id))
   const activeShifts=(knownShifts??[]).filter(shift=>activeEventIds.has(shift.event_id))
   const currentContext=knownContexts?.find(row=>!promotionHelp||activeEventIds.has(row.event_id))||null
@@ -177,7 +178,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const incidentAnchor=!listFailed&&exactIncident?'incident-'+exactIncident.id:null
   visibleIncidents=[...visibleIncidents].sort((a,b)=>{
     const score=(incident:typeof visibleIncidents[number])=>Number(Boolean(params.event&&incident.event_id===params.event))*4+Number(Boolean(params.workplace&&incident.workplace_id===params.workplace))*2+Number(Boolean(params.user&&(incident.reporter_id===params.user||incident.user_id===params.user)))
-    return (Number(b===exactIncident)-Number(a===exactIncident))||score(b)-score(a)||Date.parse(b.created_at)-Date.parse(a.created_at)
+    return (Number(b===exactIncident)-Number(a===exactIncident))||score(b)-score(a)||(comparePostgresJsonTimestamps(b.created_at,a.created_at)??0)||b.id.localeCompare(a.id)
   })
   const legacyAnchor=!requestedIncident?visibleIncidents.find(scopedFocus)?.id:undefined
   const activeShift=activeShifts.find(shift=>shift.id===currentContext?.shift_id)||activeShifts[0]

@@ -80,7 +80,7 @@ try{
     }
     if(receiptFixture&&badBulkDocuments&&key==='admin_financial_documents'&&loc.searchParams.get('select')==='id,document_number,event_id'&&++documentReads<=2)
      return r.fulfill({status:400,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
-    if(receiptFixture&&stalledBulkHistory&&key==='admin_inventory_receipts'&&loc.searchParams.get('select')==='line_id,quantity'){
+    if(receiptFixture&&stalledBulkHistory&&key==='admin_inventory_receipts'&&loc.searchParams.get('order')==='line_id.asc,request_id.asc'){
      await new Promise(resolve=>{const timer=setTimeout(resolve,30000);timer.unref();page.once('close',()=>{clearTimeout(timer);resolve()})})
      return r.abort().catch(()=>{})
     }

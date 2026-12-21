@@ -882,3 +882,82 @@ test('Worker imports the declared first Strict Excel sheet and rejects ambiguous
   }
  })
 })
+
+for(const [locale,artist,guest,count,notes] of [
+ ['nl','Artiesten','Gasten','Aantal','Opmerkingen'],
+ ['fr','Artistes','Invitées','Nombre de places','Remarques'],
+ ['en','Artists','Guests','Spots','Notes'],
+ ['de','Künstler','Gäste','Anzahl','Bemerkungen'],
+]){
+ test('Worker guestlist keeps both people from '+locale+' plural column labels',async()=>{
+  const stored=db()
+  const file=new File([[artist,guest,count,notes].join(';')+'\r\n'+
+   'DJ Maré;;3;Early arrival\r\n;Élodie Test;2;At the door\r\n'],
+   locale+'-guests.csv',{type:'text/csv'})
+  const result=await nativeGuestlistImport(stored,event,request('/api/guestlist/import',form(file)))
+  assert.equal(result.status,200,await result.clone().text())
+  assert.deepEqual(await result.json(),{inserted:2,duplicates:0,supplemented:0})
+  assert.deepEqual(stored.calls.at(-1),{name:'upt_guestlist_import',args:{
+   p_event:event,p_source_document:locale+'-guests.csv',p_entries:[
+    {name:'DJ Maré',type:'artist',spots:'3',notes:'Early arrival',drinks:'',hospitality_notes:''},
+    {name:'Élodie Test',type:'guest',spots:'2',notes:'At the door',drinks:'',hospitality_notes:''},
+   ]
+  }})
+ })
+}
+
+test('localized guestlist uses an empty redundant alias without replacing a confirmed name or count',async()=>{
+ const stored=db()
+ const text='Naam;;Gast;Gasten;Plaatsen;Aantal;Notities\r\n' +
+  'Élodie Test;unused;;Elodie Test;2;;At the door\r\n' +
+  ';;Guest B;;;3;Second group\r\n'
+ const result=await nativeGuestlistImport(stored,event,request('/api/guestlist/import',
+  form(new File([text],'revised-list.csv',{type:'text/csv'}))))
+ assert.equal(result.status,200,await result.clone().text())
+ assert.deepEqual(stored.calls.at(-1).args.p_entries,[
+  {name:'Élodie Test',type:'guest',spots:'2',notes:'At the door',drinks:'',hospitality_notes:''},
+  {name:'Guest B',type:'guest',spots:'3',notes:'Second group',drinks:'',hospitality_notes:''},
+ ])
+})
+
+for(const [heading,lines,code] of [
+ ['Artists;Guests;Spots','An artist;Another person;2','guestlist_conflicting_people'],
+ ['Nom;Invités;Places','Élodie Test;Another person;2','guestlist_name_mismatch'],
+ ['Gasten;Guest;Plaatsen','Élodie Test;Another person;2','guestlist_duplicate_column'],
+]){
+ test('plural guestlist headers reject contradictory rows atomically: '+code,async()=>{
+  const stored=db()
+  const file=new File([heading+'\r\n'+lines+'\r\n'],'needs-correction.csv',{type:'text/csv'})
+  const result=await nativeGuestlistImport(stored,event,request('/api/guestlist/import',form(file)))
+  assert.equal(result.status,400,await result.clone().text())
+  assert.equal((await result.json()).code,code)
+  assert.deepEqual(stored.calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
+ })
+}
+
+for(const [name,reply,status] of [
+ ['database explicitly refused the selected event',()=>Promise.resolve({data:null,error:{code:'P0001'}}),400],
+ ['connection was lost before the receipt',()=>Promise.reject(new Error('connection closed')),502],
+ ['the response included an unavailable database result',()=>Promise.resolve({data:null,error:{code:'57014'}}),502],
+]){
+ test('guestlist import does not retry when '+name,async()=>{
+  const stored=db()
+  const attempts=[]
+  const fixture={rpc(procedure,args){
+   if(procedure!=='upt_guestlist_import')return stored.rpc(procedure,args)
+   const op={retry(enabled){assert.equal(enabled,false);return op},abortSignal(signal){
+    assert.ok(signal instanceof AbortSignal)
+    attempts.push(args)
+    return reply()
+   }}
+   return op
+  }}
+  const file=new File(['Gasten;Aantal\r\nÉlodie Test;2\r\n'],'result.csv',{type:'text/csv'})
+  const result=await nativeGuestlistImport(fixture,event,request('/api/guestlist/import',form(file)))
+  assert.equal(result.status,status,await result.clone().text())
+  if(status===502)assert.match((await result.json()).error,/Controleer de guestlist vóór je het bestand opnieuw importeert/)
+  assert.equal(attempts.length,1)
+  assert.equal(attempts[0].p_event,event)
+  assert.deepEqual(attempts[0].p_entries.map(row=>[row.name,row.spots]),[['Élodie Test','2']])
+ })
+}

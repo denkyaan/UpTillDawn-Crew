@@ -1,7 +1,7 @@
 import type {TimeSegment} from './crew-time.ts'
 
 type Session={id?:unknown;shift_id?:unknown;user_id?:unknown;event_id?:unknown}
-type Shift={id?:unknown;user_id?:unknown;event_id?:unknown;workplace_id?:unknown;status?:unknown;scheduled_start?:unknown;scheduled_end?:unknown}
+type Shift={id?:unknown;user_id?:unknown;event_id?:unknown;workplace_id?:unknown;status?:unknown;response_status?:unknown;scheduled_start?:unknown;scheduled_end?:unknown}
 function interval(shift:Shift){
  const start=Date.parse(String(shift.scheduled_start??'')),end=Date.parse(String(shift.scheduled_end??''))
  return Number.isFinite(start)&&Number.isFinite(end)&&end>start?{start,end}:null
@@ -15,7 +15,9 @@ export function workHoursExportShifts<S extends Shift>(sessions:readonly Session
  const byId=new Map<unknown,S>(),byWorkplace=new Map<string,Array<{shift:S;start:number;end:number}>>()
  for(const shift of shifts){
   if(typeof shift.id==='string'&&shift.id)byId.set(shift.id,shift)
-  if(shift.status==='cancelled')continue
+  // A declined invitation leaves its lifecycle status scheduled. It is not
+  // evidence for a segment that is not directly linked to the invitation.
+  if(shift.status==='cancelled'||shift.response_status==='declined')continue
   const slot=interval(shift)
   if(!slot)continue
   const scope=key(shift.user_id,shift.event_id,shift.workplace_id??null)

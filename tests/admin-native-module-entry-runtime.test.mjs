@@ -11,8 +11,9 @@ const wrappers=Object.fromEntries(wrapperNames.map(name=>[name,new URL('app/(app
 const shared=new URL('app/(app)/portals/administration/modules/[slug]/page.tsx',root).href
 const officeDocs=new URL('app/(app)/portals/administration/modules/documents/page.tsx',root).href
 const officeInventory=new URL('app/(app)/portals/administration/modules/inventory/page.tsx',root).href
+const officeAutomations=new URL('app/(app)/portals/administration/modules/automations/page.tsx',root).href
 const choiceRetry=new URL('components/administration/event-choice-read-failure.tsx',root).href
-const observed=new Set([shared,officeDocs,officeInventory,choiceRetry,...Object.values(wrappers)])
+const observed=new Set([shared,officeDocs,officeInventory,officeAutomations,choiceRetry,...Object.values(wrappers)])
 const state='globalThis[Symbol.for("upt.admin.module.entry.fixture")]'
 const slot=Symbol.for('upt.admin.module.entry.fixture')
 const react=JSON.stringify(import.meta.resolve('react/jsx-runtime'))
@@ -75,7 +76,7 @@ const hook=registerHooks({
 })
 const pages={}
 try{
- for(const [name,url] of Object.entries({...wrappers,officeDocs,officeInventory}))pages[name]=await import(url)
+ for(const [name,url] of Object.entries({...wrappers,officeDocs,officeInventory,officeAutomations}))pages[name]=await import(url)
 }finally{hook.deregister()}
 
 const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
@@ -369,5 +370,69 @@ test('standard Administration catalog uses its own localized return path, includ
   const partial=await render('officeInventory',locale,{scope:'standard'},{workplace_catalog_items:failed})
   assert.ok(partial.html.includes(listError))
   assert.doesNotMatch(partial.html,/data-workplace-catalog=/)
+ }
+})
+
+test('both automation portals localize open follow-up work and do not accept completed work in that queue',async()=>{
+ const labels={
+  nl:['Niet gestart','In uitvoering','Mislukt','2 meldingen','Geen taken gevonden.','Nog geen uitvoeringen geregistreerd.'],
+  fr:['Non commencé','En cours','Échec','2 notifications','Aucune tâche.','Aucune exécution enregistrée.'],
+  en:['Not started','In progress','Failed','2 notifications','No tasks found.','No runs recorded yet.'],
+  de:['Nicht begonnen','In Bearbeitung','Fehlgeschlagen','2 Meldungen','Keine Aufgaben gefunden.','Noch keine Ausführungen erfasst.'],
+ }
+ const pending={id:id(61),title:'Open warehouse file',status:'not_started'}
+ const moving={id:id(62),title:'Verify stock count',status:'in_progress'}
+ const completed={id:id(63),title:'Completed duplicate work',status:'completed'}
+ const runs=ack([
+  {id:id(64),completed_at:stamp,delivered:0,error_code:'XX000'},
+  {id:id(65),completed_at:'2030-01-03T19:00:00.123456+00:00',delivered:2,error_code:null},
+ ])
+ for(const name of ['automations','officeAutomations'])for(const [locale,copy] of Object.entries(labels)){
+  const success=await render(name,locale,{},{
+   tasks:filters=>ack(filters.some(([method,field])=>method==='in'&&field==='status')?[pending,moving]:[pending,moving,completed]),
+   admin_automation_runs:runs,
+  })
+  for(const sentence of copy.slice(0,4))assert.ok(success.html.includes(sentence),sentence)
+  assert.doesNotMatch(success.html,/Completed duplicate work|not_started|in_progress|Invalid Date/)
+  const taskRead=success.reads.find(read=>read.key==='tasks')
+  assert.deepEqual(taskRead.filters.find(([method])=>method==='in'),['in','status',['not_started','in_progress']])
+  assert.ok(taskRead.signal instanceof AbortSignal)
+  assert.doesNotMatch(success.html,/href=""/)
+  const empty=await render(name,locale)
+  for(const sentence of copy.slice(4))assert.ok(empty.html.includes(sentence),sentence)
+  for(const response of [failed,ack([completed]),{data:[],count:null}]){
+   const tasksUnavailable=await render(name,locale,{},{tasks:response,admin_automation_runs:runs})
+   assert.match(tasksUnavailable.html,/role="alert"/)
+   assert.match(tasksUnavailable.html,/href=""/)
+   assert.doesNotMatch(tasksUnavailable.html,/Completed duplicate work|Open warehouse file/)
+   assert.ok(tasksUnavailable.html.includes(copy[3]))
+  }
+  const historyUnavailable=await render(name,locale,{},{tasks:ack([pending]),admin_automation_runs:failed})
+  assert.match(historyUnavailable.html,/Open warehouse file/)
+  assert.match(historyUnavailable.html,/href=""/)
+  assert.ok(!historyUnavailable.html.includes(copy[5]))
+ }
+})
+
+test('payroll event export keeps exact 100-row navigation in the Admin portal',async()=>{
+ const events=Array.from({length:101},(_,index)=>({id:id(index+800),name:'Payroll event '+(index+1)}))
+ for(const locale of ['nl','fr','en','de']){
+  const first=await render('payroll',locale,{page:'1'},{events:ack(events)})
+  assert.match(first.html,/href="\/admin\/management\/payroll\?page=2"/)
+  assert.doesNotMatch(first.html,/Payroll event 101|href="\/portals\/administration/)
+  assert.equal((first.html.match(/Payroll event \d+ · CSV/g)||[]).length,100)
+  assert.deepEqual(first.reads[0].filters.find(([method])=>method==='range'),['range',0,100])
+  const second=await render('payroll',locale,{page:'2'},{events:ack([events.at(-1)])})
+  assert.match(second.html,/Payroll event 101 · CSV/)
+  assert.match(second.html,/href="\/admin\/management\/payroll\?page=1"/)
+  assert.doesNotMatch(second.html,/\?page=3/)
+  assert.deepEqual(second.reads[0].filters.find(([method])=>method==='range'),['range',100,200])
+  const empty=await render('payroll',locale,{page:'2'},{events:ack([])})
+  assert.match(empty.html,/href="\/admin\/management\/payroll\?page=1"/)
+  assert.doesNotMatch(empty.html,/\.csv|role="alert"/i)
+  const unavailable=await render('payroll',locale,{page:'2'},{events:failed})
+  assert.match(unavailable.html,/role="alert"/)
+  assert.match(unavailable.html,/href=""/)
+  assert.doesNotMatch(unavailable.html,/\?page=1/)
  }
 })

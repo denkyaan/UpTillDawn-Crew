@@ -34,3 +34,12 @@ export function readAutomationTasks(result:QueryResult):FollowUpTask[]|null{
   &&typeof row.id==='string'&&uuid.test(row.id)
   &&typeof row.title==='string'&&typeof row.status==='string'&&row.status.trim().length>0)
 }
+
+
+export const openAutomationTaskStatuses=["not_started","in_progress"] as const
+
+export function readOpenAutomationTasks(result:QueryResult){
+ const tasks=result?.error===null?readAutomationTasks(result):null
+ if(!tasks||tasks.length>50||tasks.some(task=>!openAutomationTaskStatuses.some(status=>status===task.status)))return null
+ return tasks
+}

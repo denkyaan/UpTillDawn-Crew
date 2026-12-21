@@ -2,6 +2,7 @@ import {EventTemplateApplyFields,EventTemplateSelectionField} from '@/components
 
 import {operationalClock} from '@/lib/events/operational-clock'
 import Link from 'next/link'
+import {RosterReasonTextarea} from '@/components/crew/roster-reason-textarea'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
 import {availabilityFormCopy} from '@/lib/crew/event-availability-copy'
 import {shiftPlanCopy} from '@/lib/crew/shift-plan-copy'
@@ -385,7 +386,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
             <input type="hidden" name="breakdown_available" value="no"/>
             <p className="mb-2 text-sm">Kun je toch niet meer deelnemen? Afmelden blijft mogelijk na de aanmelddeadline.</p>
             <label className="mb-3 grid gap-1 text-sm font-semibold">Reden van afmelding
-              <textarea name="reason" required minLength={3} maxLength={1000} placeholder="Geef kort aan waarom je niet meer kunt deelnemen." className={input}/>
+              <RosterReasonTextarea locale={locale} max={1000} placeholder="Geef kort aan waarom je niet meer kunt deelnemen." className={input}/>
             </label>
           </ConfirmedWriteForm>}
 

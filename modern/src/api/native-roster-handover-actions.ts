@@ -48,8 +48,14 @@ const noStore={"Cache-Control":"private, no-store"}
 const fail=(status:number,code:string)=>Response.json({
  error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code
 },{status,headers:noStore})
-const optional=(fd:FormData,name:string,max:number)=>
- String(rosterControl(fd,name)||"").trim().slice(0,max)||undefined
+// Match PostgreSQL character limits without silently shortening the reason or
+// cutting a supplementary character in two at a UTF-16 code-unit boundary.
+function rosterReason(fd:FormData,min:number,max:number){
+ const reason=(rosterControl(fd,"reason")??"").trim()
+ const length=Array.from(reason).length
+ if(length<min||length>max)throw Error("Invalid roster reason length")
+ return reason||undefined
+}
 type Command={rpc:string;args:Record<string,unknown>}
 function span(fd:FormData){
  const start=date.parse(rosterControl(fd,"start"))
@@ -95,11 +101,10 @@ export function originalRosterCommand(id:NativeRosterActionId,fd:FormData):Comma
     p_response:z.enum(["can","cannot"]).parse(rosterControl(fd,"response")),
     p_setup:z.enum(["yes","no"]).parse(rosterControl(fd,"setup_available"))==="yes",
     p_breakdown:z.enum(["yes","no"]).parse(rosterControl(fd,"breakdown_available"))==="yes",
-    p_reason:optional(fd,"reason",1000),
+    p_reason:rosterReason(fd,0,1000),
    }}
   case "lib/actions/uptilldawn.ts#declineShift":{
-   const reason=String(rosterControl(fd,"reason")||"").trim().slice(0,500)
-   if(!reason)throw Error("Decline reason required")
+   const reason=rosterReason(fd,3,500)
    return {rpc:"upt_respond_shift",args:{
     p_shift:uuid.parse(rosterControl(fd,"shift_id")),
     p_response:"declined",p_reason:reason

@@ -36,6 +36,13 @@ function decodedXml(value:string){
   return number>=32&&number<=0x10ffff&&!(number>=0xd800&&number<=0xdfff)?String.fromCodePoint(number):""
  })
 }
+// Editorial comments and processing instructions aren't visible Office text.
+// Escape literal CDATA once so tag matching cannot confuse it with markup;
+// decodedXml restores the literal characters when displaying the text.
+function visibleOfficeXml(xml:string){
+ return xml.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>/g,
+  (_,literal:string|undefined)=>literal===undefined?"":literal.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"))
+}
 function textNodes(xml:string){
  const result:string[]=[]
  // Word and PowerPoint store visual breaks as elements, outside text runs.
@@ -287,7 +294,7 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
  for(const entry of xmlEntries){
   total+=entry.uncompressed
   if(total>MAX_OFFICE_TOTAL)throw Error("Office text too large")
-  const xml=validUtf8(await unpack(bytes,entry,MAX_OFFICE_ENTRY,signal))
+  const xml=visibleOfficeXml(validUtf8(await unpack(bytes,entry,MAX_OFFICE_ENTRY,signal)))
   xmls.set(entry.name,format.extension==="xlsx"?normalizeSpreadsheetElementNames(xml):xml)
  }
  // Every shared-string entry occupies one index, even when it is empty.

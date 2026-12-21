@@ -64,7 +64,8 @@ function fixture({admin=false,reads=[],results=[],cancelReply={data:true,error:n
      return {data:null,error:new Error('unexpected read')}
     }
     if(next[3])assert.deepEqual(filters,next[3])
-    return {data:next[2],error:null}
+    if(next[4] instanceof Error)throw next[4]
+    return {data:next[2],error:next[4]??null}
    }
    return q
   }
@@ -550,3 +551,26 @@ test('agreement terms can be cleared or saved at their full length without confi
   assert.deepEqual(missing.changes,[])
  }
 })
+
+for(const [i,title] of ['booking','agency','event','previous revision'].entries()){
+ test('agreement snapshot stays retryable after an interrupted '+title+' read',async()=>{
+  for(const failure of [{code:'57014'},new Error('fixture connection lost')]){
+   const rows=[
+    ['admin_artist_bookings',bookingColumns,agreement],
+    ['admin_counterparties','id,name,email',agencyData],
+    ['events','id,name,start_at',eventData],
+    ['admin_artist_agreement_versions','booking_id,version_number',{booking_id:booking,version_number:4}],
+   ]
+   const interrupted=rows.map((entry,j)=>i===j?[entry[0],entry[1],null,undefined,failure]:entry)
+   const f=fixture({reads:i===0?interrupted.slice(0,1):interrupted})
+   const result=await run(f,'snapshotAgreement',{id:booking},503)
+   assert.equal(result.code,'agreement_snapshot_unavailable')
+   assert.equal(result.redirect,undefined)
+   assert.deepEqual(f.changes,[])
+   const fresh=fixture({reads:rows,results:[{data:{id:versionId,booking_id:booking,version_number:5},error:null}]})
+   assert.deepEqual(await run(fresh,'snapshotAgreement',{id:booking}),{redirect})
+   assert.equal(fresh.changes.length,1)
+   assert.equal(fresh.changes[0].patch.version_number,5)
+  }
+ })
+}

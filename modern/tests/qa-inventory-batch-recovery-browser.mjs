@@ -63,7 +63,7 @@ try{
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+to64(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await context.routeWebSocket('**/*',ws=>ws.close())
-   let stage='post',manualRead='',stalls=0,writes=0,reads=0,committed=[],original=null,brokenTail=true,tailReads=0
+   let stage='post',manualRead='',stalls=0,writes=0,reads=0,committed=[],original=null,brokenTail=true,tailReads=0,bulkTailReads=0
    let purchaseCalls=0,purchaseArgs=null
    const pending=[]
    const missingFirst=locale==='en'||locale==='de'
@@ -125,8 +125,8 @@ try{
    const isManualRead=req=>{
     const url=new URL(req.url()),key=url.pathname.split('/').at(-1),select=url.searchParams.get('select')
     return url.origin===database&&req.method()==='GET'&&(
-     manualRead==='lines'&&key==='admin_financial_lines'&&select==='id,document_id,description,quantity'&&(url.searchParams.has('offset')||!req.headers().prefer?.includes('count=exact'))||
-     manualRead==='history'&&key==='admin_inventory_receipts'&&select==='request_id,line_id,quantity')
+     manualRead==='lines'&&key==='admin_financial_lines'&&select==='id,document_id,description,quantity'&&url.searchParams.get('order')==='id.asc'||
+     manualRead==='history'&&key==='admin_inventory_receipts'&&select==='request_id,line_id,quantity'&&url.searchParams.get('order')==='request_id.asc')
    }
    await context.route('**/*',async r=>{
     const req=r.request(),url=new URL(req.url()),method=req.method(),key=url.pathname.split('/').at(-1)
@@ -153,10 +153,12 @@ try{
      const offset=Number(url.searchParams.get('offset')||0)
      const limit=Number(url.searchParams.get('limit'))
      assert.equal(limit,500)
-     assert.equal(url.searchParams.get('order'),'id.asc')
+     const order=url.searchParams.get('order')
+     assert.ok(['id.asc','document_id.asc,id.asc'].includes(order))
      if(offset>0){
       assert.equal(offset,500)
-      tailReads++
+      if(order==='id.asc')tailReads++
+      else bulkTailReads++
       if(brokenTail)return r.fulfill({status:503,headers,json:{message:'unavailable'}})
      }
      const data=manyLines.slice(offset,offset+limit)
@@ -171,7 +173,8 @@ try{
     const data=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
      ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
      key==='upt_my_portal_assignments'?authz:key==='events'?[{id:eventId,name:'Fixture concert',status:'draft',start_at:'2034-01-01T19:00:00Z'}]:
-     key==='admin_financial_documents'?[invoice]:key==='admin_financial_lines'?lines:key==='inventory_items'?stock:
+     key==='admin_financial_documents'?[invoice]:key==='admin_financial_lines'?lines:key==='inventory_items'?
+      (linePaging?[...stock,{...stock[0],id:id(47),name:olderLine.description}]:stock):
      key==='admin_inventory_receipts'&&(writes>1||purchaseCalls>1)?committed:[]
     const single=(req.headers().accept||'').includes('application/vnd.pgrst.object')
     return r.fulfill({status:200,json:single&&Array.isArray(data)?data[0]??null:data,
@@ -200,6 +203,9 @@ try{
     assert.equal(tailReads,1)
     assert.equal(await summary.count(),0)
     assert.equal(await manualForm.count(),0)
+    await bulk.getByRole('alert').waitFor()
+    assert.equal(await bulk.locator('summary').count(),0)
+    assert.equal(bulkTailReads,1)
     brokenTail=false
     await tap(manual.getByRole('link',{name:readRetry,exact:true}))
     await tap(summary)
@@ -207,9 +213,12 @@ try{
     assert.equal(await manualForm.count(),501)
     assert.equal(await manual.locator('input[name=quantity]').last().getAttribute('max'),'3')
     assert.equal(tailReads,2)
+    await tap(bulk.locator('summary').filter({hasText:'BULK-A'}))
+    await bulk.getByText('Fixture later invoice line',{exact:false}).first().waitFor()
+    assert.equal(bulkTailReads,2)
     assert.equal(writes+purchaseCalls,0)
     assert.equal(page.url(),origin+route)
-    console.log('PASS full manual invoice receiving after a second-page failure',locale,mobile?'mobile':'desktop')
+    console.log('PASS full manual and bulk invoice receiving after a second-page failure',locale,mobile?'mobile':'desktop')
     continue
    }
    if(purchaseOnly){

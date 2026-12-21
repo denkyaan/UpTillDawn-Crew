@@ -290,20 +290,20 @@ for(const runtime of ['original','Main']){
   const party={id:agency,name:'Fixture agency',email:recipient}
   const eventRow={id:event,name:'Fixture event',start_at:date}
   const revision={booking_id:booking,version_number:2}
-  for(const [partyResult,eventResult,previous] of [
+  for(const [partyResult,eventResult,previous,retryable=false] of [
    [response({...party,id:other}),response(eventRow),response(revision)],
    [response(party),response({...eventRow,id:other}),response(revision)],
    [response(party),response(eventRow),response({...revision,booking_id:other})],
    [response(party),response(eventRow),response({...revision,version_number:0})],
    [response(party),response(eventRow),response(undefined)],
-   [{data:party},response(eventRow),response(revision)],
-   [response(party),{data:eventRow},response(revision)],
-   [response(party),response(eventRow),{data:null}],
+   [{data:party},response(eventRow),response(revision),true],
+   [response(party),{data:eventRow},response(revision),true],
+   [response(party),response(eventRow),{data:null},true],
    [response(party),response({...eventRow,start_at:'2026-02-31T12:00:00Z'}),response(revision)],
   ]){
    const f=fixture([row(bookingTable,bookingRow),{...row(counterparty),resolve:()=>partyResult},
     {...row('events'),resolve:()=>eventResult},{...row(versions),resolve:()=>previous}])
-   await execute(runtime,'snapshotAgreement',f)
+   await execute(runtime,'snapshotAgreement',f,form(),null,runtime!=='original'&&retryable)
    assert.equal(f.queries(),4)
    assert.deepEqual(f.seen,[])
    assert.deepEqual(f.refresh,[])

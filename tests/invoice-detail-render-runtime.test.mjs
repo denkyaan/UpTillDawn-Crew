@@ -184,3 +184,56 @@ test('invoice detail keeps booking status distinct from payment evidence and lea
   }
  }
 })
+
+test('over-crediting without a payment does not show a cash overpayment',async()=>{
+ const labels={
+  nl:["Creditnota's overschrijden het factuurbedrag","Betalingen overschrijden resterend factuurbedrag","Overbetaling na creditnota's",'0,00 EUR','10,00 EUR'],
+  fr:['Les notes de crédit dépassent le montant de la facture','Les paiements dépassent le solde après crédits','Trop-perçu après crédits','0,00 EUR','10,00 EUR'],
+  en:['Credit notes exceed the invoice amount','Payments exceed the balance after credits','Overpayment after credits','0.00 EUR','10.00 EUR'],
+  de:['Gutschriften übersteigen den Rechnungsbetrag','Zahlungen übersteigen den Saldo nach Gutschriften','Überzahlung nach Gutschriften','0,00 EUR','10,00 EUR'],
+ }
+ for(const admin of [false,true])for(const [locale,[creditWarning,paymentWarning,overpayment,zero,ten]] of Object.entries(labels)){
+  const options={admin,locale}
+  const grossExcess=read([{...credit,gross_amount:120}])
+  const credited=await render({...options,overrides:{credit:grossExcess,payment:read([])}})
+  assert.ok(credited.html.replaceAll("&#x27;","'").includes(creditWarning))
+  assert.ok(!credited.html.includes(paymentWarning))
+  const value=html=>html.replaceAll("&#x27;","'").split(overpayment+'</dt>')[1]?.match(/<dd class="font-semibold">([^<]+)<\/dd>/)?.[1]
+  assert.equal(value(credited.html),zero)
+  const paid=await render({...options,overrides:{credit:grossExcess,payment:read([{...payment,amount:10}])}})
+  assert.ok(paid.html.replaceAll("&#x27;","'").includes(creditWarning))
+  assert.ok(paid.html.includes(paymentWarning))
+  assert.equal(value(paid.html),ten)
+ }
+})
+
+test('invoice details distinguish approved credit, due state and missing, invalid or overpaid totals',async()=>{
+ const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
+ const states=[
+  ['open with future due date',{due_date:'9999-12-31'}, {},'Not yet due', /aria-valuenow="25"/],
+  ['open and overdue',{issue_date:'1999-12-01',due_date:'2000-01-01'}, {},'Days overdue', /aria-valuenow="25"/],
+  ['due today',{due_date:today}, {},'Due today', /aria-valuenow="25"/],
+  ['void with existing settlement',{status:'void',due_date:'2000-01-01'}, {},'invoice status does not allow it', /Closed/],
+  ['no invoice total',{gross_amount:null}, {},'Invoice has no total amount', /Reconciliation unavailable/],
+  ['negative legacy invoice total',{gross_amount:-5}, {},'Negative invoice amount', /Reconciliation unavailable/],
+  ['unapproved credit does not reduce balance',{}, {credit:read([{...credit,status:'review'}])},'82.00 EUR', /aria-valuenow="18"/],
+  ['void credit does not reduce balance',{}, {credit:read([{...credit,status:'void'}])},'82.00 EUR', /aria-valuenow="18"/],
+  ['approved credit clears remaining amount',{}, {credit:read([{...credit,status:'approved',gross_amount:82}])},'Unpaid invoice fully settled', /aria-valuenow="100"/],
+  ['raw payment exceeds total while credit read is unavailable',{}, {credit:failed,payment:read([{...payment,amount:120}])},'Payments exceed invoice amount', /Reconciliation unavailable/],
+  ['payment amount is unconfirmed',{}, {payment:read([{...payment,amount:'18.001'}])},'Incomplete history', /href=""/],
+  ['approved credit amount is unconfirmed',{}, {credit:read([{...credit,gross_amount:null}])},'Incomplete credit note list', /href=""/],
+  ['unknown credit status prevents reconciliation',{}, {credit:read([{...credit,status:'unknown'}])},'Incomplete credit note list', /href=""/],
+ ]
+ for(const [name,patch,extra,expected,pattern] of states){
+  const {html}=await render({overrides:{doc:read({...doc,...patch}),...extra}})
+  assert.ok(html.includes(expected),name)
+  assert.match(html,pattern,name)
+  if(/unavailable|unconfirmed|unknown|legacy|no invoice|void with/.test(name))assert.doesNotMatch(html,/role="progressbar"/,name)
+ }
+ const {html}=await render({overrides:{
+  payment:read([{...payment,bank_reference:null,note:null,paid_on:null}]),
+  reminder:read([{...reminder,recipient_email:null}],1),
+  credit:read([{...credit,document_number:null}]),
+ }})
+ for(const label of ['Bank reference','Paid on','Recipient','Document number'])assert.ok(html.includes(label+': —'))
+})

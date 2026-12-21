@@ -1,7 +1,7 @@
 'use server'
 
 import {EventCreateFormError,parseEventDuplicate} from '../../modern/src/shared/event-create-form.ts'
-import {rosterControl} from '@/lib/crew/roster-form-control'
+import {rosterControl,rosterReasonLength} from '@/lib/crew/roster-form-control'
 import {confirmCrewAction,CrewConfirmationUnconfirmed} from '@/lib/crew/crew-confirmation-receipt'
 import {confirmHandoverWrite,handoverSaveCopy} from '@/lib/operations/handover-save-receipt'
 import {handoverSaveFields,handoverAcceptFields} from '@/lib/operations/handover-form'
@@ -41,8 +41,8 @@ import { z } from 'zod'
 import { drivingRouteGeoapify, geocodeGeoapify } from '@/lib/geoapify'
 import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 import {confirmResponsibleAssignment,ResponsibleAssignmentFailure} from '@/lib/crew/responsible-assignment-result'
+import {declineRequiresReason} from '@/lib/crew-self-service'
 import { workplaceCapacityError } from '@/lib/workplace-capacity'
-import { declineRequiresReason } from '@/lib/crew-self-service'
 import {checklistFormCheckbox,checklistFormText,selectedBriefingDocument} from '@/lib/crew/checklist-form-fields'
 import {confirmShiftDecision,confirmShiftPlan,confirmShiftRequest} from '@/lib/crew/shift-change-request-receipt'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
@@ -291,7 +291,8 @@ export async function setEventAvailability(fd:FormData){
  const response=z.enum(['can','cannot']).parse(rosterControl(fd,'response'))
  const setup=z.enum(['yes','no']).parse(rosterControl(fd,'setup_available'))==='yes'
  const breakdown=z.enum(['yes','no']).parse(rosterControl(fd,'breakdown_available'))==='yes'
- const reason=String(rosterControl(fd,'reason')||'').trim().slice(0,1000)||undefined
+ const reason=(rosterControl(fd,'reason')??'').trim()||undefined
+ if(reason&&rosterReasonLength(reason)>1000)throw new Error('Gebruik maximaal 1.000 tekens voor de reden.')
  const saved=await confirmEventAvailability(signal=>requestQueryOnce(s.rpc('upt_set_event_availability_with_reason',{
   p_event:eventId,
   p_response:response,
@@ -426,14 +427,11 @@ export async function confirmShift(fd:FormData){
 export async function declineShift(fd:FormData){
  const {s,user}=await approvedClient()
  const shiftId=uuid.parse(rosterControl(fd,'shift_id'))
- const reason=String(rosterControl(fd,'reason')||'').trim().slice(0,500)
- if(declineRequiresReason({
-  shiftId,
-  userId:user.id,
-  response:'declined',
-  reason,
-  updatedAt:Date.now(),
- }))throw new Error('Geef een reden waarom je deze dienst niet kunt uitvoeren.')
+ const reason=(rosterControl(fd,'reason')??'').trim()
+ const reasonLength=rosterReasonLength(reason)
+ if(declineRequiresReason({shiftId,userId:user.id,response:'declined',reason,updatedAt:Date.now()}))
+  throw new Error('Geef een reden waarom je deze dienst niet kunt uitvoeren.')
+ if(reasonLength>500)throw new Error('Gebruik maximaal 500 tekens voor de reden.')
  const result=await confirmShiftPlan(()=>s.rpc('upt_respond_shift',{
   p_shift:shiftId,
   p_response:'declined',

@@ -2,7 +2,8 @@ import {randomUUID} from 'node:crypto'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess} from '@/lib/administration/access'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
-import {inventoryReceiptRowsComplete,proposeExactInventoryReceipts} from '@/lib/administration/inventory-receipt-matching'
+import {proposeExactInventoryReceipts} from '@/lib/administration/inventory-receipt-matching'
+import {countInventoryReceiptUnits} from '@/lib/administration/inventory-receipt-remaining'
 import {InventoryBulkReceiptForm} from '@/components/administration/inventory-bulk-receipt-form'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
@@ -23,33 +24,43 @@ export default async function InventoryBulkReceipts({locale}:{locale:SupportedUi
   const invoices=await db.from('admin_financial_documents')
    .select('id,document_number,event_id')
    .eq('kind','purchase_invoice').in('status',['approved','issued','paid'])
-   .not('event_id','is',null).order('created_at',{ascending:false}).limit(100).retry(false).abortSignal(signal)
-  if(signal.aborted||invoices.error||!Array.isArray(invoices.data))return null
+   .not('event_id','is',null).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100).retry(false).abortSignal(signal)
+  if(signal.aborted||invoices.error!==null||!Array.isArray(invoices.data))return null
   const ids=invoices.data.map(row=>row.id)
   if(!ids.length)return undefined
   const eventIds=[...new Set((invoices.data??[]).map(row=>row.event_id))]
   const [lines,items]=await Promise.all([
-   db.from('admin_financial_lines')
-    .select('id,document_id,description,quantity',{count:'exact'}).in('document_id',ids).order('id').limit(500).retry(false).abortSignal(signal),
+   readCompleteRowPages((from,to)=>db.from('admin_financial_lines')
+    .select('id,document_id,description,quantity',{count:'exact'}).in('document_id',ids)
+    .order('document_id').order('id').range(from,to).retry(false).abortSignal(signal),row=>row?.id,'bulk_inventory_lines_unavailable',signal),
    readCompleteRowPages((from,to)=>db.from('inventory_items').select('id,event_id,name',{count:'exact'})
     .in('event_id',eventIds).eq('is_active',true).order('id').range(from,to).retry(false).abortSignal(signal), row=>row?.id,'inventory_catalogue_unavailable',signal),
   ])
-  if(signal.aborted||!inventoryReceiptRowsComplete(lines)||!lines.data?.every(row=>row&&ids.includes(row.document_id))||
+  if(signal.aborted||lines.some(row=>!ids.includes(row.document_id)||typeof row.description!=='string')||
    !items.every(row=>eventIds.includes(row.event_id)&&typeof row.name==='string'))return null
-  const lineIds=lines.data.map(row=>row.id)
-  const receipts=lineIds.length?await db.from('admin_inventory_receipts')
-   .select('line_id,quantity',{count:'exact'}).in('line_id',lineIds).limit(1000).retry(false).abortSignal(signal):
-   {data:[],error:null,count:0}
-  // PostgREST may cap rows below our requested limit. Never propose a
-  // receipt unless the filtered inventory and its full history agree.
-  if(signal.aborted||!inventoryReceiptRowsComplete(receipts))return null
-  const completeReceipts=(receipts.data??[]).map(row=>({...row,quantity:Number(row.quantity)}))
+  const lineIds=lines.map(row=>row.id)
+  const ledger: {request_id:string;line_id:string;quantity:unknown}[]=[]
+  const receiptIds=new Set<string>()
+  // PostgREST caps individual pages and a large list of UUIDs can exceed URL limits.
+  for(let offset=0;offset<lineIds.length;offset+=100){
+   const chunk=lineIds.slice(offset,offset+100)
+   const rows=await readCompleteRowPages((from,to)=>db.from('admin_inventory_receipts')
+    .select('request_id,line_id,quantity',{count:'exact'}).in('line_id',chunk)
+    .order('line_id').order('request_id').range(from,to).retry(false).abortSignal(signal),row=>row?.request_id,'bulk_inventory_history_unavailable',signal)
+   for(const row of rows){
+    if(!chunk.includes(row.line_id)||receiptIds.has(row.request_id))return null
+    receiptIds.add(row.request_id)
+    ledger.push(row)
+   }
+  }
+  if(signal.aborted||!countInventoryReceiptUnits(ledger,lineIds))return null
+  const completeReceipts=ledger.map(row=>({line_id:row.line_id,quantity:Number(row.quantity)}))
   return invoices.data.flatMap(invoice=>{
    const proposals=proposeExactInventoryReceipts(
     {id:invoice.id,event_id:invoice.event_id},
-    (lines.data??[]).filter(row=>row.document_id===invoice.id)
+    lines.filter(row=>row.document_id===invoice.id)
      .map(row=>({...row,quantity:Number(row.quantity)})),
-    (items??[]).filter(row=>row.event_id===invoice.event_id),
+    items.filter(row=>row.event_id===invoice.event_id),
     completeReceipts,
    )
    return proposals.length?[{invoice,proposals}]:[]

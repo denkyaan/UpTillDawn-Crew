@@ -6,3 +6,8 @@ export function rosterControl(fd:FormData,name:string):string|null{
  if(values.length!==1||typeof value!=='string')throw Error('Controleer de ingevulde roostervelden en probeer opnieuw.')
  return value
 }
+
+/** PostgreSQL character count, not the browser's UTF-16 code-unit count. */
+export function rosterReasonLength(reason:string){
+ return Array.from(reason.trim()).length
+}

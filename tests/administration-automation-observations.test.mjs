@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readAutomationRuns,readAutomationTasks} from '../lib/administration/automation-observations.ts'
+import {readAutomationRuns,readAutomationTasks,readOpenAutomationTasks} from '../lib/administration/automation-observations.ts'
 
 const id='77aa86bc-306a-4f69-be21-2fcff741642d'
 const at='2026-12-01T10:00:00Z'
@@ -34,4 +34,16 @@ test('automation completion timestamp and counts must be genuine, explicit zero 
 test('follow-up requires a typed title and status before the list becomes available',()=>{
  for(const patch of [{title:null},{status:null},{status:' '}])
   assert.equal(readAutomationTasks(payload([{...task,...patch}])),null)
+})
+
+
+test('the open work queue handles the exact 50-task limit without presenting unconfirmed work',()=>{
+ const rows=Array.from({length:51},(_,index)=>({
+  id:'77aa86bc-306a-4f69-be21-'+String(index).padStart(12,'0'),
+  title:'Fixture task '+index,status:index%2===0?'in_progress':'not_started',
+ }))
+ assert.deepEqual(readOpenAutomationTasks(payload(rows.slice(0,50))),rows.slice(0,50))
+ assert.equal(readOpenAutomationTasks(payload(rows)),null)
+ assert.equal(readOpenAutomationTasks(payload([{...task,status:'archived'}])),null)
+ assert.equal(readOpenAutomationTasks({data:[rows[0]]}),null)
 })

@@ -642,3 +642,19 @@ test('incomplete or empty PowerPoint metadata never promotes a leftover slide to
   })
  }
 })
+
+test('Office briefing suggestions skip editorial comments and keep literal CDATA in visible text',async t=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const word='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+ const drawing='http://schemas.openxmlformats.org/drawingml/2006/main'
+ for(const [extension,part,xml,mime] of [
+  ['docx','word/document.xml',`<word:document xmlns:word="${word}"><word:body><!-- <w:p><w:t>Old route</w:t></w:p> --><word:p><word:r><word:t>Gate <![CDATA[A & B <route>]]></word:t></word:r></word:p><word:p><!-- <w:t>Old meeting point</w:t> --><word:r><word:t>Meet at stage</word:t></word:r></word:p></word:body></word:document>`,'wordprocessingml.document'],
+  ['pptx','ppt/slides/slide1.xml',`<deck xmlns:slide="${drawing}"><!-- <a:p><a:t>Old route</a:t></a:p> --><slide:p><slide:r><slide:t>Gate <![CDATA[A & B <route>]]></slide:t></slide:r></slide:p><slide:p><!-- <a:t>Old meeting point</a:t> --><slide:r><slide:t>Meet at stage</slide:t></slide:r></slide:p></deck>`,'presentationml.presentation'],
+ ])await t.test(extension,async()=>{
+  const archive=new Zip().file(part,xml)
+  const data=await archive.generateAsync({type:'uint8array'})
+  const result=await importBriefingLocally(new File([data],'operations.'+extension,{type:'application/vnd.openxmlformats-officedocument.'+mime}),'en')
+  assert.equal(result.title,'Gate A & B <route>')
+  assert.equal(result.instructions,'Gate A & B <route>\nMeet at stage')
+ })
+})

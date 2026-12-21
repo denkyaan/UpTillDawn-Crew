@@ -10,7 +10,7 @@ import {jsx,jsxs,Fragment} from 'react/jsx-runtime'
 import {renderToStaticMarkup} from 'react-dom/server'
 import {listPage} from '../lib/list-query.ts'
 import {withRequestDeadline} from '../lib/request-deadline.ts'
-import {readAutomationRuns,readAutomationTasks} from '../lib/administration/automation-observations.ts'
+import {openAutomationTaskStatuses,readAutomationRuns,readAutomationTasks,readOpenAutomationTasks} from '../lib/administration/automation-observations.ts'
 
 import {confirmedPayrollEventPage} from '../lib/administration/payroll-event-page.ts'
 import {confirmedArtistRegister} from '../lib/administration/artist-register-observation.ts'
@@ -63,6 +63,7 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:eventId(
    assert.ok(slug==='staff'?table==='events':['reports','automations','marketing'].includes(slug)&&['events','admin_automation_runs','tasks','timesheets'].includes(table))
    return table==='events'?query:{
     select(fields){calls.push('select:'+fields);return this},
+    in(column,statuses){assert.equal(table,'tasks');assert.equal(column,'status');assert.deepEqual([...statuses],['not_started','in_progress']);calls.push('open-tasks');return this},
     order(col,options={ascending:true}){calls.push('order:'+col+':'+options.ascending);return this},
     limit(n){calls.push('limit:'+n);const response=Promise.resolve({data:Object.hasOwn(automation,table)?automation[table]:[],error:null});return Object.assign(response,{retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);calls.push('abort-signal:'+table);return response}})},
    }
@@ -81,7 +82,7 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:eventId(
   '@/lib/administration/report-timesheet-sample':{confirmedReportTimesheetCount,reportTimesheetSampleSize},
   '@/lib/list-query':{listPage},
   '@/lib/request-deadline':{withRequestDeadline},
-  '@/lib/administration/automation-observations':{readAutomationRuns,readAutomationTasks},
+  '@/lib/administration/automation-observations':{openAutomationTaskStatuses,readAutomationRuns,readAutomationTasks,readOpenAutomationTasks},
  }
  const exports={}
  runInNewContext(compiled,{exports,require:name=>modules[name]??{}})
@@ -108,7 +109,10 @@ test('shared Admin reports, automations and marketing render existing data and s
    assert.ok(html.includes('href="'+(adminTool?'/admin':'/portals/administration')+'"'))
    assert.deepEqual(page.calls.filter(call=>call.startsWith('table:')).map(call=>call.slice(6)),expectedTables)
    if(slug==='reports')assert.deepEqual(page.calls.filter(call=>/^(select|order|limit|abort-signal):/.test(call)),['select:id,status','order:id:true','limit:100','abort-signal:timesheets'])
-   if(slug==='automations')assert.deepEqual(page.calls.filter(call=>call.startsWith('abort-signal:')),['abort-signal:admin_automation_runs','abort-signal:tasks'])
+   if(slug==='automations'){
+    assert.deepEqual(page.calls.filter(call=>call.startsWith('abort-signal:')),['abort-signal:admin_automation_runs','abort-signal:tasks'])
+    assert.ok(page.calls.indexOf('open-tasks')<page.calls.indexOf('limit:50'))
+   }
    if(slug==='marketing'){
     const prefix=adminTool?'/admin/management/':'/portals/administration/'
     const other=adminTool?'/portals/administration/':'/admin/management/'
@@ -169,7 +173,7 @@ test('older payroll fixture remains one paged read, with a same-portal previous 
 })
 
 test('Admin and Administration keep confirmed automation tasks visible when history is unavailable',async()=>{
- const tasks=[{id:'77aa86bc-306a-4f69-be21-2fcff741642d',title:'Synthetic follow-up task',status:'open'}]
+ const tasks=[{id:'77aa86bc-306a-4f69-be21-2fcff741642d',title:'Synthetic follow-up task',status:'not_started'}]
  for(const adminTool of [false,true]){
   const page=fixture({user:roles.head,adminTool,slug:'automations',automation:{tasks,admin_automation_runs:null}})
   const html=await page.render()

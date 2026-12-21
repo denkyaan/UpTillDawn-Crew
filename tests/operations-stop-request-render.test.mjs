@@ -98,3 +98,45 @@ test('Original Operations offers only real destination workplaces and allows ret
   assert.match(html,/STOPUREN AANVRAGEN/)
  }
 })
+
+test('My hours prioritizes a directly linked start request over a newer legacy row for the same workplace',()=>{
+ const workplace=id(40), secondShift=id(41)
+ const currentShift={id:shift,event_id:event,workplace_id:workplace,confirmed_at:'2026-12-05T05:10:00Z',
+  scheduled_start:'2026-12-05T05:10:00Z',scheduled_end:'2026-12-05T06:10:00Z'}
+ const options={activeSession:null,shifts:[currentShift],events:[{id:event,name:'Fixture event'}],workplaces:[{id:workplace,name:'Fixture post'}]}
+ const own={id:id(42),user_id:actor,event_id:event,workplace_id:workplace,status:'pending',reviewer_kind:'responsible',notes:null}
+ const legacy={...own,shift_id:null,requested_at:'2026-12-05T05:30:00Z'}
+ const exact={...own,id:id(43),shift_id:shift,status:'rejected',notes:'Fixture shift correction',requested_at:'2026-12-05T05:25:00Z'}
+ const group=(checkins,overrides={})=>render([],{...options,checkins,...overrides})
+ const html=group([legacy,exact])
+ assert.match(html,/Fixture shift correction/)
+ assert.match(html,/STARTUREN AANVRAGEN/)
+ assert.doesNotMatch(html,/Wacht op goedkeuring/)
+ for(const row of [{...exact,shift_id:secondShift},{...exact,workplace_id:id(44)},{...exact,event_id:otherEvent},{...exact,user_id:otherActor}]){
+  const legacyOnly=group([row,legacy])
+  assert.match(legacyOnly,/Wacht op goedkeuring door de verantwoordelijke/)
+  assert.doesNotMatch(legacyOnly,/Fixture shift correction|STARTUREN AANVRAGEN/)
+ }
+ assert.match(group([{...own,shift_id:shift,status:'pending',reviewer_kind:'admin'}]),/Wacht op goedkeuring door admin/)
+ assert.match(group([{...own,shift_id:shift,status:'approved'}]),/De werkregistratie wordt automatisch gestart/)
+ assert.match(group([]),/nog niet aangevraagd/)
+ assert.match(group([],{shifts:[{...currentShift,confirmed_at:null}]}),/wacht op bevestiging/)
+ assert.match(group([],{shifts:[]}),/geen diensten toegewezen/)
+})
+
+test('My hours prioritizes a pending stop linked to this work session over same-event legacy requests',()=>{
+ const legacy={...pending,id:id(50),work_session_id:null,requested_at:'2026-12-05T05:40:00Z'}
+ const html=render([legacy,pending])
+ assert.match(html,/<time datetime="2026-12-05T05:30:00Z">/i)
+ assert.doesNotMatch(html,/<time datetime="2026-12-05T05:40:00Z">/i)
+ assert.match(render([legacy]),/<time datetime="2026-12-05T05:40:00Z">/i)
+ assert.match(render([{...legacy,shift_id:null}]),/Stopuren aangevraagd/)
+})
+
+test('My hours does not treat another shift or event as a pending stop for the current session',()=>{
+ const wrongShift={...pending,id:id(51),work_session_id:null,shift_id:id(52)}
+ const wrongEvent={...pending,id:id(53),event_id:otherEvent}
+ const html=render([wrongShift,wrongEvent])
+ assert.match(html,/STOPUREN AANVRAGEN/)
+ assert.doesNotMatch(html,/Stopuren aangevraagd/)
+})

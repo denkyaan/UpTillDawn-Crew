@@ -121,7 +121,10 @@ export default async function InvoiceDetails({params,adminTool=false}:{params:Pr
  const reconciliation=invoiceCents!==null&&paidCents!==null&&creditCents!==null&&Number.isSafeInteger(paidCents+creditCents)?
   reconcileFinanceInvoice(invoiceCents,paidCents,creditCents,doc.status):null
  const finalBalance=reconciliation?reconciliation.outstandingCents/100:0
- const finalOverpayment=reconciliation?reconciliation.overpaymentCents/100:0
+ // Credit excess is a separate issue. The cash overpayment is limited to
+ // recorded cash paid above the unpaid amount left after credit notes.
+ const finalOverpayment=reconciliation&&invoiceCents!==null&&creditCents!==null&&paidCents!==null?
+  Math.max(0,paidCents-Math.max(0,invoiceCents-creditCents))/100:0
  const fullReconciliation=reconciliation!==null
  const statusIssue=invalidFinanceSettlementIssue(doc.status)
  const statusInvalid=statusIssue!==null&&Boolean(reconciliation?.issues.includes(statusIssue)||paymentOnly?.issues.includes(statusIssue))
@@ -130,7 +133,7 @@ export default async function InvoiceDetails({params,adminTool=false}:{params:Pr
   if(creditCents!==null&&invoiceCents!==null&&creditCents>invoiceCents)checks.push(labels.excessCredits)
   if(doc.gross_amount===null)checks.push(labels.missingTotal)
   if(doc.gross_amount!==null&&doc.gross_amount<0)checks.push(labels.negative)
-  if(fullReconciliation&&invoiceCents!==null&&invoiceCents>0&&finalOverpayment>0)checks.push(labels.excessAfterCredits)
+  if(fullReconciliation&&finalOverpayment>0)checks.push(labels.excessAfterCredits)
   else if(creditCents===null&&overpaid!==null&&overpaid>0)checks.push(labels.excess)
   if(reconciliation?.issues.includes('settled_but_not_marked_paid'))checks.push(labels.fullySettled)
   if(statusInvalid)checks.push(invalidSettlementCopy)

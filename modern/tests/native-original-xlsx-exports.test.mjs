@@ -962,3 +962,36 @@ for(const [label,sellerNames,expected] of [
   assert.match(sheet,/<c r="I2" s="1"><v>5<\/v>/)
  })
 }
+
+for(const accepted of [true,false]){
+ test('hours export '+(accepted?'uses the accepted transfer roster over an overlapping decline':'does not infer a role from a declined transfer roster'),async()=>{
+  const person='44444444-4444-4444-8444-444444444444'
+  const original='55555555-5555-4555-8555-555555555555',destination='66666666-6666-4666-8666-666666666666'
+  const time=hour=>'2026-11-20T'+hour+':00:00Z'
+  const scope={event_id:eventId,user_id:person,status:'scheduled'}
+  const work={id:'worked',...scope,shift_id:'direct',started_at:time(18),ended_at:time(22)}
+  const candidate={...scope,workplace_id:destination,scheduled_start:time(19),scheduled_end:time(22)}
+  const db=fakeDb({tables:{
+   events:[{id:eventId,name:'Fixture event',timezone:'Europe/Brussels'}],
+   workplaces:[{id:original,name:'Entrance'},{id:destination,name:'Merch'}],
+   work_sessions:[work],
+   workplace_transitions:[{id:'confirmed-move',work_session_id:work.id,to_workplace_id:destination,confirmed_at:time(20)}],
+   shifts:[
+    {...scope,id:'direct',workplace_id:original,scheduled_start:time(18),scheduled_end:time(22),role_name:'Entrance crew',response_status:'accepted'},
+    {...candidate,id:'unavailable',role_name:'Old declined role',response_status:'declined'},
+    ...(accepted?[{...candidate,id:'scheduled',role_name:'Verified merch crew',response_status:'accepted'}]:[]),
+   ]
+  }})
+  const response=await nativeWorkSessionsXlsx(db,person)
+  assert.equal(response.status,200)
+  assert.equal(db.calls.filter(call=>call==='upt_audit_export').length,1)
+  const sheet=parts(new Uint8Array(await response.arrayBuffer())).get('xl/worksheets/sheet1.xml').content
+  assert.match(sheet,/<c r="E2"[^>]*><is><t[^>]*>Entrance crew<\/t>/)
+  assert.match(sheet,/<c r="D3"[^>]*><is><t[^>]*>Merch<\/t>/)
+  assert.match(sheet,/<c r="L3"[^>]*><v>2<\/v>/,'the transferred hours still count even without a verified shift label')
+  assert.doesNotMatch(sheet,/Old declined role/)
+  if(accepted)assert.match(sheet,/<c r="E3"[^>]*><is><t[^>]*>Verified merch crew<\/t>/)
+  else for(const column of ["E","G","H"])
+   assert.ok(sheet.includes('<c r="'+column+'3" t="inlineStr"><is><t xml:space="preserve"></t>'))
+ })
+}

@@ -9,10 +9,13 @@ const bundle=(await build({
    "import {useEffect,useState} from 'react';import {createRoot} from 'react-dom/client';import Operations from './app/(app)/operations/operations-client';"+
    "const posts="+JSON.stringify(posts)+";const query=new URLSearchParams(location.search);document.documentElement.lang=query.get('locale');"+
    "window.fixtureWrites=[];const shift=(id,event_id,workplace_id)=>({id,event_id,workplace_id,scheduled_start:'2026-12-05T05:10:00Z',scheduled_end:'2026-12-05T06:10:00Z'});"+
+   "const stop=(id,work_session_id,shift_id,event_id,requested_at)=>({id,user_id:'staff',status:'pending',work_session_id,shift_id,event_id,requested_at});"+
+   "const oldStop=stop('legacy',null,'start','event','2026-12-05T05:40:00Z'),exactStop=stop('exact','work','start','event','2026-12-05T05:30:00Z');"+
+   "const stopRows=query.get('stop')==='exact'?[oldStop,exactStop]:query.get('stop')==='other'?[{...oldStop,shift_id:'other-bar'},{...exactStop,event_id:'other'}]:[];"+
    "const rows=[shift('start','event','bar'),shift('other-bar','event','bar'),shift('merch','event','merch'),shift('other-merch','event','merch'),shift('outside','other','outside')];"+
    "function Fixture(){const [post,setPost]=useState(query.get('unknown')?null:'bar');useEffect(()=>{window.confirmPost=setPost},[]);"+
    "return <Operations userId='staff' manager={false} personalWork={true} isAdmin={false} summaryAsOf={0} "+
-   "activeBreak={null} checkins={[]} checkouts={[]} shifts={rows} workplaces={posts} events={[{id:'event',name:'Fixture event'},{id:'other',name:'Outside event'}]} "+
+   "activeBreak={null} checkins={[]} checkouts={stopRows} shifts={rows} workplaces={posts} events={[{id:'event',name:'Fixture event'},{id:'other',name:'Outside event'}]} "+
    "liveSessions={[]} liveBreaks={[]} crewDirectory={[]} timeReviews={[]} operationalAlerts={[]} activeWorkplaceId={post} "+
    "activeSession={{id:'work',started_at:'2026-12-05T05:10:00Z',event_id:'event',shift_id:'start'}} summary={null}/>};"+
    "createRoot(document.querySelector('main')).render(<Fixture/>);"},
@@ -66,6 +69,14 @@ try{
    assert.equal(await transition.count(),0)
    assert.equal(await page.locator('[data-action=break-start]').isEnabled(),true)
    assert.equal(await page.getByRole('link',{name:'STOPUREN AANVRAGEN'}).count(),1)
+   await page.goto(base+'/?locale='+locale+'&stop=exact')
+   await page.getByText('Stopuren aangevraagd',{exact:true}).waitFor()
+   assert.equal(await page.locator('time[datetime="2026-12-05T05:30:00Z"]').count(),1)
+   assert.equal(await page.locator('time[datetime="2026-12-05T05:40:00Z"]').count(),0)
+   assert.equal(await page.getByRole('link',{name:'STOPUREN AANVRAGEN'}).count(),0)
+   await page.goto(base+'/?locale='+locale+'&stop=other')
+   await page.getByRole('link',{name:'STOPUREN AANVRAGEN'}).waitFor()
+   assert.equal(await page.getByText('Stopuren aangevraagd',{exact:true}).count(),0)
    console.log('PASS confirmed workplace transition and return with safe same-page unknown state',locale,mobile?'mobile':'desktop')
   }finally{await page.close()}
  }

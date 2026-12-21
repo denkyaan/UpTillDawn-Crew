@@ -37,8 +37,8 @@ export function parseGuestlistDelimited(text:string):string[][] {
 
 const guestlistFields={
  name:['name','naam','nom','nom complet','vollstandiger name'],
- artist:['artist','artiest','artiste','kunstler'],
- guest:['guest','gast','invite','invitee'],
+ artist:['artist','artists','artiest','artiesten','artiste','artistes','kunstler','kunstlerinnen'],
+ guest:['guest','guests','gast','gasten','gaste','invite','invitee','invites','invitees'],
  type:['type','soort','category','categorie','kategorie','typ','art'],
  spots:['spots','guest spots','guest_spots','plaatsen','aantal','qty','quantity',
   'places','nombre de places','anzahl','platze','anzahl der platze'],

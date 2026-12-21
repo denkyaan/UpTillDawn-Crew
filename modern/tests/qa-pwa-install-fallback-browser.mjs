@@ -78,6 +78,15 @@ async function run(lang,mode){
    await page.evaluate(()=>window.dispatchEvent(new Event('appinstalled')))
    await dialog.waitFor({state:'hidden',timeout:3000})
    assert.equal(await page.evaluate(()=>window.proof.updates.length),1)
+   const dismissal=await page.evaluate(()=>localStorage.getItem('upt-pwa-install-dismissed'))
+   await page.evaluate(async()=>{
+    // Browsers may notify the still-open tab after the accepted prompt has
+    // already completed its fallback timer (or deliver the signal again).
+    window.dispatchEvent(new Event('appinstalled'))
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+   })
+   assert.equal(await page.evaluate(()=>window.proof.updates.length),1,'same installation must not update account twice')
+   assert.equal(await page.evaluate(()=>localStorage.getItem('upt-pwa-install-dismissed')),dismissal)
    await page.evaluate(async()=>{
     window.dispatchEvent(new Event('focus'))
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
@@ -85,6 +94,11 @@ async function run(lang,mode){
    assert.equal(await dialog.count(),0,'stale pending account metadata must not reopen an already completed installation')
    assert.equal(await page.evaluate(()=>localStorage.getItem('upt-pwa-install-prompt-pending')),null)
    assert.ok(await page.evaluate(()=>Number(localStorage.getItem('upt-pwa-install-dismissed'))>0))
+   await page.evaluate(()=>window.proof.queue())
+   await dialog.waitFor()
+   await dialog.locator('button.absolute').click()
+   await dialog.waitFor({state:'hidden',timeout:3000})
+   assert.equal(await page.evaluate(()=>window.proof.updates.length),2,'a fresh explicit request can settle once')
    await evidence?.finish(page)
    await page.reload()
    await page.waitForFunction(()=>window.proof)
@@ -184,6 +198,10 @@ async function run(lang,mode){
    await dialog.waitFor({state:'hidden',timeout:3500})
    assert.equal(await page.evaluate(()=>localStorage.getItem('upt-pwa-install-prompt-pending')),null)
    assert.equal(await page.evaluate(()=>window.proof.updates.length),mode==='accept'?1:0)
+   if(mode==='accept'){
+    await page.evaluate(()=>window.dispatchEvent(new Event('appinstalled')))
+    assert.equal(await page.evaluate(()=>window.proof.updates.length),1,'browser event after the accepted timer must not repeat the write')
+   }
   }
   assert.equal(await page.evaluate(()=>window.proof.calls),1)
   assert.deepEqual(await page.evaluate(()=>window.proof.errors),[])

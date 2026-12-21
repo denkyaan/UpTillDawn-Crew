@@ -1,4 +1,5 @@
 
+import {RosterReasonTextarea} from '@/components/crew/roster-reason-textarea'
 import {operationalClock} from '@/lib/events/operational-clock'
 import type { SupportedUiLocale } from '@/lib/locale-preferences'
 import {shiftPlanCopy} from '@/lib/crew/shift-plan-copy'
@@ -180,7 +181,7 @@ export function WorkplaceShiftPlanner({
              <summary className="cursor-pointer text-sm font-semibold">Ik kan deze dienst niet uitvoeren</summary>
              <ShiftRequestForm action={declineShift} locale={locale} planning className="mt-3 grid gap-2">
               <input type="hidden" name="shift_id" value={shift.id}/>
-              <textarea name="reason" required minLength={3} maxLength={500} placeholder="Reden van weigering" className="rounded-lg border bg-background p-3"/>
+              <RosterReasonTextarea locale={locale} max={500} placeholder="Reden van weigering" className="rounded-lg border bg-background p-3"/>
               <button className="rounded-lg border border-red-500/50 p-3 font-bold text-red-600">DIENST WEIGEREN</button>
              </ShiftRequestForm>
             </details>

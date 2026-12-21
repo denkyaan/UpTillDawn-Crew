@@ -43,7 +43,8 @@ test('invoice details and finance CSV both use shared reconciliation',()=>{
  assert.match(detail,/Number\.isSafeInteger\(paidCents\+creditCents\)/)
  assert.doesNotMatch(detail,/Math\.round\([^\n]*\*100\)\s*\/100/)
  assert.match(detail,/reconciliation\.outstandingCents\/100/)
- assert.match(detail,/reconciliation\.overpaymentCents\/100/)
+ assert.match(detail,/paymentOnly\.overpaymentCents\/100/)
+ assert.match(detail,/Math\.max\(0,paidCents-Math\.max\(0,invoiceCents-creditCents\)\)\/100/)
  assert.match(csv,/reconcileFinanceInvoice\(/)
 })
 

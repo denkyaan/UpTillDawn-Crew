@@ -41,3 +41,16 @@ test('missing scheduled start or end never synthesizes roster hours nor hides a 
  assert.equal(index.forSegment(segment),undefined)
  assert.equal(index.forSegment({...segment,workplaceId:null,start:Date.parse(raw('22'))}),undefined)
 })
+
+test('declined roster is retained as direct historical evidence but never inferred after transfer',()=>{
+ const direct={...shift,response_status:'declined'}
+ const refused={...shift,id:'declined',workplace_id:'merch',response_status:'declined'}
+ const active={...shift,id:'accepted',workplace_id:'merch',response_status:'accepted'}
+ const moved={...segment,workplaceId:'merch',start:Date.parse(raw('20'))}
+ const exact=workHoursExportShifts([session],[direct,refused,active])
+ assert.equal(exact.forSegment(segment),direct)
+ assert.equal(exact.forSegment(moved),active)
+ const declinedOnly=workHoursExportShifts([session],[direct,refused])
+ assert.equal(declinedOnly.forSegment(segment),direct)
+ assert.equal(declinedOnly.forSegment(moved),undefined)
+})

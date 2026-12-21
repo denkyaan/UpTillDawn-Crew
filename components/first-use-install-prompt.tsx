@@ -50,6 +50,7 @@ export function FirstUseInstallPrompt(){
   const [message,setMessage]=useState<InstallMessage>("")
   const attempt=useRef<AbortController|null>(null)
   const finishTimer=useRef<number|null>(null)
+  const completedFor=useRef<string|null>(null)
   const cancelAttempt=useCallback(()=>{
     attempt.current?.abort()
     attempt.current=null
@@ -91,17 +92,25 @@ export function FirstUseInstallPrompt(){
       setVisible(Boolean((localPending||accountPending)&&allowed))
     }
     const refreshVisiblePage=()=>{if(document.visibilityState==="visible")evaluate()}
+    const requestInstall=()=>{
+      completedFor.current=null
+      evaluate()
+    }
     const timer=window.setTimeout(evaluate,0)
     window.addEventListener("focus",refreshVisiblePage)
-    window.addEventListener(PWA_INSTALL_PROMPT_EVENT,evaluate)
+    window.addEventListener(PWA_INSTALL_PROMPT_EVENT,requestInstall)
     return()=>{
       window.clearTimeout(timer)
-      window.removeEventListener(PWA_INSTALL_PROMPT_EVENT,evaluate)
+      window.removeEventListener(PWA_INSTALL_PROMPT_EVENT,requestInstall)
       window.removeEventListener("focus",refreshVisiblePage)
     }
   },[loading,user])
 
   const finish=useCallback(()=>{
+    // The fallback timer and the browser can both report the same installation.
+    // Once settled, only an explicit new request may reopen it for this account.
+    if(completedFor.current===accountKey)return
+    completedFor.current=accountKey
     cancelAttempt()
     setBusyFor(null)
     setVisible(false)
@@ -110,7 +119,7 @@ export function FirstUseInstallPrompt(){
     // Remember completion locally while the account update is pending or unavailable.
     dismissPwaInstallPrompt()
     if(user)void createClient().auth.updateUser({data:{pwa_install_prompt_pending:false}}).catch(()=>{})
-  },[cancelAttempt,user])
+  },[accountKey,cancelAttempt,user])
 
   useEffect(()=>{
     window.addEventListener("appinstalled",finish)
@@ -164,15 +173,7 @@ export function FirstUseInstallPrompt(){
     }
   }
 
-  function dismiss(){
-    cancelAttempt()
-    setBusyFor(null)
-    dismissPwaInstallPrompt()
-    setVisible(false)
-    if(user)void createClient().auth.updateUser({data:{pwa_install_prompt_pending:false}}).catch(()=>{})
-  }
-
   return <Suspense fallback={null}>
-    <InstallPromptDialog locale={locale} message={message} busy={busy} confirm={()=>void confirm()} dismiss={dismiss}/>
+    <InstallPromptDialog locale={locale} message={message} busy={busy} confirm={()=>void confirm()} dismiss={finish}/>
   </Suspense>
 }

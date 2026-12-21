@@ -17,7 +17,8 @@ const fixtures={
  'next/navigation':'export const redirect=target=>{throw Error("redirect:"+target)}',
  'next/cache':'export const revalidatePath=path=>'+state+'.invalidations.push(path)',
  '@/lib/administration/access':'export const administrationAccess=async()=>'+state,
- '@/components/administration/inventory-bulk-receipt-form':'export const InventoryBulkReceiptForm=()=>"Bulk fixture action"',
+ '@/components/administration/inventory-bulk-receipt-form':`import {jsx} from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))};
+  export const InventoryBulkReceiptForm=({proposals})=>jsx('button',{'data-bulk-quantities':proposals.map(row=>row.quantity).join(','),children:'Bulk fixture action'})`,
  '@/components/administration/inventory-purchase-receipt-form':`import {jsx} from ${JSON.stringify(import.meta.resolve('react/jsx-runtime'))};
   export const InventoryPurchaseReceiptForm=({max,receiveAction})=>{${state}.actions.add(receiveAction);return jsx('button',{'data-max':max,children:'Single fixture action'})}`,
  '@/components/administration/inventory-receipt-focus':'export const InventoryReceiptFocus=()=>null',
@@ -47,8 +48,8 @@ function render(kind,fixture={},locale='nl'){
    from(table){
     const state={table};calls.push(state)
     return {
-     select(value){state.select=value;return this},eq(){return this},in(){return this},
-     not(){return this},order(){return this},limit(){return this},range(from,to){state.range=[from,to];return this},
+     select(value){state.select=value;return this},eq(){return this},in(column,values){state.match=[column,values];return this},
+     not(){return this},order(column){state.order=column;return this},limit(){return this},range(from,to){state.range=[from,to];return this},
      retry(value){state.retry=value;return this},
      abortSignal(signal){
       state.signal=signal
@@ -195,4 +196,39 @@ test('the Original manual form refreshes two inventory views only for a confirme
  await view.receive(form)
  assert.deepEqual(view.invalidations,['/portals/administration/modules/inventory','/admin/management/inventory'])
  assert.deepEqual(stockCalls,Array(2).fill({p_request:id(9),p_line:line.id,p_item:item.id,p_quantity:2}))
+})
+
+test('bulk purchases include later invoice lines and every confirmed receipt page before suggesting remaining units',async()=>{
+ const target={...line,id:lastLine.id,quantity:503}
+ const olderReceipts=Array.from({length:500},(_,index)=>({request_id:id(2000+index),line_id:target.id,quantity:1}))
+ const remainder={request_id:id(2600),line_id:target.id,quantity:2}
+ const history=({match:[key,ids],range:[from]})=>{
+  assert.equal(key,'line_id')
+  assert.ok(ids.length<=100)
+  if(!ids.includes(target.id))return ok([])
+  return from===0?{...ok(olderReceipts),count:501}:{...ok([remainder]),count:501}
+ }
+ for(const locale of ['nl','fr','en','de']){
+  const view=render('bulk',{admin_financial_lines:readPaged({...ok([target]),count:501}),
+   admin_inventory_receipts:history},locale)
+  const html=await view.result
+  assert.match(html,/Fixture INV-01/)
+  assert.match(html,/data-bulk-quantities="1">Bulk fixture action/)
+  assert.doesNotMatch(html,/role="alert"/)
+  const lines=view.calls.filter(call=>call.table==='admin_financial_lines')
+  assert.deepEqual(lines.map(call=>[call.order,call.range]),[['id',[0,499]],['id',[500,999]]])
+  const receiptCalls=view.calls.filter(call=>call.table==='admin_inventory_receipts')
+  assert.equal(receiptCalls.length,7)
+  assert.deepEqual(receiptCalls.at(-1).range,[500,999])
+  assert.ok(receiptCalls.every(call=>call.order==='request_id'&&call.signal===lines[0].signal&&call.retry===false))
+ }
+ const full=render('bulk',{admin_financial_lines:readPaged({...ok([target]),count:501}),
+  admin_inventory_receipts:call=>call.range[0]===500?{...ok([{...remainder,quantity:3}]),count:501}:history(call)},'en')
+ assert.doesNotMatch(await full.result,/Bulk fixture action/)
+ const incomplete=render('bulk',{admin_financial_lines:readPaged({...ok([target]),count:501}),
+  admin_inventory_receipts:call=>call.range[0]===500?{...ok([]),count:501}:history(call)},'en')
+ const warning=await incomplete.result
+ assert.match(warning,/role="alert"/)
+ assert.match(warning,/href=""/)
+ assert.doesNotMatch(warning,/Bulk fixture action/)
 })

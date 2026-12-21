@@ -25,6 +25,8 @@ const winter='2026-12-19T23:30:00Z',summer='2026-07-19T22:30:00Z'
 const pendingRow=(kind,user=staff)=>({id:kind+'-earlier-pending',event_id:two,user_id:user,workplace_id:workplace,status:'pending',
  requested_at:kind==='in'?winter:summer,reviewer_kind:'responsible',shift_id:ownShift,work_session_id:ownSession})
 const locales=['nl','en','fr','de']
+const linkedCheckinOnly=process.env.UPT_LINKED_CHECKIN_ONLY==='1'
+const linkedCheckinBefore=process.env.UPT_LINKED_CHECKIN_BEFORE==='1'
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
  const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
@@ -47,7 +49,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage='',checkApprovals=false,earlyReads=0
+    let role=linkedCheckinOnly?'staff':'admin', outage='',checkApprovals=false,earlyReads=0
     const changes=[],reviewReads=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -71,7 +73,7 @@ try{
       key==='responsible_assignments'?[{event_id:two,workplace_id:workplace}]:
       role==='staff'&&key==='shifts'?[{id:ownShift,user_id:actorId,event_id:two,workplace_id:workplace,status:'active',
        confirmed_at:events[1].start_at,scheduled_start:events[1].start_at,scheduled_end:events[1].end_at}]:
-      role==='staff'&&key==='work_sessions'?[{id:ownSession,user_id:actorId,event_id:two,shift_id:ownShift,started_at:winter,ended_at:null}]:
+      role==='staff'&&key==='work_sessions'&&!linkedCheckinOnly?[{id:ownSession,user_id:actorId,event_id:two,shift_id:ownShift,started_at:winter,ended_at:null}]:
       key==='upt_driver_dashboard'?[{...meta,driver_name:'Synthetic Driver',eta_at:summer,driving:true}]:
       key==='upt_operational_alerts'?[{...meta,id:'clock-alert-start',kind:'no-show'},{...meta,id:'clock-alert-stop',kind:'shift-overrun'}]:
       key==='upt_manager_live_sessions'?[{...meta,session_id:ownSession,started_at:winter,workplace_name:'Synthetic Live Desk'}]:
@@ -82,7 +84,10 @@ try{
       const own=role==='staff'
       const row=pendingRow(kind,own?actorId:staff)
       const userFilter=loc.searchParams.get('user_id')
-      json=!own&&userFilter==='eq.'+actorId?[]:[own&&kind==='in'?{...row,status:'approved'}:row]
+      json=linkedCheckinOnly&&own&&kind==='in'?[
+       {...row,id:'289d63a4-b4e3-42ab-ae40-5a3d8dffe1d1',shift_id:null,requested_at:events[1].start_at},
+       {...row,id:'c65e7351-d45f-4854-897f-2ad786861260',status:'rejected',notes:'Fixture shift correction'},
+      ]:!own&&userFilter==='eq.'+actorId?[]:[own&&kind==='in'?{...row,status:'approved'}:row]
      }
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
@@ -96,6 +101,22 @@ try{
      await time.waitFor()
      assert.equal(await time.getAttribute('datetime'),instant)
      assert.match(await time.innerText(),new RegExp('20[./-]'+month+'.*00:30:00'))
+    }
+    if(linkedCheckinOnly){
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     const shift=page.locator('article').filter({hasText:'Fixture post B'})
+     await shift.waitFor()
+     if(linkedCheckinBefore){
+      assert.equal(await shift.getByText('Fixture shift correction',{exact:false}).count(),0)
+      assert.equal(await shift.locator('a[href="/qr"]').count(),0)
+     }else{
+      await shift.getByText('Fixture shift correction',{exact:false}).waitFor()
+      assert.equal(await shift.locator('a[href="/qr"]').count(),1)
+     }
+     assert.equal(page.url(),target)
+     assert.deepEqual(changes,[])
+     console.log(linkedCheckinBefore?'REPRO exact check-in masked by legacy':'PASS exact check-in visible with QR recovery',locale,mobile?'mobile':'desktop')
+     return
     }
     for(const [path,actorRole] of [[target,'admin'],[office,'admin'],[target,'responsible_lead'],[target,'staff']]){
      role=actorRole

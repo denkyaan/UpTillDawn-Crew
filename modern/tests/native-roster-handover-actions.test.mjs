@@ -641,3 +641,36 @@ for(const [name,fields,rpc,args,receiptKey] of [
   }
  })
 }
+
+test('Worker never submits a short decline reason or truncates either roster response',async()=>{
+ for(const [name,fields] of [
+  ['declineShift',{shift_id:shift,reason:' No '}],
+  ['declineShift',{shift_id:shift,reason:'🚲🚲'}],
+  ['declineShift',{shift_id:shift,reason:'x'.repeat(499)+'🚲 then no return transport'}],
+  ['setEventAvailability',{event_id:event,response:'cannot',setup_available:'no',breakdown_available:'no',reason:'x'.repeat(999)+'🚲 then no return transport'}],
+ ]){
+  const key=id(name),f=fixture()
+  const response=await nativeRosterActionResponse(post(key,fields),f.db,key)
+  assert.equal(response.status,422,name)
+  assert.deepEqual(f.calls.map(([rpc])=>rpc),['upt_current_profile'])
+  assert.equal((await response.json()).refresh,undefined)
+ }
+})
+
+test('Worker keeps supplementary characters at the PostgreSQL roster reason limits',async()=>{
+ const reason='x'.repeat(499)+'🚲'
+ const availability='x'.repeat(999)+'🚲'
+ for(const [name,fields,rpc,expected] of [
+  ['declineShift',{shift_id:shift,reason:' '+reason+' '},'upt_respond_shift',reason],
+  ['setEventAvailability',{event_id:event,response:'cannot',setup_available:'no',breakdown_available:'no',reason:availability},'upt_set_event_availability_with_reason',availability],
+  ['declineShift',{shift_id:shift,reason:' Bus '},'upt_respond_shift','Bus'],
+ ]){
+  const key=id(name),f=fixture()
+  const response=await nativeRosterActionResponse(post(key,fields),f.db,key)
+  assert.equal(response.status,200,name)
+  assert.equal((await response.json()).refresh,true)
+  assert.equal(f.calls.at(-1)[0],rpc)
+  assert.equal(f.calls.at(-1)[1].p_reason,expected)
+  assert.equal(f.calls.filter(([call])=>call===rpc).length,1)
+ }
+})

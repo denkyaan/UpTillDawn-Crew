@@ -41,6 +41,7 @@ const row=(identity,message)=>({id:identity,event_id:event,workplace_id:workplac
  status:'open',created_at:'2034-01-02T18:35:00Z',category:'safety',urgency:'normal'})
 const recent=row(id(5),'Synthetic recent report'),selected=row(older,'Synthetic older report')
 const complete=Array.from({length:500},(_,index)=>row(id(index+100),'Filler report'))
+const firstDossierSample=[recent,...complete.slice(0,99)]
 const reply=(data,count=null)=>({data,count,error:null})
 function render(hold){
  const pages=[]
@@ -60,7 +61,7 @@ function render(hold){
     },
     then(resolve,reject){
      const result=table==='events'?reply([{id:event,name:'Synthetic event'}]):
-      table==='incidents'?reply([recent],501):reply([])
+      table==='incidents'?reply(firstDossierSample,501):reply([])
      return Promise.resolve(result).then(resolve,reject)
     },
    }
@@ -124,7 +125,7 @@ function scenario({role='staff',locale='en',params={},officeHelp=false,promotion
    in(...args){filters.push(['in',...args]);return q},
    or(...args){filters.push(['or',...args]);return q},
    neq(...args){filters.push(['neq',...args]);return q},
-   limit(){return q},order(){return q},lte(){return q},gte(){return q},
+   limit(){return q},order(...args){filters.push(['order',...args]);return q},lte(){return q},gte(){return q},
    abortSignal(value){signal=value;return q},
    then(resolve,reject){
     assert.ok(signal instanceof AbortSignal)
@@ -256,4 +257,60 @@ test('responsible incident workspace retains known report context when its workp
  const fromDossier={role:'responsible_lead',params:{scope:'dossier',event}}
  assert.match(await scenario({...fromDossier,result:{responsible_assignments:unavailable}}).output,/data-incident-dossier-unavailable/)
  assert.match(await scenario(fromDossier).output,/data-incident-dossier="true"/)
+})
+
+test('event dossier confirms a complete first sample before calling it empty or capped',async()=>{
+ const reports=Array.from({length:100},(_,index)=>row(id(1000+index),'Verified dossier report '+index))
+ for(const locale of ['nl','fr','en','de']){
+  const options={role:'admin',locale,params:{scope:'dossier',event}}
+  for(const [sample,count] of [[[],1],[[ownReport],2],[reports.slice(0,99),101]]){
+   const {output}=scenario({...options,result:{incidents:reply(sample,count)}})
+   const html=await output
+   assert.match(html,/data-incident-dossier-unavailable/)
+   assert.match(html,/href=""/)
+   assert.doesNotMatch(html,/Geen help oproepen|Synthetic recent report|Verified dossier report/)
+  }
+  const exact=await scenario({...options,result:{incidents:reply(reports,100)}}).output
+  assert.match(exact,/data-incident-dossier="true"/)
+  assert.equal((exact.match(/<article\b/g)||[]).length,100)
+  const capped=await scenario({...options,result:{incidents:reply(reports,101)}}).output
+  assert.match(capped,/data-incident-dossier="true"/)
+  assert.match(capped,/role="status"/)
+  assert.equal((capped.match(/<article\b/g)||[]).length,100)
+ }
+})
+
+test('same-second focused incident reports retain backend microsecond timestamps and stable ties',async()=>{
+ const report=(identity,message,created_at)=>({...ownReport,id:id(identity),message,created_at})
+ const earlier=report(201,'Earlier radio report','2034-01-02T18:35:00.123101Z')
+ const later=report(202,'Latest bar report','2034-01-02T19:35:00.123902+01:00')
+ const tied=report(203,'Latest gate report','2034-01-02T18:35:00.123902Z')
+ for(const role of ['admin','responsible_lead']){
+  const view=scenario({role,params:{event,workplace},result:{incidents:reply([earlier,later,tied],3)}})
+  const html=await view.output
+  assert.ok(html.indexOf('Latest gate report')<html.indexOf('Latest bar report'))
+  assert.ok(html.indexOf('Latest bar report')<html.indexOf('Earlier radio report'))
+  const listRead=view.reads.find(read=>read.table==='incidents')
+  assert.deepEqual(listRead.filters.filter(([method])=>method==='order'),[
+   ['order','created_at',{ascending:false}],['order','id',{ascending:false}],
+  ])
+ }
+})
+
+test('opening a specific acknowledged report focuses it ahead of recently resolved work without changing its state',async()=>{
+ const olderAcknowledged={...ownReport,id:id(304),message:'Earlier acknowledged report',status:'acknowledged',
+  created_at:'2034-01-02T18:35:00Z',acknowledged_at:'2034-01-02T18:37:00Z'}
+ const freshResolved={...ownReport,id:id(305),message:'Newer completed report',status:'resolved',
+  created_at:'2034-01-02T18:40:00Z',acknowledged_at:'2034-01-02T18:41:00Z',resolved_at:'2034-01-02T18:42:00Z'}
+ for(const role of ['admin','responsible_lead']){
+  const options={role,result:{incidents:reply([freshResolved,olderAcknowledged],2)}}
+  const scoped=await scenario({...options,params:{event,workplace,user:actor,incident:olderAcknowledged.id}}).output
+  assert.ok(scoped.indexOf(olderAcknowledged.message)<scoped.indexOf(freshResolved.message))
+  assert.ok(scoped.includes('data-fixture-incident-focus="incident-'+olderAcknowledged.id+'"'))
+  assert.ok(scoped.includes('data-fixture-incident-control="'+olderAcknowledged.id+'" data-fixture-incident-resolved="false"'))
+  assert.ok(scoped.includes('data-fixture-incident-control="'+freshResolved.id+'" data-fixture-incident-resolved="true"'))
+  const plain=await scenario(options).output
+  assert.ok(plain.indexOf(freshResolved.message)<plain.indexOf(olderAcknowledged.message))
+  assert.doesNotMatch(plain,/data-fixture-incident-focus/)
+ }
 })

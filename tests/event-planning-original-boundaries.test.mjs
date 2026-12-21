@@ -59,7 +59,7 @@ function fixture(t,{imported=null,available=ok([{user_id:first},{user_id:second}
    if(name==='upt_current_profile')return Promise.resolve(ok([{approved:approval,role:'staff'}]))
    if(name==='upt_current_effective_role')return Promise.resolve(ok('staff'))
    if(name==='upt_admin_profiles')return plan(name)
-   assert.ok(['upt_assign_available_crew_shift','upt_cancel_shift','upt_reassign_shift','upt_respond_shift','upt_decide_shift_change'].includes(name),name)
+   assert.ok(['upt_assign_available_crew_shift','upt_cancel_shift','upt_reassign_shift','upt_respond_shift','upt_decide_shift_change','upt_set_event_availability_with_reason'].includes(name),name)
    return Promise.resolve(mutation(name,args))
   },
   from(table){
@@ -286,6 +286,29 @@ for(const [label,opts,error] of [
  const f=fixture(t,opts)
  await assert.rejects(api.addAvailableEventMembers(form({event_id:event,user_id:[first,second]})),error)
  assert.deepEqual(f.reads.map(([name])=>name).sort(),['event_availability','upt_admin_profiles'])
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.refresh,[])
+})
+
+
+test('Original roster responses preserve supplementary characters at the PostgreSQL limits',async t=>{
+ const f=fixture(t)
+ const availability={event_id:event,response:'cannot',setup_available:'no',breakdown_available:'yes'}
+ const fullAvailability='É'+ '🚲'.repeat(999)
+ const fullDecline='È'+ '🎧'.repeat(499)
+ assert.deepEqual(await api.setEventAvailability(form({...availability,reason:' '+fullAvailability+' '})),{saved:true})
+ await api.declineShift(form({shift_id:shift,reason:' '+fullDecline+' '}))
+ assert.deepEqual(f.writes.map(([rpc,args])=>[rpc,args.p_reason]),[
+  ['upt_set_event_availability_with_reason',fullAvailability],['upt_respond_shift',fullDecline],
+ ])
+})
+
+test('Original over-limit roster reasons and short decline reasons never write or refresh',async t=>{
+ const f=fixture(t)
+ const availability={event_id:event,response:'cannot',setup_available:'no',breakdown_available:'yes'}
+ await assert.rejects(api.setEventAvailability(form({...availability,reason:'É'.repeat(1001)})),/1.000 tekens/)
+ await assert.rejects(api.declineShift(form({shift_id:shift,reason:'É'.repeat(501)})),/500 tekens/)
+ await assert.rejects(api.declineShift(form({shift_id:shift,reason:'🚲🎧'})),/Geef een reden/)
  assert.deepEqual(f.writes,[])
  assert.deepEqual(f.refresh,[])
 })

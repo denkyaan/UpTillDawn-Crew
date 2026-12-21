@@ -142,10 +142,21 @@ export default function OperationsClient(p:Props){
   }catch{/* Keep the draft and the status check available after a failed read. */}
   finally{attendanceBusy.current=false;setBusy(false)}
  }
+ function checkinForShift(shift:Props['shifts'][number]){
+  const samePlace=(row:Props['checkins'][number])=>row.user_id===p.userId&&
+   row.event_id===shift.event_id&&row.workplace_id===shift.workplace_id
+  // A legacy request has no shift identity; it cannot override an exact match.
+  return p.checkins.find(row=>samePlace(row)&&row.shift_id===shift.id)??
+   p.checkins.find(row=>samePlace(row)&&row.shift_id===null)
+ }
  const activeWork=p.activeSession
- // Match the QR flow: only legacy requests without a work session use the event fallback.
- const pendingStop=activeWork?p.checkouts.find(row=>row.user_id===p.userId&&row.status==='pending'&&
-  (row.work_session_id===activeWork.id||(row.work_session_id===null&&row.event_id===activeWork.event_id))):null
+ const pendingStop=activeWork?(()=>{
+  const sameWork=(row:Props['checkouts'][number])=>row.user_id===p.userId&&row.status==='pending'&&row.event_id===activeWork.event_id
+  // Prefer confirmed session identity; only genuinely unlinked legacy rows can use the shift/event fallback.
+  return p.checkouts.find(row=>sameWork(row)&&row.work_session_id===activeWork.id)??
+   p.checkouts.find(row=>sameWork(row)&&row.work_session_id===null&&
+    (row.shift_id===null||row.shift_id===activeWork.shift_id))
+ })():null
  const transitionTargets=new Map<string,string>()
  if(activeWork&&p.activeWorkplaceId){
   for(const shift of p.shifts){
@@ -177,7 +188,7 @@ export default function OperationsClient(p:Props){
   ?<div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4"><p className="font-semibold">Stopuren aangevraagd</p><p className="mt-1 text-sm">Je teller blijft doorlopen. Bij goedkeuring wordt de stoptijd teruggezet naar <time dateTime={pendingStop.requested_at}>{operationalClock(pendingStop.requested_at,followupLocale)}</time>.</p></div>
   :<Link className="block w-full rounded-xl bg-red-700 p-4 text-center font-bold text-white" href="/qr">STOPUREN AANVRAGEN</Link>}
  </section>}
- {p.personalWork&&<section className="space-y-3"><h2 className="text-xl font-bold">Mijn diensten</h2>{!p.shifts.length&&<p>Er zijn geen diensten toegewezen binnen het huidige startvenster.</p>}{p.shifts.map(shift=>{const checkin=p.checkins.find(row=>row.user_id===p.userId&&(row.shift_id===shift.id||(row.shift_id===null&&row.event_id===shift.event_id&&row.workplace_id===shift.workplace_id)));return <article key={shift.id} className="space-y-3 rounded-2xl border p-4"><h3 className="font-bold">{p.events.find(e=>e.id===shift.event_id)?.name} · {p.workplaces.find(w=>w.id===shift.workplace_id)?.name}</h3><p>{operationalClock(shift.scheduled_start,followupLocale)} → {operationalClock(shift.scheduled_end,followupLocale)}</p><p>Shift: {shift.confirmed_at?'bevestigd':'wacht op bevestiging'}</p><p>Starturen: {checkin?nlStatus(checkin.status):'nog niet aangevraagd'}</p>
+ {p.personalWork&&<section className="space-y-3"><h2 className="text-xl font-bold">Mijn diensten</h2>{!p.shifts.length&&<p>Er zijn geen diensten toegewezen binnen het huidige startvenster.</p>}{p.shifts.map(shift=>{const checkin=checkinForShift(shift);return <article key={shift.id} className="space-y-3 rounded-2xl border p-4"><h3 className="font-bold">{p.events.find(e=>e.id===shift.event_id)?.name} · {p.workplaces.find(w=>w.id===shift.workplace_id)?.name}</h3><p>{operationalClock(shift.scheduled_start,followupLocale)} → {operationalClock(shift.scheduled_end,followupLocale)}</p><p>Shift: {shift.confirmed_at?'bevestigd':'wacht op bevestiging'}</p><p>Starturen: {checkin?nlStatus(checkin.status):'nog niet aangevraagd'}</p>
  {checkin?.status==='rejected'&&<p className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-sm">Afgewezen{checkin.notes?`: ${checkin.notes}`:''}. Dien bij je effectieve start opnieuw een aanvraag in.</p>}
  {checkin?.status==='pending'&&<p className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm">Wacht op goedkeuring door {checkin.reviewer_kind==='admin'?'admin':'de verantwoordelijke'}.</p>}
  {!p.activeSession&&(!checkin||checkin.status==='rejected')&&<Link className="block w-full rounded-xl bg-violet-600 p-4 text-center font-bold text-white" href="/qr">STARTUREN AANVRAGEN</Link>}
