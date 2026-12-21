@@ -47,6 +47,7 @@ try{
     window.stops=[]
     window.fixtureStream=id=>{
      const track=Object.assign(new EventTarget(),{readyState:'live',stop(){this.readyState='ended';window.stops.push(id)}})
+     window.fixtureTrack=track
      return {getTracks:()=>[track],getVideoTracks:()=>[track]}
     }
     Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia(){
@@ -103,7 +104,12 @@ try{
    await page.getByText(ready,{exact:true}).waitFor()
    assert.equal(await loading.isVisible(),false)
    assert.deepEqual(await page.evaluate(()=>window.stops),['timed out','cancelled'])
-   await tap(stop)
+   await page.evaluate(()=>{
+    window.fixtureTrack.readyState='ended'
+    window.fixtureTrack.dispatchEvent(new Event('ended'))
+   })
+   await page.getByRole('alert').getByText(unavailable,{exact:true}).waitFor({timeout:1800})
+   await start.waitFor()
    await page.waitForFunction(()=>window.stops.includes('live'))
 
    const uncaught=[]

@@ -42,6 +42,7 @@ export default function WeeztixScanner({eventId,workplaceId}:{
  const video=useRef<HTMLVideoElement>(null)
  const canvas=useRef<HTMLCanvasElement>(null)
  const stream=useRef<MediaStream|null>(null)
+ const detachCameraEnd=useRef<(()=>void)|null>(null)
  const cameraAttempt=useRef<AbortController|null>(null)
  const animation=useRef<number|null>(null)
  const decoder=useRef<QrReader|null>(null)
@@ -53,6 +54,7 @@ export default function WeeztixScanner({eventId,workplaceId}:{
  const stopCamera=useCallback(()=>{
   cameraAttempt.current?.abort();cameraAttempt.current=null
   if(animation.current!==null){cancelAnimationFrame(animation.current);animation.current=null}
+  detachCameraEnd.current?.();detachCameraEnd.current=null
   stream.current?.getTracks().forEach(track=>track.stop())
   stream.current=null
   if(video.current)video.current.srcObject=null
@@ -126,6 +128,14 @@ export default function WeeztixScanner({eventId,workplaceId}:{
     })
     if(signal.aborted){media.getTracks().forEach(track=>track.stop());return}
     stream.current=media
+    const tracks=media.getVideoTracks()
+    const onCameraEnded=()=>{
+     if(!mounted.current||stream.current!==media)return
+     stopCamera();setCameraError(true)
+    }
+    for(const track of tracks)track.addEventListener("ended",onCameraEnded)
+    detachCameraEnd.current=()=>{for(const track of tracks)track.removeEventListener("ended",onCameraEnded)}
+    if(!tracks.some(track=>track.readyState==="live"))throw Error("camera_ended")
     if(!video.current)throw Error("video_missing")
     video.current.srcObject=media
     await video.current.play()
