@@ -223,3 +223,22 @@ test('finance export preserves exact invoice aging cutoffs and distinguishes rec
  }
  assert.deepEqual(f.calls,[[docTable,0,499],[paymentTable,0,499]])
 })
+
+test('finance export rejects incomplete ledger rows before continuing or offering a download',async()=>{
+ for(const bad of [null,{...invoice,id:23},{...invoice,id:'  '}]){
+  const {db,calls}=database({docs:()=>result([bad])})
+  const response=await nativeFinanceExportResponse(db,signed)
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{error:'Financial documents unavailable'})
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.deepEqual(calls,[[docTable,0,499]])
+ }
+ for(const bad of [null,{...payment,id:'  '},{...payment,document_id:null},{...payment,document_id:' '} ]){
+  const {db,calls}=database({pay:()=>result([bad])})
+  const response=await nativeFinanceExportResponse(db,signed)
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{error:'Payments unavailable'})
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.deepEqual(calls,[[docTable,0,499],[paymentTable,0,499]])
+ }
+})

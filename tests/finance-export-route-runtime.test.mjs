@@ -278,3 +278,18 @@ test('Shared export aborts a pending delegated read without opening any ledger',
  assert.equal(signal.aborted,true)
  assert.deepEqual(calls,['upt_my_portal_assignments'])
 })
+
+test('Original export distinguishes absent accounts and unconfirmed Administration access without reading the ledger',async()=>{
+ for(const [actor,grants,status,message,expected] of [
+  [null,[],401,'Unauthorized',[]],
+  [{...user,approved:false},[goodGrant],403,'Forbidden',[]],
+  [{...user,account_blocked:true},[goodGrant],403,'Forbidden',[]],
+  [user,null,403,'Forbidden',['upt_my_portal_assignments']],
+  [user,[],403,'Forbidden',['upt_my_portal_assignments']],
+  [user,[{...goodGrant,revoked_at:'2026-04-04T10:00:00Z'}],403,'Forbidden',['upt_my_portal_assignments']],
+ ]){
+  const {res,calls}=await request('Next',{actor,grants})
+  await rejected(res,status,message)
+  assert.deepEqual(calls,expected)
+ }
+})
