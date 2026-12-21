@@ -31,6 +31,10 @@ test('manual next steps and pending-review copy are distinct and available in fo
   assert.ok(pending.open)
   assert.notEqual(checkIn.detail,checkOut.detail)
   assert.notEqual(pending.detail,checkOut.detail)
+  const unavailable=operationalAlertFollowup(locale,'out',false,true)
+  assert.notEqual(unavailable.detail,pending.detail)
+  assert.notEqual(unavailable.detail,checkOut.detail)
+  assert.equal(operationalAlertFollowup(locale,'in',false,true).detail,unavailable.detail)
  }
  assert.equal(operationalAlertPhase('understaffed'),null)
 })

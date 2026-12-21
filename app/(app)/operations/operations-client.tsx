@@ -76,11 +76,6 @@ export default function OperationsClient(p:Props){
   },60_000)
   return()=>window.clearInterval(timer)
  },[p.manager,router])
- useEffect(()=>{
-  if(!p.focusUserId&&!p.focusWorkplaceId&&!p.focusKind)return
-  const timer=window.setTimeout(()=>document.getElementById('operations-focus')?.scrollIntoView({behavior:'smooth',block:'center'}),120)
-  return()=>window.clearTimeout(timer)
- },[p.focusUserId,p.focusWorkplaceId,p.focusKind])
  useEffect(()=>{void saveOperationsSnapshot({
   version:1,
   userId:p.userId,
@@ -195,9 +190,9 @@ export default function OperationsClient(p:Props){
  {checkin?.status==='approved'&&!p.activeSession&&<p className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">Goedgekeurd. De werkregistratie wordt automatisch gestart.</p>}
  {transitionTargets.get(shift.workplace_id)===shift.id&&<button disabled={busy} className="w-full rounded-xl border p-4" onClick={()=>run(()=>work('transition',{session_id:p.activeSession!.id,workplace_id:shift.workplace_id}))}>NIEUWE WERKPLEK — OVERGANG BEVESTIGEN</button>}
  </article>})}</section>}
- {p.manager&&sortedAlerts.length>0&&<section data-operations-alerts className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4" role="alert">
+ {p.manager&&sortedAlerts.length>0&&<section id="operations-alerts" data-operations-alerts className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4" role="alert">
   <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-xl font-bold">Operationele waarschuwingen</h2><p className="text-sm text-muted-foreground">Live bezetting · start/stop-controle · pauzecontrole · no-show vanaf {noShowGraceMinutes()} min</p></div><span className="rounded-full border px-3 py-1 text-xs font-bold">{sortedAlerts.length} OPEN</span></div>
-  {sortedAlerts.map(alert=><OperationalAlertCard key={alert.id} workspace={p.workspace??'crew'} alert={alert} workplaces={p.workplaces} crewDirectory={p.crewDirectory} alertNow={alertNow} locale={followupLocale} approvalId={findOperationalAlertApproval(alert,approvals)?.id??null} focused={alert.user_id===p.focusUserId||alert.workplace_id===p.focusWorkplaceId||alert.kind===p.focusKind}/>)}
+  {sortedAlerts.map(alert=><OperationalAlertCard key={alert.id} workspace={p.workspace??'crew'} alert={alert} workplaces={p.workplaces} crewDirectory={p.crewDirectory} alertNow={alertNow} locale={followupLocale} approvalsUnavailable={p.pendingApprovalsUnavailable===true} approvalId={p.pendingApprovalsUnavailable?null:findOperationalAlertApproval(alert,approvals)?.id??null} focused={alert.user_id===p.focusUserId||alert.workplace_id===p.focusWorkplaceId||alert.kind===p.focusKind}/>)}
  </section>}
  {p.manager&&Boolean(p.driverDashboard?.length)&&<DriverBackstageDashboard rows={p.driverDashboard||[]}/>} 
  {p.manager&&p.liveSessions!==null&&<section data-operations-live-crew className="space-y-3 rounded-2xl border p-4"><div className="flex items-center justify-between gap-3"><h2 className="text-xl font-bold">Actuele personeelstatus</h2><span data-live-count className="text-sm text-muted-foreground">{p.liveSessions.length} actief</span></div>{!p.liveSessions.length&&<p data-live-empty className="text-muted-foreground">Momenteel is er geen zichtbaar personeel aan het werk.</p>}{p.liveSessions.map(ws=>{const crew=p.crewDirectory.find(m=>m.id===ws.user_id);const onBreak=p.liveBreaks?.some(b=>b.work_session_id===ws.session_id&&!b.ended_at);return <article key={ws.session_id} className="rounded-xl border p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-bold">{crew?.full_name||'Personeelslid'}</p><p className="text-sm text-muted-foreground">{ws.workplace_name||'Werkplek'} · gestart <time dateTime={ws.started_at}>{operationalClock(ws.started_at,followupLocale)}</time></p>{crew?.phone_number&&<a className="text-sm underline" href={`tel:${crew.phone_number}`}>{crew.phone_number}</a>}</div>{onBreak!==undefined&&<span data-live-activity={onBreak?'break':'work'} className={`rounded-full px-3 py-1 text-xs font-bold ${onBreak?'bg-amber-500/20 text-amber-300':'bg-emerald-500/20 text-emerald-300'}`}>{onBreak?'PAUZE':'AAN HET WERK'}</span>}</div></article>})}</section>}
@@ -213,7 +208,7 @@ const overtimeClockCopy={
  de:{end:'Geplantes Ende',past:'Min. überschritten',noRequest:'ohne Endzeitanfrage'},
 } as const
 
-function OperationalAlertCard({workspace,alert,workplaces,crewDirectory,alertNow,locale,approvalId,focused=false}:{workspace:OperationsWorkspaceKind;alert:OperationalAlert;workplaces:Tables<'workplaces'>[];crewDirectory:CrewMember[];alertNow:number;locale:SupportedUiLocale;approvalId:string|null;focused?:boolean}){
+function OperationalAlertCard({workspace,alert,workplaces,crewDirectory,alertNow,locale,approvalId,approvalsUnavailable,focused=false}:{workspace:OperationsWorkspaceKind;alert:OperationalAlert;workplaces:Tables<'workplaces'>[];crewDirectory:CrewMember[];alertNow:number;locale:SupportedUiLocale;approvalId:string|null;approvalsUnavailable:boolean;focused?:boolean}){
  const workplace=workplaces.find(item=>item.id===alert.workplace_id)
  if(alert.kind==='understaffed')return <article data-focus-match={focused?'true':'false'} className={'rounded-xl border border-amber-500/50 bg-amber-500/5 p-4 '+(focused?'ring-1 ring-violet-500/40':'')}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-bold">{workplace?.name||'Werkplek'}</p><p className="text-sm text-muted-foreground">Actieve bezetting: {alert.active_staff??0}/{alert.minimum_staff??0} · minimum niet gehaald</p></div><span className="rounded-full bg-amber-500/20 px-3 py-1 text-xs font-black text-amber-600">ONDERBEZET</span></div></article>
 
@@ -235,7 +230,7 @@ function OperationalAlertCard({workspace,alert,workplaces,crewDirectory,alertNow
 
  const crew=crewDirectory.find(member=>member.id===alert.user_id)
  const phase=operationalAlertPhase(alert.kind)
- const followup=phase?operationalAlertFollowup(locale,phase,Boolean(approvalId)):null
+ const followup=phase?operationalAlertFollowup(locale,phase,Boolean(approvalId),approvalsUnavailable):null
  const next=followup&&<p className="mt-2 text-sm text-muted-foreground">{followup.detail}{approvalId&&<> <a href={'#operations-approval-'+approvalId} className="font-semibold text-violet-400 underline">{followup.open}</a></>}</p>
 
  if(alert.kind==='shift-overrun'||alert.kind==='missing-checkout'||alert.kind==='long-break'){
@@ -244,7 +239,7 @@ function OperationalAlertCard({workspace,alert,workplaces,crewDirectory,alertNow
   const label=alert.kind==='shift-overrun'?'UITLOOP':alert.kind==='missing-checkout'?'STOPUREN ONTBREKEN':'LANGE PAUZE'
   const detail=alert.kind==='long-break'
    ? `Pauze gebruikt: ${alert.observed_minutes??0} min · waarschuwingsgrens ${alert.threshold_minutes??70} min`
-   : <span data-no-translate>{clockCopy.end} <time dateTime={alert.planned_end}>{operationalClock(alert.planned_end,locale)}</time> · {alert.observed_minutes??0} {clockCopy.past}{approvalId?'':' '+clockCopy.noRequest}</span>
+   : <span data-no-translate>{clockCopy.end} <time dateTime={alert.planned_end}>{operationalClock(alert.planned_end,locale)}</time> · {alert.observed_minutes??0} {clockCopy.past}{approvalId||approvalsUnavailable?'':' '+clockCopy.noRequest}</span>
   return <article data-focus-match={focused?'true':'false'} className={`rounded-xl border p-4 ${severe?'border-red-500/50 bg-red-500/5':'border-amber-500/50 bg-amber-500/5'} ${focused?'ring-1 ring-violet-500/40':''}`}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-bold">{crew?.full_name||'Personeelslid'} · {workplace?.name||'Werkplek'}</p><p className="text-sm text-muted-foreground">{detail}</p>{next}{crew?.phone_number&&<a className="text-sm underline" href={`tel:${crew.phone_number}`}>{crew.phone_number}</a>}</div><span className={`rounded-full px-3 py-1 text-xs font-black ${severe?'bg-red-500/20 text-red-600':'bg-amber-500/20 text-amber-600'}`}>{label}</span></div></article>
  }
 

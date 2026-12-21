@@ -141,7 +141,7 @@ test("EventPay import freshness respects signed report scope; no extra or live p
  assert.equal(r.status,200)
  assert.deepEqual((await r.json()).eventPayRecordedCoverage,[{
   eventId:event,count:1,lastTransactionAt:"2026-11-22T11:00:00.000Z",
-  lastRecordedAt:"2026-11-23T12:34:56.123Z"
+  lastRecordedAt:"2026-11-23T12:34:56.123456Z"
  }])
  assert.equal(f.calls.filter(x=>x[0]==="from").length,1)
  assert.match(f.calls.find(x=>x[1]==="select")[2],/imported_at$/)
@@ -433,4 +433,25 @@ test('a known first integration mapping page cannot be shown as complete when th
  const refreshed=await administrationReportResponse(dbFixture({mappingsResult:rows}).db,"provider-mappings",origin)
  assert.equal(refreshed.status,200)
  assert.deepEqual(await refreshed.json(),{mappings:rows,canActivate:true})
+})
+
+test('EventPay snapshots preserve the latest transaction and import as distinct exact instants',async()=>{
+ const transaction=(index,occurred_at,imported_at)=>({...payments[0],provider:'eventpay',category:'bar',
+  id:'aaaabbbb-cccc-dddd-eeee-'+String(index).padStart(12,'0'),
+  transaction_id:'fixture-'+index,sale_reference:'receipt-'+index,occurred_at,imported_at})
+ const rows=[
+  transaction(51,'2026-11-25T10:00:00.123001+00:00','2026-11-25T12:15:00.500+01:00'),
+  transaction(50,'2026-11-25T11:00:00.123+01:00','2026-11-25T11:15:00.500001Z'),
+  transaction(49,'2026-11-25T10:00:00.123Z','2026-11-25T11:15:00.500002Z'),
+ ]
+ // The first item here is the latest transaction, but the latest import is
+ // the last item: import order and transaction occurrence are independent.
+ const f=dbFixture({paymentsResult:rows})
+ const response=await administrationReportResponse(f.db,'provider-transactions',origin)
+ assert.equal(response.status,200,await response.clone().text())
+ const report=await response.json()
+ assert.deepEqual(report.eventPayRecordedCoverage,[{eventId:event,count:3,
+  lastTransactionAt:'2026-11-25T10:00:00.123001Z',lastRecordedAt:'2026-11-25T11:15:00.500002Z'}])
+ assert.equal(report.report.acceptedCount,3)
+ assert.deepEqual(f.calls.filter(call=>call[0]==='from'),[['from','admin_provider_transactions']])
 })

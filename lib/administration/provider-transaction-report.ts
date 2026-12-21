@@ -1,4 +1,4 @@
-import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
+import {comparePostgresJsonTimestamps,postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 import {buildSalesReconciliationReport} from './sales-reconciliation-report.ts'
 import type {ExternalPayment} from './sales-channel-reconciliation.ts'
 
@@ -62,7 +62,14 @@ export type RecordedEventPayCoverage={
 }
 function recordedTimestamp(value:unknown){
  const timestamp=postgresJsonTimestamp(value)
- return timestamp?new Date(timestamp.instant).toISOString():null
+ if(!timestamp)return null
+ const iso=new Date(timestamp.instant).toISOString()
+ return timestamp.subMillisecond?iso.slice(0,-1)+String(timestamp.subMillisecond).padStart(3,'0')+'Z':iso
+}
+function latestRecordedTimestamp(previous:string|null|undefined,next:string|null){
+ if(!previous||!next)return previous??next
+ const order=comparePostgresJsonTimestamps(previous,next)
+ return order!==null&&order>0?previous:next
 }
 export function eventPayRecordedCoverage(rows:readonly StoredProviderTransaction[]):RecordedEventPayCoverage[]{
  const byEvent=new Map<string,RecordedEventPayCoverage>()
@@ -75,8 +82,8 @@ export function eventPayRecordedCoverage(rows:readonly StoredProviderTransaction
   const recorded=recordedTimestamp(row.imported_at)
   if(!recorded)incomplete.add(eventId)
   const existing=byEvent.get(eventId)
-  const lastTransactionAt=existing&&existing.lastTransactionAt>at?existing.lastTransactionAt:at
-  const lastRecordedAt=existing?.lastRecordedAt&&(!recorded||existing.lastRecordedAt>recorded)?existing.lastRecordedAt:recorded
+  const lastTransactionAt=latestRecordedTimestamp(existing?.lastTransactionAt,at)??at
+  const lastRecordedAt=latestRecordedTimestamp(existing?.lastRecordedAt,recorded)
   byEvent.set(eventId,{eventId,count:(existing?.count??0)+1,lastTransactionAt,lastRecordedAt})
  }
  return [...byEvent.values()].map(row=>incomplete.has(row.eventId)?{...row,lastRecordedAt:null}:row)

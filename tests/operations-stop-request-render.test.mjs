@@ -140,3 +140,22 @@ test('My hours does not treat another shift or event as a pending stop for the c
  assert.match(html,/STOPUREN AANVRAGEN/)
  assert.doesNotMatch(html,/Stopuren aangevraagd/)
 })
+
+test('An unavailable approvals list does not tell managers to request a second checkout',()=>{
+ const workplace=id(54)
+ const alert={id:id(55),kind:'missing-checkout',user_id:actor,event_id:event,workplace_id:workplace,shift_id:shift,
+  planned_start:'2026-12-05T05:10:00Z',planned_end:'2026-12-05T05:25:00Z',observed_minutes:5}
+ const request={...pending,id:id(56),user_id:otherActor,workplace_id:workplace}
+ const options={userId:otherActor,personalWork:false,manager:true,operationalAlerts:[alert],activeSession:null}
+ const uncertain=render([{...request,user_id:actor}],{...options,pendingApprovalsUnavailable:true})
+ assert.match(uncertain,/De aanvraagstatus is niet beschikbaar/)
+ assert.match(uncertain,/<section id="operations-alerts" data-operations-alerts="true"/)
+ assert.doesNotMatch(uncertain,/zonder stopaanvraag|Vraag zo nodig|#operations-approval-/)
+ const noRequest=render([],{...options,pendingApprovalsUnavailable:false})
+ assert.match(noRequest,/zonder stopaanvraag/)
+ assert.match(noRequest,/Vraag zo nodig/)
+ const confirmed=render([{...request,user_id:actor}],{...options,pendingApprovalsUnavailable:false})
+ assert.match(confirmed,new RegExp('href="#operations-approval-'+request.id+'"'))
+ assert.match(confirmed,new RegExp('id="operations-approval-'+request.id+'"'))
+ assert.doesNotMatch(confirmed,/zonder stopaanvraag/)
+})

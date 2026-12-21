@@ -12,14 +12,20 @@ const shared=new URL('app/(app)/portals/administration/modules/[slug]/page.tsx',
 const officeDocs=new URL('app/(app)/portals/administration/modules/documents/page.tsx',root).href
 const officeInventory=new URL('app/(app)/portals/administration/modules/inventory/page.tsx',root).href
 const officeAutomations=new URL('app/(app)/portals/administration/modules/automations/page.tsx',root).href
+const officeEventModules=Object.fromEntries(['marketing','permits','ticketing'].map(name=>['office-'+name,new URL('app/(app)/portals/administration/modules/'+name+'/page.tsx',root).href]))
 const choiceRetry=new URL('components/administration/event-choice-read-failure.tsx',root).href
-const observed=new Set([shared,officeDocs,officeInventory,officeAutomations,choiceRetry,...Object.values(wrappers)])
+const observed=new Set([shared,officeDocs,officeInventory,officeAutomations,choiceRetry,...Object.values(wrappers),...Object.values(officeEventModules)])
 const state='globalThis[Symbol.for("upt.admin.module.entry.fixture")]'
 const slot=Symbol.for('upt.admin.module.entry.fixture')
 const react=JSON.stringify(import.meta.resolve('react/jsx-runtime'))
 const standIn=(component,markup)=>'import {jsx} from '+react+';export function '+component+'(props){'+markup+'}'
 const defaultStandIn=(name,markup)=>standIn(name,markup)+';export default '+name
+const ticketStandIn=(name,kind)=>defaultStandIn(name,'return jsx("output",{'+JSON.stringify('data-ticket-'+kind)+':props.events.map(row=>row.id).join("|")})')
 const mocks={
+ '@/components/administration/provider-mapping-manager':ticketStandIn('ProviderMappingManager','map'),
+ '@/components/administration/ticket-import-preview':ticketStandIn('TicketImportPreview','import'),
+ '@/components/administration/mapped-ticket-import-preview':ticketStandIn('MappedTicketImportPreview','mapped-import'),
+ '@/components/administration/ticket-sales-overview':ticketStandIn('TicketSalesOverview','sales'),
  'next/link':'import {jsx} from '+react+';export default ({prefetch,...props})=>jsx("a",props)',
  'next/navigation':'export function redirect(path){throw Error("REDIRECT:"+path)};export function notFound(){throw Error("NOT_FOUND")}',
  'next/cache':'export function revalidatePath(){throw Error("no writes")}',
@@ -76,7 +82,7 @@ const hook=registerHooks({
 })
 const pages={}
 try{
- for(const [name,url] of Object.entries({...wrappers,officeDocs,officeInventory,officeAutomations}))pages[name]=await import(url)
+ for(const [name,url] of Object.entries({...wrappers,...officeEventModules,officeDocs,officeInventory,officeAutomations}))pages[name]=await import(url)
 }finally{hook.deregister()}
 
 const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
@@ -434,5 +440,61 @@ test('payroll event export keeps exact 100-row navigation in the Admin portal',a
   assert.match(unavailable.html,/role="alert"/)
   assert.match(unavailable.html,/href=""/)
   assert.doesNotMatch(unavailable.html,/\?page=1/)
+ }
+})
+
+test('Marketing and permits distinguish unavailable event summaries from confirmed empty and loaded results',async()=>{
+ const labels={
+  nl:['Evenementen konden niet worden geladen.','Geen evenementen gevonden.'],
+  fr:['Impossible de charger les événements.','Aucun événement.'],
+  en:['Unable to load events.','No events found.'],
+  de:['Veranstaltungen konnten nicht geladen werden.','Keine Veranstaltungen gefunden.'],
+ }
+ for(const moduleName of ['marketing','permits'])for(const name of [moduleName,'office-'+moduleName]){
+  const summary=receipt=>({events:filters=>filters.some(([m,,columns])=>m==='select'&&columns?.count==='exact')?ack([eventRow]):receipt})
+  for(const [locale,[unavailable,empty]] of Object.entries(labels)){
+   for(const receipt of [failed,{data:null,error:null},{data:[]},ack([{...eventRow,name:' '}]),ack([eventRow,eventRow])]){
+    const {html}=await render(name,locale,{},summary(receipt))
+    assert.ok(html.includes(unavailable),name+' reports unconfirmed event summary')
+    assert.match(html,/href=""/)
+    assert.ok(!html.includes(empty))
+   }
+   const noEvents=await render(name,locale,{},summary(ack([])))
+   assert.ok(noEvents.html.includes(empty))
+   assert.doesNotMatch(noEvents.html,/href=""/)
+   const loaded=await render(name,locale,{},summary(ack([eventRow])))
+   assert.match(loaded.html,/Fixture event/)
+   assert.ok(!loaded.html.includes(empty))
+   const exactRead=loaded.reads.find(read=>read.key==='events'&&read.filters.find(([m,,columns])=>m==='select'&&columns?.count==='exact')===undefined)
+   assert.ok(exactRead.signal instanceof AbortSignal)
+   assert.deepEqual(exactRead.filters.filter(([method])=>method==='order').at(-1),['order','id'])
+  }
+ }
+})
+
+test('ticketing keeps its independent sales read but never enables pickers from an invalid event catalog',async()=>{
+ const events=Array.from({length:501},(_,index)=>({...eventRow,id:id(3000+index),name:'Configured event '+(index+1)}))
+ for(const name of ['ticketing','office-ticketing'])for(const locale of ['nl','en','fr','de']){
+  for(const receipt of [failed,{data:[],count:0},ack([{...eventRow,name:' '}]),ack([{...eventRow,status:null}]),
+   ack([{...eventRow,id:'unconfirmed'}]),ack([eventRow],2)]){
+   const unavailable=await render(name,locale,{},{events:receipt})
+   assert.match(unavailable.html,/href=""/)
+   assert.match(unavailable.html,/data-ticket-sales=""/)
+   assert.doesNotMatch(unavailable.html,/data-ticket-(?:map|import|mapped-import)=/)
+  }
+  const noEvents=await render(name,locale,{},{events:ack([])})
+  assert.doesNotMatch(noEvents.html,/href=""/)
+  for(const kind of ['map','import','mapped-import','sales'])assert.ok(noEvents.html.includes('data-ticket-'+kind+'=""'))
+  const sources={events:filters=>{
+   const [,from,to]=filters.find(([method])=>method==='range')
+   return ack(events.slice(from,to+1),501)
+  }}
+  const valid=await render(name,locale,{},sources)
+  assert.deepEqual(valid.reads.filter(read=>read.key==='events').map(read=>read.filters.find(([method])=>method==='range')),[['range',0,499],['range',500,999]])
+  for(const kind of ['map','import','mapped-import','sales']){
+   assert.match(valid.html,new RegExp('data-ticket-'+kind+'="[^"]*'+events.at(-1).id+'"'))
+  }
+  assert.match(valid.html,/Configured event 50</)
+  assert.doesNotMatch(valid.html,/Configured event 51</)
  }
 })

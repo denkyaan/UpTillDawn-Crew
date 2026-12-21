@@ -152,6 +152,23 @@ function moduleHeading(title:string,intro:string,locale:keyof typeof ui,adminToo
  </>
 }
 
+const eventSummarySampleSize=50
+type EventSummaryRow={id:string;name:string;status:string}
+function eventSummaryIdentity(row:EventSummaryRow|null|undefined){
+ return typeof row?.name==="string"&&row.name.trim()&&typeof row.status==="string"&&row.status.trim()
+  ?eventArtistId(row.id):null
+}
+function confirmedEventSummary<T extends EventSummaryRow>(result:{data:T[]|null;error:unknown}|null){
+ if(result?.error!==null||!Array.isArray(result.data)||result.data.length>eventSummarySampleSize)return null
+ const identities=new Set<string>()
+ for(const row of result.data){
+  const id=eventSummaryIdentity(row)
+  if(!id||identities.has(id))return null
+  identities.add(id)
+ }
+ return result.data
+}
+
 const payrollPageSize=100
 const payrollMaxPage=10000
 const payrollPageCopy={
@@ -328,14 +345,17 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const counterpartyRows=slug==="sponsors"?await withRequestDeadline(3500,signal=>supabase.from("admin_counterparties").select("id,name,kind")
   .order("name").order("id").range(relationshipOffset,relationshipOffset+relationshipPageSize).retry(false).abortSignal(signal)).catch(()=>null):null
  const movementRequest=slug==="logistics"?withRequestDeadline(3500,signal=>supabase.from("inventory_movements").select("id").order("created_at",{ascending:false}).order("id",{ascending:false}).limit(movementSampleSize).retry(false).abortSignal(signal)).catch(()=>null):null
- const permitEventRequest=slug==="permits"?withRequestDeadline(3500,signal=>supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
+ const summaryEventRequest=slug==="permits"||slug==="marketing"?withRequestDeadline(3500,signal=>supabase.from("events")
+  .select("id,name,status,start_at").order("start_at",{ascending:false,nullsFirst:false}).order("id").limit(eventSummarySampleSize).retry(false).abortSignal(signal)).catch(()=>null):null
  const taskRequest=slug==="tasks"?withRequestDeadline(3500,signal=>supabase.from("tasks").select("id,title,status").order("id",{ascending:false}).limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
  const ticketEvents=slug==="ticketing"
-  ?await withRequestDeadline(4_500,signal=>readCompleteRowPages((from,to)=>supabase.from("events").select("id,name,status,start_at",{count:"exact"})
-   .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal),
-   event=>event?.id,"ticket_event_catalogue_unavailable",signal)).catch(()=>null)
+  ?await withRequestDeadline(4_500,signal=>readCompleteRowPages(async(from,to)=>{
+   const page=await supabase.from("events").select("id,name,status,start_at",{count:"exact"})
+    .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal)
+   if(page.error!==null)throw Error("ticket_event_catalogue_unavailable")
+   return page
+  },eventSummaryIdentity,"ticket_event_catalogue_unavailable",signal)).catch(()=>null)
   :null
- const marketingEventRows=slug==="marketing"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const settingsAssignmentRows=slug==="settings"?await supabase.from("portal_role_assignments").select("id,user_id,approved,revoked_at").eq("portal","administration").order("created_at",{ascending:false}).order("id").limit(50):null
  const settingsUserIds=[...new Set((settingsAssignmentRows?.data??[]).map(row=>row.user_id))]
  const settingsNames=settingsUserIds.length
@@ -390,11 +410,10 @@ export default async function AdministrationModulePage({params,searchParams,admi
   ...(invoiceToFilter?{invoiceTo:invoiceToFilter}:{}),...(invoiceOverdueFilter?{invoiceOverdue:"1"}:{}),
   ...(invoiceSortFilter!=="due_asc"?{invoiceSort:invoiceSortFilter}:{}),invoicePage:String(page),
  })}`
- const [movementRows,permitEventRows,taskRows]=await Promise.all([movementRequest,permitEventRequest,taskRequest])
+ const [movementRows,summaryEventRead,taskRows]=await Promise.all([movementRequest,summaryEventRequest,taskRequest])
  const confirmedTaskRows=readAutomationTasks(taskRows)
  const movementCount=confirmedMovementCount(movementRows)
- const confirmedPermitEventRows=!permitEventRows?.error&&Array.isArray(permitEventRows?.data)&&permitEventRows.data.every(item=>item&&typeof item.id==="string"&&typeof item.name==="string"&&typeof item.status==="string")?permitEventRows.data:null
- const summaryEventRows=slug==="permits"?confirmedPermitEventRows:marketingEventRows?.error?null:marketingEventRows?.data??[]
+ const summaryEventRows=confirmedEventSummary(summaryEventRead)
  const summaryReadAlert=(message:string)=><div className="mt-3 space-y-2" data-no-translate data-qa-control="work-queue-summary-retry"><p role="alert" className="text-sm text-muted-foreground">{message}</p><a href="" className="font-semibold">{readRetryLabel}</a></div>
  const eventColumns='id,name,status,start_at,end_at,venue,address,latitude,longitude,created_by'
  const eventReadFailure={data:null,error:true} as const
