@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs'
 import ts from 'typescript'
 
 const source=new URL('../src/screens/operations.tsx',import.meta.url).href
+const exporter=new URL('../src/components/local-csv-export.tsx',import.meta.url).href
 const slot=Symbol.for('upt.operations.inventory.export')
 const state='globalThis[Symbol.for("upt.operations.inventory.export")]'
 const aliases={
@@ -19,8 +20,11 @@ const aliases={
  '../lib/export-csv':'export const downloadCsv=(...args)=>'+state+'.download(...args)',
 }
 const hooks={
- resolve(id,context,next){return context.parentURL===source&&Object.hasOwn(aliases,id)?{url:'data:text/javascript,'+encodeURIComponent(aliases[id]),shortCircuit:true}:next(id,context)},
- load(url,context,next){return url===source?{format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{
+ resolve(id,context,next){
+  if(context.parentURL===source&&id==='../components/local-csv-export')return {url:exporter,shortCircuit:true}
+  return [source,exporter].includes(context.parentURL)&&Object.hasOwn(aliases,id)?{url:'data:text/javascript,'+encodeURIComponent(aliases[id]),shortCircuit:true}:next(id,context)
+ },
+ load(url,context,next){return [source,exporter].includes(url)?{format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{
   target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,inlineSources:true,inlineSourceMap:true,
  }}).outputText}:next(url,context)},
 }
@@ -39,7 +43,7 @@ function fixture(locale,reply={loading:false,error:null,data:[inventory]}){
  const f={locale,reply,effects:[],downloads:[],failed:false,index:0,states:[]}
  f.download=(...args)=>{f.downloads.push(args);if(f.failed)throw Error('Local download unavailable')}
  globalThis[slot]=f
- const render=()=>{f.index=0;const root=Operations(),view=find(root,x=>x.type?.name==='Inventory');return view.type(view.props)}
+ const render=()=>{f.index=0;const root=Operations(),view=find(root,x=>x.type?.name==='Inventory');const child=find(view.type(view.props),x=>x.type?.name==='LocalCsvExport');assert.equal(child.props.kind,'inventory');return child.type(child.props)}
  return {f,render,button:find(render(),x=>x.type==='button'&&typeof x.props.onClick==='function')}
 }
 
@@ -55,7 +59,7 @@ test('Worker Inventory announces a failed CSV export in four languages, retains 
   try{
    assert.equal(button.props.children,buttonName)
    await button.props.onClick()
-   assert.equal(find(render(),x=>x.props?.role==='alert')?.props.children,error,locale)
+   assert.ok(find(render(),x=>x.props?.role==='alert')?.props.children.startsWith(error),locale)
    assert.equal(f.downloads.length,1)
    f.failed=false
    await button.props.onClick()

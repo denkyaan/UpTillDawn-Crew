@@ -534,3 +534,79 @@ test('actual Original attendance accepts already completed reads without repeati
   assert.equal(writes.length,1)
  }))
 })
+
+test('actual Original Operations focuses only explicitly selected crew/workplace/kind and keeps the alert links in the current portal',()=>{
+ const {draw,state}=componentState()
+ const rootSlots=[]
+ const event='fixture-event',place='fixture-bar',otherPlace='fixture-merch',user='fixture-crew',shift='fixture-shift'
+ const alert=(kind,workplace_id=null,user_id=null)=>({id:'fixture-'+kind,event_id:event,kind,workplace_id,user_id,
+  shift_id:user_id?shift:null,planned_start:'2034-01-03T18:45:00Z',planned_end:'2034-01-03T20:00:00Z',
+  detected_at:'2034-01-03T20:10:00Z',observed_minutes:10,threshold_minutes:70,active_staff:2,minimum_staff:4})
+ const rows=[alert('responsible-missing',otherPlace),alert('inventory-low',place),alert('understaffed',otherPlace),
+  alert('briefing-unread',otherPlace,user),alert('checklist-overdue',place),alert('shift-overrun',place,user),
+  alert('missing-checkout',otherPlace,user),alert('long-break',otherPlace,user),alert('no-show',place,user),
+  alert('late-check-in',place,user)]
+ const request=(id,workplace_id,user_id=user)=>({id,event_id:event,workplace_id,user_id,shift_id:shift,status:'pending',
+  reviewer_kind:'responsible',requested_at:'2034-01-03T20:05:00Z',remote:false})
+ const older=request('legacy-null-workplace',null,'fixture-other-crew'),match=request('exact-workplace',place)
+ const venue=[{id:place,name:'Fixture Bar'},{id:otherPlace,name:'Fixture Merch'}]
+ globalThis[slot]={hooks:{state},db:{},router:{refresh(){}}}
+ try{
+  const render=(options={})=>draw(rootSlots,Operations,{
+   workspace:'crew',userId:'fixture-manager',isAdmin:false,manager:true,personalWork:false,
+   summary:null,summaryAsOf:0,activeSession:null,activeBreak:null,timeReviews:[],
+   crewDirectory:[{id:user,full_name:'Fixture crew',phone_number:'+32000000000'}],shifts:[],events:[],workplaces:venue,
+   checkins:[],checkouts:[older,match],operationalAlerts:rows,liveSessions:[],liveBreaks:[],
+   focusUserId:null,focusWorkplaceId:null,focusKind:null,...options,
+  })
+  const cards=tree=>walk(tree,element=>Boolean(element.props?.alert?.kind))
+  const approvals=tree=>walk(tree,element=>element.type==='article'&&element.props?.id?.startsWith('operations-approval-'))
+  const focusIds=tree=>cards(tree).filter(element=>element.props.focused).map(element=>element.props.alert.kind)
+  assert.deepEqual(focusIds(render()),[],'Missing selectors must not highlight cards with nullable identities')
+  assert.deepEqual(approvals(render()).map(element=>element.props['data-focus-match']),['false','false'])
+  const byKind=render({focusKind:'inventory-low'})
+  assert.deepEqual(focusIds(byKind),['inventory-low'])
+  assert.equal(cards(byKind)[0].props.alert.kind,'inventory-low')
+  const byUser=render({focusUserId:user})
+  assert.deepEqual(focusIds(byUser),['briefing-unread','shift-overrun','missing-checkout','long-break','no-show','late-check-in'])
+  assert.equal(approvals(byUser)[0].props.id,'operations-approval-exact-workplace')
+  assert.equal(approvals(byUser)[1].props['data-focus-match'],'false')
+  assert.deepEqual(focusIds(render({focusWorkplaceId:place})),['inventory-low','checklist-overdue','shift-overrun','no-show','late-check-in'])
+
+  const destination={
+   'responsible-missing':['/workplaces','/portals/administration/modules/workplaces'],
+   'inventory-low':['/inventory','/portals/administration/modules/inventory'],
+   'briefing-unread':['/briefings','/portals/administration/modules/briefings'],
+   'checklist-overdue':['/briefings','/portals/administration/modules/briefings'],
+  }
+  for(const [index,workspace] of ['crew','administration'].entries()){
+   const view=render({workspace,focusKind:'inventory-low',pendingApprovalsHaveMore:{in:false,out:true}})
+   for(const node of cards(view)){
+    const card=node.type(node.props)
+    const source=node.props.alert
+    const links=walk(card,element=>Boolean(element.props?.href))
+    if(Object.hasOwn(destination,source.kind)){
+     assert.equal(links.length,1)
+     const link=new URL(links[0].props.href,'https://fixture.invalid')
+     assert.equal(link.pathname,destination[source.kind][index])
+     assert.equal(link.searchParams.get('event'),event)
+     assert.equal(link.searchParams.get('focus'),source.kind)
+     assert.equal(link.searchParams.get('workplace'),source.workplace_id)
+     assert.equal(link.searchParams.get('user'),source.user_id)
+    }else if(source.kind==='understaffed'){
+     assert.match(JSON.stringify(card),/2.*4.*minimum niet gehaald/)
+     assert.equal(links.length,0)
+    }else if(source.kind==='shift-overrun'){
+     assert.ok(links.some(link=>link.props.href==='#operations-approval-exact-workplace'))
+     assert.ok(links.some(link=>link.props.href==='tel:+32000000000'))
+     assert.doesNotMatch(JSON.stringify(card),/Niet alle aanvragen zijn geladen/)
+    }else{
+     assert.ok(links.every(link=>!link.props.href.startsWith('#operations-approval-')))
+     if(source.kind==='missing-checkout')assert.match(JSON.stringify(card),/Niet alle aanvragen zijn geladen/)
+     if(source.kind==='long-break')assert.match(JSON.stringify(card),/Pauze gebruikt.*70/)
+     if(source.kind==='no-show'||source.kind==='late-check-in')assert.match(JSON.stringify(card),/Vraag zo nodig om de starturen/)
+    }
+   }
+  }
+ }finally{delete globalThis[slot]}
+})

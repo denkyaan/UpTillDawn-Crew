@@ -39,3 +39,35 @@ test('normal UTF-8 keeps the original attachment and broken exports are not part
   await assert.rejects(importBriefingLocally(new File([bytes],'programme.txt',{type:'text/plain'}),'fr'))
  }
 })
+
+test('briefing instructions and fallback titles never end in half of an emoji',async()=>{
+ const title='A'.repeat(119)+'🧰'
+ const firstLine='Entrance briefing'
+ const lines=firstLine+'\n'+'X'.repeat(24_999-firstLine.length-1)+'🧰 signs'
+ const titleDraft=await importBriefingLocally(
+  new File(['GO\nCollect passes.'],title+'.txt',{type:'text/plain'}),'en')
+ assert.equal(titleDraft.title,'A'.repeat(119))
+ assert.equal(titleDraft.instructions,'GO\nCollect passes.')
+ const longDraft=await importBriefingLocally(new File([lines],'doors.txt',{type:'text/plain'}),'en')
+ assert.equal(longDraft.title,firstLine)
+ assert.equal(longDraft.instructions.length,24_999)
+ assert.equal(longDraft.instructions,lines.slice(0,24_999))
+})
+
+test('normalizing an oversized Unicode export never returns instructions with an unusable attachment',async()=>{
+ // A UTF-16 file can fit within the input limit while taking more UTF-8 bytes.
+ const characters='界'.repeat(7*1024*1024)
+ const source=new File([officeText(characters,true)],'crew.txt',{type:'text/plain'})
+ assert.ok(source.size<20*1024*1024)
+ await assert.rejects(importBriefingLocally(source,'en'),/Briefing must be 20 MB or smaller/)
+})
+
+test('a cancelled local import never reopens a selected briefing file',async()=>{
+ const controller=new AbortController()
+ const source=new File(['Entrance notes'],'crew.txt',{type:'text/plain'})
+ let reads=0
+ source.arrayBuffer=async()=>{reads++;return new ArrayBuffer(0)}
+ controller.abort()
+ await assert.rejects(importBriefingLocally(source,'en',controller.signal),{name:'AbortError'})
+ assert.equal(reads,0)
+})

@@ -1,10 +1,11 @@
-import {Suspense,lazy,useRef,useState} from "react"
+import {Suspense,lazy,useState} from "react"
 const HistoryPanel=lazy(()=>import("../components/history-panel"))
 const IncidentReport=lazy(()=>import("./incident-report"))
 const WeeztixScanner=lazy(()=>import("../components/weeztix-scanner"))
 import {useSession} from "../lib/session"
 import {usePrivateQuery} from "../lib/use-private-query"
 import {allowedWorkplaces,allowedInventory,ownIncidents,type Workplace,type InventoryItem,type Incident} from "../lib/operational-reads"
+import {LocalCsvExport} from "../components/local-csv-export"
 import {DataList,Refresh,Timestamp,WhenLoading} from "../components/data-ui"
 import {writesAvailable,acknowledgeAllowedIncident} from "../lib/operational-mutations"
 import {isEntranceWorkplace,scanCopy} from "../shared/weeztix-scan"
@@ -42,32 +43,10 @@ function Workplaces({uid}:{uid:string}){
    </li>)}
   </DataList></WhenLoading></section>
 }
-const inventoryExportCopy={
- nl:{button:"CSV exporteren",pending:"CSV voorbereiden…",error:"De CSV kon niet worden geëxporteerd",headers:["Naam","Categorie","Beschikbaar","Totaal","Vermist","Defect"]},
- en:{button:"Export CSV",pending:"Preparing CSV…",error:"Could not export the CSV",headers:["Name","Category","Available","Total","Missing","Damaged"]},
- fr:{button:"Exporter en CSV",pending:"Préparation du CSV…",error:"Impossible d’exporter le fichier CSV",headers:["Nom","Catégorie","Disponible","Total","Manquant","Endommagé"]},
- de:{button:"CSV exportieren",pending:"CSV wird vorbereitet…",error:"Die CSV-Datei konnte nicht exportiert werden",headers:["Name","Kategorie","Verfügbar","Gesamt","Vermisst","Beschädigt"]},
-} as const
 function Inventory({uid}:{uid:string}){
  const r=usePrivateQuery<InventoryItem[]>(uid,"inventory",allowedInventory)
- const exportCopy=inventoryExportCopy[useLocale().locale]
- const exporting=useRef(false)
- const [exportPending,setExportPending]=useState(false)
- const [exportError,setExportError]=useState(false)
- const available=Boolean(r.data?.length)&&!r.loading&&!r.error
- async function exportInventory(){
-  if(!available||!r.data||exporting.current)return
-  exporting.current=true
-  setExportError(false);setExportPending(true)
-  try{
-   const {downloadCsv}=await import("../lib/export-csv")
-   downloadCsv("werkplek-inventaris.csv",exportCopy.headers,r.data.map(x=>[x.name,x.category,x.available_quantity,x.total_quantity,x.missing_quantity,x.damaged_quantity]))
-  }catch{setExportError(true)}
-  finally{exporting.current=false;setExportPending(false)}
- }
  return <section className="card"><div className="row"><h2>Beschikbare inventaris</h2><div className="row"><Refresh onClick={r.refresh}/>
-  <button type="button" disabled={!available||exportPending} onClick={exportInventory}>{exportPending?exportCopy.pending:exportCopy.button}</button></div></div>
-  {exportError&&<p role="alert" className="error">{exportCopy.error}</p>}
+  <LocalCsvExport kind="inventory" rows={r.loading||r.error?null:r.data?.map(x=>[x.name,x.category,x.available_quantity,x.total_quantity,x.missing_quantity,x.damaged_quantity])??null}/></div></div>
   <WhenLoading loading={r.loading} error={r.error}><DataList empty={!r.data?.length}>
    {r.data?.map(item=><li key={item.id}><div className="row"><strong>{item.name}</strong><span className="muted">{item.category||"Materiaal"}</span></div>
     <p>Beschikbaar: {item.available_quantity} / {item.total_quantity} · Ontbrekend: {item.missing_quantity} · Defect: {item.damaged_quantity}</p>

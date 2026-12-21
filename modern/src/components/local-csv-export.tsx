@@ -5,15 +5,15 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 
 const copy={
  nl:{button:"CSV exporteren",pending:"CSV voorbereiden…",failure:"De CSV kon niet worden geëxporteerd. Probeer opnieuw.",
-  shifts:["Functie","Start","Einde","Status"],documents:["Nummer","Type","Datum","Vervaldag","Valuta","Bruto","Status","Peppol"]},
+  shifts:["Functie","Start","Einde","Status"],documents:["Nummer","Type","Datum","Vervaldag","Valuta","Bruto","Status","Peppol"],inventory:["Naam","Categorie","Beschikbaar","Totaal","Vermist","Defect"]},
  en:{button:"Export CSV",pending:"Preparing CSV…",failure:"Could not export the CSV. Try again.",
-  shifts:["Role","Start","End","Status"],documents:["Number","Type","Date","Due date","Currency","Gross","Status","Peppol"]},
+  shifts:["Role","Start","End","Status"],documents:["Number","Type","Date","Due date","Currency","Gross","Status","Peppol"],inventory:["Name","Category","Available","Total","Missing","Damaged"]},
  fr:{button:"Exporter en CSV",pending:"Préparation du CSV…",failure:"Impossible d’exporter le fichier CSV. Réessayez.",
-  shifts:["Fonction","Début","Fin","Statut"],documents:["Numéro","Type","Date","Échéance","Devise","Brut","Statut","Peppol"]},
+  shifts:["Fonction","Début","Fin","Statut"],documents:["Numéro","Type","Date","Échéance","Devise","Brut","Statut","Peppol"],inventory:["Nom","Catégorie","Disponible","Total","Manquant","Endommagé"]},
  de:{button:"CSV exportieren",pending:"CSV wird vorbereitet…",failure:"Die CSV-Datei konnte nicht exportiert werden. Versuche es erneut.",
-  shifts:["Funktion","Beginn","Ende","Status"],documents:["Nummer","Typ","Datum","Fälligkeit","Währung","Brutto","Status","Peppol"]},
+  shifts:["Funktion","Beginn","Ende","Status"],documents:["Nummer","Typ","Datum","Fälligkeit","Währung","Brutto","Status","Peppol"],inventory:["Name","Kategorie","Verfügbar","Gesamt","Vermisst","Beschädigt"]},
 } as const
-const files={shifts:"mijn-diensten.csv",documents:"administratie-documenten.csv"} as const
+const files={shifts:"mijn-diensten.csv",documents:"administratie-documenten.csv",inventory:"werkplek-inventaris.csv"} as const
 
 export function LocalCsvExport({kind,rows}:{kind:keyof typeof files;rows:readonly (readonly CsvCell[])[]|null}){
  const {locale}=useLocale(),t=copy[locale]

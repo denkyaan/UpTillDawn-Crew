@@ -87,10 +87,9 @@ test('local CSV neutralizes Excel formulas, preserves quotes and refuses row ove
  assert.throws(()=>encodeCsv([],[]),/invalid_csv_headers/)
  const app=read('modern/src/main.tsx')
  assert.ok(!app.includes('export-csv'))
- assert.ok(read('modern/src/screens/operations.tsx').includes('import("../lib/export-csv")'))
  const shared = read('modern/src/components/local-csv-export.tsx')
  assert.ok(shared.includes('import("../lib/export-csv")'))
- for(const [screen,kind] of [['crew','shifts'],['administration','documents']]){
+ for(const [screen,kind] of [['crew','shifts'],['administration','documents'],['operations','inventory']]){
   const source = read(`modern/src/screens/${screen}.tsx`)
   assert.ok(source.includes('import {LocalCsvExport} from "../components/local-csv-export"'))
   assert.ok(source.includes(`<LocalCsvExport kind="${kind}" rows={r.loading||r.error?null:`))
