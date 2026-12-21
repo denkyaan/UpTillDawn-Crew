@@ -291,11 +291,24 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
         .order('created_at').retry(false).abortSignal(signal)).catch(()=>null)
       : Promise.resolve({data:[],error:null}),
     manager
-      ? withRequestDeadline(3400,signal=>s.rpc('upt_operational_alerts').abortSignal(signal)).catch(()=>null)
-      : Promise.resolve({data:[],error:null}),
+      ? withRequestDeadline(3400,signal=>s.rpc('upt_operational_alerts',undefined,{count:'exact'}).retry(false).abortSignal(signal)).catch(()=>null)
+      : Promise.resolve({data:[],error:null,count:0}),
   ])
 
-  const alertsUnavailable=manager&&(operationalAlerts?.error!==null||!Array.isArray(operationalAlerts?.data))
+  const alertRows=operationalAlerts?.error===null&&Array.isArray(operationalAlerts.data)&&
+    operationalAlerts.count===operationalAlerts.data.length&&operationalAlerts.data.every(row=>
+      row&&[row.id,row.event_id,row.kind].every(value=>typeof value==='string'&&value.trim())&&
+      [row.shift_id,row.user_id,row.workplace_id].every(value=>value===null||typeof value==='string'&&value.trim())&&
+      postgresJsonTimestamp(row.detected_at)!==null&&[row.planned_start,row.planned_end].every(value=>value===null||postgresJsonTimestamp(value)!==null)&&
+      [row.active_staff,row.minimum_staff,row.observed_minutes,row.threshold_minutes].every(value=>value===null||Number.isSafeInteger(value)))&&
+    new Set(operationalAlerts.data.map(row=>row.id)).size===operationalAlerts.data.length?operationalAlerts.data:null
+  const alertsUnavailable=manager&&alertRows===null
+  const alertRetryNotice={
+    nl:'Operationele controles konden niet worden geladen. Probeer opnieuw.',
+    fr:'Impossible de charger les alertes opérationnelles. Réessayez.',
+    en:'Operational alerts could not be loaded. Try again.',
+    de:'Operative Warnungen konnten nicht geladen werden. Erneut versuchen.',
+  }[locale]
   const confirmedTimeReviews=timeReviews?.error===null?confirmedEarlyStartReviews(timeReviews.data):null
   const timeReviewsUnavailable=confirmedTimeReviews===null
   const timeReviewRetryNotice={
@@ -488,7 +501,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
         locale={locale}
       />
     </div>}
-    {alertsUnavailable&&readRetry('alerts','Operationele controles konden niet worden geladen. Probeer opnieuw.',true)}
+    {alertsUnavailable&&readRetry('alerts',alertRetryNotice,true)}
     {summariesUnavailable&&readRetry('time-summary',summaryReadFailure,true)}
     {(driverLoadFailed||assignmentsUnavailable)&&readRetry('driver-trip',driverTripRetryNotice,true)}
     {showTransitions&&!activeWorkplaceId&&readRetry('workplace-transition',workReadFailure,true)}
@@ -524,7 +537,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     crewDirectory={crewDirectory}
     crewDirectoryUnavailable={crewDirectoryUnavailable}
     timeReviews={confirmedTimeReviews}
-    operationalAlerts={visibleOperationsAlerts(alertsUnavailable?[]:operationalAlerts?.data||[],isAdmin&&params.event&&candidateEventIds.includes(params.event)?params.event:null)}
+    operationalAlerts={visibleOperationsAlerts(alertRows??[],isAdmin&&params.event&&candidateEventIds.includes(params.event)?params.event:null)}
     focusUserId={params.user||null}
     focusWorkplaceId={params.workplace||null}
     focusKind={params.focus||null}

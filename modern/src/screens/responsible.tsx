@@ -1,38 +1,42 @@
-import {useState} from "react"
+import {lazy,Suspense,useState} from "react"
 import {useSession} from "../lib/session"
 import {usePrivateQuery} from "../lib/use-private-query"
 import {responsibleAssignments,responsibleShifts,type ResponsibleAssignment,type Shift} from "../lib/operational-reads"
 import {DataList,Refresh,Timestamp,WhenLoading} from "../components/data-ui"
-import {lazy,Suspense} from "react"
+import {useLocale} from "../lib/use-locale"
+import {crewWorkStatus} from "../shared/crew-workspace-copy"
+import {responsibleCopy} from "../shared/responsible-copy"
 const CheckinReview=lazy(()=>import("../components/checkin-review"))
 
 export default function Responsible(){
  const session=useSession(),uid=session.identity!.id
+ const t=responsibleCopy(useLocale().locale)
  const assignments=usePrivateQuery<ResponsibleAssignment[]>(uid,"responsible-assignments",signal=>responsibleAssignments(uid,signal))
  const [selected,setSelected]=useState("")
  const allowedEvents=[...new Set((assignments.data||[]).map(x=>x.event_id))]
  const eventId=allowedEvents.includes(selected)?selected:allowedEvents[0]||null
  const isAdmin=session.identity?.role==="admin" // Technical Maker alone has no business admin role
- return <><div className="row"><h1>Verantwoordelijke · werkpostplanning</h1><Refresh onClick={assignments.refresh}/></div>
+ return <><div className="row"><h1>{t.title}</h1><Refresh onClick={assignments.refresh}/></div>
  <WhenLoading loading={assignments.loading} error={assignments.error}>
-  {eventId&&<><label>Evenement
+  {eventId&&<><label>{t.event}
    <select value={eventId} onChange={e=>setSelected(e.target.value)}>{allowedEvents.map(id=><option value={id} key={id}>{id.slice(0,8)}</option>)}</select>
   </label><ResponsibleCrew key={eventId} uid={uid} eventId={eventId}/>
-   <Suspense fallback="Check-ins laden…"><CheckinReview eventId={isAdmin?null:eventId}/></Suspense></>}
-  {!eventId&&<p className="muted">{isAdmin?"Adminplanning bestaat nog in de huidige app.":"Geen actieve werkpostverantwoordelijkheid zichtbaar."}</p>}
-  {!eventId&&isAdmin&&<Suspense fallback="Check-ins laden…"><CheckinReview eventId={null}/></Suspense>}
+   <Suspense fallback={<p role="status">{t.reviewLoading}</p>}><CheckinReview eventId={isAdmin?null:eventId}/></Suspense></>}
+  {!eventId&&<p className="muted">{isAdmin?t.adminEmpty:t.noAssignments}</p>}
+  {!eventId&&isAdmin&&<Suspense fallback={<p role="status">{t.reviewLoading}</p>}><CheckinReview eventId={null}/></Suspense>}
  </WhenLoading>
- <p className="muted">Teamgegevens worden alleen getoond als de bestaande databasebeveiliging hiervoor toegang geeft. Toewijzen, overdragen en goedkeuren blijven in de huidige workflow.</p>
+ <p className="muted">{t.note}</p>
  </>
 }
 function ResponsibleCrew({uid,eventId}:{uid:string;eventId:string}){
+ const {locale}=useLocale(),t=responsibleCopy(locale)
  const r=usePrivateQuery<Shift[]>(uid,"responsible-shifts:"+eventId,signal=>responsibleShifts(eventId,signal))
- return <section className="card"><div className="row"><h2>Diensten per werkpost</h2><Refresh onClick={r.refresh}/></div>
+ return <section className="card"><div className="row"><h2>{t.shifts}</h2><Refresh onClick={r.refresh}/></div>
  <WhenLoading loading={r.loading} error={r.error}>
   <DataList empty={!r.data?.length}>{r.data?.map(shift=><li key={shift.id}>
-   <div className="row"><strong>{shift.role_name||"Dienst"}</strong><span className="muted">{shift.status} · {shift.response_status||"—"}</span></div>
+   <div className="row"><strong>{shift.role_name||t.shift}</strong><span className="muted">{crewWorkStatus(shift.status,locale)} · {shift.response_status?crewWorkStatus(shift.response_status,locale):"—"}</span></div>
    <p><Timestamp value={shift.scheduled_start}/> – <Timestamp value={shift.scheduled_end}/></p>
-   <p className="muted">Werkplek {shift.workplace_id?.slice(0,8)||"—"} · Personeelsregistratie wordt niet via de client gewijzigd</p>
+   <p className="muted">{t.workplace} {shift.workplace_id?.slice(0,8)||"—"} · {t.readOnly}</p>
   </li>)}</DataList>
  </WhenLoading></section>
 }

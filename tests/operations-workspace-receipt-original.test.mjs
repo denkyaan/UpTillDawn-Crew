@@ -679,3 +679,46 @@ test('Original manager overview does not depend on unrelated personal attendance
  assert.equal(recovered.operational.activeBreak,null)
  assert.ok(recovered.scopes.some(([table,column,value])=>table==='break_sessions'&&column==='ended_at'&&value===null))
 })
+
+test('Original operational alert cards use a verified event sample and retain other manager controls during recovery',async()=>{
+ const alternate=id(63)
+ const alert={id:'inventory:fixture',kind:'inventory-low',event_id:event,workplace_id:workplace,user_id:null,shift_id:null,
+  detected_at:'2034-01-03T19:00:00.000001Z',planned_start:null,planned_end:null,observed_minutes:null,threshold_minutes:null,
+  active_staff:null,minimum_staff:null}
+ const other={...alert,id:'inventory:other',event_id:alternate}
+ const ready={events:acknowledged([{id:event,name:'Event fixture'},{id:alternate,name:'Second event'}]),time_review_requests:acknowledged([]),upt_visible_operational_profiles:acknowledged([])}
+ for(const workspace of ['crew','administration'])for(const [locale,warning] of [
+  ['nl','Operationele controles konden niet worden geladen. Probeer opnieuw.'],
+  ['fr','Impossible de charger les alertes opérationnelles. Réessayez.'],
+  ['en','Operational alerts could not be loaded. Try again.'],
+  ['de','Operative Warnungen konnten nicht geladen werden. Erneut versuchen.'],
+ ]){
+  const show=receipt=>render({...ready,upt_operational_alerts:receipt},'admin',locale,{workspace})
+  for(const receipt of [
+   acknowledged([alert,null]),acknowledged([alert,{...alert,kind:'late-check-in'}]),
+   acknowledged([{...alert,detected_at:'2034-02-30T19:00:00Z'}]),
+   acknowledged([{...alert,observed_minutes:'4'}]),
+   {...acknowledged([alert]),count:2}, {...acknowledged([]),count:null},
+  ]){
+   const unknown=await show(receipt)
+   assert.ok(unknown.html.includes(warning),locale)
+   assert.match(unknown.html,/data-operations-read-retry="alerts"/)
+   assert.deepEqual(unknown.operational.operationalAlerts,[])
+   assert.deepEqual(unknown.operational.liveSessions,[])
+   assert.deepEqual(unknown.operational.timeReviews,[])
+   assert.ok(unknown.reads.includes('upt_manager_live_sessions'))
+  }
+  const empty=await show(acknowledged([]))
+  assert.doesNotMatch(empty.html,/data-operations-read-retry="alerts"/)
+  assert.deepEqual(empty.operational.operationalAlerts,[])
+  const recovered=await show(acknowledged([other,alert]))
+  assert.doesNotMatch(recovered.html,/data-operations-read-retry="alerts"/)
+  assert.deepEqual(recovered.operational.operationalAlerts,[alert])
+ }
+ const responsible=await render({upt_operational_alerts:acknowledged([alert])},'responsible_lead')
+ assert.equal(responsible.operational.manager,true)
+ assert.deepEqual(responsible.operational.operationalAlerts,[alert])
+ const staff=await render({upt_operational_alerts:{data:null,error:true}},'staff')
+ assert.doesNotMatch(staff.html,/data-operations-read-retry="alerts"/)
+ assert.ok(!staff.reads.includes('upt_operational_alerts'))
+})
