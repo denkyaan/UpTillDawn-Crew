@@ -188,6 +188,9 @@ try{
     const title=page.getByRole('textbox',{name:titleLabel,exact:true})
     const issue=page.getByRole('status').filter({hasText:{nl:'De bron is te lang voor een volledige import',fr:'Le fichier est trop long pour être importé en entier',en:'The source is too long to import in full',de:'Die Quelle ist zu lang für einen vollständigen Import'}[locale]})
     for(const source of [
+     {name:'many-sheets.xlsx',mimeType:'application/octet-stream',buffer:makeZip(Array.from({length:101},(_,index)=>[
+      'xl/worksheets/sheet'+(index+1)+'.xml','<worksheet><sheetData><row><c t="inlineStr"><is><t>Step '+(index+1)+'</t></is></c></row></sheetData></worksheet>',
+     ]))},
      {name:'large.txt',mimeType:'text/plain',buffer:Buffer.from('New briefing title\n'+'X'.repeat(25001)+' tail')},
      {name:'large.docx',mimeType:'application/octet-stream',buffer:makeZip([['word/document.xml','<w:document><w:p><w:t>New briefing title</w:t></w:p><w:p><w:t>'+'X'.repeat(25001)+' tail</w:t></w:p></w:document>']])},
     ]){

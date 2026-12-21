@@ -314,7 +314,7 @@ async function declaredOfficeParts(bytes:Uint8Array,entries:Entry[],signal:Abort
   return [entry]
  })
  if(!readable.length)throw Error(spec.empty)
- return readable
+ return {entries:readable,clipped:declared.length>limited.length}
 }
 
 function imageType(name:string,bytes:Uint8Array){
@@ -324,7 +324,7 @@ function imageType(name:string,bytes:Uint8Array){
  if(ext==="webp"&&validUtf8(bytes.subarray(0,4))==="RIFF"&&validUtf8(bytes.subarray(8,12))==="WEBP")return "image/webp"
  return null
 }
-async function officeTextAndImages(file:File,locale:BriefingLocale,signal:AbortSignal):Promise<{text:string;images:File[];missingWorksheetText:boolean}>{
+async function officeTextAndImages(file:File,locale:BriefingLocale,signal:AbortSignal):Promise<{text:string;images:File[];missingWorksheetText:boolean;clipped:boolean}>{
  const format=officeTypes[file.type]
  if(!format||!file.name.toLowerCase().endsWith("."+format.extension))throw Error("Unsupported Office file")
  const bytes=new Uint8Array(await file.arrayBuffer())
@@ -340,12 +340,19 @@ async function officeTextAndImages(file:File,locale:BriefingLocale,signal:AbortS
  // than treating a private reminder as the auto-generated briefing title.
  const notes=(entry:Entry)=>entry.name.startsWith("ppt/notesSlides/")?1:0
  textEntries.sort((a,b)=>notes(a)-notes(b)||a.name.localeCompare(b.name,"en",{numeric:true}))
+ let manifestClipped=false
  if(format.extension==="pptx"){
   const declared=await declaredOfficeParts(bytes,entries,signal,presentationDeclaration)
-  if(declared)textEntries=[...declared,...textEntries.filter(entry=>notes(entry))]
+  if(declared){
+   manifestClipped=declared.clipped
+   textEntries=[...declared.entries,...textEntries.filter(entry=>notes(entry))]
+  }
  }else if(format.extension==="xlsx"){
   const declared=await declaredOfficeParts(bytes,entries,signal,workbookDeclaration)
-  if(declared)textEntries=[...textEntries.filter(entry=>entry.name==="xl/sharedStrings.xml"),...declared]
+  if(declared){
+   manifestClipped=declared.clipped
+   textEntries=[...textEntries.filter(entry=>entry.name==="xl/sharedStrings.xml"),...declared.entries]
+  }
  }
  if(!textEntries.length)throw Error("No readable Office content")
  const xmlEntries=textEntries.slice(0,MAX_OFFICE_TEXT_PARTS)
@@ -361,10 +368,16 @@ async function officeTextAndImages(file:File,locale:BriefingLocale,signal:AbortS
  const strings=Array.from((xmls.get("xl/sharedStrings.xml")||"").matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g),match=>spreadsheetTextNodes(match[1]??""))
  let text=""
  let missingWorksheetText=false
+ let clipped=manifestClipped||textEntries.length>xmlEntries.length
+ let consumed=0
  for(const [name,xml] of xmls){
+  consumed++
   if(name==="xl/sharedStrings.xml")continue
   text+=(format.extension==="xlsx"?spreadsheetLines(xml,strings,locale,()=>{missingWorksheetText=true}):documentLines(xml))+"\n"
-  if(text.length>MAX_TEXT)break
+  if(text.length>MAX_TEXT){
+   if(consumed<xmls.size)clipped=true
+   break
+  }
  }
  const images:File[]=[]
  let mediaTotal=0
@@ -380,7 +393,7 @@ async function officeTextAndImages(file:File,locale:BriefingLocale,signal:AbortS
    mediaTotal+=data.length
   }catch{signal.throwIfAborted() /* A damaged Office image must not discard readable text. */}
  }
- return {text,images,missingWorksheetText}
+ return {text,images,missingWorksheetText,clipped}
 }
 function imageAsBoundedPng(file:File,parent?:AbortSignal){return withRequestDeadline(15_000,signal=>convertBriefingImage(file,signal),parent)}
 async function convertBriefingImage(file:File,signal:AbortSignal){
@@ -454,9 +467,10 @@ export async function importBriefingLocally(file:File,locale:BriefingLocale,sign
  let text=""
  let images:File[]=[]
  let missingWorksheetText=false
+ let officeTextClipped=false
  if(officeTypes[file.type]){
   const result=await withRequestDeadline(15_000,deadline=>officeTextAndImages(file,locale,deadline),signal)
-  text=result.text;images=result.images;missingWorksheetText=result.missingWorksheetText
+  text=result.text;images=result.images;missingWorksheetText=result.missingWorksheetText;officeTextClipped=result.clipped
  }else if(file.type==="text/plain"||file.type==="text/csv"){
   if(!/\.(txt|csv)$/i.test(file.name))throw Error("Invalid text extension")
   const decoded=await withRequestDeadline(15_000,async deadline=>{
@@ -483,7 +497,7 @@ export async function importBriefingLocally(file:File,locale:BriefingLocale,sign
  signal?.throwIfAborted()
  const cleaned=cleanBriefingText(text)
  const draft=briefingDraftFromCleanText(cleaned,file.name)
- const sourceTextClipped=cleaned.length>MAX_TEXT
- if(!draft.instructions&&!images.length&&!missingWorksheetText)throw Error("No readable briefing text found")
+ const sourceTextClipped=officeTextClipped||cleaned.length>MAX_TEXT
+ if(!draft.instructions&&!images.length&&!missingWorksheetText&&!sourceTextClipped)throw Error("No readable briefing text found")
  return {...draft,images,...(sourceTextClipped?{sourceTextClipped:true as const}:{}),...(missingWorksheetText?{missingWorksheetText:true as const}:{}),...(file===original?{}:{normalizedAttachment:file})}
 }

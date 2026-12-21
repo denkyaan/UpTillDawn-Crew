@@ -46,7 +46,34 @@ export function registerBriefingOfficeDecisions(test,importBriefing){
   assert.equal(rows.length,99)
   assert.equal(rows[0],'Opening routine')
   assert.equal(rows.at(-1),'Last handover')
+  assert.equal(result.sourceTextClipped,true,'an incomplete workbook must not replace the authored briefing')
   assert.ok(!result.instructions.includes('Past supported limit'))
+ })
+ test('declared presentations distinguish complete from partial briefing previews at the part limit',async()=>{
+  for(const size of [100,101]){
+   const order=[],entries=[],zip=new BriefingZipFixture()
+   for(let i=1;i<=size;i++){
+    order.push('<p:sldId rel:id="slide'+i+'"/>')
+    entries.push(relationship('slide'+i,'slides/slide'+i+'.xml','slide'))
+    zip.file('ppt/slides/slide'+i+'.xml','<a:p><a:t>Step '+i+'</a:t></a:p>')
+   }
+   zip.file('ppt/presentation.xml','<p:presentation xmlns:p="'+slidesSpace+'" xmlns:rel="'+relSpace+'"><p:sldIdLst>'+order.join('')+'</p:sldIdLst></p:presentation>')
+   zip.file('ppt/_rels/presentation.xml.rels',links(entries))
+   const result=await importBriefing(await office(zip,'crew.pptx',slideMime),'en')
+   assert.equal(result.sourceTextClipped,size>100?true:undefined)
+   assert.equal(result.instructions.split('\n').at(-1),'Step 100')
+  }
+ })
+ test('Word form boundaries retain a complete exact-length briefing or warn when text remains in the next part',async()=>{
+  const mimeType=mime+'wordprocessingml.document'
+  const first='X'.repeat(25000)
+  for(const later of [false,true]){
+   const zip=new BriefingZipFixture().file('word/document.xml','<w:document><w:p><w:t>'+first+'</w:t></w:p></w:document>')
+   if(later)zip.file('word/footer1.xml','<w:ftr><w:p><w:t>Emergency phone number</w:t></w:p></w:ftr>')
+   const result=await importBriefing(await office(zip,'crew.docx',mimeType),'en')
+   assert.equal(result.instructions.length,25000)
+   assert.equal(result.sourceTextClipped,later?true:undefined)
+  }
  })
  test('briefing workbook accepts named worksheets and skips a chart or dialog sheet before crew content',async()=>{
   const zip=new BriefingZipFixture().file('xl/workbook.xml',workbook([
