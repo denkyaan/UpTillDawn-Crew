@@ -2,6 +2,7 @@ import {ConfirmedWriteForm} from './task-create-form'
 import {checklistCompletionMessages} from '@/lib/crew/checklist-completion-result'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {validOperationalChecklists,validOperationalChecklistTemplates,validOperationalChecklistItems} from '@/lib/crew/checklist-read-shapes'
+import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import {readChecklistItemPages} from '@/lib/crew/checklist-item-pages'
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import { signedWorkMedia } from '@/lib/crew/signed-work-media'
@@ -100,32 +101,37 @@ export async function OperationalChecklistPanel({
   // Read only allowed checklist rows before looking up related labels.
   // PostgREST relationship embedding makes this read depend on both
   // unrelated RLS joins even when there are no matching checklists.
-  const unavailable={data:null,error:true} as const
   // Existing work must not wait on a stalled optional template catalogue.
   const templateRead=canManage&&workplaceOptions.length
-    ?withRequestDeadline(3500,signal=>s.from('operational_checklist_templates')
-      .select('id,catalog_workplace_id,kind,title,description')
-      .eq('is_active',true).order('kind').order('title').retry(false).abortSignal(signal),deadline).catch(()=>unavailable)
-    :Promise.resolve({data:[],error:null})
-  const {data:checklists,error}=await withRequestDeadline(7000,signal=>{
+    ?withRequestDeadline(3500,signal=>readCompleteRowPages(async(from,to)=>{
+      const page=await s.from('operational_checklist_templates')
+       .select('id,catalog_workplace_id,kind,title,description',{count:'exact'})
+       .eq('is_active',true).order('kind').order('title').order('id').range(from,to).retry(false).abortSignal(signal)
+      if(page.error!==null)throw Error('checklist_templates_unavailable')
+      return page
+    },row=>row?.id,'checklist_templates_unavailable',signal),deadline).catch(()=>null)
+    :Promise.resolve([])
+  const checklists=await withRequestDeadline(7000,signal=>readCompleteRowPages(async(from,to)=>{
     const checklistQuery=s.from('operational_checklists')
-      .select('id,event_id,workplace_id,kind,title,description,status,completed_at,created_at')
-      .order('created_at',{ascending:false}).retry(false).abortSignal(signal)
+      .select('id,event_id,workplace_id,kind,title,description,status,completed_at,created_at',{count:'exact'})
+      .order('created_at',{ascending:false}).order('id',{ascending:false}).range(from,to).retry(false).abortSignal(signal)
     if(kinds?.length)checklistQuery.in('kind',kinds)
     if(scope){
       checklistQuery.eq('event_id',scope.eventId)
       if(scope.workplaceId)checklistQuery.eq('workplace_id',scope.workplaceId)
     }
-    return checklistQuery
-  },deadline).catch(()=>unavailable)
-  if(error!==null||!validOperationalChecklists(checklists))return readFailure('read')
+    const page=await checklistQuery
+    if(page.error!==null)throw Error('checklists_unavailable')
+    return page
+  },row=>row?.id,'checklists_unavailable',signal),deadline).catch(()=>null)
+  if(!validOperationalChecklists(checklists))return readFailure('read')
 
   const visibleChecklists=(checklists||[]).filter(row=>(!kinds||kinds.includes(row.kind as ChecklistKind)) &&
     (!scope||(row.event_id===scope.eventId&&(!scope.workplaceId||row.workplace_id===scope.workplaceId))))
   const checklistIds=visibleChecklists.map(row=>row.id)
   const eventIds=[...new Set(visibleChecklists.map(row=>row.event_id))]
   const workplaceIds=[...new Set([...workplaceOptions.map(option=>option.id),...visibleChecklists.map(row=>row.workplace_id)])]
-  const [workplaceRows,eventRows,items,{data:templates,error:templateError}]=await Promise.all([
+  const [workplaceRows,eventRows,items,templates]=await Promise.all([
     checklistLabels(workplaceIds,(ids,signal)=>s.from('workplaces').select('id,name,catalog_workplace_id').in('id',ids).retry(false).abortSignal(signal),deadline),
     checklistLabels(eventIds,(ids,signal)=>s.from('events').select('id,name').in('id',ids).retry(false).abortSignal(signal),deadline),
     checklistIds.length?withRequestDeadline(7000,signal=>readChecklistItemPages(checklistIds,(ids,from,to)=>s.from('checklist_items')
@@ -134,7 +140,7 @@ export async function OperationalChecklistPanel({
       .catch(()=>null):Promise.resolve([]),
     templateRead,
   ])
-  const templatesUnavailable=templateError!==null||!validOperationalChecklistTemplates(templates)
+  const templatesUnavailable=!validOperationalChecklistTemplates(templates)
   const workplacesById=new Map(workplaceRows.map(row=>[row.id,row]))
   const eventsById=new Map(eventRows.map(row=>[row.id,row.name]))
 

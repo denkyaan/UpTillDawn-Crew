@@ -242,3 +242,44 @@ test('a slow optional workplace catalogue cannot hold checklist work past its re
   t.mock.timers.reset()
  }
 })
+
+test('Original checklist and template registers distinguish short or missing counts from confirmed empty and recover on the same page',async()=>{
+ for(const [locale,readError,templateError] of [
+  ['nl','Checklists konden niet worden geladen.','De checklisttemplates konden niet worden geladen.'],
+  ['fr','Impossible de charger les checklists.','Impossible de charger les modèles de checklist.'],
+  ['en','Could not load checklists.','Could not load checklist templates.'],
+  ['de','Checklisten konnten nicht geladen werden.','Checklistenvorlagen konnten nicht geladen werden.'],
+ ]){
+  for(const canManage of [false,true])for(const receipt of [ack([],1),ack([checklist],2),{data:[],error:null}]){
+   const blocked=await render({locale,canManage,overrides:{operational_checklists:receipt}})
+   assert.ok(blocked.html.includes(readError),locale)
+   assert.match(blocked.html,/href=""/)
+   assert.doesNotMatch(blocked.html,/Nog geen operationele checklists|Fixture opening/)
+   assert.ok(!blocked.reads.some(query=>query.table==='checklist_items'))
+  }
+  for(const receipt of [ack([],1),{data:[],error:null}]){
+   const partial=await render({locale,overrides:{operational_checklist_templates:receipt}})
+   assert.ok(partial.html.includes(templateError),locale)
+   assert.match(partial.html,/href=""/)
+   assert.match(partial.html,/Fixture opening.*Fixture inspect stock/)
+  }
+  const recovered=await render({locale})
+  assert.match(recovered.html,/Fixture template.*Fixture inspect stock/)
+  assert.ok(!recovered.html.includes(templateError),locale)
+ }
+ const items=Array.from({length:501},(_,n)=>({...checklist,id:id(1000+n),title:'Fixture checklist '+n}))
+ const distant={...standard.operational_checklist_templates.data[0],id:id(3000),title:'Fixture late template'}
+ const templates=Array.from({length:500},(_,n)=>({...distant,id:id(3500+n),title:'Fixture template '+n})).concat(distant)
+ const paged=rows=>filters=>{
+  const [,start,end]=filters.find(([method])=>method==='range')??['range',0,499]
+  return ack(rows.slice(start,end+1),rows.length)
+ }
+ const found=await render({overrides:{operational_checklists:paged(items),operational_checklist_templates:paged(templates),checklist_items:ack([])}})
+ assert.match(found.html,/Fixture checklist 500/)
+ assert.match(found.html,/Fixture late template/)
+ for(const table of ['operational_checklists','operational_checklist_templates']){
+  const reads=found.reads.filter(r=>r.table===table)
+  assert.deepEqual(reads.map(r=>r.filters.find(([kind])=>kind==='range')),[['range',0,499],['range',500,999]])
+  assert.ok(reads.every(r=>r.filters.some(([kind,column])=>kind==='order'&&column==='id')))
+ }
+})

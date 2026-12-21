@@ -183,6 +183,7 @@ test('read-only Bank register lists only open invoice balances and existing manu
    {...paymentFixture,id:key(16),bank_reference:'BANKSTMT:already-linked'},
    {...paymentFixture,id:key(17),bank_reference:null},
    {...paymentFixture,id:key(18),document_id:key(19)},
+   {...paymentFixture,id:key(20),bank_reference:'  \t  '},
   ],
   admin_provider_bank_settlements:[{bank_statement_id:bankFixture.id}],
  })

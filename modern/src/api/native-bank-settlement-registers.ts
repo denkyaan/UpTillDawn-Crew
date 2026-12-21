@@ -109,7 +109,7 @@ async function readBankStatementRegister(db:SupabaseClient,signal:AbortSignal){
   const eligibleDocuments=new Map(documents.map(document=>[document.id,document]))
   const existingPayments=payments.flatMap(payment=>{
    const document=eligibleDocuments.get(payment.document_id)
-   if(!document||typeof payment.bank_reference!=='string'||!payment.bank_reference||
+   if(!document||typeof payment.bank_reference!=='string'||!payment.bank_reference.trim()||
       payment.bank_reference.startsWith('BANKSTMT:'))return []
    if(typeof payment.id!=='string'||!uuid.test(payment.id)||
       !isBankLedgerDate(payment.paid_on))
