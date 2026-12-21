@@ -29,11 +29,11 @@ const fixture={
 const buildFixture=buildOptions=>build({...buildOptions,stdin:{sourcefile:'fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import Operations from './app/(app)/operations/operations-client'
- const {ride,status}=JSON.parse(document.body.dataset.state)
+ const {ride,status,driverLoadFailed}=JSON.parse(document.body.dataset.state)
  const root=createRoot(document.querySelector('main'))
  const render=(showTask=true)=>root.render(<Operations userId="driver" manager={false} personalWork={true}
  isAdmin={false} summaryAsOf={Date.now()} activeBreak={null} checkins={[]} checkouts={[]} shifts={[]} workplaces={[]} events={[]}
- liveSessions={[]} liveBreaks={[]} crewDirectory={[]} timeReviews={[]} operationalAlerts={[]} isDriverSession={true}
+ liveSessions={[]} liveBreaks={[]} crewDirectory={[]} timeReviews={[]} operationalAlerts={[]} isDriverSession={true} driverLoadFailed={driverLoadFailed}
  activeSession={{id:"work",started_at:"2026-12-05T05:10:00Z",event_id:"event",shift_id:"shift"}} summary={null}
  activeDriverSession={ride&&!ride.ended_at?ride:null} endedDriverRides={ride&&ride.ended_at?[ride]:[]}
  driverTasks={showTask?[{task_id:"task",direction:"pickup",status,passenger_name:"QA",passenger_phone:"",address:"Test",scheduled_at:"2026-12-05T05:15:00Z",expected_km:10}]:[]}/>)
@@ -79,7 +79,7 @@ const server=createServer(async(req,res)=>{
   }
   return reply(null,{message:'unreviewed fixture operation'})
  }
- const state=JSON.stringify({ride,status}).replaceAll("'",'&#39;')
+ const state=JSON.stringify({ride,status,driverLoadFailed:req.url.includes('driver-read=missing')}).replaceAll("'",'&#39;')
  res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><body data-state=\''+state+'\'><main></main><script src="/fixture.js"></script></body>')
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser
@@ -97,7 +97,15 @@ try{
   fr:['Position GPS indisponible.','PAUZE STARTEN','ARRIVÉ CHEZ LA PERSONNE','DÉMARRER LE RETOUR','DÉMARRER LE TRAJET','Sélectionner le trajet'],
   de:['GPS-Standort nicht verfügbar.','PAUZE STARTEN','BEI PERSON ANGEKOMMEN','RÜCKFAHRT STARTEN','FAHRT STARTEN','Fahrt auswählen'],
  }
+ const outageOnly=process.env.UPT_DRIVER_READ_OUTAGE_ONLY==='1', reproduce=process.env.UPT_DRIVER_READ_OUTAGE_BEFORE==='1'
+ const outageCopy={
+  nl:['Ritstatus kon niet worden gecontroleerd.','Eventtijd actief.'],
+  en:['Trip status could not be verified.','Event time active.'],
+  fr:['Impossible de vérifier le trajet.','Temps événement actif.'],
+  de:['Fahrtstatus konnte nicht geprüft werden.','Eventzeit aktiv.'],
+ }
  for(const [locale,copy] of Object.entries(localeCopy))for(const mobile of [false,true]){
+ if(reproduce&&(locale!=='nl'||mobile))continue
  ride=null;status='planned';failPhase='driving';access=true;mutations.length=0
  const page=await browser.newPage({viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,locale,timezoneId:'America/New_York',geolocation:{latitude:50.9,longitude:4.7},permissions:['geolocation']})
  const activate=control=>mobile?control.tap():control.click()
@@ -120,6 +128,29 @@ try{
  page.setDefaultTimeout(7500)
  await page.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort())
  await evidence?.start(page)
+ if(outageOnly){
+  const [unavailable,eventClock]=outageCopy[locale]
+  await page.goto(base+'/operations?driver-read=missing')
+  await page.getByText(unavailable,{exact:false}).waitFor()
+  const healthyClock=page.getByText(eventClock,{exact:true})
+  if(reproduce){
+   await healthyClock.waitFor()
+   console.log('REPRO: the driver panel reports active event time without a confirmed ride read')
+   continue
+  }
+  assert.equal(await healthyClock.count(),0)
+  assert.equal(await page.locator('[data-action=break-start]').isEnabled(),false)
+  assert.equal(await page.getByRole('button',{name:copy[4],exact:true}).count(),0)
+  assert.equal(mutations.length,0)
+  assert.equal(new URL(page.url()).pathname,'/operations')
+  await page.goto(base+'/operations')
+  await healthyClock.waitFor()
+  await page.getByRole('combobox',{name:copy[5],exact:true}).waitFor()
+  assert.equal(await page.getByRole('button',{name:copy[4],exact:true}).isEnabled(),true)
+  assert.equal(mutations.length,0)
+  console.log(locale,mobile?'mobile':'desktop','unconfirmed time is not shown as active; same-portal refresh restores selector')
+  continue
+ }
  await page.goto(base+'/operations')
  const start=page.getByRole('button',{name:copy[4],exact:true})
  const trip=page.getByRole('combobox',{name:copy[5],exact:true})

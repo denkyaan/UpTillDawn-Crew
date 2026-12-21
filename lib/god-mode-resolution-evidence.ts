@@ -1,4 +1,4 @@
-import {comparePostgresJsonTimestamps,postgresJsonTimestamp} from './postgres-json-timestamp.ts'
+import {comparePostgresJsonTimestamps} from './postgres-json-timestamp.ts'
 import {withRequestDeadline} from './request-deadline.ts'
 import {GodGitHubError} from './god-github-read.ts'
 import {inspectMainPublications} from './main-publication-evidence.ts'
@@ -77,6 +77,8 @@ async function readDeployment(environment:ReleaseTarget,read:(path:string,signal
  const listing=await request(`/actions/workflows/${workflow}/runs?per_page=50`) as {workflow_runs?:unknown}|null
  const raw=listing?.workflow_runs
  if(!Array.isArray(raw)||raw.some(run=>!validDeployRun(run)))throw new IncidentReleaseReadError()
+ // A backwards timeline is not a sortable run. Ignoring just that run could
+ // incorrectly reuse an older deploy as evidence for closing a new incident.
  const candidates=raw as DeployEvidence[]
  if(new Set(candidates.map(run=>run.id)).size!==candidates.length)throw new IncidentReleaseReadError()
  if(environment==='production'){
@@ -118,7 +120,7 @@ function validDeployRun(value:unknown){
   typeof run.head_sha==='string'&&SHA.test(run.head_sha)&&typeof run.head_branch==='string'&&
   typeof run.event==='string'&&typeof run.status==='string'&&
   (run.conclusion===null||typeof run.conclusion==='string')&&
-  postgresJsonTimestamp(run.created_at)!==null&&postgresJsonTimestamp(run.updated_at)!==null
+  chronology(run.created_at,run.updated_at)<=0
 }
 
 /** Only a completed, current deployment strictly after the observed error can close it. */

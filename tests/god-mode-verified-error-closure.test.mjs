@@ -170,8 +170,8 @@ test('God Mode never closes on an older production tag after an unverified rollo
  const failed={...later,conclusion:'failure'}
  for(const unverified of [
   failed,{...later,conclusion:'cancelled'},{...later,status:'in_progress',conclusion:null},
-  {...later,status:'queued',conclusion:null,updated_at:'2026-11-12T10:20:00.000Z'},
-  {...failed,updated_at:saved.updated_at}, // provider timestamp ties don't make an earlier run current
+  {...later,status:'queued',conclusion:null,created_at:'2026-11-12T10:19:00.000Z',updated_at:'2026-11-12T10:20:00.000Z'},
+  {...failed,created_at:saved.created_at,updated_at:saved.updated_at}, // provider timestamp ties don't make an earlier run current
  ]){
   const result=await resolve([saved,unverified])
   assert.equal(result.decision.ok,false,`unverified attempt ${unverified.status}/${unverified.conclusion}`)

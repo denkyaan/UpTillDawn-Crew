@@ -579,7 +579,8 @@ test('Worker incident closure distinguishes completed verification, later recurr
  for(const [report,runs,job,status,message] of [
   [{...incident,last_reported_at:dateOf(3)},[published],null,409,/laatste foutmelding/],
   [{...incident,last_reported_at:dateOf(4)},[published],null,409,/laatste foutmelding/],
-  [incident,[{...published,updated_at:dateOf(2)}],null,409,/tijdelijk niet controleerbaar/],
+  [incident,[{...published,updated_at:dateOf(2)}],null,503,/tijdelijk niet controleerbaar/],
+  [incident,[published,{...later,updated_at:dateOf(1)}],null,503,/tijdelijk niet controleerbaar/],
   [incident,[published,later],'success',409,/laatst succesvol gedeployde versie/],
   [incident,[published,{...later,conclusion:'failure'}],'success',409,/geen succesvol/i],
   [incident,[published,later],'skipped',200,null],
@@ -602,6 +603,7 @@ test('Worker incident closure distinguishes completed verification, later recurr
    assert.equal(writes[0].args.p_expected_reported_count,5)
   }
   assert.ok(requested[0].endsWith('/deploy-main.yml/runs'))
-  assert.equal(requested.length,runs.length+1)
+  // A backwards run is inconsistent evidence, so it must not advance to any job read.
+  assert.equal(requested.length,runs.some(row=>row.created_at>row.updated_at)?1:runs.length+1)
  }
 })

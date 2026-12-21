@@ -30,6 +30,21 @@ export function releaseIncidentDecisionCases(){
    assert.deepEqual(paths,['/actions/workflows/deploy-cloudflare.yml/runs?per_page=50'])
   }
  })
+ test('a newer deployment with impossible recorded time cannot cause an old deployment to close a fresh report',async()=>{
+  for(const environment of ['main','production']){
+   const workflow=environment==='main'?'deploy-main.yml':'deploy-cloudflare.yml'
+   const latest={...run,id:4712,head_sha:'b'.repeat(40),created_at:time('28'),updated_at:time('03')}
+   const attempts=[run,latest].map(row=>({...row,event:environment==='main'?'workflow_run':'workflow_dispatch'}))
+   const paths=[]
+   await assert.rejects(readIncidentDeploymentEvidence(environment,async path=>{
+    paths.push(path)
+    if(path.endsWith('/production-current'))return {object:{sha}}
+    if(path.includes('/jobs'))return {jobs:[job],total_count:1}
+    return {workflow_runs:attempts}
+   }),/blijft open/)
+   assert.deepEqual(paths,['/actions/workflows/'+workflow+'/runs?per_page=50'])
+  }
+ })
  test('deployment evidence: only the current attempt metadata and ordered verified markers suffice',async()=>{
   const read=async jobs=>readIncidentDeploymentEvidence('production',async path=>{
    if(path.endsWith('/production-current'))return {object:{sha}}
