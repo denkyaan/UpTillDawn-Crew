@@ -4,7 +4,8 @@ import {supabase} from "./supabase"
 // Data API requests carry the signed user's JWT. Supabase RLS determines row
 // access, including the administrative and time-based operational windows.
 // Avoid all-purpose select('*'), globally cached PII and unbounded data sets.
-export type Shift={id:string;event_id:string;workplace_id:string|null;role_name:string|null;scheduled_start:string;scheduled_end:string;status:string;response_status:string|null;shift_kind:string|null;confirmed_at:string|null}
+export type ShiftLabel={id:string;name:string|null}
+export type Shift={id:string;event_id:string;workplace_id:string|null;role_name:string|null;scheduled_start:string;scheduled_end:string;status:string;response_status:string|null;shift_kind:string|null;confirmed_at:string|null;events?:ShiftLabel|null;workplaces?:ShiftLabel|null}
 export type CheckIn={id:string;event_id:string;workplace_id:string|null;type:string|null;status:string;requested_at:string|null;decided_at:string|null}
 export type WorkSession={id:string;event_id:string;shift_id:string|null;started_at:string|null;ended_at:string|null;status:string}
 export type CheckOut={id:string;event_id:string;status:string;requested_at:string|null;decided_at:string|null}
@@ -33,8 +34,10 @@ function confirmedOperationalRows<T>(reply:{data:unknown;error:unknown;status:nu
  }
  return reply.data as T[]
 }
-export async function ownShifts(uid:string,signal:AbortSignal):Promise<Shift[]>{
- const receipt=await supabase().from("shifts").select("id,event_id,workplace_id,role_name,scheduled_start,scheduled_end,status,response_status,shift_kind,confirmed_at")
+export async function ownShifts(uid:string,signal:AbortSignal,includeLabels=false):Promise<Shift[]>{
+ const projection="id,event_id,workplace_id,role_name,scheduled_start,scheduled_end,status,response_status,shift_kind,confirmed_at"
+ // Incident selection needs names, but the normal shift read must stay small.
+ const receipt=await supabase().from("shifts").select(includeLabels?projection+",events(id,name),workplaces(id,name)":projection)
   .eq("user_id",uid).neq("status","cancelled").order("scheduled_start",{ascending:false}).limit(80).abortSignal(signal)
  return confirmedOperationalRows<Shift>(receipt,80,"shifts_unavailable")
 }

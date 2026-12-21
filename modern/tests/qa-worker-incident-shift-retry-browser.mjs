@@ -16,10 +16,13 @@ const mocks={
  '../lib/operational-writes':'export const MIGRATION_WRITES_ENABLED=true',
  '../lib/use-private-query':`import {useEffect,useState} from "react";
   export function usePrivateQuery(){
-   const [state,set]=useState("present"),row={event_id:"local-event",workplace_id:"local-bar"};
+   const [state,set]=useState("present"),row={event_id:"local-event",workplace_id:"local-bar",
+    events:{id:"local-event",name:"Fixture Night"},workplaces:{id:"local-bar",name:"Bar North"}};
+   const duplicate={event_id:"next-event",workplace_id:"next-post",
+    events:{id:"next-event",name:"Fixture Night"},workplaces:{id:"different",name:"Different Event Post"}};
    useEffect(()=>{window.incidentShift=set},[]);
    return {loading:state==="loading",error:state==="error"?"fixture network":null,
-    data:state==="present"?[row]:state==="empty"?[]:null,refresh:()=>{window.incidentRetries++;set("present")}};
+    data:state==="present"?[row]:state==="extra"?[row,duplicate]:state==="empty"?[]:null,refresh:()=>{window.incidentRetries++;set("present")}};
   }`,
  '../lib/transactional-operations':`export async function submitOwnIncident(fields){window.incidentWrites.push(fields);return "local-receipt"}`,
 }
@@ -62,6 +65,17 @@ try{
     await page.goto(origin+'/incident')
     const action=page.getByRole('button',{name:submit,exact:true}),message=page.locator('textarea[name="message"]')
     const tap=target=>mobile?target.tap():target.click()
+    const eventSelect=page.locator('select').nth(0), workplaceSelect=page.locator('select').nth(1)
+    assert.equal(await eventSelect.locator('option:checked').textContent(),'Fixture Night')
+    assert.equal(await workplaceSelect.locator('option[value=local-bar]').textContent(),'Bar North')
+    await page.evaluate(()=>window.incidentShift('extra'))
+    await eventSelect.locator('option[value=next-event]').waitFor({state:'attached'})
+    assert.deepEqual(await eventSelect.locator('option').allTextContents(),['Fixture Night · local-ev','Fixture Night · next-eve'])
+    await eventSelect.selectOption('next-event')
+    const fallbacks={nl:'Werkplek',en:'Workplace',fr:'Poste',de:'Arbeitsplatz'}
+    assert.equal(await workplaceSelect.locator('option[value=next-post]').textContent(),fallbacks[locale]+' · next-pos')
+    await eventSelect.selectOption('local-event')
+    await page.evaluate(()=>window.incidentShift('present'))
     await message.fill('Local incident draft')
     const urgency=page.getByLabel(urgencyLabels[locale],{exact:true})
     await urgency.selectOption('urgent')

@@ -40,9 +40,9 @@ function findNode(node,accept){
  else return findNode(node.props?.children,accept)
 }
 const findForm=node=>findNode(node,child=>child.type==='form')
-function setup(t,{geolocation,readError=false,loading=false,online=true,resetError=false,refresherError=false,locale="nl"}={}){
+function setup(t,{geolocation,readError=false,loading=false,online=true,resetError=false,refresherError=false,locale="nl",rows}={}){
  const received=[],effects=[],picker=Promise.withResolvers()
- const storage={received,effects,picker,locale,stateIndex:0,fail:true,confirmed:0,resets:0,reloads:0,focused:[],shifts:{refresh:()=>storage.reloads++,data:[{event_id:'event-fixture',workplace_id:'bar'}],loading,error:readError}}
+ const storage={received,effects,picker,locale,stateIndex:0,fail:true,confirmed:0,resets:0,reloads:0,focused:[],shifts:{refresh:()=>storage.reloads++,data:rows??[{event_id:'event-fixture',workplace_id:'bar'}],loading,error:readError}}
  storage.submit=async input=>{received.push(input);if(storage.fail)throw Error('Local receipt unavailable')}
  globalThis[slot]=storage
  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator')
@@ -296,4 +296,27 @@ test('Worker incident explains blank or oversized input before trying location o
    assert.equal(f.storage.resets,0)
   }
  }finally{f.cleanup()}
+})
+
+test('incident labels never silently pick contradictory names or indistinguishable references',t=>{
+ const one='same-ref-01',two='same-ref-02'
+ const rows=[
+  {event_id:one,events:{id:one,name:' Fixture One '},workplace_id:'crew-bar',
+   workplaces:{id:'crew-bar',name:' North Bar '}},
+  {event_id:one,events:{id:one,name:'Fixture Two'},workplace_id:'crew-door',
+   workplaces:{id:'crew-door',name:'   '}},
+  {event_id:two,events:{id:two,name:''},workplace_id:null,workplaces:null},
+ ]
+ const fallback={nl:['Evenement','Werkplek'],en:['Event','Workplace'],fr:['Événement','Poste'],de:['Veranstaltung','Arbeitsplatz']}
+ for(const [locale,[event,workplace]] of Object.entries(fallback)){
+  const f=setup(t,{locale,rows})
+  try{
+   f.storage.stateIndex=0
+   const view=IncidentReport({})
+   for(const [value,name] of [[one,event+' · '+one],[two,event+' · '+two],['crew-bar','North Bar'],['crew-door',workplace+' · crew-doo']]){
+    const option=findNode(view,child=>child.type==='option'&&child.props.value===value)
+    assert.equal(option?.props.children,name,locale+' '+value)
+   }
+  }finally{f.cleanup()}
+ }
 })

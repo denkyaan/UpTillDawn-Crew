@@ -250,3 +250,24 @@ test('responsible roster distinguishes unavailable and stale scope reads from co
  }
  assert.equal(calls.length,14)
 })
+
+test('incident shift labels come from the same signed shift rows and do not widen the default query',async t=>{
+ const row={id:'shift-fixture',event_id:'event-fixture',workplace_id:'bar-fixture',
+  events:{id:'event-fixture',name:'Fixture Night'},workplaces:{id:'bar-fixture',name:'Bar North'}}
+ let result=[row]
+ const calls=fixture(t,()=>reply(result))
+ const requestSignal=signal()
+ assert.deepEqual(await operational.ownShifts(uid,requestSignal,true),[row])
+ assert.deepEqual(await operational.ownShifts(uid,requestSignal),[row])
+ result=[{...row,events:null,workplaces:null}]
+ assert.deepEqual(await operational.ownShifts(uid,requestSignal,true),result)
+ const projections=calls.map(call=>call.params.get('select'))
+ assert.equal(projections[0],projections[1]+',events(id,name),workplaces(id,name)')
+ assert.equal(projections[2],projections[0])
+ for(const call of calls){
+  assert.equal(call.path,'shifts')
+  assert.equal(call.signal,requestSignal)
+  assert.equal(call.params.get('user_id'),'eq.'+uid)
+  assert.equal(call.params.get('limit'),'80')
+ }
+})

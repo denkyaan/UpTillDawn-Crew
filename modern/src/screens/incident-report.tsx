@@ -2,7 +2,7 @@ import {useRef,useState,type FormEvent} from "react"
 import {useSession} from "../lib/session"
 import {useLocale} from "../lib/use-locale"
 import {usePrivateQuery} from "../lib/use-private-query"
-import {ownShifts,type Shift} from "../lib/operational-reads"
+import {ownShifts,type Shift,type ShiftLabel} from "../lib/operational-reads"
 import {submitOwnIncident,type IncidentInput} from "../lib/transactional-operations"
 import {MIGRATION_WRITES_ENABLED} from "../lib/operational-writes"
 import {optionalIncidentLocation} from "../../../lib/optional-incident-location"
@@ -123,14 +123,43 @@ const incidentCopy={
  },
 } as const
 
+function shiftOptionLabels(ids:readonly string[],relations:readonly (ShiftLabel|null|undefined)[],fallback:string){
+ const names=new Map<string,Set<string>>()
+ const wanted=new Set(ids)
+ for(const relation of relations){
+  if(!relation||!wanted.has(relation.id)||typeof relation.name!=="string")continue
+  const name=relation.name.trim()
+  if(!name)continue
+  const known=names.get(relation.id)??new Set<string>()
+  known.add(name)
+  names.set(relation.id,known)
+ }
+ const titles=new Map<string,string>(),counts=new Map<string,number>(),prefixCounts=new Map<string,number>()
+ for(const id of ids){
+  const values=names.get(id)
+  const title=values?.size===1?[...values][0]:fallback
+  titles.set(id,title)
+  const key=title.toLowerCase(),prefix=id.slice(0,8)
+  counts.set(key,(counts.get(key)??0)+1)
+  prefixCounts.set(prefix,(prefixCounts.get(prefix)??0)+1)
+ }
+ return (id:string)=>{
+  const title=titles.get(id)??fallback
+  if(names.get(id)?.size===1&&counts.get(title.toLowerCase())===1)return title
+  const prefix=id.slice(0,8)
+  return title+" · "+(prefixCounts.get(prefix)===1?prefix:id)
+ }
+}
 type Pending={signature:string;operationId:string;position:IncidentInput["position"]}
 export default function IncidentReport({onSubmitted}:{onSubmitted?:()=>void}){
  const uid=useSession().identity!.id
  const {locale}=useLocale()
  const copy=recoveryCopy[locale]
  const text=incidentCopy[locale]
- const shifts=usePrivateQuery<Shift[]>(uid,"incident-assigned-shifts",signal=>ownShifts(uid,signal))
- const events=[...new Set((shifts.data||[]).map(x=>x.event_id))]
+ const shifts=usePrivateQuery<Shift[]>(uid,"incident-assigned-shifts",signal=>ownShifts(uid,signal,true))
+ const rows=shifts.data??[]
+ const events=[...new Set(rows.map(x=>x.event_id))]
+ const eventName=shiftOptionLabels(events,rows.map(row=>row.events),text.eventLabel)
  const [eventId,setEventId]=useState("")
  const [workplace,setWorkplace]=useState("")
  const [busy,setBusy]=useState(false)
@@ -143,7 +172,9 @@ export default function IncidentReport({onSubmitted}:{onSubmitted?:()=>void}){
  function pinDraftEvent(){
   if(!eventId&&selectedEvent&&!shifts.loading&&!shifts.error)setEventId(selectedEvent)
  }
- const workplaces=[...new Set((shifts.data||[]).filter(x=>x.event_id===selectedEvent&&x.workplace_id).map(x=>x.workplace_id!))]
+ const eventRows=rows.filter(x=>x.event_id===selectedEvent&&x.workplace_id)
+ const workplaces=[...new Set(eventRows.map(x=>x.workplace_id!))]
+ const workplaceName=shiftOptionLabels(workplaces,eventRows.map(row=>row.workplaces),text.workplaceLabel)
  const selectedWorkplace=workplaces.includes(workplace)?workplace:""
  const shiftsConfirmed=!shifts.loading&&!shifts.error
  const missingEvent=Boolean(shiftsConfirmed&&eventId&&!selectedEvent)
@@ -199,12 +230,12 @@ export default function IncidentReport({onSubmitted}:{onSubmitted?:()=>void}){
    <label>{text.eventLabel}<select required disabled={shifts.loading||Boolean(shifts.error)}
     value={selectedEvent} onChange={e=>{setEventId(e.target.value);setWorkplace("")}}>
      {!selectedEvent&&<option value="" disabled>{copy.event}</option>}
-     {events.map(event=><option key={event} value={event}>{event.slice(0,8)}</option>)}
+     {events.map(event=><option key={event} value={event}>{eventName(event)}</option>)}
     </select></label>
    <label>{text.workplaceLabel}<select disabled={!shiftsConfirmed||!selectedEvent} value={missingWorkplace?workplace:selectedWorkplace} onChange={e=>setWorkplace(e.target.value)}>
     {missingWorkplace&&<option value={workplace} disabled>{copy.workplace}</option>}
     <option value="">{text.noWorkplace}</option>
-    {workplaces.map(id=><option key={id} value={id}>{id.slice(0,8)}</option>)}
+    {workplaces.map(id=><option key={id} value={id}>{workplaceName(id)}</option>)}
    </select></label>
    <label>{text.category}<select name="category">
     {categories.map((x,index)=><option key={x} value={x}>{text.categories[index]}</option>)}

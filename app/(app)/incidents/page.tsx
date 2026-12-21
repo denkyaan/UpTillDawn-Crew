@@ -130,7 +130,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const emergencyByEvent=observeEventEmergencyRead({data:emergencyRows,error:emergencyError})
   const emergencyUnavailable=emergencyByEvent===null
   if(dossier&&!isAdmin&&(!knownContexts||(!knownShifts&&currentContext?.event_id!==dossierEvent)))return dossierUnavailable(true)
-  if(!dossier&&(!knownEvents||!knownContexts||(!isAdmin&&!knownShifts&&!currentContext)))return helpLoadFailed()
+  if(!dossier&&(!knownEvents||(!isAdmin&&(!knownContexts||(!knownShifts&&!currentContext)))))return helpLoadFailed()
 
   const responsibleRead=isResponsible
     ? await contextRead(signal=>s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id).abortSignal(signal))
@@ -230,6 +230,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
 
   return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
     <div><h1 className="text-3xl font-black" data-no-translate={scopedHelp||undefined}>{scopedHelp?helpCopy.heading:manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
+    {!dossier&&isAdmin&&!knownContexts&&retryRead('context')}
     {!dossier&&emergencyUnavailable&&retryRead('emergency')}
     {emergencyEvent&&!emergencyUnavailable&&<EmergencyInformationPanel
       locale={locale}

@@ -406,3 +406,31 @@ test('Original live incident views verify the latest scoped sample without losin
  assert.match(await unconfirmed.output,/data-incident-read-retry="context"/)
  assert.ok(!unconfirmed.reads.some(read=>read.table==='incidents'))
 })
+
+test('Original incident administrators retain the confirmed queue when personal work context is interrupted',async()=>{
+ for(const [locale,emptyCopy] of [
+  ['nl','Incidenten zijn beschikbaar vanaf de start van een lopend evenement.'],
+  ['fr','Les incidents sont disponibles dès le début d’un événement en cours.'],
+  ['en','Incidents are available from the start of an active event.'],
+  ['de','Vorfälle sind ab dem Start einer laufenden Veranstaltung verfügbar.'],
+ ]){
+  const options={role:'admin',locale}
+  const interrupted=await scenario({...options,result:{shifts:reply([]),upt_current_work_context:unavailable}}).output
+  assert.match(interrupted,/Synthetic recent report/)
+  assert.match(interrupted,/data-incident-read-retry="context"/)
+  assert.match(interrupted,/data-fixture-incident-control/)
+  assert.doesNotMatch(interrupted,/data-fixture-emergency-event/)
+  const sole=await scenario({...options,result:{events:reply(members.slice(0,1)),upt_current_work_context:unavailable}}).output
+  assert.match(sole,/data-fixture-emergency-event/)
+  assert.match(sole,/Synthetic recent report/)
+  const empty=await scenario({...options,result:{events:reply([]),upt_current_work_context:unavailable}}).output
+  assert.ok(empty.includes(emptyCopy),locale)
+  assert.doesNotMatch(empty,/data-incident-read-retry|Synthetic recent report/)
+  const restored=await scenario(options).output
+  assert.match(restored,/Synthetic recent report/)
+  assert.doesNotMatch(restored,/data-incident-read-retry="context"/)
+ }
+ const staff=await scenario({result:{shifts:reply([]),upt_current_work_context:unavailable}}).output
+ assert.match(staff,/data-incident-read-retry="context"/)
+ assert.doesNotMatch(staff,/Synthetic recent report|data-fixture-incident-control/)
+})
