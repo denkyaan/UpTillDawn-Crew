@@ -12,11 +12,11 @@ const bundle=(await build({
    "const stop=(id,work_session_id,shift_id,event_id,requested_at)=>({id,user_id:'staff',status:'pending',work_session_id,shift_id,event_id,requested_at});"+
    "const oldStop=stop('legacy',null,'start','event','2026-12-05T05:40:00Z'),exactStop=stop('exact','work','start','event','2026-12-05T05:30:00Z');"+
    "const manage=query.has('approvals'),approveMode=query.get('approvals');const checkout={...exactStop,id:'request',user_id:'other-staff',workplace_id:'bar'};"+
-   "const stopRows=manage?(approveMode==='empty'?[]:[checkout]):query.get('stop')==='exact'?[oldStop,exactStop]:query.get('stop')==='other'?[{...oldStop,shift_id:'other-bar'},{...exactStop,event_id:'other'}]:[];"+
+   "const stopRows=manage?(approveMode==='empty'||approveMode==='limited'?[]:[checkout]):query.get('stop')==='exact'?[oldStop,exactStop]:query.get('stop')==='other'?[{...oldStop,shift_id:'other-bar'},{...exactStop,event_id:'other'}]:[];"+
    "const alerts=manage?[{id:'alert',event_id:'event',kind:'missing-checkout',user_id:'other-staff',workplace_id:'bar',shift_id:'start',planned_end:'2026-12-05T05:30:00Z',observed_minutes:5}]:[];"+
    "const rows=[shift('start','event','bar'),shift('other-bar','event','bar'),shift('merch','event','merch'),shift('other-merch','event','merch'),shift('outside','other','outside')];"+
    "function Fixture(){const [post,setPost]=useState(query.get('unknown')?null:'bar');useEffect(()=>{window.confirmPost=setPost},[]);"+
-   "return <Operations userId='staff' manager={manage} personalWork={!manage} isAdmin={manage} summaryAsOf={0} pendingApprovalsUnavailable={approveMode==='unavailable'} focusKind={manage?'no-match':null} "+
+   "return <Operations userId='staff' manager={manage} personalWork={!manage} isAdmin={manage} summaryAsOf={0} pendingApprovalsUnavailable={approveMode==='unavailable'} pendingApprovalsHaveMore={approveMode?.startsWith('limited')?{in:false,out:true}:undefined} focusKind={manage?'no-match':null} "+
    "activeBreak={null} checkins={[]} checkouts={stopRows} shifts={rows} workplaces={posts} events={[{id:'event',name:'Fixture event'},{id:'other',name:'Outside event'}]} "+
    "liveSessions={[]} liveBreaks={[]} crewDirectory={[]} timeReviews={[]} operationalAlerts={alerts} activeWorkplaceId={post} "+
    "activeSession={{id:'work',started_at:'2026-12-05T05:10:00Z',event_id:'event',shift_id:'start'}} summary={null}/>};"+
@@ -94,6 +94,13 @@ try{
    await page.locator('#operations-alerts').waitFor()
    assert.equal(await page.locator('a[href="#operations-approval-request"]').count(),0)
    assert.equal(await page.getByText(statusText[locale],{exact:false}).count(),0)
+   await page.goto(base+'/?locale='+locale+'&approvals=limited')
+   const limitedCopy={nl:'Niet alle aanvragen zijn geladen',en:'Not all requests are loaded',fr:'Toutes les demandes ne sont pas chargées',de:'Nicht alle Anträge wurden geladen'}
+   await page.getByText(limitedCopy[locale],{exact:false}).waitFor()
+   assert.equal(await page.locator('a[href="#operations-approval-request"]').count(),0)
+   await page.goto(base+'/?locale='+locale+'&approvals=limited-confirmed')
+   await page.locator('a[href="#operations-approval-request"]').waitFor()
+   assert.equal(await page.getByText(limitedCopy[locale],{exact:false}).count(),0)
    console.log('PASS workplace transition, exact checkout and same-page approval recovery',locale,mobile?'mobile':'desktop')
   }finally{await page.close()}
  }

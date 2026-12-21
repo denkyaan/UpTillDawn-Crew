@@ -502,6 +502,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     checkouts={scopedCheckouts}
     manager={manager}
     pendingApprovalsUnavailable={pendingApprovalsUnavailable}
+    pendingApprovalsHaveMore={{in:pendingIns.hasMore,out:pendingOuts.hasMore}}
     isAdmin={isAdmin}
     personalWork={personalWork}
     summary={workTime.row}

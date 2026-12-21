@@ -21,7 +21,7 @@ test("shift declines only use audited authenticated existing RPC, never direct t
  assert.ok(source.includes('rpc("upt_respond_shift"'))
  assert.ok(source.includes('p_response:"declined"'))
  assert.ok(!source.includes('.from("shifts").update('))
- assert.ok(crew.includes("writesAvailable()&&shift.status"))
+ assert.ok(crew.includes("writesAvailable()&&decision.canConfirm"))
  assert.ok(crew.includes("await declineOwnShift(id,declineReason)"))
  assert.ok(crew.includes("r.refresh()"))
 })

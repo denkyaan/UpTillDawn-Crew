@@ -19,6 +19,13 @@ const recovery={
  de:['Die Bestandsbuchung ist nicht bestätigt. Prüfe zuerst, ob dieser Wareneingang bereits gebucht wurde.','Wareneingang prüfen','Noch keine Buchung gefunden. Du kannst denselben Wareneingang erneut bestätigen. Er wird höchstens einmal gebucht.','Denselben Wareneingang erneut bestätigen'],
 } as const
 
+const refreshSuggestions={
+ nl:'Voorstellen vernieuwen',
+ fr:'Actualiser les suggestions',
+ en:'Refresh suggestions',
+ de:'Vorschläge aktualisieren',
+} as const
+
 export function InventoryBulkReceiptForm({
  request,document:invoiceId,proposals,locale,
 }:{request:string;document:string;proposals:readonly InventoryReceiptProposal[];locale:SupportedUiLocale}){
@@ -27,7 +34,7 @@ export function InventoryBulkReceiptForm({
  const [batch]=useState(()=>({request,invoiceId,rows:JSON.stringify(proposals.map(row=>({line:row.line,item:row.item,quantity:row.quantity}))),proposals}))
  const [state,action,pending]=useActionState<BulkReceiptState,FormData>(async(previous,form)=>{
   const check=form.get('intent')==='check'
-  if(previous.ok||previous.code==='unknown'&&!check)return previous
+  if(previous.ok||previous.code==='rejected'||previous.code==='unknown'&&!check)return previous
   form.set('request',batch.request)
   form.set('document',batch.invoiceId)
   form.set('rows',batch.rows)
@@ -49,7 +56,7 @@ export function InventoryBulkReceiptForm({
    <span>{row.description} → {row.itemName}</span>
    <b>{row.quantity}</b>
   </li>)}</ul>
-  {!state.ok&&state.code!=='unknown'&&<>
+  {!state.ok&&state.code!=='unknown'&&state.code!=='rejected'&&<>
    <label className="flex items-start gap-2 text-sm">
     <input type="checkbox" name="confirm" value="yes" required className="mt-1"/>
     <span>{t.confirm}</span>
@@ -59,6 +66,7 @@ export function InventoryBulkReceiptForm({
     {state.code==='not_found'?(pending?t.loading:reconfirm):(pending?t.loading:t.submit)}
    </button>
   </>}
+  {(state.ok||state.code==='rejected')&&<a href="" className="text-sm underline">{refreshSuggestions[locale]}</a>}
   {state.ok&&<p role="status" aria-live="polite" className="text-sm text-emerald-500">{t.done}: {state.count}</p>}
   {state.code==='unknown'&&<p role="alert" className="text-sm text-amber-500">{unconfirmed}</p>}
   {state.code==='not_found'&&<p role="status" className="text-sm text-amber-500">{notFound}</p>}
