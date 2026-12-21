@@ -51,6 +51,13 @@ const mismatchedNames={
  de:'Die Spalten Name und Künstler/Gast enthalten in derselben Zeile unterschiedliche Namen. Es wurde nichts importiert.',
 } as const
 
+const mismatchedType={
+ nl:'De kolom Type spreekt de ingevulde kolom Artiest of Gast tegen. Er is niets geïmporteerd.',
+ fr:'La colonne Type contredit la colonne Artiste ou Invité renseignée. Rien n’a été importé.',
+ en:'The Type column conflicts with the filled Artist or Guest column. Nothing was imported.',
+ de:'Die Spalte Typ widerspricht der ausgefüllten Spalte Künstler oder Gast. Es wurde nichts importiert.',
+} as const
+
 const invalidWorksheet={
  nl:'Ongeldig Excel-werkblad. Exporteer het bestand opnieuw en probeer nog eens. Er is niets geïmporteerd.',
  fr:'Feuille Excel invalide. Exportez de nouveau le fichier, puis réessayez. Rien n’a été importé.',
@@ -109,6 +116,10 @@ export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale
       }
       if(response.status===400&&payload?.code==='guestlist_name_mismatch'){
         setMessage(mismatchedNames[locale])
+        return
+      }
+      if(response.status===400&&payload?.code==='guestlist_type_mismatch'){
+        setMessage(mismatchedType[locale])
         return
       }
       if(response.status===400&&payload?.code==='guestlist_invalid_worksheet'){

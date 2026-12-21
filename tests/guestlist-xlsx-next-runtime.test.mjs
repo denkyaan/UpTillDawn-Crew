@@ -199,6 +199,17 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
     assert.equal((await mismatch.json()).code,'guestlist_name_mismatch',label)
     assert.equal(writes.length,beforeHeaders,label)
    }
+   for(const [headers,values] of [
+    ['Artiest;Soort;Plaatsen','Fictieve artiest;gast;2'],
+    ['Gast;Type;Plaatsen','Fictieve gast;artist;2'],
+    ['Artiste;Catégorie;Places','Fictieve artiest;invité;2'],
+    ['Gast;Kategorie;Plätze','Fictieve gast;Künstler;2'],
+   ]){
+    const conflict=await submit(request(headers+'\n'+values))
+    assert.equal(conflict.status,400,label+' contradictory person type')
+    assert.equal((await conflict.json()).code,'guestlist_type_mismatch',label)
+    assert.equal(writes.length,beforeHeaders,label)
+   }
    const unambiguous=await submit(request('Naam;Naam;Plaatsen\nFictieve gast;;2'))
    assert.equal(unambiguous.status,200,label)
    assert.equal(writes.at(-1).p_entries[0].name,'Fictieve gast',label)
@@ -314,8 +325,30 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   expectedFileName='fixture.pdf';expectedMime='application/pdf'
   const source='Fictieve artiest, 4 plaatsen. Geen echte gastgegevens.'
   const parsed={entries:[{name:'Fictieve artiest',type:'artist',spots:4,notes:null,drinks:null,hospitality_notes:null}]}
+  const guest={name:' Fictieve gast 🪪 ',type:'guest',spots:100,notes:'  achteraan ',drinks:null,hospitality_notes:'  bel aan  '}
+  const extraAIResults=new Map([
+   ['trimmed-at-limit',{entries:[guest]}],
+   ['one-place-minimum',{entries:[{...guest,spots:1}]}],
+   ['zero-spots',{entries:[{...guest,spots:0}]}],
+   ['over-capacity',{entries:[{...guest,spots:101}]}],
+   ['fractional-spots',{entries:[{...guest,spots:1.5}]}],
+   ['missing-rows',{}],
+   ['non-list-rows',{entries:{first:guest}}],
+   ['empty-list',{entries:[]}],
+   ['too-many-rows',{entries:Array.from({length:1001},(_,i)=>({...guest,name:'Fictieve gast '+i}))}],
+   ['invalid-row-shape',{entries:[null]}],
+   ['array-row-shape',{entries:[[guest.name,guest.type,1]]}],
+   ['unrecognized-metadata',{entries:[guest],summary:'Only expected entries are accepted'}],
+   ['unrecognized-column',{entries:[{...guest,allergies:'fixture'}]}],
+   ['missing-name',{entries:[{...guest,name:undefined}]}],
+   ['oversized-name',{entries:[{...guest,name:'X'.repeat(241)}]}],
+   ['object-notes',{entries:[{...guest,notes:{value:'not plain text'}}]}],
+   ['oversized-notes',{entries:[{...guest,notes:'X'.repeat(2001)}]}],
+   ['oversized-rider',{entries:[{...guest,drinks:'X'.repeat(3001)}]}],
+   ['oversized-hospitality',{entries:[{...guest,hospitality_notes:'X'.repeat(3001)}]}],
+  ])
   for(const name of ['Next','Main']){
-   for(const scenario of ['good','plain-object','conversion-error','conversion-invalid','provider-down','model-down','invalid-model','missing-spots','invalid-type','text-spots','empty-entry','aborted']){
+   for(const scenario of ['good','plain-object','conversion-error','conversion-invalid','provider-down','model-down','invalid-model','missing-spots','invalid-type','text-spots','empty-entry','aborted',...extraAIResults.keys()]){
     const effects=[]
     const controller=new AbortController()
     const ai={
@@ -333,6 +366,7 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
       effects.push('model')
       assert.deepEqual(input.messages[1],{role:'user',content:source})
       if(scenario==='model-down')throw Error('private fixture model detail')
+      if(extraAIResults.has(scenario))return {response:JSON.stringify(extraAIResults.get(scenario))}
       if(scenario==='invalid-model')return {response:'not valid JSON'}
       if(scenario==='missing-spots')return {entries:[{name:'Fictieve artiest',type:'artist'}]}
       if(scenario==='invalid-type')return {entries:[{...parsed.entries[0],type:['artist']}]}
@@ -349,7 +383,7 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
     body.set('file',new File(['%PDF-fake-local-only'],expectedFileName,{type:expectedMime}))
     const req=new Request(origin+'/api/guestlist/import',{method:'POST',headers:{origin},body,signal:controller.signal})
     const result=name==='Next'?await POST(req):await nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req,ai)
-    const ok=['good','plain-object','missing-spots'].includes(scenario)
+    const ok=['good','plain-object','missing-spots','trimmed-at-limit','one-place-minimum'].includes(scenario)
     const temporary=['provider-down','model-down','aborted'].includes(scenario)
     assert.equal(result.status,ok?200:temporary?503:400,name+' '+scenario)
     assert.match(result.headers.get('cache-control'),/no-store/)
@@ -357,7 +391,9 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
     assert.deepEqual(effects,([ 'conversion-error','conversion-invalid','provider-down','aborted'].includes(scenario))?['convert']:['convert','model'])
     assert.equal(writes.length,before+(ok?1:0),name+' '+scenario)
     if(ok)assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,
-      p_entries:[{name:'Fictieve artiest',type:'artist',spots:scenario==='missing-spots'?'1':'4',notes:'',drinks:'',hospitality_notes:''}]})
+      p_entries:scenario==='trimmed-at-limit'||scenario==='one-place-minimum'?
+       [{name:'Fictieve gast 🪪',type:'guest',spots:scenario==='trimmed-at-limit'?'100':'1',notes:'achteraan',drinks:'',hospitality_notes:'bel aan'}]:
+       [{name:'Fictieve artiest',type:'artist',spots:scenario==='missing-spots'?'1':'4',notes:'',drinks:'',hospitality_notes:''}]})
    }
   }
   // Spreadsheet formatting should not turn actual names into "[object Object]".

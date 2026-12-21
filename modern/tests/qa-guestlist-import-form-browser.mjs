@@ -106,6 +106,35 @@ try{
    await page.goto(view)
    const [submitLabel,busyLabel]=submitLabels[locale]
    const file=page.locator('input[type="file"]'),button=page.getByRole("button",{name:submitLabel,exact:true}),startWrites=writes.length
+   if(process.env.QA_GUESTLIST_TYPE_ONLY==='1'){
+    breakTransport=false
+    const typeFeedback={
+     nl:'De kolom Type spreekt de ingevulde kolom Artiest of Gast tegen. Er is niets geïmporteerd.',
+     fr:'La colonne Type contredit la colonne Artiste ou Invité renseignée. Rien n’a été importé.',
+     en:'The Type column conflicts with the filled Artist or Guest column. Nothing was imported.',
+     de:'Die Spalte Typ widerspricht der ausgefüllten Spalte Künstler oder Gast. Es wurde nichts importiert.',
+    }[locale]
+    for(const source of [
+     {name:'roles.csv',mimeType:'text/csv',buffer:Buffer.from('Artiest;Soort;Plaatsen\nFictieve artiest;gast;2')},
+     {name:'roles.xlsx',mimeType:xlsxFile.mimeType,buffer:Buffer.from(buildXlsx([{name:'Guestlist',rows:[['Gast','Type','Plaatsen'],['Fictieve gast','artiest',2]]}]))},
+    ]){
+     await file.setInputFiles(source)
+     await (mobile?button.tap():button.click())
+     await page.getByText(typeFeedback,{exact:true}).waitFor()
+     assert.equal(await button.isEnabled(),true)
+     assert.equal(await file.evaluate(input=>input.files[0]?.name),source.name)
+     assert.equal(page.url(),view)
+     assert.equal(writes.length,startWrites)
+    }
+    await file.setInputFiles({name:'corrected.csv',mimeType:'text/csv',buffer:Buffer.from('Artiest;Soort;Plaatsen\nFictieve artiest;artiest;2')})
+    await (mobile?button.tap():button.click())
+    await page.getByText(typeFeedback,{exact:true}).waitFor({state:'hidden'})
+    assert.equal(writes.length,startWrites+1)
+    assert.deepEqual(writes.at(-1).p_entries,[{name:'Fictieve artiest',type:'artist',spots:'2',notes:'',drinks:'',hospitality_notes:''}])
+    assert.deepEqual(errors,[])
+    console.log(JSON.stringify({locale,mobile,guestlistTypeVerified:true}))
+    continue
+   }
    let startSubmits=submits.length
    await file.setInputFiles({name:"guestlist.csv",mimeType:"text/csv",buffer:Buffer.from('name,spots\nGood,2\n"unclosed,1')})
    await button.click()

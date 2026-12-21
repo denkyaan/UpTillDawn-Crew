@@ -7,7 +7,7 @@ import {inflateRawSync} from "node:zlib"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
 import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistDelimitedText,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from "../../../lib/events/guestlist-document-read.ts"
-import {GuestlistConflictingPeople,GuestlistNameMismatch,GuestlistDuplicateColumn,guestlistEntriesFromMatrix,hasInvalidGuestlistSpots,invalidGuestlistSpots,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
+import {GuestlistConflictingPeople,GuestlistNameMismatch,GuestlistTypeMismatch,GuestlistDuplicateColumn,guestlistEntriesFromMatrix,hasInvalidGuestlistSpots,invalidGuestlistSpots,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from "../../../lib/events/guestlist-import-receipt.ts"
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../lib/events/guestlist-import-access.ts'
 import {requestHasSameOrigin} from "../../../lib/request-origin.ts"
@@ -344,6 +344,7 @@ export async function nativeGuestlistImport(db:Pick<SupabaseClient,"rpc">,userId
   if(error instanceof GuestlistWorksheetConflict)return reply({error:error.message,code:"guestlist_invalid_worksheet"},400)
   if(error instanceof GuestlistConflictingPeople)return reply({error:error.message,code:'guestlist_conflicting_people'},400)
   if(error instanceof GuestlistNameMismatch)return reply({error:error.message,code:'guestlist_name_mismatch'},400)
+  if(error instanceof GuestlistTypeMismatch)return reply({error:error.message,code:'guestlist_type_mismatch'},400)
   if(error instanceof GuestlistDuplicateColumn)return reply({error:error.message,code:'guestlist_duplicate_column'},400)
  return reply({error:error instanceof Error?error.message:"Guestlist kon niet worden geïmporteerd."},error instanceof GuestlistDocumentUnavailable?503:400)
  }

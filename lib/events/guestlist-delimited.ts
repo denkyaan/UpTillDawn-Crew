@@ -51,7 +51,8 @@ const guestlistHeaderAliases=new Map<string,string>(
  Object.entries(guestlistFields).flatMap(([field,aliases])=>aliases.map(alias=>[alias,field] as const)),
 )
 const artistKinds=new Set([...guestlistFields.artist,'performer'])
-const defaultGuestlistKinds=new Set([...artistKinds,...guestlistFields.guest])
+const guestKinds=new Set<string>(guestlistFields.guest)
+const defaultGuestlistKinds=new Set([...artistKinds,...guestKinds])
 
 function normalizeGuestlistValue(text:string|null|undefined){
  return (text??'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
@@ -101,6 +102,10 @@ export class GuestlistNameMismatch extends Error{
  constructor(){super('De kolommen Naam en Artiest/Gast bevatten verschillende namen op dezelfde rij. Er is niets geïmporteerd.')}
 }
 
+export class GuestlistTypeMismatch extends Error{
+ constructor(){super('De kolom Type spreekt de ingevulde kolom Artiest of Gast tegen. Er is niets geïmporteerd.')}
+}
+
 /** Do not silently replace an earlier named column with a repeated one. */
 export function guestlistCellValues(headers:readonly string[],values:readonly (string|null)[]):Record<string,string>{
  const row=Object.create(null) as Record<string,string>
@@ -135,7 +140,9 @@ export function guestlistEntriesFromMatrix(matrix:readonly (readonly (string|nul
   if(named&&typed&&normalizeGuestlistValue(named)!==normalizeGuestlistValue(typed))
    throw new GuestlistNameMismatch()
   const name=named||typed||''
-  const type:'artist'|'guest'=artist||(!guest&&artistKinds.has(normalizeGuestlistValue(row.type)))?'artist':'guest'
+  const declared=normalizeGuestlistValue(row.type)
+  if((artist&&guestKinds.has(declared))||(guest&&artistKinds.has(declared)))throw new GuestlistTypeMismatch()
+  const type:'artist'|'guest'=artist||(!guest&&artistKinds.has(declared))?'artist':'guest'
   return {name,type,spots:row.spots?.trim()||'1',notes:row.notes?.trim()||'',
    drinks:row.drinks?.trim()||'',hospitality_notes:row.hospitality_notes?.trim()||''}
  }).filter(row=>row.name)
