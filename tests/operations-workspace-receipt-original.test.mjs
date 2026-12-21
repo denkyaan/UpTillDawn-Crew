@@ -45,19 +45,20 @@ async function render(overrides={},role='responsible_lead',locale='en',options={
  const ctx={actor:role===null?null:{id:actor,role,isEditMode:options.isEditMode},locale,reads:[],scopes:[],operational:null,handover:null}
  const responses={...Object.fromEntries(Object.entries(ops).map(([name,value])=>[name,acknowledged(value)])),...overrides}
  ctx.db={from(table){
-  let fields,liveBreaks=false,exactShift=false,exactTask=false,endedRide=false
-  const settle=()=>{
-   const key=table==='responsible_assignments'?table+':'+fields:table==='break_sessions'&&liveBreaks?'live_breaks':
+  let fields,liveBreaks=false,exactShift=false,exactTask=false,endedRide=false,pending=false
+  const settle=(from,to)=>{
+   const key=pending&&Object.hasOwn(responses,table+':pending')?table+':pending':table==='responsible_assignments'?table+':'+fields:table==='break_sessions'&&liveBreaks?'live_breaks':
     table==='shifts'&&exactShift?'shifts:exact':table==='task_assignments'&&exactTask?'task_assignments:exact':
     table==='driver_sessions'&&endedRide?'driver_sessions:ended':table
    assert.ok(Object.hasOwn(responses,key),key)
    ctx.reads.push(key)
-   return Promise.resolve(responses[key])
+   const reply=responses[key]
+   return Promise.resolve(typeof reply==='function'?reply(from,to):reply)
   }
-  const q={select(value){fields=value;return q},eq(column){if(column==='id')exactShift=true;if(column==='task_id')exactTask=true;return q},not(column){if(column==='ended_at')endedRide=true;return q},neq(){return q},lte(){return q},gte(){return q},order(){return q},
+  const q={select(value){fields=value;return q},eq(column,value){if(column==='status'&&value==='pending')pending=true;if(column==='id')exactShift=true;if(column==='task_id')exactTask=true;return q},not(column){if(column==='ended_at')endedRide=true;return q},neq(){return q},lte(){return q},gte(){return q},order(){return q},
    is(){return q},in(column,values){ctx.scopes.push([table,column,values]);if(column==='work_session_id')liveBreaks=true;return q},or(){return q},limit(){return q},retry(value){assert.equal(value,false);return q},
    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
-   maybeSingle:settle,range:settle,then(resolve,reject){return settle().then(resolve,reject)},
+   maybeSingle:()=>settle(),range:settle,then(resolve,reject){return settle().then(resolve,reject)},
   }
   return q
  },rpc(name,args){
@@ -439,4 +440,37 @@ test('Original Backstage keeps confirmed driver cards on screen when another eve
  const knownEmpty=await render({...reads,[first]:acknowledged([])},'admin','en',{workspace:'administration',params:{event}})
  assert.doesNotMatch(knownEmpty.html,/data-operations-read-retry="driver-dashboard"/)
  assert.deepEqual(knownEmpty.operational.driverDashboard,[])
+})
+
+test('Original shift review shows the confirmed first 400 departures and the queue-limit warning in four languages',async()=>{
+ const rows=Array.from({length:401},(_,index)=>({id:id(250+index),event_id:event,user_id:id(90),workplace_id:workplace,status:'pending',reviewer_kind:null}))
+ for(const [locale,notice] of [
+  ['nl','Niet alle aanvragen staan op dit scherm.'],
+  ['fr','Toutes les demandes ne sont pas affichées.'],
+  ['en','Not all requests are shown.'],
+  ['de','Nicht alle Anfragen werden angezeigt.'],
+ ]){
+  const ranges=[]
+  const f=await render({'check_outs:pending':(from,to)=>{
+   ranges.push([from,to]);return acknowledged(rows.slice(from,to+1))
+  }},'responsible_lead',locale)
+  assert.deepEqual(ranges,[[0,99],[100,199],[200,299],[300,400]])
+  assert.match(f.html,/data-operations-read-retry="review-limit"/)
+  assert.ok(f.html.includes(notice),locale)
+  assert.deepEqual(f.operational.checkouts,rows.slice(0,400))
+  assert.doesNotMatch(f.html,/data-operations-read-retry="pending-approvals"/)
+ }
+})
+
+test('Original shift review distinguishes an unavailable departures page from an empty queue and can recover',async()=>{
+ const row={id:id(92),event_id:event,user_id:id(90),workplace_id:workplace,status:'pending',reviewer_kind:null}
+ const failure=await render({'check_ins:pending':acknowledged([row]),'check_outs:pending':{data:null,error:{message:'unavailable'}}})
+ assert.match(failure.html,/data-operations-read-retry="pending-approvals"/)
+ assert.doesNotMatch(failure.html,/data-operations-read-retry="review-limit"/)
+ assert.deepEqual(failure.operational.checkins,[])
+ assert.deepEqual(failure.operational.checkouts,[])
+ const recovered=await render({'check_ins:pending':acknowledged([row]),'check_outs:pending':acknowledged([])})
+ assert.doesNotMatch(recovered.html,/data-operations-read-retry="pending-approvals"/)
+ assert.deepEqual(recovered.operational.checkins,[row])
+ assert.deepEqual(recovered.operational.checkouts,[])
 })

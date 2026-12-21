@@ -119,13 +119,17 @@ export default async function BookingDetail({params,searchParams}:{params:Promis
  const agencyId=booking.agency_contact_id
  const unavailable={data:null,error:true} as const
  const [eventResult,agencyResult,availableAgencies]=await Promise.all([
-  withRequestDeadline(4200,signal=>db.from("events").select("name,start_at").eq("id",booking.event_id).retry(false).abortSignal(signal).maybeSingle()).catch(()=>unavailable),
-  agencyId?withRequestDeadline(4200,signal=>db.from("admin_counterparties").select("name,email").eq("id",agencyId).retry(false).abortSignal(signal).maybeSingle()).catch(()=>unavailable):{data:null,error:null},
+  withRequestDeadline(4200,signal=>db.from("events").select("id,name").eq("id",booking.event_id).retry(false).abortSignal(signal).maybeSingle()).catch(()=>unavailable),
+  agencyId?withRequestDeadline(4200,signal=>db.from("admin_counterparties").select("id,name,email").eq("id",agencyId).retry(false).abortSignal(signal).maybeSingle()).catch(()=>unavailable):{data:null,error:null},
   editableDetails?readArtistBookingOptions(db,"agency"):null,
  ])
- const event=eventResult.error?null:eventResult.data
- const agency=agencyResult.error?null:agencyResult.data
- const communicationUnavailable=Boolean(eventResult.error||agencyResult.error)
+ const eventRow=eventResult.data,agencyRow=agencyResult.data
+ const event=eventResult.error===null&&eventRow?.id===booking.event_id&&typeof eventRow.name==="string"&&eventRow.name.trim()?eventRow:null
+ const agency=agencyResult.error===null&&agencyRow?.id===agencyId&&typeof agencyRow.name==="string"&&agencyRow.name.trim()&&
+  (agencyRow.email===null||typeof agencyRow.email==="string")?agencyRow:null
+ // A confirmed absent agency can be added in Contacts. Incomplete metadata
+ // is different: keep the current booking open, but do not build an email draft.
+ const communicationUnavailable=!event||agencyResult.error!==null||(agencyRow!==null&&!agency)
  const query=await searchParams
  const historyPage=bookingCommunicationPage(query?.historyPage)
  const communicationReceipt=eventArtistId(query?.communicationSaved)

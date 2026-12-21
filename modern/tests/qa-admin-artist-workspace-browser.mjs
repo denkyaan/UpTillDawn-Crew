@@ -335,13 +335,13 @@ try {
      return r.fulfill({status:200,json,headers})
     }
     const selection=loc.searchParams.get('select')
-    const isContactMetadata=key==='admin_counterparties'&&id==='eq.'+version&&selection==='name,email'
-    const isEventMetadata=key==='events'&&id==='eq.'+eventId&&selection==='name,start_at'
+    const isContactMetadata=key==='admin_counterparties'&&id==='eq.'+version&&selection==='id,name,email'
+    const isEventMetadata=key==='events'&&id==='eq.'+eventId&&selection==='id,name'
     if(contactOptionsOnly&&((contactHold==='event'&&isEventMetadata)||(contactHold==='agency'&&isContactMetadata))){
      contactReads++
      return
     }
-    if(contactOptionsOnly&&isContactMetadata)return r.fulfill({status:200,json:{name:'Fixture agency',email:'agency@example.invalid'},headers})
+    if(contactOptionsOnly&&isContactMetadata)return r.fulfill({status:200,json:{id:version,name:'Fixture agency',email:'agency@example.invalid'},headers})
     if(optionsOnly&&(
      (key===catalogueHold&&(r.request().headers().prefer||'').includes('count=exact'))
      ||(catalogueHold==='selected-event'&&key==='events'&&id==='eq.'+eventId&&selection==='id,name')

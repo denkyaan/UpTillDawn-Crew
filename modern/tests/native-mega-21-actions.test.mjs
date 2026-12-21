@@ -182,6 +182,48 @@ test("Worker knowledge input validation returns a correctable error without touc
  }
 })
 
+test("Worker knowledge publishing requires one unambiguous draft and keeps the requested offline state",async()=>{
+ const name="platform.ts#createKnowledgeArticle",action=id(name)
+ const article={event_id:event,workplace_id:workplace,title:"Preparation",body:"Print the opening checklist",category:"Access"}
+ const make=(replace={})=>{
+  const data=new FormData()
+  for(const [key,value] of Object.entries({...article,...replace})){
+   if(Array.isArray(value))for(const item of value)data.append(key,item)
+   else data.append(key,value)
+  }
+  return request(name,{}, {args:[data]})
+ }
+ const attachedCategory=new File(["Access"],"category.txt",{type:"text/plain"})
+ for(const [problem,fields] of [
+  ["new and stale title",{title:["Old draft","Preparation"]}],
+  ["new and stale body",{body:["Old notes","Print the opening checklist"]}],
+  ["two classifications",{category:["Access","Safety"]}],
+  ["attachment is not a classification",{category:attachedCategory}],
+  ["classification cannot be silently shortened",{category:"x".repeat(121)}],
+  ["conflicting offline states",{offline_critical:["on","off"]}],
+  ["unexpected offline state",{offline_critical:"off"}],
+ ]){
+  const f=fixture({knowledgeWorkplace:{id:workplace,event_id:event}})
+  const response=await megaOperationsResponse(make(fields),f.db,action)
+  assert.equal(response.status,422,problem)
+  assert.equal((await response.json()).code,"platform_operation_rejected",problem)
+  assert.equal(f.calls.some(([kind,table])=>kind==="from"&&["workplaces","knowledge_articles"].includes(table)),false,problem)
+ }
+ for(const [offline,fields] of [
+  [false,{category:" "}],
+  [true,{category:"x".repeat(120),offline_critical:"on"}],
+ ]){
+  const f=fixture({knowledgeWorkplace:{id:workplace,event_id:event}})
+  const response=await megaOperationsResponse(make(fields),f.db,action)
+  assert.equal(response.status,200)
+  assert.equal((await response.json()).refresh,true)
+  const rows=f.calls.filter(([kind,table])=>kind==="insert"&&table==="knowledge_articles")
+  assert.equal(rows.length,1)
+  assert.deepEqual(rows[0][2],{...article,id:rows[0][2].id,category:fields.category.trim()||null,
+   offline_critical:offline,is_published:true,created_by:user})
+ }
+})
+
 test("one cohesive migration bundle registers exactly 21 original source IDs without overlap",()=>{
  assert.equal(megaPeopleActionIds.length,11)
  assert.equal(megaOperationsActionIds.length,10)
