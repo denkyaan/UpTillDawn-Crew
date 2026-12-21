@@ -1,4 +1,5 @@
-import {useMemo,useState} from "react"
+import {useMemo,useRef,useState} from "react"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {protectedCandidateGet} from "../lib/owner-api"
 import {useLocale} from "../lib/use-locale"
 import {makerCopy} from "../shared/maker-copy"
@@ -23,6 +24,9 @@ export default function MakerDiagnostics(){
  const [result,setResult]=useState<Diagnostics|null>(null)
  const [loading,setLoading]=useState(false)
  const [error,setError]=useState(false)
+ const [exportError,setExportError]=useState(false)
+ const [exportPending,setExportPending]=useState(false)
+ const exportInFlight=useRef(false)
  const [onlyAction,setOnlyAction]=useState(false)
  const [query,setQuery]=useState("")
  const pulse=useMemo(()=>result?makerPulse(result):null,[result])
@@ -30,7 +34,7 @@ export default function MakerDiagnostics(){
   [result,onlyAction,query])
  const load=async()=>{
   if(loading)return
-  setLoading(true);setResult(null);setError(false)
+  setLoading(true);setResult(null);setError(false);setExportError(false)
   try{
    // A verified, ephemeral Maker session is required at the Worker on every
    // explicit refresh; no background polling or cross-environment token reuse.
@@ -40,12 +44,17 @@ export default function MakerDiagnostics(){
   finally{setLoading(false)}
  }
  async function exportSanitized(){
-  if(!result||!visible.length)return
-  const m=await import("../lib/export-csv")
-  m.downloadCsv("maker-errors-sanitized.csv",
-   [t.errorColumn,t.routeColumn,t.statusColumn,t.severityColumn,t.needsMaker,t.count,t.occurred],
-   visible.map(x=>[x.name||"",x.route||"",x.status||"",x.severity||"",
-    x.needsMaker?t.yes:t.no,x.count??"",x.at||""]))
+  if(!result||!visible.length||exportInFlight.current)return
+  exportInFlight.current=true
+  setExportError(false);setExportPending(true)
+  try{
+   const {downloadCsv}=await withRequestDeadline(5000,()=>import("../lib/export-csv"))
+   downloadCsv("maker-errors-sanitized.csv",
+    [t.errorColumn,t.routeColumn,t.statusColumn,t.severityColumn,t.needsMaker,t.count,t.occurred],
+    visible.map(x=>[x.name||"",x.route||"",x.status||"",x.severity||"",
+     x.needsMaker?t.yes:t.no,x.count??"",x.at||""]))
+  }catch{setExportError(true)}
+  finally{exportInFlight.current=false;setExportPending(false)}
  }
  return <><h1>{t.heading}</h1>
   <p>{t.details}</p>
@@ -67,9 +76,10 @@ export default function MakerDiagnostics(){
     <div className="row">
      <label><input type="checkbox" checked={onlyAction}
       onChange={e=>setOnlyAction(e.target.checked)}/>{t.onlyAction}</label>
-     <button type="button" disabled={!visible.length}
-      onClick={()=>void exportSanitized().catch(()=>setError(true))}>{t.export}</button>
+     <button type="button" disabled={exportPending||!visible.length}
+      onClick={exportSanitized}>{exportPending?t.exportPending:t.export}</button>
     </div>
+    {exportError&&<p role="alert" className="error">{t.exportFailure}</p>}
     <label>{t.search}<input type="search" value={query} maxLength={100}
      onChange={e=>setQuery(e.target.value)}/></label>
    </div>

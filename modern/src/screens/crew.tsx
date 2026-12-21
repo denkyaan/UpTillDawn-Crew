@@ -7,6 +7,7 @@ import {usePrivateQuery} from "../lib/use-private-query"
 import {ownShifts,ownCheckIns,ownCheckOuts,ownHours,type Shift,type CheckIn,type CheckOut,type WorkSession} from "../lib/operational-reads"
 import {confirmOwnShift,declineOwnShift,writesAvailable} from "../lib/operational-mutations"
 import {useLocale} from "../lib/use-locale"
+import {LocalCsvExport} from "../components/local-csv-export"
 import {DataList,Refresh,Timestamp,WhenLoading} from "../components/data-ui"
 import {timekeepingCopy} from "../shared/timekeeping-copy"
 import {shiftResponseWindow} from "../../../lib/crew/shift-response-window.ts"
@@ -74,7 +75,7 @@ function Shifts({uid}:{uid:string}){
   finally{setBusy(null)}
  }
  return <section className="card"><div className="row"><h2>Mijn diensten</h2><div className="row"><Refresh onClick={r.refresh}/>
-  <button type="button" disabled={!r.data?.length||r.loading||Boolean(r.error)} onClick={()=>void import("../lib/export-csv").then(m=>m.downloadCsv("mijn-diensten.csv",["Functie","Start","Einde","Status"],(r.data||[]).map(x=>[x.role_name,x.scheduled_start,x.scheduled_end,x.response_status||x.status])))}>CSV exporteren</button></div></div>
+  <LocalCsvExport kind="shifts" rows={r.loading||r.error?null:r.data?.map(x=>[x.role_name,x.scheduled_start,x.scheduled_end,x.response_status||x.status])??null}/></div></div>
   {error&&<p role="alert" className="error">{t.shiftUpdateFailed}</p>}
   <WhenLoading loading={r.loading} error={r.error}>
    <DataList empty={!r.data?.length}>{r.data?.map(shift=>{

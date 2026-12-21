@@ -51,6 +51,8 @@ const exports={
  en:['Export sanitized error list','Error;Route;Status;Severity;Maker action required;Reports;Timestamp','No'],
  de:['Bereinigte Fehlerliste exportieren','Fehler;Route;Status;Schweregrad;Maker-Aktion erforderlich;Meldungen;Zeitpunkt','Nein'],
 }
+const exportErrors={nl:"De foutlijst kon niet worden geëxporteerd",fr:"Impossible d’exporter la liste d’erreurs",
+ en:"Could not export the error list",de:"Die Fehlerliste konnte nicht exportiert werden"}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
@@ -108,7 +110,18 @@ try{
     if(pagePath==='/maker'){
      const [label,headers,no]=exports[language]
      const panel=page.getByRole('button',{name:label,exact:true})
+     await page.evaluate(()=>{
+      window.fixtureCreateObjectURL=URL.createObjectURL
+      URL.createObjectURL=()=>{throw Error('Local browser download failed')}
+     })
+     await panel.click()
+     await page.getByRole('alert').filter({hasText:exportErrors[language]}).waitFor()
+     await page.getByText('Fixture report',{exact:true}).waitFor()
+     assert.equal(api,baseline+1,'an export failure should not reload diagnostics')
+     await page.evaluate(()=>{URL.createObjectURL=window.fixtureCreateObjectURL})
      const [download]=await Promise.all([page.waitForEvent('download'),panel.click()])
+     assert.equal(await page.getByRole('alert').count(),0,'successful retry clears only the export error')
+
      const csv=await readFile(await download.path(),'utf8')
      assert.equal(download.suggestedFilename(),'maker-errors-sanitized.csv')
      assert.equal(csv,'\uFEFF'+headers.split(';').map(x=>'"'+x+'"').join(';')+'\r\n"Fixture report";"";"";"medium";"'+no+'";"";"2026-12-17T09:49:00Z"\r\n')
