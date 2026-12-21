@@ -215,6 +215,13 @@ try{
       key==='events'?(role==='admin'?events:[events[1]]):
       key==='workplaces'?(role==='admin'?posts:[posts[1]]):
       key==='operational_checklists'?(checklistMode==='malformed'?[null]:checklistMode==='missing'?null:lists):key==='checklist_items'?(checklistMode==='invalid-requirement'?[{...photoItem,required:null}]:[photoItem]):key==='operational_checklist_templates'?(templateMode==='malformed'?[null]:templateMode==='missing'?null:templateMode==='foreign'?[templates[1]]:templates):[]
+     // The real checklist register requires PostgREST's exact-count header.
+     // Preserve other fixture modes but return scoped counts in this recovery case.
+     if(verifyChecklistItemShape&&['operational_checklists','operational_checklist_templates','checklist_items'].includes(key)&&Array.isArray(json)){
+      if(key==='operational_checklists')json=json.filter(row=>row.event_id===two&&row.workplace_id===postTwo)
+      const total=json.length
+      return r.fulfill({status:200,json,headers:{...headers,'content-range':total?'0-'+(total-1)+'/'+total:'*/0','access-control-expose-headers':'Content-Range'}})
+     }
      // An extra row deliberately proves UI validation as well as the actual query's event filter.
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
@@ -243,10 +250,19 @@ try{
      checklistMode='normal'
      await Promise.all([page.waitForNavigation(),touch(failure.locator('a'))])
      await checklist.getByRole('heading',{name:'Checklist Bravo',exact:true}).waitFor()
-     assert.equal(await checklist.locator('button[disabled]').count(),1)
+     const [title,close,complete,itemName]={
+      nl:['Operationele checklists','CHECKLIST AFRONDEN','PUNT VOLTOOIEN','Nieuw checklistpunt'],
+      en:['Operational checklists','CLOSE CHECKLIST','COMPLETE ITEM','New checklist item'],
+      fr:['Checklists opérationnelles','CLÔTURER LA CHECKLIST','TERMINER LE POINT','Nouveau point de checklist'],
+      de:['Betriebliche Checklisten','CHECKLISTE ABSCHLIESSEN','PUNKT ABSCHLIESSEN','Neuer Checklistenpunkt'],
+     }[locale]
+     await checklist.getByRole('heading',{name:title,exact:true}).waitFor()
+     await checklist.getByRole('button',{name:complete,exact:true}).waitFor()
+     assert.equal(await checklist.getByRole('button',{name:close,exact:true}).isEnabled(),false)
+     await checklist.getByRole('textbox',{name:itemName,exact:true}).waitFor()
      assert.equal(page.url(),path)
      assert.deepEqual(writes,[])
-     console.log('PASS unknown required flag blocks checklist controls until verified retry',locale,mobile?'mobile':'desktop')
+     console.log('PASS unknown required flag blocks checklist controls until verified localized retry',locale,mobile?'mobile':'desktop')
      return
     }
     if(verifyChecklistReadShape){

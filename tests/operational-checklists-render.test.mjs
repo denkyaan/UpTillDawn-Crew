@@ -51,7 +51,7 @@ const standard={operational_checklists:ack([checklist]),
  workplaces:ack([{id:workplace,name:'Fixture Bar',catalog_workplace_id:null}]),events:ack([{id:event,name:'Fixture event'}]),
  checklist_items:ack([done,pending]),
 }
-async function render({locale='en',canManage=true,canClose=canManage,overrides={},noScope=false,signed=[]}={}){
+async function render({locale='nl',canManage=true,canClose=canManage,overrides={},noScope=false,signed=[]}={}){
  const replies={...standard,...overrides},reads=[],media=[]
  const db={from(table){
   assert.ok(Object.hasOwn(replies,table),table)
@@ -86,7 +86,7 @@ async function render({locale='en',canManage=true,canClose=canManage,overrides={
 }
 
 test('a short item page cannot make a partially read checklist look ready to close',async()=>{
- const {html}=await render({overrides:{checklist_items:ack([done],2)}})
+ const {html}=await render({locale:'en',overrides:{checklist_items:ack([done],2)}})
  assert.match(html,/Could not load checklist items/)
  assert.match(html,/href=""[^>]*>Try again</)
  assert.doesNotMatch(html,/CHECKLIST AFRONDEN|100%|Fixture inspect opening/)
@@ -100,6 +100,10 @@ test('Original manager and staff checklists distinguish acknowledged zeroes from
   ['de','Checklisten konnten nicht geladen werden.','Checklistenpunkte konnten nicht geladen werden.','Erneut versuchen'],
  ])for(const canManage of [false,true]){
   const opts={locale,canManage}
+  const [empty,close,complete]={nl:['Nog geen operationele checklists.','CHECKLIST AFRONDEN','PUNT VOLTOOIEN'],
+   en:['No operational checklists yet.','CLOSE CHECKLIST','COMPLETE ITEM'],
+   fr:['Aucune checklist opérationnelle pour le moment.','CLÔTURER LA CHECKLIST','TERMINER LE POINT'],
+   de:['Noch keine betrieblichen Checklisten.','CHECKLISTE ABSCHLIESSEN','PUNKT ABSCHLIESSEN']}[locale]
   for(const receipt of [failed,{data:[checklist],count:1},ack([null])]){
    const blocked=await render({...opts,overrides:{operational_checklists:receipt}})
    assert.ok(blocked.html.includes(readError))
@@ -110,18 +114,18 @@ test('Original manager and staff checklists distinguish acknowledged zeroes from
    const blocked=await render({...opts,overrides:{checklist_items:receipt}})
    assert.ok(blocked.html.includes(itemError))
    assert.ok(blocked.html.includes(retry))
-   assert.doesNotMatch(blocked.html,/Fixture inspect opening|PUNT VOLTOOIEN|CHECKLIST AFRONDEN/)
+   assert.doesNotMatch(blocked.html,new RegExp('Fixture inspect opening|'+complete+'|'+close))
   }
   const emptyList=await render({...opts,overrides:{operational_checklists:ack([])}})
-  assert.match(emptyList.html,/Nog geen operationele checklists/)
+  assert.ok(emptyList.html.includes(empty))
   assert.doesNotMatch(emptyList.html,/data-operational-checklist-error/)
   assert.ok(!emptyList.reads.some(query=>query.table==='checklist_items'))
   const emptyItems=await render({...opts,overrides:{checklist_items:ack([])}})
   assert.match(emptyItems.html,/0\/0 · 0%/)
   assert.match(emptyItems.html,/Fixture opening/)
   assert.doesNotMatch(emptyItems.html,/data-operational-checklist-error/)
-  assert.equal(emptyItems.html.includes('CHECKLIST AFRONDEN'),canManage)
-  if(canManage)assert.match(emptyItems.html,/<button disabled=""[^>]*>CHECKLIST AFRONDEN/)
+  assert.equal(emptyItems.html.includes(close),canManage)
+  if(canManage)assert.match(emptyItems.html,new RegExp('<button disabled=""[^>]*>'+close))
  }
 })
 
@@ -134,18 +138,22 @@ test('verified checklist roles preserve scoping, ownership, required evidence an
  for(const [locale,photoLabel,create] of [['nl','Bewijsfoto','Nieuwe checklist'],['en','Evidence photo','New checklist'],
   ['fr','Photo justificative','Nouvelle checklist'],['de','Nachweisfoto','Neue Checkliste']])for(const canManage of [false,true]){
   const panel=await render({locale,canManage,overrides:rules})
+  const [complete,remove,reopen,close]={nl:['PUNT VOLTOOIEN','Punt verwijderen','PUNT HEROPENEN','CHECKLIST AFRONDEN'],
+   en:['COMPLETE ITEM','Remove item','REOPEN ITEM','CLOSE CHECKLIST'],
+   fr:['TERMINER LE POINT','Supprimer le point','ROUVRIR LE POINT','CLÔTURER LA CHECKLIST'],
+   de:['PUNKT ABSCHLIESSEN','Punkt entfernen','PUNKT WIEDER ÖFFNEN','CHECKLISTE ABSCHLIESSEN']}[locale]
   assert.match(panel.html,/Fixture operating procedure/)
   assert.match(panel.html,/Fixture event · Fixture Bar/)
   assert.match(panel.html,/2\/3 · 67%/)
-  assert.match(panel.html,/PUNT VOLTOOIEN/)
+  assert.ok(panel.html.includes(complete))
   assert.ok(panel.html.includes(photoLabel))
   assert.equal(panel.html.includes(create),canManage)
-  assert.equal(panel.html.includes('Punt verwijderen'),canManage)
-  assert.equal((panel.html.match(/PUNT HEROPENEN/g)||[]).length,canManage?2:1)
+  assert.equal(panel.html.includes(remove),canManage)
+  assert.equal((panel.html.match(new RegExp(reopen,'g'))||[]).length,canManage?2:1)
   assert.doesNotMatch(panel.html,/Fixture wrong/)
-  if(canManage)assert.match(panel.html,/<button disabled=""[^>]*>CHECKLIST AFRONDEN/)
+  if(canManage)assert.match(panel.html,new RegExp('<button disabled=""[^>]*>'+close))
   else{
-   assert.doesNotMatch(panel.html,/CHECKLIST AFRONDEN|data-template-locale/)
+   assert.doesNotMatch(panel.html,new RegExp(close+'|data-template-locale'))
    assert.ok(!panel.reads.some(query=>query.table==='operational_checklist_templates'))
   }
   const listRead=panel.reads.find(query=>query.table==='checklist_items')
@@ -223,7 +231,7 @@ test('a slow optional workplace catalogue cannot hold checklist work past its re
  t.mock.timers.enable({apis:['setTimeout']})
  try{
   const catalog=id(43)
-  const rendering=render({overrides:{
+  const rendering=render({locale:'en',overrides:{
    workplaces:()=>{started.resolve();return transport.promise},
    operational_checklist_templates:ack([{id:template,catalog_workplace_id:catalog,kind:'opening',title:'Fixture mapped checklist'}]),
   }})
@@ -281,5 +289,27 @@ test('Original checklist and template registers distinguish short or missing cou
   const reads=found.reads.filter(r=>r.table===table)
   assert.deepEqual(reads.map(r=>r.filters.find(([kind])=>kind==='range')),[['range',0,499],['range',500,999]])
   assert.ok(reads.every(r=>r.filters.some(([kind,column])=>kind==='order'&&column==='id')))
+ }
+})
+
+test('operational checklist success and empty views display checked-in crew controls in their selected language',async()=>{
+ const copies={
+  nl:['Operationele checklists','Nog geen operationele checklists.','PUNT VOLTOOIEN','CHECKLIST AFRONDEN','Nieuw checklistpunt','AFGEROND'],
+  en:['Operational checklists','No operational checklists yet.','COMPLETE ITEM','CLOSE CHECKLIST','New checklist item','COMPLETED'],
+  fr:['Checklists opérationnelles','Aucune checklist opérationnelle pour le moment.','TERMINER LE POINT','CLÔTURER LA CHECKLIST','Nouveau point de checklist','TERMINÉE'],
+  de:['Betriebliche Checklisten','Noch keine betrieblichen Checklisten.','PUNKT ABSCHLIESSEN','CHECKLISTE ABSCHLIESSEN','Neuer Checklistenpunkt','ABGESCHLOSSEN'],
+ }
+ for(const [locale,[heading,empty,complete,close,label,completed]] of Object.entries(copies)){
+  const manager=await render({locale})
+  for(const copy of [heading,complete,close])assert.ok(manager.html.includes(copy),locale+': '+copy)
+  assert.ok(manager.html.includes('aria-label="'+label+'"'),locale+' accessible item name')
+  const crew=await render({locale,canManage:false,canClose:false})
+  for(const copy of [heading,complete,'Fixture inspect stock'])assert.ok(crew.html.includes(copy),locale+': '+copy)
+  assert.ok(!crew.html.includes(close),locale+' closing is not shown to crew')
+  const emptyList=await render({locale,canManage:false,overrides:{operational_checklists:ack([])}})
+  assert.ok(emptyList.html.includes(empty),locale+' confirmed empty list')
+  const finished=await render({locale,overrides:{operational_checklists:ack([{...checklist,status:'completed',completed_at:stamp}]),checklist_items:ack([done])}})
+  assert.ok(finished.html.includes(completed),locale+' completed state')
+  assert.ok(!finished.html.includes(complete),locale+' finished list cannot complete a point')
  }
 })

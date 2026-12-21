@@ -650,3 +650,42 @@ test('Original ordinary break and station actions do not repeat while local stor
   }finally{pending.resolve();delete globalThis[slot]}
  }
 })
+
+test('Original driver stop recovery keeps the exact attempt when refresh temporarily omits the ride or assignment',async t=>{
+ for(const missing of ['ride','assignment','both'])await t.test(missing,()=>driverFixture(async({identity,ride,ctx,calls,reads,button,status,click})=>{
+  const stop='STOP DRIVING · TERUG OP EVENT',recheck='driver-check-stop'
+  ctx.displayRide=ride
+  ctx.displayStatus='returning'
+  ctx.status='returning'
+  ctx.ride=ride
+  ctx.stop={data:null,error:{message:'fixture lost stop response'}}
+  await click(stop)
+  assert.match(status(),/Ritstop niet bevestigd/)
+  if(missing!=='assignment')ctx.displayRide=null
+  if(missing!=='ride')ctx.showTask=false
+  if(missing==='ride')ctx.displayStatus='planned'
+  assert.ok(button(recheck),'Retain the same status control after the refresh')
+  if(missing==='ride'){
+   const possibleStart=button('RIT STARTEN')
+   assert.equal(possibleStart.props.disabled,true)
+   await possibleStart.props.onClick()
+  }
+  await click(recheck)
+  assert.match(status(),/Ritstop niet bevestigd/,'An active status alone cannot restore the omitted ride or assignment UI')
+  ctx.ride=null
+  await click(recheck)
+  assert.match(status(),/Ritstop niet bevestigd/)
+  assert.equal(calls.filter(([name])=>name==='upt_stop_driving').length,1)
+  assert.ok(reads.some(([name,filters])=>name==='driver_sessions'&&filters.id===ride.id&&filters.task_id===identity.task))
+  ctx.ride={...ride,ended_at:'2034-01-03T20:00:00Z'}
+  ctx.endedRides=[ctx.ride]
+  await click(recheck)
+  assert.match(status(),/De rit is afgesloten, maar/)
+  assert.equal(button('driver-recover-stop'),undefined,'The same exact attempt has one recovery control')
+  ctx.confirmTransition=true
+  await click(recheck)
+  assert.equal(status(),'Rit afgesloten.')
+  assert.equal(button(recheck),undefined)
+  assert.deepEqual(calls.map(([name])=>name),['upt_stop_driving','upt_driver_set_trip_status'])
+ }))
+})

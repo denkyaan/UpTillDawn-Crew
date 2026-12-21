@@ -63,12 +63,44 @@ async function checklistLabels<Row extends {id:string;name:string}>(
  }catch{return rows}
 }
 
-function kindLabel(kind:string){
-  if(kind==='opening')return 'OPENING'
-  if(kind==='closing')return 'SLUITING'
-  if(kind==='safety')return 'VEILIGHEID'
-  return 'CUSTOM'
-}
+const checklistView = {
+  nl: {
+    intro: 'Opening, sluiting en veiligheid per werkplek. Rond eerst alle verplichte punten af.',
+    empty: 'Nog geen operationele checklists.', event: 'Evenement', open: 'OPEN', completed: 'AFGEROND',
+    required: 'Verplicht', photoRequired: 'Foto verplicht', doneAt: 'Voltooid op', done: 'KLAAR', photoLink: 'Bekijk bewijsfoto',
+    complete: 'PUNT VOLTOOIEN', noPhoto: 'Geen foto vereist.', reopenItem: 'PUNT HEROPENEN', removeItem: 'Punt verwijderen',
+    newItem: 'Nieuw checklistpunt', photoOption: 'Foto', add: 'PUNT TOEVOEGEN', close: 'CHECKLIST AFRONDEN',
+    reopen: 'CHECKLIST HEROPENEN', requiredHelp: 'Voltooi alle verplichte punten en voeg de vereiste foto’s toe voordat je afsluit.', dateLocale: 'nl-BE',
+    badges: { opening: 'OPENING', closing: 'SLUITING', safety: 'VEILIGHEID', custom: 'AANGEPAST' },
+  },
+  en: {
+    intro: 'Opening, closing and safety by workplace. Complete every required item before closing.',
+    empty: 'No operational checklists yet.', event: 'Event', open: 'OPEN', completed: 'COMPLETED',
+    required: 'Required', photoRequired: 'Photo required', doneAt: 'Completed on', done: 'DONE', photoLink: 'View evidence photo',
+    complete: 'COMPLETE ITEM', noPhoto: 'No photo needed.', reopenItem: 'REOPEN ITEM', removeItem: 'Remove item',
+    newItem: 'New checklist item', photoOption: 'Photo', add: 'ADD ITEM', close: 'CLOSE CHECKLIST',
+    reopen: 'REOPEN CHECKLIST', requiredHelp: 'Complete all required items and attach the required photos before closing.', dateLocale: 'en-GB',
+    badges: { opening: 'OPENING', closing: 'CLOSING', safety: 'SAFETY', custom: 'CUSTOM' },
+  },
+  fr: {
+    intro: 'Ouverture, fermeture et sécurité par poste. Terminez tous les points obligatoires avant de clôturer.',
+    empty: 'Aucune checklist opérationnelle pour le moment.', event: 'Événement', open: 'OUVERTE', completed: 'TERMINÉE',
+    required: 'Obligatoire', photoRequired: 'Photo obligatoire', doneAt: 'Terminé le', done: 'TERMINÉ', photoLink: 'Voir la photo justificative',
+    complete: 'TERMINER LE POINT', noPhoto: 'Aucune photo nécessaire.', reopenItem: 'ROUVRIR LE POINT', removeItem: 'Supprimer le point',
+    newItem: 'Nouveau point de checklist', photoOption: 'Photo', add: 'AJOUTER LE POINT', close: 'CLÔTURER LA CHECKLIST',
+    reopen: 'ROUVRIR LA CHECKLIST', requiredHelp: 'Terminez tous les points obligatoires et ajoutez les photos requises avant de clôturer.', dateLocale: 'fr-BE',
+    badges: { opening: 'OUVERTURE', closing: 'FERMETURE', safety: 'SÉCURITÉ', custom: 'PERSONNALISÉE' },
+  },
+  de: {
+    intro: 'Öffnung, Schließung und Sicherheit pro Arbeitsplatz. Erledige vor dem Abschließen alle Pflichtpunkte.',
+    empty: 'Noch keine betrieblichen Checklisten.', event: 'Veranstaltung', open: 'OFFEN', completed: 'ABGESCHLOSSEN',
+    required: 'Erforderlich', photoRequired: 'Foto erforderlich', doneAt: 'Erledigt am', done: 'ERLEDIGT', photoLink: 'Nachweisfoto ansehen',
+    complete: 'PUNKT ABSCHLIESSEN', noPhoto: 'Kein Foto erforderlich.', reopenItem: 'PUNKT WIEDER ÖFFNEN', removeItem: 'Punkt entfernen',
+    newItem: 'Neuer Checklistenpunkt', photoOption: 'Foto', add: 'PUNKT HINZUFÜGEN', close: 'CHECKLISTE ABSCHLIESSEN',
+    reopen: 'CHECKLISTE WIEDER ÖFFNEN', requiredHelp: 'Erledige alle Pflichtpunkte und füge die erforderlichen Fotos vor dem Abschließen hinzu.', dateLocale: 'de-BE',
+    badges: { opening: 'ÖFFNUNG', closing: 'SCHLIESSUNG', safety: 'SICHERHEIT', custom: 'BENUTZERDEFINIERT' },
+  },
+} as const
 
 export async function OperationalChecklistPanel({
   userId,
@@ -90,6 +122,7 @@ export async function OperationalChecklistPanel({
   templatesExpanded?:boolean
 }){
   const copy=operationalCopy[locale]
+  const view=checklistView[locale]
   const completionCopy=checklistCompletionMessages(locale)
   const readFailure=(what:'read'|'items')=><section data-operational-checklist-error="true" data-no-translate className="rounded-2xl border p-4">
     <h2 className="text-xl font-black">{copy.heading}</h2>
@@ -149,10 +182,10 @@ export async function OperationalChecklistPanel({
   const photoUrls=await signedWorkMedia(items.flatMap(item=>item.photo_path?[item.photo_path]:[]),
     (paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
 
-  return <section data-operational-checklist-ready="true" className="space-y-4 rounded-2xl border p-4">
+  return <section data-operational-checklist-ready="true" data-no-translate className="space-y-4 rounded-2xl border p-4">
     <div>
-      <h2 className="text-xl font-black">Operationele checklists</h2>
-      <p className="text-sm text-muted-foreground">Opening, sluiting en veiligheid per werkplek. Verplichte punten blokkeren afsluiten totdat ze volledig zijn uitgevoerd.</p>
+      <h2 className="text-xl font-black">{copy.heading}</h2>
+      <p className="text-sm text-muted-foreground">{view.intro}</p>
     </div>
 
     {canManage&&<ChecklistTemplatePanel
@@ -185,7 +218,7 @@ export async function OperationalChecklistPanel({
     </details>}
 
     {!visibleChecklists.length
-      ? <p className="rounded-xl border p-4 text-sm text-muted-foreground">Nog geen operationele checklists.</p>
+      ? <p className="rounded-xl border p-4 text-sm text-muted-foreground">{view.empty}</p>
       : <div className="grid gap-4">{visibleChecklists.map(checklist=>{
           const checklistItems=items.filter(item=>item.checklist_id===checklist.id)
           const model:OperationalChecklist={
@@ -209,14 +242,14 @@ export async function OperationalChecklistPanel({
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="font-bold">{checklist.title}</h3>
-                  <span className="rounded-full border px-2 py-1 text-xs font-black">{kindLabel(checklist.kind)}</span>
+                  <span className="rounded-full border px-2 py-1 text-xs font-black">{view.badges[model.kind]}</span>
                 </div>
-                <p className="text-sm text-muted-foreground">{eventsById.get(checklist.event_id)||'Evenement'} · {workplacesById.get(checklist.workplace_id)?.name||'Werkplek'}</p>
+                <p className="text-sm text-muted-foreground">{eventsById.get(checklist.event_id)||view.event} · {workplacesById.get(checklist.workplace_id)?.name||copy.workplace}</p>
                 {checklist.description&&<p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{checklist.description}</p>}
               </div>
               <div className="text-right">
                 <span className={`rounded-full border px-3 py-1 text-xs font-black ${completed?'border-emerald-500/50 text-emerald-600':'border-amber-500/50 text-amber-600'}`}>
-                  {completed?'AFGEROND':'OPEN'}
+                  {completed?view.completed:view.open}
                 </span>
                 <p className="mt-2 text-xs text-muted-foreground">{checklistItems.filter(item=>item.completed_at).length}/{checklistItems.length} · {completion}%</p>
               </div>
@@ -232,17 +265,17 @@ export async function OperationalChecklistPanel({
                     <div>
                       <p className={done?'font-semibold line-through opacity-70':'font-semibold'}>{item.label}</p>
                       <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                        {item.required&&<span>VERPLICHT</span>}
-                        {item.requires_photo&&<span>FOTO VERPLICHT</span>}
-                        {done&&item.completed_at&&<span>Voltooid {new Date(item.completed_at).toLocaleString('nl-BE')}</span>}
+                        {item.required&&<span className="uppercase">{view.required}</span>}
+                        {item.requires_photo&&<span className="uppercase">{view.photoRequired}</span>}
+                        {done&&item.completed_at&&<span>{view.doneAt} {new Date(item.completed_at).toLocaleString(view.dateLocale)}</span>}
                       </div>
                     </div>
-                    {done&&<span className="rounded-full border border-emerald-500/50 px-2 py-1 text-xs font-black text-emerald-600">KLAAR</span>}
+                    {done&&<span className="rounded-full border border-emerald-500/50 px-2 py-1 text-xs font-black text-emerald-600">{view.done}</span>}
                   </div>
 
-                  {photoUrl&&<a href={photoUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold underline">Bekijk bewijsfoto</a>}
+                  {photoUrl&&<a href={photoUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold underline">{view.photoLink}</a>}
 
-                  {!completed&&!done&&<ConfirmedWriteForm createAction={completeOperationalChecklistItem} messages={completionCopy} className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" submitLabel="PUNT VOLTOOIEN" submitClassName="rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white">
+                  {!completed&&!done&&<ConfirmedWriteForm createAction={completeOperationalChecklistItem} messages={completionCopy} className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" submitLabel={view.complete} submitClassName="rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white">
                     <input type="hidden" name="item_id" value={item.id}/>
                     {item.requires_photo
                       ? <div data-no-translate className="grid gap-1">
@@ -251,17 +284,17 @@ export async function OperationalChecklistPanel({
                            aria-describedby={'checklist-photo-help-'+item.id} accept="image/jpeg,image/png,image/webp" className="rounded-lg border bg-background p-2"/>
                          <span id={'checklist-photo-help-'+item.id} className="text-xs text-muted-foreground">{copy.photoHelp}</span>
                        </div>
-                      : <span className="self-center text-xs text-muted-foreground">Geen foto vereist.</span>}
+                      : <span className="self-center text-xs text-muted-foreground">{view.noPhoto}</span>}
                   </ConfirmedWriteForm>}
 
                   {!completed&&done&&canReopen&&<form action={reopenOperationalChecklistItem} className="mt-3">
                     <input type="hidden" name="item_id" value={item.id}/>
-                    <button className="rounded-lg border px-3 py-2 text-sm font-bold">PUNT HEROPENEN</button>
+                    <button className="rounded-lg border px-3 py-2 text-sm font-bold">{view.reopenItem}</button>
                   </form>}
 
                   {!completed&&canManage&&<form action={removeOperationalChecklistItem} className="mt-2">
                     <input type="hidden" name="item_id" value={item.id}/>
-                    <button className="text-xs font-semibold text-red-600 underline">Punt verwijderen</button>
+                    <button className="text-xs font-semibold text-red-600 underline">{view.removeItem}</button>
                   </form>}
                 </div>
               })}
@@ -269,23 +302,23 @@ export async function OperationalChecklistPanel({
 
             {!completed&&canManage&&<form action={addOperationalChecklistItem} className="grid gap-2 rounded-lg border p-3 md:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
               <input type="hidden" name="checklist_id" value={checklist.id}/>
-              <input name="label" required maxLength={300} placeholder="Nieuw checklistpunt" className="rounded-lg border bg-background p-3"/>
-              <label className="flex items-center gap-2 text-sm"><input name="required" type="checkbox" defaultChecked/> Verplicht</label>
-              <label className="flex items-center gap-2 text-sm"><input name="requires_photo" type="checkbox"/> Foto</label>
-              <button className="rounded-lg border px-4 py-3 font-bold">PUNT TOEVOEGEN</button>
+              <input name="label" required maxLength={300} placeholder={view.newItem} aria-label={view.newItem} className="rounded-lg border bg-background p-3"/>
+              <label className="flex items-center gap-2 text-sm"><input name="required" type="checkbox" defaultChecked/> {view.required}</label>
+              <label className="flex items-center gap-2 text-sm"><input name="requires_photo" type="checkbox"/> {view.photoOption}</label>
+              <button className="rounded-lg border px-4 py-3 font-bold">{view.add}</button>
             </form>}
 
             {canClose&&<div className="flex flex-wrap items-center gap-2 border-t pt-3">
               {!completed
                 ? <form action={closeOperationalChecklist}>
                     <input type="hidden" name="checklist_id" value={checklist.id}/>
-                    <button disabled={!closeReady} className="rounded-lg bg-violet-600 px-4 py-3 font-bold text-white disabled:opacity-40">CHECKLIST AFRONDEN</button>
+                    <button disabled={!closeReady} className="rounded-lg bg-violet-600 px-4 py-3 font-bold text-white disabled:opacity-40">{view.close}</button>
                   </form>
                 : <form action={reopenOperationalChecklist}>
                     <input type="hidden" name="checklist_id" value={checklist.id}/>
-                    <button className="rounded-lg border px-4 py-3 font-bold">CHECKLIST HEROPENEN</button>
+                    <button className="rounded-lg border px-4 py-3 font-bold">{view.reopen}</button>
                   </form>}
-              {!completed&&!closeReady&&<p className="text-xs text-muted-foreground">Voltooi alle verplichte punten en verplichte foto&apos;s voordat je afsluit.</p>}
+              {!completed&&!closeReady&&<p className="text-xs text-muted-foreground">{view.requiredHelp}</p>}
             </div>}
           </article>
         })}</div>}
