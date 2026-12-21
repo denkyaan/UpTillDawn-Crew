@@ -625,7 +625,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  // Counterparty and event lookups remain live so new drafts work normally.
  const ledgerSummary=await withRequestDeadline(7500,signal=>(supabase as unknown as SupabaseClient)
   .rpc('upt_administration_finance_summary').abortSignal(signal)).catch(()=>null)
- const ledger=ledgerSummary&&!ledgerSummary.error?readFinanceLedgerSummary(ledgerSummary.data):null
+ const ledger=ledgerSummary?.error===null?readFinanceLedgerSummary(ledgerSummary.data):null
  if(!ledger)return <main className="mx-auto max-w-5xl space-y-3 p-4 pb-28 md:p-8">
   <h1 className="text-3xl font-black">{t.title}</h1>
   <div data-finance-ledger-unavailable data-no-translate className="space-y-2 rounded-lg border p-3">
@@ -638,9 +638,12 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  // same concurrent read budget as the other lazy query builders.
  const deferred=<T,>(read:()=>Promise<T>):PromiseLike<T>=>({then:(resolve,reject)=>read().then(resolve,reject)})
  const listWithinDeadline=<T,>(read:(from:number,to:number)=>CancellableQuery<{data:T[]|null;error:unknown;count:number|null}>,id:(row:T)=>unknown)=>
-  withRequestDeadline(7500,signal=>readCompleteRowPages((from,to)=>requestQueryOnce(read(from,to),signal),id,'finance_register_pages_unavailable',signal))
-   .catch(()=>null)
- const [{data:documents,error},counterparties,financeEvents,originalInvoices]=await boundedQueries([
+  withRequestDeadline(7500,signal=>readCompleteRowPages(async(from,to)=>{
+   const response=await requestQueryOnce(read(from,to),signal)
+   if(response.error!==null)throw Error('finance_register_pages_unavailable')
+   return response
+  },id,'finance_register_pages_unavailable',signal)).catch(()=>null)
+ const [recentDocuments,counterparties,financeEvents,originalInvoices]=await boundedQueries([
   noFinancialDocuments?Promise.resolve({data:[],error:null}):deferred(()=>withRequestDeadline(7500,signal=>
    requestQueryOnce(supabase.from('admin_financial_documents')
     .select('id,kind,document_number,net_amount,tax_amount,gross_amount,currency,status,created_at,original_invoice_id,due_date,issue_date,counterparty_id,notes,buyer_reference,order_reference,delivery_date,delivery_country')
@@ -656,13 +659,17 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
     .in('kind',creditNoteSourceKinds).in('status',creditNoteSourceStatuses).eq('currency',creditNoteDraftCurrency).order('created_at',{ascending:false}).order('id').range(from,to),
    creditNoteSourceOptionId)),
  ],3)
+ const documents=recentDocuments.error===null&&Array.isArray(recentDocuments.data)&&recentDocuments.data.every(doc=>
+  doc&&typeof doc.id==='string'&&doc.id.trim()&&typeof doc.kind==='string'&&typeof doc.status==='string'&&
+  typeof doc.currency==='string'&&/^[A-Z]{3}$/.test(doc.currency))&&
+  new Set(recentDocuments.data.map(doc=>doc.id)).size===recentDocuments.data.length?recentDocuments.data:null
  const db=supabase as unknown as SupabaseClient
  const documentScope=(documents??[]).map(doc=>doc.id)
  const documentIds=new Set(documentScope)
  // Only query related records for the displayed documents. An organization-wide
  // cap can silently hide one invoice's existing details behind unrelated rows.
  const readRelated=<T extends {id:string;document_id:string}>(table:string,columns:string,valid:(row:T)=>boolean=()=>true)=>deferred(async()=>{
-  if(error||!Array.isArray(documents))return null
+  if(documents===null)return null
   if(!documentScope.length)return []
   return listWithinDeadline<T>((from,to)=>db.from(table).select(columns,{count:'exact'})
    .in('document_id',documentScope).order('created_at',{ascending:false}).order('id').range(from,to).overrideTypes<T[],{merge:false}>(),
@@ -716,17 +723,15 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   en:['Original invoices could not all be loaded.','Reload invoices','There are no eligible EUR invoices for a credit note.'],
   de:['Ursprüngliche Rechnungen konnten nicht vollständig geladen werden.','Rechnungen neu laden','Keine geeigneten EUR-Rechnungen für eine Gutschrift.'],
  }[locale]
- const documentBalances=noFinancialDocuments?{data:[],error:null}:error||!Array.isArray(documents)?null:await withRequestDeadline(7500,signal=>
+ const documentBalances=noFinancialDocuments?{data:[],error:null}:documents===null?null:await withRequestDeadline(7500,signal=>
   requestQueryOnce((supabase as unknown as SupabaseClient).rpc('upt_administration_document_balances',{p_ids:(documents??[]).map(d=>d.id)}),signal)
  ).catch(()=>null)
- const balances=error||!Array.isArray(documents)||!documentBalances||documentBalances.error?null:parseDocumentBalanceEvidence(documents.map(d=>d.id),documentBalances.data)
+ const balances=documents!==null&&documentBalances?.error===null?parseDocumentBalanceEvidence(documentScope,documentBalances.data):null
  // Only request invoice lines for the exact document set rendered here. An
  // organization-wide cap could otherwise hide recent invoices behind old lines.
- const lines=balances&&documentScope.length?await withRequestDeadline(7500,signal=>readCompleteRowPages((from,to)=>
-  requestQueryOnce(supabase.from('admin_financial_lines')
+ const lines=balances&&documentScope.length?await listWithinDeadline((from,to)=>supabase.from('admin_financial_lines')
    .select('id,document_id,description,quantity,unit_price,vat_rate,unit_code,vat_category,vat_exemption_reason,created_at',{count:'exact'})
-   .in('document_id',documentScope).order('id').range(from,to),signal),row=>row?.id,'finance_lines_unavailable',signal)
- ).catch(()=>null):[]
+   .in('document_id',documentScope).order('id').range(from,to),row=>row?.id):[]
  const lineList=lines?.every(line=>documentIds.has(line.document_id)&&typeof line.created_at==='string')?lines.sort((a,b)=>a.created_at.localeCompare(b.created_at)):null
  const lineCopy={
   nl:['Factuurregels konden niet volledig worden geladen.','Factuurregels opnieuw laden'],

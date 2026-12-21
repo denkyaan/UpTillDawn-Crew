@@ -1,4 +1,4 @@
-import {Suspense,lazy,useState} from "react"
+import {Suspense,lazy,useRef,useState} from "react"
 const HistoryPanel=lazy(()=>import("../components/history-panel"))
 const IncidentReport=lazy(()=>import("./incident-report"))
 const WeeztixScanner=lazy(()=>import("../components/weeztix-scanner"))
@@ -53,23 +53,54 @@ function Inventory({uid}:{uid:string}){
    </li>)}
   </DataList></WhenLoading><p className="muted">Uitgifte, tekorten en definitieve inventariscorrecties blijven in de bestaande gecontroleerde workflows.</p><Suspense fallback="Bewegingen laden…"><HistoryPanel kind="movements"/></Suspense></section>
 }
+const incidentAcknowledgementCopy={
+ nl:{button:"Bevestig ontvangst (verantwoordelijke)",waiting:"Ontvangst bevestigen…",unconfirmed:"De ontvangst is niet bevestigd. Controleer de vernieuwde meldingen vóór je opnieuw probeert."},
+ en:{button:"Acknowledge receipt (supervisor)",waiting:"Acknowledging receipt…",unconfirmed:"Receipt could not be confirmed. Check the refreshed reports before trying again."},
+ fr:{button:"Confirmer la réception (responsable)",waiting:"Confirmation de la réception…",unconfirmed:"La réception n’a pas pu être confirmée. Vérifiez la liste actualisée avant de réessayer."},
+ de:{button:"Empfang bestätigen (Verantwortliche)",waiting:"Empfang wird bestätigt…",unconfirmed:"Der Empfang konnte nicht bestätigt werden. Prüfe die aktualisierten Meldungen, bevor du es erneut versuchst."},
+} as const
 function Incidents({uid}:{uid:string}){
  const r=usePrivateQuery<Incident[]>(uid,"my-incidents",signal=>ownIncidents(uid,signal))
+ const copy=incidentAcknowledgementCopy[useLocale().locale]
  const [busy,setBusy]=useState<string|null>(null)
  const [error,setError]=useState(false)
+ const inFlight=useRef(false)
+ const confirmed=useRef(new Set<string>())
+ const blockedSnapshots=useRef(new Map<string,Incident[]>())
+ const current=useRef(r);current.current=r
+ function canAcknowledge(id:string,status:Incident["status"]){
+  const read=current.current
+  return writesAvailable()&&!read.loading&&!read.error&&!confirmed.current.has(id)&&
+   status==="open"&&
+   blockedSnapshots.current.get(id)!==read.data
+ }
  async function ack(id:string){
-  if(!writesAvailable()||busy)return
+  if(inFlight.current)return
+  const snapshot=current.current.data
+  const row=snapshot?.find(item=>item.id===id)
+  if(!row||!canAcknowledge(id,row.status))return
+  inFlight.current=true
   setBusy(id);setError(false)
-  try{await acknowledgeAllowedIncident(id);r.refresh()}catch{setError(true)}
-  finally{setBusy(null)}
+  try{
+   await acknowledgeAllowedIncident(id)
+   confirmed.current.add(id)
+   blockedSnapshots.current.delete(id)
+  }catch{
+   if(snapshot)blockedSnapshots.current.set(id,snapshot)
+   setError(true)
+  }finally{
+   current.current.refresh()
+   inFlight.current=false
+   setBusy(null)
+  }
  }
  return <section className="card"><div className="row"><h2>Mijn incidentmeldingen</h2><Refresh onClick={r.refresh}/></div>
- {error&&<p role="alert" className="error">Bevestiging niet verwerkt.</p>}
+ {error&&<p role="alert" className="error">{copy.unconfirmed}</p>}
  <WhenLoading loading={r.loading} error={r.error}><DataList empty={!r.data?.length}>
   {r.data?.map(item=><li key={item.id}>
    <div className="row"><strong>{item.urgency||"Incident"}</strong><span className="muted">{item.status}</span></div>
    <p>{item.description||item.message||"—"}</p><p className="muted"><Timestamp value={item.created_at}/></p>
-   {writesAvailable()&&item.status==="open"&&<button className="primary" disabled={busy!==null} onClick={()=>void ack(item.id)}>Bevestig ontvangst (verantwoordelijke)</button>}
+   {canAcknowledge(item.id,item.status)&&<button type="button" className="primary" disabled={busy!==null} onClick={()=>void ack(item.id)}>{busy===item.id?copy.waiting:copy.button}</button>}
   </li>)}
  </DataList></WhenLoading>
  <Suspense fallback="Incidentformulier laden…"><IncidentReport onSubmitted={r.refresh}/></Suspense>

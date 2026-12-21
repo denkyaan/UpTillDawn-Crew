@@ -515,3 +515,88 @@ test('Original Finance keeps draft, collection and status decisions on the selec
   assert.deepEqual(Object.fromEntries(destination.searchParams),params)
  }
 })
+
+test('Original Finance separates acknowledged empty data from lost receipts across ledger, register, choices and related panels',async()=>{
+ const doc={id:workflowId(61),status:'issued',kind:'sales_invoice',document_number:'RECEIPT-FIXTURE',currency:'EUR',
+  gross_amount:40,issue_date:'2000-01-01',due_date:'2000-02-01'}
+ const party={id:workflowId(62),name:'Fixture client',kind:'customer'}
+ const line={id:workflowId(63),document_id:doc.id,description:'Fixture invoice line',quantity:1,unit_price:40,vat_rate:0,created_at:'2000-01-01T10:00:00Z'}
+ const balance={id:doc.id,paid_cents:'0',credited_cents:'0',outstanding_cents:'4000'}
+ const payment={id:workflowId(64),document_id:doc.id,amount:10,paid_on:'2000-01-03'}
+ const reminder={id:workflowId(65),document_id:doc.id,status:'draft',subject:'Fixture reminder',reminder_number:1,
+  body:'Fixture reminder body',recipient_email:'fixture@example.invalid',revision:1,created_at:'2000-02-10T11:00:00Z'}
+ const rows=data=>({data,count:data.length,error:null})
+ const current={
+  documents:rows([doc]),admin_counterparties:rows([party]),events:rows([]),original:rows([doc]),
+  admin_financial_lines:rows([line]),admin_financial_payments:rows([payment]),admin_payment_reminders:rows([reminder]),
+  admin_financial_attachments:rows([]),upt_administration_document_balances:rows([balance]),
+  upt_administration_finance_summary:{data:{...summary,documents:'1',outstanding_cents:'4000',overdue_cents:'4000',overdue_61_plus:'1'},error:null},
+ }
+ const withoutAck=key=>{
+  const {error,...rest}=current[key]
+  assert.equal(error,null)
+  return rest
+ }
+ async function view(adminTool,locale,overrides={}){
+  const read=[]
+  const responses={...current,...overrides}
+  const db={
+   rpc(name){
+    assert.ok(Object.hasOwn(responses,name),name)
+    return query(responses[name],resolve=>{read.push(name);resolve(responses[name])})
+   },
+   from(table){
+    let key=table
+    const base=table==='admin_financial_documents'?'documents':table
+    assert.ok(Object.hasOwn(responses,base),base)
+    return query(null,resolve=>{key=key===table?base:key;read.push(key);resolve(responses[key])},(method,args)=>{
+     if(table==='admin_financial_documents'&&method==='select'&&args[1]?.count==='exact')key='original'
+    })
+   },
+  }
+  const tree=await financePage(db,withRequestDeadline,locale)({adminTool,searchParams:Promise.resolve({draftUnconfirmed:'1'})})
+  return {tree,read}
+ }
+ const has=(tree,attribute)=>elements(tree,node=>Boolean(node.props?.[attribute])).length>0
+ for(const adminTool of [false,true])for(const locale of ['nl','fr','en','de']){
+  const render=overrides=>view(adminTool,locale,overrides)
+  const lostLedger=await render({upt_administration_finance_summary:withoutAck('upt_administration_finance_summary')})
+  assert.ok(has(lostLedger.tree,'data-finance-ledger-unavailable'))
+  assert.deepEqual(lostLedger.read,['upt_administration_finance_summary'])
+  assert.equal(findDraftCreate(lostLedger.tree),null)
+  for(const receipt of [withoutAck('documents'),rows([null]),rows([doc,doc]),rows([{...doc,currency:'???'}])]){
+   const lostRegister=await render({documents:receipt})
+   assert.ok(has(lostRegister.tree,'data-finance-document-balance-unavailable'))
+   assert.equal(findDraftCreate(lostRegister.tree).canSave,true,'Verified draft choices do not depend on the recent documents panel')
+   assert.ok(!lostRegister.read.includes('upt_administration_document_balances'))
+   assert.ok(!lostRegister.read.includes('admin_financial_payments'))
+   const raw=JSON.stringify(lostRegister.tree)
+   assert.ok(!raw.includes('finance-document-'+doc.id))
+   assert.ok(raw.includes((adminTool?'/admin/management/finance':'/portals/administration/finance')+'?draftUnconfirmed=1'))
+  }
+  const lostBalance=await render({upt_administration_document_balances:withoutAck('upt_administration_document_balances')})
+  assert.ok(has(lostBalance.tree,'data-finance-document-balance-unavailable'))
+  assert.ok(!lostBalance.read.includes('admin_financial_lines'))
+  const selections=await render({events:withoutAck('events'),original:withoutAck('original')})
+  assert.ok(has(selections.tree,'data-finance-catalogue-unavailable'))
+  assert.ok(has(selections.tree,'data-original-invoices-unavailable'))
+  assert.equal(findDraftCreate(selections.tree).canSave,false)
+  assert.ok(elements(findDraftCreate(selections.tree).children,item=>item.props?.value==='credit_note')[0].props.disabled)
+  const partial=await render({
+   admin_financial_payments:withoutAck('admin_financial_payments'),
+   admin_payment_reminders:withoutAck('admin_payment_reminders'),
+   admin_financial_lines:withoutAck('admin_financial_lines'),
+  })
+  assert.ok(has(partial.tree,'data-finance-lines-unavailable'))
+  assert.equal(elements(partial.tree,item=>item.props?.['data-finance-related-unavailable']).length,2)
+  assert.doesNotMatch(JSON.stringify(partial.tree),/Fixture invoice line|Fixture reminder/)
+  assert.ok(JSON.stringify(partial.tree).includes('finance-document-'+doc.id))
+  const empty=await render({original:rows([]),events:rows([]),admin_financial_payments:rows([]),admin_payment_reminders:rows([]),admin_financial_lines:rows([])})
+  assert.ok(!has(empty.tree,'data-finance-catalogue-unavailable'))
+  assert.ok(has(empty.tree,'data-original-invoices-empty'))
+  assert.equal(findDraftCreate(empty.tree).canSave,true)
+  const recovered=await render()
+  assert.match(JSON.stringify(recovered.tree),/Fixture invoice line.*Fixture reminder|Fixture reminder.*Fixture invoice line/)
+  assert.ok(!has(recovered.tree,'data-finance-lines-unavailable'))
+ }
+})
