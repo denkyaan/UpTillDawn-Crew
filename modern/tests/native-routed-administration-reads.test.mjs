@@ -34,7 +34,7 @@ const credit=(id,n)=>({id,transaction_id:'fixture-deposit-'+n,booked_on:'2028-02
  posted_payment_id:null,ignored_at:null})
 const transaction=(id,status,amount_cents)=>({id,event_id:event,provider:'sumup',transaction_id:id,
  status,amount_cents,currency:'EUR'})
-const ledger={id:settlement,bank_statement_id:settledBank,provider:'sumup',event_id:event,payout_cents:1875}
+const ledger={id:settlement,bank_statement_id:settledBank,provider:'sumup',event_id:event,gross_cents:1975,fee_cents:100,payout_cents:1875,note:'Fixture independently checked',approved_at:'2028-02-29T20:01:00Z'}
 const originalFetch=globalThis.fetch
 function readFixture(t,{grant=true,administrator=false,active=true,failure,missingCount,rows={},pageCap={},
  scan='clean',signed=true,gate}={}){
@@ -162,6 +162,8 @@ test('Main provider settlement excludes already settled rows and preserves a ref
 for(const [setup,error] of [
  [{failure:'upt_is_admin'},'settlement_register_incomplete'],
  [{missingCount:'admin_provider_bank_settlement_items'},'settlement_register_incomplete'],
+ [{rows:{admin_bank_statement_transactions:[{...credit(bank,1),direction:'debit'}]}},'invalid_settlement_register'],
+ [{rows:{admin_provider_bank_settlements:[{...ledger,payout_cents:0}]}},'invalid_settlement_register'],
  [{rows:{admin_provider_transactions:[transaction(refund,'refunded','not-a-number')]}},'invalid_settlement_register']
 ]){
  test('Main provider settlement returns no totals on '+JSON.stringify(setup),async t=>{

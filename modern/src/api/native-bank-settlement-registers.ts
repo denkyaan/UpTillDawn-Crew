@@ -7,6 +7,7 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {financialAmountCents} from "../../../lib/administration/finance-reconciliation.ts"
 import {isBankLedgerDate} from "../../../lib/administration/bank-statement-import.ts"
+import {postgresJsonTimestamp} from "../../../lib/postgres-json-timestamp.ts"
 import {parseCents} from "../../../lib/administration/provider-bank-settlement.ts"
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const response=(body:unknown,status=200)=>Response.json(body,{status,headers:{
@@ -148,18 +149,36 @@ async function readProviderSettlementRegister(db:SupabaseClient,signal:AbortSign
  if(!all)return reply({error:'settlement_register_incomplete'},503)
  const [banks,provider,settlements,links,permission]=all
  try{
-  const settledBanks=new Set(settlements.map(row=>row.bank_statement_id))
-  const settledTransactions=new Set(links.map(row=>row.provider_transaction_id))
-  const bankStatements=banks.filter(row=>!settledBanks.has(row.id)).map(row=>{
+  const settledBanks=new Set<string>()
+  for(const row of settlements){
+   const gross=parseCents(row.gross_cents),fee=parseCents(row.fee_cents),payout=parseCents(row.payout_cents)
+   if(!uuid.test(row.id)||!uuid.test(row.bank_statement_id)||!uuid.test(row.event_id)||
+      !['eventix','sumup'].includes(row.provider)||postgresJsonTimestamp(row.approved_at)===null||
+      gross===null||fee===null||payout===null||payout===0||gross-fee!==payout||
+      settledBanks.has(row.bank_statement_id.toLowerCase()))throw Error('Invalid settlement history')
+   settledBanks.add(row.bank_statement_id.toLowerCase())
+  }
+  const settledTransactions=new Set<string>()
+  for(const row of links){
+   if(!uuid.test(row.provider_transaction_id))throw Error('Invalid settled transaction')
+   const id=row.provider_transaction_id.toLowerCase()
+   if(settledTransactions.has(id))throw Error('Duplicate settled transaction')
+   settledTransactions.add(id)
+  }
+  const bankStatements=banks.filter(row=>!settledBanks.has(row.id.toLowerCase())).map(row=>{
    const amount=parseCents(row.amount_cents)
-   if(amount===null||amount===0||!uuid.test(row.id)||row.currency!=='EUR'||!isBankLedgerDate(row.booked_on))throw Error('Invalid bank row')
+   if(amount===null||amount===0||!uuid.test(row.id)||row.currency!=='EUR'||!isBankLedgerDate(row.booked_on)||
+      row.direction!=='credit'||row.posted_payment_id!==null||row.ignored_at!==null||
+      typeof row.transaction_id!=='string'||!row.transaction_id.trim()||
+      typeof row.payment_reference!=='string')throw Error('Invalid bank row')
    return {id:row.id,booked_on:row.booked_on,transaction_id:row.transaction_id,
     amount_cents:amount,payment_reference:row.payment_reference}
   })
-  const transactions=provider.filter(row=>!settledTransactions.has(row.id)).map(row=>{
+  const transactions=provider.filter(row=>!settledTransactions.has(row.id.toLowerCase())).map(row=>{
    const amount=parseCents(row.amount_cents)
    if(amount===null||amount===0||!uuid.test(row.id)||!uuid.test(row.event_id)||row.currency!=='EUR'||
-      !['eventix','sumup'].includes(row.provider)||!['paid','refunded'].includes(row.status))throw Error('Invalid provider row')
+      !['eventix','sumup'].includes(row.provider)||!['paid','refunded'].includes(row.status)||
+      typeof row.transaction_id!=='string'||!row.transaction_id.trim())throw Error('Invalid provider row')
    return {id:row.id,event_id:row.event_id,provider:row.provider,
     transaction_id:row.transaction_id,status:row.status,amount_cents:amount}
   })

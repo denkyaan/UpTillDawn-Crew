@@ -1,0 +1,186 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {existsSync,readFileSync} from 'node:fs'
+import {registerHooks} from 'node:module'
+import ts from 'typescript'
+import {renderToStaticMarkup} from 'react-dom/server'
+
+const root=new URL('../',import.meta.url)
+const file=new URL('app/(app)/portals/administration/modules/invoices/[id]/page.tsx',root).href
+const wrapper=new URL('app/(app)/admin/management/invoices/[id]/page.tsx',root).href
+const unavailable=new URL('components/administration/administration-unavailable.tsx',root).href
+const observed=new Set([file,wrapper,unavailable])
+const state='globalThis[Symbol.for("upt.invoice.detail.fixture")]',slot=Symbol.for('upt.invoice.detail.fixture')
+const mocks={
+ 'next/link':'import {jsx} from '+JSON.stringify(import.meta.resolve('react/jsx-runtime'))+';export default ({prefetch,...props})=>jsx("a",props)',
+ 'next/navigation':'export function redirect(path){throw Error("REDIRECT:"+path)};export function notFound(){throw Error("NOT_FOUND")}',
+ '@/lib/administration/page-access':'export const administrationPageAccess=async(mode)=>'+state+'.access(mode)',
+ '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
+}
+const hook=registerHooks({
+ resolve(id,context,next){
+  if(context.parentURL&&observed.has(decodeURI(context.parentURL))&&Object.hasOwn(mocks,id))return {
+   url:'data:text/javascript,'+encodeURIComponent(mocks[id]),shortCircuit:true,
+  }
+  if(id.startsWith('@/')){
+   const path=new URL(id.slice(2),root),tsx=new URL(path.href+'.tsx')
+   if(observed.has(tsx.href))return next(tsx.href,context)
+   return next(new URL(path.href+'.ts').href,context)
+  }
+  if(id.startsWith('.')&&!/\.[a-z]+$/i.test(id)&&context.parentURL?.startsWith(root.href)){
+   const candidate=new URL(id+'.ts',context.parentURL)
+   if(existsSync(candidate))return next(candidate.href,context)
+  }
+  return next(id,context)
+ },
+ load(url,context,next){
+  if(!observed.has(decodeURI(url)))return next(url,context)
+  return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{
+   jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,inlineSources:true,inlineSourceMap:true,
+  }}).outputText}
+ },
+})
+const [{default:Invoice},{default:AdminInvoice}]=await Promise.all([import(file),import(wrapper)]).finally(()=>hook.deregister())
+
+const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const invoiceId=id(1)
+const doc={id:invoiceId,kind:'sales_invoice',status:'issued',document_number:'FIX-INVOICE-04',issue_date:'2030-01-03',due_date:null,
+ net_amount:100,tax_amount:0,gross_amount:100,currency:'EUR',notes:'Fixture notes',original_invoice_id:null}
+const payment={id:id(2),amount:18,paid_on:'2030-01-03',bank_reference:'Fixture bank entry',note:'Fixture settlement'}
+const credit={id:id(3),document_number:'FIX-CREDIT-07',status:'issued',issue_date:'2030-01-04',gross_amount:7,currency:'EUR'}
+const reminder={id:id(4),reminder_number:7,subject:'Fixture reminder',recipient_email:'fixture@example.invalid',status:'draft',created_at:'2030-01-04T20:00:00Z'}
+const read=(data,count=Array.isArray(data)?data.length:null)=>({data,count,error:null})
+const failed={data:null,count:null,error:{code:'timeout'}}
+const normal={doc:read(doc),payment:read([payment]),credit:read([credit]),reminder:read([reminder])}
+async function render({admin=false,locale='en',overrides={},access,selected=invoiceId}={}){
+ const receipts={...normal,...overrides},reads=[]
+ const db={from(table){
+  const filters=[]
+  let signal,single=false,range=null
+  const q={
+   select(...args){filters.push(['select',...args]);return q},
+   eq(...args){filters.push(['eq',...args]);return q},
+   in(...args){filters.push(['in',...args]);return q},
+   order(...args){filters.push(['order',...args]);return q},
+   limit(...args){filters.push(['limit',...args]);return q},
+   range(from,to){range=[from,to];return q},
+   retry(value){assert.equal(value,false);return q},
+   abortSignal(value){signal=value;return q},
+   maybeSingle(){single=true;return q},
+   then(resolve,reject){
+    assert.ok(signal instanceof AbortSignal)
+    const name=table==='admin_financial_documents'?(single?'doc':'credit'):table==='admin_financial_payments'?'payment':'reminder'
+    assert.ok(['admin_financial_documents','admin_financial_payments','admin_payment_reminders'].includes(table))
+    reads.push({name,filters,range})
+    const response=receipts[name]
+    return Promise.resolve(typeof response==='function'?response(range):response).then(resolve,reject)
+   },
+  }
+  return q
+ }}
+ globalThis[slot]={locale,access(mode){assert.equal(mode,'effective');return access??{ok:true,db,user:{role:'admin',realIsAdmin:true,isOwner:false,approved:true}}}}
+ try{const view=await (admin?AdminInvoice:Invoice)({params:Promise.resolve({id:selected})});return {html:renderToStaticMarkup(view),reads}}
+ finally{delete globalThis[slot]}
+}
+
+test('Original invoice detail does not call an incomplete reminder page an empty history',async()=>{
+ for(const admin of [false,true]){
+  const {html}=await render({admin,overrides:{reminder:read([],1)}})
+  assert.match(html,/href=""[^>]*>Try again</)
+  assert.match(html,/FIX-INVOICE-04/)
+  assert.match(html,/Fixture bank entry/)
+  assert.match(html,/FIX-CREDIT-07/)
+  assert.doesNotMatch(html,/No reminder|Fixture reminder/)
+ }
+})
+
+test('Original invoice details keep localized portal links and independently verified information across read failures',async()=>{
+ const copies={nl:['Factuurdetails','Opnieuw proberen','Geen registraties'],en:['Invoice details','Try again','No records'],
+  fr:['Détails de la facture','Réessayer','Aucun enregistrement'],de:['Rechnungsdetails','Erneut versuchen','Keine Einträge']}
+ for(const admin of [false,true])for(const [locale,[title,retry,empty]] of Object.entries(copies)){
+  const invoiceBase=admin?'/admin/management/invoices':'/portals/administration/modules/invoices'
+  const finance=admin?'/admin/management/finance':'/portals/administration/finance'
+  const options={admin,locale}
+  const good=await render(options)
+  assert.ok(good.html.includes(title))
+  assert.ok(good.html.includes('href="'+invoiceBase+'"'))
+  assert.ok(good.html.includes('href="'+finance+'"'))
+  assert.equal(good.html.includes('href="'+invoiceBase+'/'+invoiceId+'/peppol"'),admin)
+  assert.match(good.html,/FIX-INVOICE-04/)
+  assert.match(good.html,/Fixture settlement/)
+  assert.match(good.html,/FIX-CREDIT-07/)
+  assert.match(good.html,/#7 · 2030-01-04/)
+  assert.match(good.html,/aria-valuenow="25"/)
+  for(const [name,hide] of [['reminder',/Fixture reminder/],['payment',/Fixture bank entry/],['credit',/FIX-CREDIT-07/]]){
+   for(const receipt of [failed,{data:[]},read([],1),read([null])]){
+    const {html}=await render({...options,overrides:{[name]:receipt}})
+    assert.ok(html.includes('>'+retry+'</a>'))
+    assert.match(html,/FIX-INVOICE-04/)
+    assert.doesNotMatch(html,hide)
+    if(name!=='payment')assert.match(html,/Fixture bank entry/)
+    if(name!=='credit')assert.match(html,/FIX-CREDIT-07/)
+    if(name!=='reminder')assert.match(html,/#7 · 2030-01-04/)
+   }
+  }
+  const knownEmpty=await render({...options,overrides:{payment:read([]),credit:read([]),reminder:read([])}})
+  assert.ok(knownEmpty.html.includes(empty))
+  assert.doesNotMatch(knownEmpty.html,/href=""/)
+  assert.match(knownEmpty.html,/aria-valuenow="0"/)
+  const purchase=await render({...options,overrides:{doc:read({...doc,kind:'purchase_invoice'})}})
+  assert.doesNotMatch(purchase.html,/href="[^"]+\/peppol"/)
+ }
+})
+
+test('invoice detail reads safely beyond one backend page and withholds reconciliation if counts drift',async()=>{
+ const paymentRows=Array.from({length:701},(_,n)=>({...payment,id:id(101+n),amount:'0.01'}))
+ const creditRows=Array.from({length:605},(_,n)=>({...credit,id:id(1201+n),gross_amount:'0.02'}))
+ const observe=(rows,range)=>range?read(rows.slice(range[0],range[1]+1),rows.length):read(rows.slice(0,100),rows.length)
+ const options={admin:true,overrides:{payment:range=>observe(paymentRows,range),credit:range=>observe(creditRows,range)}}
+ const exact=await render(options)
+ assert.match(exact.html,/100 \/ 701/)
+ assert.match(exact.html,/100 \/ 605/)
+ assert.match(exact.html,/aria-valuenow="19"/)
+ assert.match(exact.html,/80\.89 EUR/)
+ assert.doesNotMatch(exact.html,/href=""/)
+ for(const [kind,count] of [['payment',701],['credit',605]]){
+  const tracked=exact.reads.filter(row=>row.name===kind)
+  assert.deepEqual(tracked.map(row=>row.range),[null,[100,599],[600,count-1]])
+  assert.ok(tracked.every(row=>row.filters.some(([operation,column])=>operation==='order'&&column==='id')))
+ }
+ for(const change of [
+  rows=>read(rows.slice(0,-1),701), rows=>read(rows,700),
+  rows=>read([{...rows[0],id:paymentRows[0].id},...rows.slice(1)],701),
+ ]){
+  const unknown=await render({...options,overrides:{...options.overrides,payment:range=>range?.[0]===600?change(paymentRows.slice(600)):observe(paymentRows,range)}})
+  assert.match(unknown.html,/href=""[^>]*>Try again</)
+  assert.match(unknown.html,/FIX-CREDIT-07/)
+  assert.match(unknown.html,/Fixture bank entry/)
+  assert.doesNotMatch(unknown.html,/aria-valuenow="19"|80\.89 EUR/)
+ }
+ const overCap=await render({...options,overrides:{payment:read(paymentRows.slice(0,100),1001),credit:read([])}})
+ assert.deepEqual(overCap.reads.filter(row=>row.name==='payment').map(row=>row.range),[null])
+ assert.doesNotMatch(overCap.html,/href=""|role="progressbar"/)
+})
+
+test('invoice detail keeps booking status distinct from payment evidence and leaves absent or unread invoices on correct recovery',async()=>{
+ const partial=await render({overrides:{doc:read({...doc,status:'paid'})}})
+ assert.match(partial.html,/role="alert"/)
+ assert.match(partial.html,/75\.00 EUR/)
+ const draft=await render({overrides:{doc:read({...doc,status:'draft'})}})
+ assert.match(draft.html,/A payment or credit note was recorded while the invoice status does not allow it/)
+ assert.doesNotMatch(draft.html,/role="progressbar"/)
+ const currency=await render({overrides:{credit:read([{...credit,currency:'USD'}])}})
+ assert.match(currency.html,/FIX-CREDIT-07/)
+ assert.match(currency.html,/href=""[^>]*>Try again</)
+ assert.doesNotMatch(currency.html,/role="progressbar"/)
+ for(const admin of [false,true]){
+  const missing=render({admin,overrides:{doc:read(null)}})
+  await assert.rejects(missing,{message:'NOT_FOUND'})
+  for(const input of [failed,{data:doc},read({...doc,id:id(90)})]){
+   const {html,reads}=await render({admin,overrides:{doc:input}})
+   assert.match(html,/href=""[^>]*>Try again</)
+   assert.doesNotMatch(html,/Fixture notes/)
+   assert.deepEqual(reads.map(row=>row.name),['doc'])
+  }
+ }
+})

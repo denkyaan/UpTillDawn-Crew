@@ -16,7 +16,7 @@ test('Office live operations reuses the crew screen behind both verified role ga
  assert.match(guard,/await administrationAccess\(\)/)
  assert.match(guard,/current\.role!=='admin'\|\|current\.account_blocked[\s\S]*?redirect\(target\.path\)/)
  assert.match(source,/const current=await getCurrentUser\(\)[\s\S]*?workspace==='administration'&&current\.role!=='admin'[\s\S]*?const s=await createClient\(\)/)
- assert.match(source,/s\.rpc\('upt_manager_live_sessions'\)/)
+ assert.match(source,/s\.rpc\('upt_manager_live_sessions',undefined,\{count:'exact'\}\)/)
  assert.match(source,/manager=\{manager\}/)
  assert.match(source,/isAdmin=\{isAdmin\}/)
  const client=read('app/(app)/operations/operations-client.tsx')

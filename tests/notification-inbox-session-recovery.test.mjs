@@ -258,3 +258,29 @@ test('inbox returns retry on stalled client initialization and ignores the late 
   await new Promise(setImmediate)
  }
 })
+
+test('inbox requires explicit session acknowledgement before loading or altering displayed account state',async t=>{
+ const never=()=>assert.fail('an unacknowledged session must not load inbox content or update the badge')
+ t.after(()=>delete globalThis.__inboxSession)
+ for(const [locale,copy] of Object.entries(hrefs)){
+  for(const session of [
+   {data:{user}},{data:{user},error:false},{data:{user},error:0},{data:{user},error:''},
+   {data:{user:{id:''}},error:null},{data:{},error:null},
+  ]){
+   globalThis.__inboxSession={locale,db:{auth:{getUser:async()=>session},from:never,rpc:never}}
+   const html=renderToStaticMarkup(await Page({searchParams:Promise.resolve({scope:'administration',page:'2',view:'all'})}))
+   assert.match(html,/role="alert"/,locale)
+   assert.ok(html.includes(copy))
+   assert.doesNotMatch(html,/data-open|data-badge|<form/,locale)
+  }
+  for(const session of [
+   {data:{user:null},error:null},
+   {data:null,error:{status:401}},
+   {data:null,error:{status:403}},
+   {data:null,error:{name:'AuthSessionMissingError'}},
+  ]){
+   globalThis.__inboxSession={locale,db:{auth:{getUser:async()=>session},from:never,rpc:never}}
+   assert.equal(await Page(),null)
+  }
+ }
+})

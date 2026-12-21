@@ -4,7 +4,7 @@ import {nativeBankStatementRegister,nativeProviderSettlementRegister} from '../s
 const invoice='00000000-0000-4000-8000-000000000001',payment='00000000-0000-4000-8000-000000000002'
 function signedDb(paidOn,bookedOn){
  const tables={
-  admin_bank_statement_transactions:bookedOn===undefined?[]:[{id:payment,booked_on:bookedOn,direction:'credit',amount_cents:1230,currency:'EUR',transaction_id:'fixture-booked'}],
+  admin_bank_statement_transactions:bookedOn===undefined?[]:[{id:payment,booked_on:bookedOn,direction:'credit',amount_cents:1230,currency:'EUR',transaction_id:'fixture-booked',posted_payment_id:null,ignored_at:null,payment_reference:''}],
   admin_financial_documents:[{id:invoice,document_number:'INV-1',kind:'sales_invoice',status:'issued',currency:'EUR'}],
   admin_financial_payments:[{id:payment,document_id:invoice,amount:'12.30',paid_on:paidOn,bank_reference:'TRANSFER-1'}],
   admin_provider_bank_settlements:[],

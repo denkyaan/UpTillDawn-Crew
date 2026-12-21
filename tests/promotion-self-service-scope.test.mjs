@@ -37,7 +37,9 @@ function fixture({user={},assignment='allowed',shift='ongoing',locale='nl'}={}){
  const data={
   upt_my_portal_assignments:assignment==='allowed'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:null}]:
    assignment==='revoked'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:'2026-12-08'}]:[],
-  upt_own_profile_details:[{id:actor,full_name:'Own profile',profile_photo_url:null}],
+  upt_own_profile_details:[{id:actor,full_name:'Own profile',profile_photo_url:null,email:'fixture@example.invalid',
+   home_address:null,phone_number:null,date_of_birth:null,national_register_number:null,iban:null}],
+  upt_own_workplace_preference:null,
   upt_profile_workplace_options:[{id:desk,name:'Own desk'}],
   upt_current_work_context:shift==='ongoing'?[{event_id:event,workplace_id:desk,event_name:'Own event',workplace_name:'Own desk'}]:[],
   shifts:[],

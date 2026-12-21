@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readOwnProfileSettings} from '../lib/own-profile-settings-read.ts'
 
-const profile={id:'signed-in-actor',profile_photo_url:'signed-in-actor/fixture.png'}
+const profile={id:'signed-in-actor',profile_photo_url:'signed-in-actor/fixture.png',email:'fixture@example.invalid',full_name:null,home_address:null,phone_number:null,date_of_birth:null,national_register_number:null,iban:null}
 const option={id:'post-1',name:'Fixture post'}
 const waiting=()=>new Promise(()=>{})
 const rpcKeys=['upt_own_profile_details','upt_own_workplace_preference','upt_profile_workplace_options','upt_current_is_owner']
@@ -71,7 +71,7 @@ test('missing or ambiguous workplace replies are not a valid edit state',async()
 })
 test('unknown profile rows never activate form or photo reads',async()=>{
  const cases=[{data:[profile,profile],error:null},{data:[{...profile,id:'other-user'}],error:null},
-  {data:[profile],error:{}}, {data:null,error:null}]
+  {data:[profile],error:{}},{data:[profile]},{data:[{id:profile.id}],error:null},{data:null,error:null}]
  for(const response of cases){
   const f=fixture({upt_own_profile_details:()=>response})
   assert.equal((await f.read()).profile,null)

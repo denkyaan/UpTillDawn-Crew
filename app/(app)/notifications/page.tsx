@@ -49,8 +49,11 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
     de:{retry:'Erneut versuchen',summaryError:'Der Status deines gesamten Posteingangs konnte nicht geprüft werden.',unread:'Ungelesen',all:'Alle Mitteilungen',empty:'Keine ungelesenen Mitteilungen.',emptyPage:'Keine Mitteilungen auf dieser Seite.',clearAll:'Alle als gelesen markieren (alle Seiten)',clearing:'Wird verarbeitet…'},
   }[locale]
   const session=verified?.session
-  if(!verified||!session||(!session.error&&!session.data)||
-     (session.error&&session.error.status!==401&&session.error.status!==403&&session.error.name!=='AuthSessionMissingError')){
+  const user=session?.data?.user
+  const authenticationRequired=session?.error?.status===401||session?.error?.status===403||
+    session?.error?.name==='AuthSessionMissingError'
+  if(authenticationRequired||(session?.error===null&&user===null))return null
+  if(!verified||session?.error!==null||!user||typeof user.id!=='string'||!user.id.trim()){
     return <main className="space-y-4 p-4 md:p-8">
       <h1 className="text-3xl font-black">{translateRuntimeUi("Meldingen",locale)}</h1>
       <div className="space-y-2 rounded-xl border p-4" data-no-translate>
@@ -59,8 +62,6 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
       </div>
     </main>
   }
-  const user=session.data?.user
-  if(session.error||!user)return null
   const {s}=verified
 
   const notificationQuery=s.from('crew_notifications')

@@ -34,7 +34,8 @@ const {OperationsWorkspace}=await import(file).finally(()=>hook.deregister())
 
 const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,workplace,shift]=[1,2,3,4].map(id)
-const acknowledged=data=>({data,error:null})
+const acknowledged=data=>({data,error:null,count:Array.isArray(data)?data.length:null})
+const liveShift=(n,eventId=event)=>({session_id:id(n),event_id:eventId,user_id:id(n+100),workplace_id:workplace,workplace_name:'Merch',shift_id:shift,started_at:'2030-01-04T20:01:00Z'})
 const ops={events:[{id:event,name:'Event fixture'}],shifts:[{id:shift,event_id:event,user_id:actor,workplace_id:workplace,status:'scheduled'}],
  'responsible_assignments:event_id':[{event_id:event}],'responsible_assignments:event_id,workplace_id':[{event_id:event,workplace_id:workplace}],
  work_sessions:null,workplaces:[{id:workplace,event_id:event,name:'Merch'}],break_sessions:null,
@@ -51,7 +52,7 @@ async function render(overrides={},role='responsible_lead',locale='en',options={
  }]:[])
 
  ctx.db={from(table){
-  let fields,liveBreaks=false,exactShift=false,exactTask=false,endedRide=false,pending=false
+  let from,to,fields,sessionIds,liveBreaks=false,exactShift=false,exactTask=false,endedRide=false,pending=false
   const settle=(from,to)=>{
    const key=pending&&Object.hasOwn(responses,table+':pending')?table+':pending':table==='responsible_assignments'?table+':'+fields:table==='break_sessions'&&liveBreaks?'live_breaks':
     table==='shifts'&&exactShift?'shifts:exact':table==='task_assignments'&&exactTask?'task_assignments:exact':
@@ -59,12 +60,12 @@ async function render(overrides={},role='responsible_lead',locale='en',options={
    assert.ok(Object.hasOwn(responses,key),key)
    ctx.reads.push(key)
    const reply=responses[key]
-   return Promise.resolve(typeof reply==='function'?reply(from,to):reply)
+   return Promise.resolve(typeof reply==='function'?reply(from,to,sessionIds):reply)
   }
   const q={select(value){fields=value;return q},eq(column,value){if(column==='status'&&value==='pending')pending=true;if(column==='id')exactShift=true;if(column==='task_id')exactTask=true;return q},not(column){if(column==='ended_at')endedRide=true;return q},neq(){return q},lte(){return q},gte(){return q},order(){return q},
-   is(){return q},in(column,values){ctx.scopes.push([table,column,values]);if(column==='work_session_id')liveBreaks=true;return q},or(){return q},limit(){return q},retry(value){assert.equal(value,false);return q},
+   is(column,value){ctx.scopes.push([table,column,value]);return q},in(column,values){ctx.scopes.push([table,column,values]);if(column==='work_session_id'){liveBreaks=true;sessionIds=values};return q},or(){return q},limit(){return q},retry(value){assert.equal(value,false);return q},
    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
-   maybeSingle:()=>settle(),range:settle,then(resolve,reject){return settle().then(resolve,reject)},
+   maybeSingle:()=>settle(),range(start,end){from=start;to=end;return q},then(resolve,reject){return settle(from,to).then(resolve,reject)},
   }
   return q
  },rpc(name,args){
@@ -150,7 +151,7 @@ test('Admin Operations distinguishes an unavailable early-start queue, live stat
 
 
 test('Admin keeps verified live shifts while retrying their unconfirmed pause list',async()=>{
- const live={session_id:id(6),event_id:event}
+ const live=liveShift(6)
  for(const error of [undefined,false,0,'']){
   const f=await render({time_review_requests:acknowledged([]),upt_visible_operational_profiles:acknowledged([]),
    upt_manager_live_sessions:acknowledged([live]),live_breaks:{data:[],error}},'admin')
@@ -505,4 +506,60 @@ test('Original Operations uses only the confirmed current workplace for moves an
  }
  const noWork=await render({},'staff')
  assert.ok(!noWork.reads.includes('upt_current_work_context'))
+})
+
+test('live Operations never displays contradictory shift or pause data as confirmed work',async t=>{
+ const live=liveShift(6), another=liveShift(7), unrelated=liveShift(8,id(99))
+ const pause={id:id(23),work_session_id:live.session_id,user_id:live.user_id,
+  started_at:'2030-01-04T20:01:00.000005Z',ended_at:null}
+ for(const locale of ['nl','en','fr','de'])await t.test(locale,async()=>{
+  const ready={time_review_requests:acknowledged([]),upt_visible_operational_profiles:acknowledged([])}
+  const check=(sessions,breaks)=>render({...ready,upt_manager_live_sessions:sessions,live_breaks:breaks},'admin',locale)
+  for(const rows of [[null],[live,live],[{...live,started_at:'2030-02-31T12:00:00Z'}],[{...live,user_id:''}]]){
+   const f=await check(acknowledged(rows),acknowledged([]))
+   assert.match(f.html,/data-operations-read-retry="manager"/)
+   assert.equal(f.operational.liveSessions,null)
+   assert.ok(!f.reads.includes('live_breaks'))
+  }
+  for(const breaks of [
+   {data:[],count:1,error:null},
+   acknowledged([pause,pause]),
+   acknowledged([pause,{...pause,id:id(24)}]),
+   acknowledged([{...pause,work_session_id:unrelated.session_id}]),
+   acknowledged([{...pause,user_id:another.user_id}]),
+   acknowledged([{...pause,started_at:'2030-01-04T20:00:59.999999Z'}]),
+   acknowledged([{...pause,ended_at:'2030-01-04T20:02:00Z'}]),
+  ]){
+   const f=await check(acknowledged([live,another,unrelated]),breaks)
+   assert.match(f.html,/data-operations-read-retry="breaks"/)
+   assert.deepEqual(f.operational.liveSessions,[live,another])
+   assert.equal(f.operational.liveBreaks,null)
+  }
+  const confirmed=await check(acknowledged([live,another,unrelated]),acknowledged([pause]))
+  assert.doesNotMatch(confirmed.html,/data-operations-read-retry=/)
+  assert.deepEqual(confirmed.operational.liveSessions,[live,another])
+  assert.deepEqual(confirmed.operational.liveBreaks,[pause])
+  assert.ok(confirmed.scopes.some(([table,column,value])=>table==='break_sessions'&&column==='ended_at'&&value===null))
+  const empty=await check(acknowledged([]),null)
+  assert.deepEqual(empty.operational.liveSessions,[])
+  assert.deepEqual(empty.operational.liveBreaks,[])
+  assert.ok(!empty.reads.includes('live_breaks'))
+ })
+})
+
+test('live Operations pages all 501 sessions and looks up only current pauses in bounded batches',async()=>{
+ const live=Array.from({length:501},(_,index)=>liveShift(50+index))
+ const pauses=live.map((shift,index)=>({id:id(701+index),work_session_id:shift.session_id,user_id:shift.user_id,
+  started_at:'2030-01-04T20:01:00.001234Z',ended_at:null}))
+ const bySession=new Map(pauses.map(pause=>[pause.work_session_id,pause]))
+ const pages=[],batches=[]
+ const f=await render({time_review_requests:acknowledged([]),upt_visible_operational_profiles:acknowledged([]),
+  upt_manager_live_sessions:(from,to)=>{pages.push([from,to]);return {data:live.slice(from,to+1),count:501,error:null}},
+  live_breaks:(_from,_to,ids)=>{batches.push(ids);return acknowledged(ids.map(id=>bySession.get(id)))},
+ },'admin')
+ assert.doesNotMatch(f.html,/data-operations-read-retry=/)
+ assert.deepEqual(pages,[[0,499],[500,999]])
+ assert.deepEqual(batches.map(batch=>batch.length),[100,100,100,100,100,1])
+ assert.deepEqual(f.operational.liveSessions,live)
+ assert.deepEqual(f.operational.liveBreaks,pauses)
 })

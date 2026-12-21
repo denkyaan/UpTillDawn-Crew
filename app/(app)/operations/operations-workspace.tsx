@@ -11,7 +11,8 @@ import {observeActiveDriverRide,observeDriverAssignments,observeDriverTasks,obse
 import {confirmedEarlyStartReviews} from '@/lib/operations/early-start-review-list'
 import {findScheduledActiveShift,isExactActiveShift,isOpenWorkSessionReceipt} from '@/lib/operations/active-shift-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
-import {postgresJsonTimestamp} from '@/lib/postgres-json-timestamp'
+import {comparePostgresJsonTimestamps,postgresJsonTimestamp} from '@/lib/postgres-json-timestamp'
+import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
 import type { Tables, Database } from '@/types/crew-database'
@@ -301,9 +302,14 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   }[locale]
 
   type ManagerLiveSession=Database['public']['Functions']['upt_manager_live_sessions']['Returns'][number]
-  const liveRead=manager
-    ? withRequestDeadline(3400,signal=>s.rpc('upt_manager_live_sessions').abortSignal(signal)).catch(()=>null)
-    : null
+  const liveRead=manager?withRequestDeadline(3400,signal=>readCompleteRowPages(async(from,to)=>{
+    const response=await s.rpc('upt_manager_live_sessions',undefined,{count:'exact'})
+      .order('workplace_name').order('started_at').order('session_id').range(from,to).retry(false).abortSignal(signal)
+    if(response.error!==null)throw Error('live_sessions_unavailable')
+    return response
+  },row=>row&&[row.session_id,row.user_id,row.event_id,row.shift_id,row.workplace_id]
+    .every(value=>typeof value==='string'&&value.trim())&&typeof row.workplace_name==='string'&&
+    postgresJsonTimestamp(row.started_at)!==null?row.session_id:null,'live_sessions_unavailable',signal)).catch(()=>null):null
   // Crew labels are independent of verified shift and handover controls.
   const readCrewDirectory=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>
     withRequestDeadline(3400,load).catch(()=>null)
@@ -389,15 +395,33 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
 
   if(manager){
     const liveResult=await liveRead
-    if(liveResult?.error===null&&Array.isArray(liveResult.data)){
-      liveSessions=liveResult.data.filter(row=>operationalEventIds.includes(row.event_id))
-      const liveSessionIds=liveSessions.map(row=>row.session_id)
-      if(!liveSessionIds.length)liveBreaks=[]
-      else{
-        const breaksResult=await withRequestDeadline(3400,signal=>s.from('break_sessions')
-          .select('*').in('work_session_id',liveSessionIds).order('started_at').abortSignal(signal)).catch(()=>null)
-        if(breaksResult?.error===null&&Array.isArray(breaksResult.data))liveBreaks=breaksResult.data
-      }
+    if(liveResult){
+      liveSessions=liveResult.filter(row=>operationalEventIds.includes(row.event_id))
+      const sessionsById=new Map(liveSessions.map(row=>[row.session_id,row]))
+      const liveSessionIds=[...sessionsById.keys()]
+      liveBreaks=liveSessionIds.length?await withRequestDeadline(3400,async signal=>{
+        const active:Tables<'break_sessions'>[]=[]
+        const observedBreaks=new Set<string>()
+        for(let offset=0;offset<liveSessionIds.length;offset+=100){
+          signal.throwIfAborted()
+          const ids=liveSessionIds.slice(offset,offset+100)
+          const {data,error,count}=await s.from('break_sessions').select('*',{count:'exact'})
+            .in('work_session_id',ids).is('ended_at',null).order('id').retry(false).abortSignal(signal)
+          signal.throwIfAborted()
+          if(error!==null||!Array.isArray(data)||count!==data.length||count>ids.length)throw Error('live_breaks_unavailable')
+          const pending=new Set(ids)
+          for(const row of data){
+            const session=row&&sessionsById.get(row.work_session_id)
+            const order=session?comparePostgresJsonTimestamps(session.started_at,row.started_at):null
+            if(!session||!pending.delete(row.work_session_id)||row.user_id!==session.user_id||row.ended_at!==null||
+              typeof row.id!=='string'||!row.id.trim()||observedBreaks.has(row.id)||order===null||order>0)
+              throw Error('live_breaks_unavailable')
+            observedBreaks.add(row.id)
+            active.push(row)
+          }
+        }
+        return active
+      }).catch(()=>null):[]
     }
 
   }

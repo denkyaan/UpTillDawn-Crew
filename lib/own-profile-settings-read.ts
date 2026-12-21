@@ -4,6 +4,7 @@ import {withRequestDeadline} from './request-deadline.ts'
 type ProfileClient=Pick<Awaited<ReturnType<typeof createClient>>,'rpc'|'storage'>
 const readBudget=3_400
 const photoBudget=1_000
+const profileTextFields=['email','full_name','home_address','phone_number','date_of_birth','national_register_number','iban','profile_photo_url'] as const
 
 /** Settings stay usable when a profile-only read fails. Never edit from unconfirmed data. */
 export async function readOwnProfileSettings(
@@ -13,8 +14,10 @@ export async function readOwnProfileSettings(
  function bounded<T>(read:(signal:AbortSignal)=>PromiseLike<T>){return withRequestDeadline(budget,read).catch(()=>null)}
  const profileRead=bounded(signal=>db.rpc('upt_own_profile_details').retry(false).abortSignal(signal))
  const confirmedProfile=profileRead.then(reply=>{
-  const row=Array.isArray(reply?.data)&&reply.data.length===1&&!reply.error?reply.data[0]:null
-  return row?.id===uid?row:null
+  const row=reply?.error===null&&Array.isArray(reply.data)&&reply.data.length===1?reply.data[0]:null
+  // Existing blank (null) values remain editable; absent fields would instead
+  // turn a partial receipt into empty form values on the next save.
+  return row?.id===uid&&profileTextFields.every(field=>row[field]===null||typeof row[field]==='string')?row:null
  })
  const [profile,preference,options,owner,photoUrl]=await Promise.all([
   confirmedProfile,
@@ -24,16 +27,17 @@ export async function readOwnProfileSettings(
   confirmedProfile.then(async row=>{
    if(!row?.profile_photo_url)return null
    const response=await withRequestDeadline(previewBudget,()=>db.storage.from('profile-photos').createSignedUrl(row.profile_photo_url,300)).catch(()=>null)
-   return response&&!response.error?response.data?.signedUrl||null:null
+   const signed=response?.error===null?response.data?.signedUrl:null
+   return typeof signed==='string'&&signed.trim()?signed:null
   }),
  ])
  const workplaceOptions=Array.isArray(options?.data)?options.data:[]
- const preferredWorkplaceId=preference?.data??null
+ const preferredWorkplaceId=preference?.data===null||typeof preference?.data==='string'?preference.data:null
  const workplaceReadFailed=!isAdminProfile&&(
-  !preference||!!preference.error||!!options?.error||!Array.isArray(options?.data)||
+  preference?.error!==null||options?.error!==null||!Array.isArray(options.data)||
   new Set(workplaceOptions.map(option=>option?.id)).size!==workplaceOptions.length||
-  workplaceOptions.some(option=>!option||typeof option.id!=='string'||!option.id||typeof option.name!=='string'||!option.name.trim())||
-  (preferredWorkplaceId!==null&&typeof preferredWorkplaceId!=='string')
+  workplaceOptions.some(option=>!option||typeof option.id!=='string'||!option.id.trim()||typeof option.name!=='string'||!option.name.trim())||
+  (preference.data!==null&&(typeof preference.data!=='string'||!preference.data.trim()))
  )
- return {profile,workplaceReadFailed,photoUrl,preferredWorkplaceId,workplaceOptions,isOwner:!owner?.error&&owner?.data===true}
+ return {profile,workplaceReadFailed,photoUrl,preferredWorkplaceId,workplaceOptions,isOwner:owner?.error===null&&owner.data===true}
 }

@@ -4,17 +4,17 @@ import {nativeBankStatementRegister,nativeProviderSettlementRegister} from '../s
 
 const key=n=>'00000000-0000-4000-8000-'+n.toString(16).padStart(12,'0')
 
-function fixture(totalProvider=2001,{partial=false,duplicate=false,changedCount=false,missingBalance=false,called=[],permission={data:true,error:null}}={}){
- const docs=Array.from({length:501},(_,n)=>({id:key(n+1),document_number:'F-'+n,kind:'sales_invoice',status:n===500?'issued':'paid',currency:'EUR'}))
+function fixture(totalProvider=2001,{partial=false,duplicate=false,changedCount=false,missingBalance=false,invoiceTotal=501,called=[],permission={data:true,error:null}}={}){
+ const docs=Array.from({length:invoiceTotal},(_,n)=>({id:key(n+1),document_number:'F-'+n,kind:'sales_invoice',status:n===invoiceTotal-1?'issued':'paid',currency:'EUR'}))
  const transactions=Array.from({length:totalProvider},(_,n)=>({id:key(n+1000),event_id:key(600),provider:'eventix',status:'paid',amount_cents:500,currency:'EUR',transaction_id:'T-'+n}))
  const data={
-  admin_bank_statement_transactions:[{id:key(700),booked_on:'2026-12-01',transaction_id:'B-1',currency:'EUR',amount_cents:500,direction:'credit'}],
+  admin_bank_statement_transactions:[{id:key(700),booked_on:'2026-12-01',transaction_id:'B-1',currency:'EUR',amount_cents:500,direction:'credit',posted_payment_id:null,ignored_at:null,payment_reference:''}],
   admin_financial_documents:docs,
   admin_financial_payments:[{id:key(701),document_id:docs[0].id,paid_on:'2026-12-01',bank_reference:'OLD',amount:'5.00'}],
   admin_provider_transactions:transactions,
   admin_provider_bank_settlements:[],
   admin_provider_bank_settlement_items:[{provider_transaction_id:key(1000)}],
-  admin_financial_payment_balances:docs.filter((_,n)=>!missingBalance||n!==500).map((d,n)=>({document_id:d.id,outstanding_amount:n===500?'5.00':'0.00'})),
+  admin_financial_payment_balances:docs.filter((_,n)=>!missingBalance||n!==invoiceTotal-1).map((d,n)=>({document_id:d.id,outstanding_amount:n===invoiceTotal-1?'5.00':'0.00'})),
  }
  return {from(name){
   let start=0,end=1000,keys=null,order=[]
@@ -288,5 +288,80 @@ test('reconciliation with two invoices does not use a duplicate balance as evide
    {id:reviewInvoice,number:'F-PURCHASE',kind:'purchase_invoice',outstandingCents:2200},
   ])
   assert.equal(f.reads.filter(x=>x.name==='admin_financial_payment_balances').length,1)
+ }
+})
+
+test('payout preview refuses debit, cleared, ignored or unidentified bank candidates instead of offering a dead-end approval',async()=>{
+ for(const patch of [
+  {direction:'debit'},{direction:undefined},{posted_payment_id:key(70)},{posted_payment_id:undefined},
+  {ignored_at:'2028-02-28T15:00:00Z'},{ignored_at:undefined},{transaction_id:null},{payment_reference:null},
+ ]){
+  const f=boundedReadFixture({admin_bank_statement_transactions:[{...bankFixture,...patch}]})
+  const response=await nativeProviderSettlementRegister(f.db)
+  assert.equal(response.status,503,JSON.stringify(patch))
+  assert.deepEqual(await response.json(),{error:'invalid_settlement_register'})
+  assert.deepEqual(f.reads.find(x=>x.name==='admin_bank_statement_transactions').filters,[
+   ['direction','credit'],['posted_payment_id',null],['ignored_at',null],
+  ])
+ }
+})
+
+test('payout preview does not say a bank credit is already settled based on contradictory history',async()=>{
+ const settled={id:key(75),bank_statement_id:bankFixture.id,provider:'eventix',event_id:key(50),
+  gross_cents:1300,fee_cents:60,payout_cents:1240,note:'Previously reviewed payment',approved_at:'2028-02-29T21:00:00Z'}
+ for(const history of [
+  [{...settled,payout_cents:1239}],[{...settled,fee_cents:-1}],[{...settled,gross_cents:0}],
+  [{...settled,approved_at:'2028-02-30T21:00:00Z'}],[{...settled,bank_statement_id:'unknown'}],
+  [{...settled,event_id:'unknown'}],[{...settled,provider:'unknown'}],
+  [settled,{...settled,id:key(76)}],
+ ]){
+  const response=await nativeProviderSettlementRegister(boundedReadFixture({admin_provider_bank_settlements:history}).db)
+  assert.equal(response.status,503,JSON.stringify(history))
+  assert.deepEqual(await response.json(),{error:'invalid_settlement_register'})
+ }
+ const response=await nativeProviderSettlementRegister(boundedReadFixture({admin_provider_bank_settlements:[settled]}).db)
+ assert.equal(response.status,200)
+ const dto=await response.json()
+ assert.deepEqual(dto.bankStatements,[])
+ assert.deepEqual(dto.settlements,[settled])
+})
+
+test('payout preview only excludes unique confirmed settlement links and requires named remaining transactions',async()=>{
+ const linked={...providerFixture,id:key(0xabc)}
+ const link={provider_transaction_id:linked.id.toUpperCase()}
+ const open=await nativeProviderSettlementRegister(boundedReadFixture({
+  admin_provider_transactions:[linked,providerFixture],
+  admin_provider_bank_settlement_items:[link],
+ }).db)
+ assert.equal(open.status,200)
+ assert.deepEqual((await open.json()).transactions.map(row=>row.id),[providerFixture.id])
+ for(const rows of [[{provider_transaction_id:'pending'}],[link,{provider_transaction_id:linked.id}]]){
+  const read=await nativeProviderSettlementRegister(boundedReadFixture({admin_provider_bank_settlement_items:rows}).db)
+  assert.equal(read.status,503)
+  assert.deepEqual(await read.json(),{error:'invalid_settlement_register'})
+ }
+ for(const transaction_id of [undefined,null,'','  ']){
+  const read=await nativeProviderSettlementRegister(boundedReadFixture({
+   admin_provider_transactions:[{...providerFixture,transaction_id}],
+  }).db)
+  assert.equal(read.status,503)
+  assert.deepEqual(await read.json(),{error:'invalid_settlement_register'})
+ }
+})
+
+test('bank reconciliation returns a complete register at the request ceiling and never issues the next read',async()=>{
+ for(const size of [2800,2801]){
+  const called=[]
+  const result=await nativeBankStatementRegister(fixture(0,{invoiceTotal:size,called}))
+  const body=await result.json()
+  assert.equal(called.length,37,'one additional request is the approval lookup')
+  assert.equal(called.filter(query=>query.name==='admin_financial_payment_balances').length,28)
+  if(size===2800){
+   assert.equal(result.status,200)
+   assert.deepEqual(body.invoices.map(row=>row.id),[key(2800)])
+  }else{
+   assert.equal(result.status,503)
+   assert.deepEqual(body,{error:'invoice_balance_data_unavailable'})
+  }
  }
 })
