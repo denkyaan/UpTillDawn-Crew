@@ -142,7 +142,10 @@ export default function OperationsClient(p:Props){
   }catch{/* Keep the draft and the status check available after a failed read. */}
   finally{attendanceBusy.current=false;setBusy(false)}
  }
- const pendingStop=p.activeSession?p.checkouts.find(row=>row.user_id===p.userId&&row.status==='pending'&&(row.work_session_id===p.activeSession?.id||row.event_id===p.activeSession?.event_id)):null
+ const activeWork=p.activeSession
+ // Match the QR flow: only legacy requests without a work session use the event fallback.
+ const pendingStop=activeWork?p.checkouts.find(row=>row.user_id===p.userId&&row.status==='pending'&&
+  (row.work_session_id===activeWork.id||(row.work_session_id===null&&row.event_id===activeWork.event_id))):null
  const approvals=(p.manager?[
   ...p.checkins.filter(row=>row.status==='pending'&&row.user_id!==p.userId&&(p.isAdmin||row.reviewer_kind!=='admin')).map(row=>({...row,kind:'in' as const})),
   ...p.checkouts.filter(row=>row.status==='pending'&&row.user_id!==p.userId&&(p.isAdmin||row.reviewer_kind!=='admin')).map(row=>({...row,kind:'out' as const}))

@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {orderedPostgresJsonPeriod} from '../../../lib/postgres-json-timestamp.ts'
 
 const eventId=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
@@ -35,6 +36,6 @@ export function parseTemplateApply(fd:FormData){
  const input=z.object({p_template:eventId,p_name:text}).safeParse({p_template:fd.get('template_id'),p_name:fd.get('name')})
  if(!input.success)throw new EventTemplateFormError('event_template_invalid')
  const start=instant.safeParse(fd.get('start_at')),end=instant.safeParse(fd.get('end_at'))
- if(!start.success||!end.success||Date.parse(end.data)<=Date.parse(start.data))throw new EventTemplateFormError('event_template_dates')
+ if(!start.success||!end.success||!orderedPostgresJsonPeriod(start.data,end.data))throw new EventTemplateFormError('event_template_dates')
  return {...input.data,p_start:start.data,p_end:end.data,p_venue:optional(fd,'venue',200),p_address:optional(fd,'address',500)}
 }

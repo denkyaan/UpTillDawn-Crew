@@ -915,3 +915,32 @@ for(const [locale,conflictCopy,rejectedCopy,unknownCopy] of [
   }
  })
 }
+
+test("an event cannot accept registrations after its start, including a sub-millisecond difference",async()=>{
+ const fields={name:"Fixture event",start_at:"2026-12-01T16:00:00.123456+01:00",end_at:end}
+ for(const name of ["events.ts#createEvent","uptilldawn.ts#createEvent"]){
+  const key=id(name)
+  for(const [deadline,allowed] of [
+   ["2026-12-01T15:00:00.123455Z",true],
+   ["2026-12-01T15:00:00.123456Z",true],
+   ["2026-12-01T15:00:00.123457Z",false],
+  ]){
+   const f=fixture()
+   const r=await megaCrewEventResponse(post(name,{...fields,registration_deadline:deadline}),f.db,key)
+   const writes=f.calls.filter(x=>x[0]==="insert"&&x[1]==="events")
+   if(allowed){
+    assert.equal(r.status,200,name)
+    assert.equal(writes.length,1,name)
+    assert.equal(writes[0][2].registration_deadline,deadline,name)
+   }else{
+    assert.equal(r.status,name.startsWith("uptilldawn")?422:200,name)
+    assert.equal(writes.length,0,name)
+    if(name.startsWith("events")){
+     const body=await r.json()
+     assert.equal(body.refresh,false)
+     assert.deepEqual(decode(body.value,new FormData()),{code:"event_edit_deadline"})
+    }
+   }
+  }
+ }
+})

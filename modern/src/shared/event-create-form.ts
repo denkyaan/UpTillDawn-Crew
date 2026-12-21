@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {comparePostgresJsonTimestamps,orderedPostgresJsonPeriod} from '../../../lib/postgres-json-timestamp.ts'
 
 export class EventCreateFormError extends Error{
  readonly code:'event_edit_invalid'|'event_edit_dates'|'event_edit_deadline'
@@ -11,7 +12,7 @@ function optionalTime(fd:FormData,key:string){
  return value?timestamp.parse(value):null
 }
 function ordered(start:string|null,end:string|null){
- if(!start||!end||Date.parse(end)<=Date.parse(start))throw new EventCreateFormError('event_edit_dates')
+ if(!start||!end||!orderedPostgresJsonPeriod(start,end))throw new EventCreateFormError('event_edit_dates')
  return [start,end] as const
 }
 const nameSchema=z.string().trim().min(1).max(200)
@@ -23,7 +24,9 @@ export function parseEventCreate(fd:FormData,actor:string,
   const name=nameSchema.parse(imported?.name||fd.get('name'))
   const [start_at,end_at]=ordered(imported?.startAt||optionalTime(fd,'start_at'),imported?.endAt||optionalTime(fd,'end_at'))
   const registration_deadline=optionalTime(fd,'registration_deadline')||start_at
-  if(Date.parse(registration_deadline)>Date.parse(start_at))throw new EventCreateFormError('event_edit_deadline')
+  const deadlineOrder=comparePostgresJsonTimestamps(registration_deadline,start_at)
+  if(deadlineOrder===null)throw new EventCreateFormError('event_edit_invalid')
+  if(deadlineOrder>0)throw new EventCreateFormError('event_edit_deadline')
   const capacity=String(fd.get('max_joiners')||'').trim()
   const coord=(key:string,limit:number)=>{
    const raw=imported?.address||imported?.venue?'':String(fd.get(key)||'').trim()

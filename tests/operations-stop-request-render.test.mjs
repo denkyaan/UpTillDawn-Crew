@@ -1,0 +1,83 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {existsSync,readFileSync} from 'node:fs'
+import {registerHooks} from 'node:module'
+import ts from 'typescript'
+import {createElement} from 'react'
+import {renderToStaticMarkup} from 'react-dom/server'
+
+const file=new URL('../app/(app)/operations/operations-client.tsx',import.meta.url).href
+const slot=Symbol.for('upt.operations.stop-request.fixture')
+const state='globalThis[Symbol.for("upt.operations.stop-request.fixture")]'
+const fixtures={
+ 'next/link':'import {createElement} from '+JSON.stringify(import.meta.resolve('react'))+';export default props=>createElement("a",props)',
+ 'next/navigation':'export function useRouter(){return {refresh(){throw Error("unexpected navigation")}}}',
+ '@/lib/supabase/crew-client':'export const createClient=()=>'+state+'.db',
+ '@/lib/crew-queue':'export const enqueue=()=>{throw Error("unexpected write")}',
+ '@/lib/crew-offline-snapshot':'export const saveOperationsSnapshot=()=>{throw Error("unexpected render effect")}',
+}
+const root=new URL('../',import.meta.url)
+const hook=registerHooks({
+ resolve(id,context,next){
+  if(context.parentURL===file&&Object.hasOwn(fixtures,id))return {url:'data:text/javascript,'+encodeURIComponent(fixtures[id]),shortCircuit:true}
+  if(id.startsWith('@/'))return next(new URL(id.slice(2)+'.ts',root).href,context)
+  if(id.startsWith('.')&&!/\.[a-z]+$/i.test(id)&&context.parentURL?.startsWith(root.href)){
+   const candidate=new URL(id+'.ts',context.parentURL)
+   if(existsSync(candidate))return next(candidate.href,context)
+  }
+  return next(id,context)
+ },
+ load(url,context,next){
+  if(url!==file)return next(url,context)
+  return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{
+   jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,inlineSources:true,inlineSourceMap:true,
+  }}).outputText}
+ },
+})
+const {default:OperationsClient}=await import(file).finally(()=>hook.deregister())
+
+const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [actor,event,session,otherSession,otherEvent,otherActor,shift,checkout]=[1,2,3,4,5,6,7,8].map(id)
+const pending={id:checkout,user_id:actor,event_id:event,work_session_id:session,shift_id:shift,status:'pending',requested_at:'2026-12-05T05:30:00Z'}
+const activeSession={id:session,started_at:'2026-12-05T05:10:00Z',event_id:event,shift_id:shift}
+
+function render(checkouts,overrides={}){
+ globalThis[slot]={db:{}}
+ try{
+  return renderToStaticMarkup(createElement(OperationsClient,{
+   userId:actor,shifts:[],events:[],workplaces:[],activeSession,activeBreak:null,checkins:[],checkouts,manager:false,
+   isAdmin:false,personalWork:true,summary:null,summaryAsOf:0,liveSessions:null,liveBreaks:null,crewDirectory:[],
+   timeReviews:null,operationalAlerts:[],...overrides,
+  }))
+ }finally{delete globalThis[slot]}
+}
+
+test('Previous stop request at the same event cannot hide the active shift QR action',()=>{
+ const html=render([{...pending,work_session_id:otherSession}])
+ assert.match(html,/<a [^>]*href="\/qr"[^>]*>STOPUREN AANVRAGEN<\/a>/)
+ assert.doesNotMatch(html,/Stopuren aangevraagd/)
+})
+
+test('Only an active pending stop or its same-event legacy equivalent produces the stop-time confirmation',async t=>{
+ for(const [name,rows,expected] of [
+  ['no request',[],false],
+  ['active session',[pending],true],
+  ['matching session after an older request at the same event',[{...pending,work_session_id:otherSession,requested_at:'2026-12-05T05:00:00Z'},pending],true],
+  ['legacy event-scoped request',[{...pending,work_session_id:null}],true],
+  ['legacy request at another event',[{...pending,event_id:otherEvent,work_session_id:null}],false],
+  ['request for another crew member',[{...pending,user_id:otherActor}],false],
+  ['approved historical request',[{...pending,status:'approved'}],false],
+  ['rejected historical request',[{...pending,status:'rejected'}],false],
+ ])await t.test(name,()=>{
+  const html=render(rows)
+  assert.equal(html.includes('Stopuren aangevraagd'),expected)
+  assert.equal(html.includes('STOPUREN AANVRAGEN'),!expected)
+  if(expected)assert.match(html,/<time datetime="2026-12-05T05:30:00Z">/i)
+  assert.match(html,/data-action="break-start"/)
+ })
+})
+
+test('No active work session cannot display either stop action or requested stop confirmation',()=>{
+ const html=render([pending],{activeSession:null})
+ assert.doesNotMatch(html,/Stopuren aangevraagd|STOPUREN AANVRAGEN|data-action="break-start"/)
+})

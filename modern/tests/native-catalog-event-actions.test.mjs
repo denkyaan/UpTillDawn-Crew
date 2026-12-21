@@ -790,3 +790,33 @@ test('transient catalog access failures offer a localized retry and do not apply
   assert.equal(f.calls.filter(([action])=>action===rpc).length,1)
  }
 })
+
+test('event copies and templates preserve PostgreSQL microseconds and reject ambiguous event ordering before saving',async()=>{
+ const later='2026-12-01T04:30:00.123456+01:00'
+ const next='2026-12-01T03:30:00.123457Z'
+ const equivalent='2026-12-01T03:30:00.123456Z'
+ const earlier='2026-12-01T03:30:00.123455Z'
+ for(const [operation,fields,rpc] of [
+  ['events.ts#applyEventTemplate',{template_id:item,name:'Fixture event'},'upt_apply_event_template_v2'],
+  ['uptilldawn.ts#duplicateEvent',{event_id:event,name:'Fixture event'},'upt_duplicate_event'],
+ ]){
+  const key=id(operation)
+  const success=fixture()
+  const response=await nativeCatalogActionResponse(post(key,{...fields,start_at:later,end_at:next}),success.db,key)
+  assert.equal(response.status,200,operation)
+  assert.deepEqual(decode((await response.json()).value,new FormData()),{saved:true},operation)
+  const [write]=success.calls.filter(([name])=>name===rpc)
+  assert.equal(write[1].p_start,later)
+  assert.equal(write[1].p_end,next)
+  assert.equal(success.calls.filter(([name])=>name==='upt_sync_workplace_catalog_to_event').length,rpc==='upt_apply_event_template_v2'?1:0)
+  for(const end_at of [equivalent,earlier,'2026-12-01T03:30:00.12345649Z']){
+   const rejected=fixture()
+   const r=await nativeCatalogActionResponse(post(key,{...fields,start_at:later,end_at}),rejected.db,key)
+   const result=await r.json()
+   assert.equal(r.status,200,operation)
+   assert.equal(result.refresh,false,operation)
+   assert.deepEqual(decode(result.value,new FormData()),{code:rpc==='upt_apply_event_template_v2'?'event_template_dates':'event_edit_dates'},operation)
+   assert.equal(rejected.calls.some(([name])=>name===rpc||name==='upt_sync_workplace_catalog_to_event'),false,operation)
+  }
+ }
+})
