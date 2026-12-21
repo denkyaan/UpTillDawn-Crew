@@ -145,11 +145,11 @@ test('confirmed inbox renders exact individual controls and pagination while sta
   ['promotion','/portals/promotion/notifications','fr'],
   [undefined,'/notifications','de'],
  ]){
-  const f=inbox(t,{locale,page:rows,badge:3})
+  const f=inbox(t,{locale,page:rows,badge:50})
   const html=renderToStaticMarkup(await Page({searchParams:Promise.resolve({scope,view:'all',page:'2'})}))
   assert.equal((html.match(/<article\b/g)??[]).length,50)
   assert.ok(html.includes('Notification fixture 50')&&!html.includes('Notification fixture 51'))
-  assert.match(html,/data-badge="3"/)
+  assert.match(html,/data-badge="50"/)
   assert.ok(html.includes('href="'+prefix+'?page=1&amp;view=all'))
   assert.ok(html.includes('href="'+prefix+'?page=3&amp;view=all'))
   assert.ok(html.includes('data-dismiss="'+rows[1].id+'"'))
@@ -308,4 +308,38 @@ test('inbox does not call the first page empty when a later read observes a matc
   assert.doesNotMatch(html,/role="alert"/)
   assert.deepEqual(ready.reads,['page','badge','sample'])
  }
+})
+
+test('inbox keeps confirmed entries and bulk actions when a separate badge snapshot reports too few unread entries',async t=>{
+ const summary={nl:'De status van je volledige inbox kon niet worden gecontroleerd.',en:'Could not check the status of your entire inbox.',
+  fr:'Impossible de vérifier l’état complet de votre boîte de réception.',de:'Der Status deines gesamten Posteingangs konnte nicht geprüft werden.'}
+ for(const [locale,scope] of [['nl','administration'],['fr','promotion'],['en',undefined],['de','administration']]){
+  for(const badge of [0,1,2,3]){
+   const f=inbox(t,{locale,page:[notice(2),notice(1)],badge})
+   const html=renderToStaticMarkup(await Page({searchParams:Promise.resolve({scope,view:'unread'})}))
+   assert.match(html,/Notification fixture 1/)
+   assert.match(html,/Notification fixture 2/)
+   assert.match(html,/data-dismiss="all"/)
+   if(badge<2){
+    assert.ok(html.includes(summary[locale]),locale+' must say the global inbox state is unknown')
+    assert.doesNotMatch(html,/data-badge=/,'A smaller count must not overwrite the device badge')
+    assert.match(html,/href=""/,'The user can refresh without leaving their workspace')
+   }else{
+    assert.match(html,new RegExp('data-badge="'+badge+'"'))
+    assert.ok(!html.includes(summary[locale]))
+   }
+   assert.deepEqual(f.reads,['page','badge'])
+  }
+ }
+})
+
+test('older attendance notices remain actionable without counting against the SQL badge vintage window',async t=>{
+ const oldAttendance=['check_ins','check_outs','break_warning'].map((kind,i)=>notice(i+1,{kind,created_at:'2025-01-03T19:00:00Z'}))
+ const f=inbox(t,{page:oldAttendance,badge:0})
+ const html=renderToStaticMarkup(await Page({searchParams:Promise.resolve({view:'unread'})}))
+ assert.match(html,/data-badge="0"/)
+ assert.doesNotMatch(html,/Could not check the status of your entire inbox/)
+ assert.match(html,/data-dismiss="all"/)
+ assert.match(html,/Mark all as read/)
+ assert.deepEqual(f.reads,['page','badge'])
 })

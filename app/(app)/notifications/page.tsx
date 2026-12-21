@@ -80,12 +80,18 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
   const hasNext=inboxPage?.hasNext===true
   const visibleRows=inboxPage?.rows??null
   // Preserve the device badge until a successful signed count is confirmed.
-  const unreadCount=badgeError===null?confirmedPushUnreadCount(badgeCount):null
+  const reportedUnreadCount=badgeError===null?confirmedPushUnreadCount(badgeCount):null
   // An empty Unread page does not mean the inbox is empty. Keep the
   // remove-all action reachable immediately after the user marks everything
   // read, and when they open an out-of-range page. RLS hides dismissed rows.
   const hasVisibleRows=Boolean(visibleRows?.length)
-  const visibleUnread=Boolean(visibleRows?.some(row=>!row.read_at))
+  const unreadRows=visibleRows?.filter(row=>!row.read_at)??[]
+  const visibleUnread=unreadRows.length>0
+  // The SQL badge omits older check-ins, check-outs and break warnings.
+  // Compare only rows that unconditionally count so clock differences and a
+  // legitimate stale attendance notification cannot look like inconsistent data.
+  const minimumBadgeCount=unreadRows.filter(row=>!['check_ins','check_outs','break_warning'].includes(row.kind)).length
+  const unreadCount=reportedUnreadCount!==null&&reportedUnreadCount>=minimumBadgeCount?reportedUnreadCount:null
   const inboxSampleResult=!error&&(!hasVisibleRows||(unreadCount===null&&!visibleUnread))
     ? await boundedInboxRead(signal=>s.from('crew_notifications').select('read_at').eq('user_id',user.id)
       .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).retry(false).abortSignal(signal).limit(1).maybeSingle())

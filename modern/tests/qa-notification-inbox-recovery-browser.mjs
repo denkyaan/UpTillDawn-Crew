@@ -17,12 +17,14 @@ const verifyBulkIncomplete=process.env.UPT_INBOX_BULK_INCOMPLETE==='1'
 const verifyBulkCount=process.env.UPT_INBOX_BULK_COUNT_UNKNOWN==='1'
 const verifyBulkTimeout=verifyBulkIncomplete||verifyBulkCount||process.env.UPT_INBOX_BULK_TIMEOUT==='1'
 const verifySessionRecovery=process.env.UPT_INBOX_SESSION_RECOVERY==='1'
+const verifyBadgeAgreement=process.env.UPT_INBOX_BADGE_AGREEMENT==='1'
+const agreementBefore=process.env.UPT_INBOX_BADGE_AGREEMENT_BEFORE==='1'
 const verifyBadgeFreshness=process.env.UPT_INBOX_BADGE_FRESHNESS==='1'
 const verifyShellStorage=process.env.UPT_INBOX_SHELL_STORAGE==='1'
 const verifyPromotionLinks=process.env.UPT_INBOX_PROMOTION_LINKS==='1'
 const verifyStall=process.env.UPT_INBOX_STALLED_READS_ONLY==='1'
 const reproduceStall=verifyStall&&process.env.UPT_INBOX_STALLED_READS_BEFORE==='1'
-const port=verifyBadgeFreshness?55446:verifyShellStorage?55445:verifyPromotionLinks?55444:verifyAdministration?55443:55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const port=verifyBadgeAgreement?(agreementBefore?55449:verifyAdministration?55448:55447):verifyBadgeFreshness?55446:verifyShellStorage?55445:verifyPromotionLinks?55444:verifyAdministration?55443:55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
@@ -66,7 +68,7 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[retryLabel,emptyLabel,removeLabel]] of Object.entries(copies))for(const mobile of [false,true]){
-  if((before||scopeRowsBefore)&&(locale!=='nl'||mobile))continue
+  if((before||scopeRowsBefore||agreementBefore)&&(locale!=='nl'||mobile))continue
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -179,6 +181,8 @@ try{
      if(stage==='scope-stale-row'||stage==='scope-all-confirmed')
       return r.fulfill({status:200,json:[{...row,read_at:'2026-03-08T10:01:00Z'}],headers})
      if(stage==='scope-impossible-date')return r.fulfill({status:200,json:[{...row,created_at:'2026-02-31T10:00:00Z'}],headers})
+     if(stage==='agreement-low'||stage==='agreement-ready')return r.fulfill({status:200,json:promotedRows.slice(0,2).map(item=>({...item,link:null})),headers})
+     if(stage==='agreement-attendance')return r.fulfill({status:200,json:[{...row,kind:'check_ins'}],headers})
      if(stage==='scope-confirmed-row')return r.fulfill({status:200,json:[row],headers})
      if(stage==='shell-storage'||stage.startsWith('freshness-'))return r.fulfill({status:200,json:[],headers})
      if(stage==='promotion-targets')return r.fulfill({status:200,json:promotedRows,headers})
@@ -191,6 +195,9 @@ try{
     const json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?false:key==='upt_can_manage_administration'?verifyAdministration:key==='upt_my_portal_assignments'?assignments:
      key==='upt_notification_badge_count'&&stage==='badge-missing'?null:
+     key==='upt_notification_badge_count'&&stage==='agreement-ready'?2:
+     key==='upt_notification_badge_count'&&stage==='promotion-targets'?promotedRows.length:
+     key==='upt_notification_badge_count'&&['bulk-row','single-row','sample-new-ready','scope-confirmed-row'].includes(stage)?1:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     return r.fulfill({status:200,json,headers})
    })
@@ -198,6 +205,36 @@ try{
    const inbox=page.locator('main').last()
    const retry=inbox.getByRole('link',{name:retryLabel,exact:true})
    const remove=inbox.getByRole('button',{name:removeLabel,exact:true})
+   if(verifyBadgeAgreement){
+    const path=(verifyAdministration?'/portals/administration/modules/notifications':mobile?'/notifications':'/portals/promotion/notifications')+'?view=unread'
+    stage='agreement-low'
+    await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+    await inbox.getByRole('heading',{name:promotedRows[0].title,exact:true}).waitFor()
+    if(agreementBefore){
+     assert.match(await inbox.locator('nav [aria-current=page]').innerText(),/\(0\)/)
+     assert.equal(await inbox.getByText(summaryErrorCopy[locale],{exact:true}).count(),0)
+     console.log('REPRO: the inbox announces zero unread while showing newly confirmed rows')
+     continue
+    }
+    await inbox.getByText(summaryErrorCopy[locale],{exact:true}).waitFor()
+    assert.doesNotMatch(await inbox.locator('nav [aria-current=page]').innerText(),/\(0\)/)
+    await inbox.getByRole('button',{name:readAllCopy[locale],exact:true}).waitFor()
+    await remove.waitFor()
+    stage='agreement-ready'
+    await (mobile?retry.tap():retry.click())
+    await inbox.locator('nav [aria-current=page]').getByText(/\(2\)/).waitFor()
+    assert.equal(await inbox.getByText(summaryErrorCopy[locale],{exact:true}).count(),0)
+    stage='agreement-attendance'
+    await page.reload({waitUntil:'domcontentloaded'})
+    await inbox.getByRole('heading',{name:row.title,exact:true}).waitFor()
+    await inbox.locator('nav [aria-current=page]').getByText(/\(0\)/).waitFor()
+    assert.equal(await inbox.getByText(summaryErrorCopy[locale],{exact:true}).count(),0)
+    await inbox.getByRole('button',{name:readAllCopy[locale],exact:true}).waitFor()
+    assert.equal(page.url(),origin+path)
+    assert.equal(writes,0)
+    console.log('PASS inconsistent badge is not displayed while inbox actions stay available',locale,mobile?'mobile':'desktop',path)
+    continue
+   }
    if(sampleConflict){
     const path=(mobile?'/notifications':'/portals/promotion/notifications')+'?view=unread'
     stage='sample-new'
