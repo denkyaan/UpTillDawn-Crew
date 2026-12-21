@@ -169,3 +169,20 @@ test('an unfinished same-workspace download form does not read invoices or redir
   assert.equal(result.headers.get('location'),null)
  }
 })
+
+test('Worker Peppol preview rejects missing or conflicting document selections before opening invoices',async()=>{
+ for(const query of [
+  '',
+  '?documentId=',
+  '?documentId='+invoice+'&documentId='+originals,
+  '?documentId='+invoice+'&documentId='+invoice,
+ ]){
+  const responses=[]
+  const db={from(table){responses.push(table);throw new Error('Unconfirmed selection should not load invoices')}}
+  const result=await nativePeppolPreparation(db,new Request(source+'/api/administration/peppol/prepare'+query),false)
+  assert.equal(result.status,400,query)
+  assert.deepEqual(await result.json(),{error:'invalid_document'},query)
+  assert.deepEqual(responses,[],query)
+  assert.equal(result.headers.get('location'),null)
+ }
+})

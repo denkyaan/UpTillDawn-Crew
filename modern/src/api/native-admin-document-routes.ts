@@ -73,7 +73,11 @@ export async function nativePeppolPreparation(
   const documentId=body&&typeof body==='object'&&!Array.isArray(body)?
    (body as {documentId?:unknown}).documentId:null
   id=typeof documentId==='string'?documentId:''
- }else id=new URL(request.url).searchParams.get("documentId")??""
+ }else{
+  const selections=new URL(request.url).searchParams.getAll("documentId")
+  if(selections.length!==1)return denied("invalid_document",400)
+  id=selections[0]
+ }
  if(!uuid.test(id))return denied("invalid_document",400)
  try{
   const prepared=await withRequestDeadline(8500,signal=>loadPeppolPreparation(db,id,signal),request.signal)

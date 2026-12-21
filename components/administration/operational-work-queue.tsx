@@ -91,11 +91,15 @@ export default async function OperationalWorkQueue({kind,locale,events,page=1,st
  else if(status!=='all')query=query.eq('status',status)
  const result=await withRequestDeadline(3700,signal=>query.order('due_at',{ascending:true})
   .order('id',{ascending:true}).range(offset,offset+pageSize-1).retry(false).abortSignal(signal)).catch(()=>null)
- const data=result&&!result.error&&Array.isArray(result.data)&&result.data.every(row=>
-  row&&typeof row.id==='string'&&typeof row.title==='string'&&typeof row.due_at==='string'&&Number.isFinite(Date.parse(row.due_at))
-  &&(!focus||row.id.toLowerCase()===focus.toLowerCase()))?result.data:null
+ const total=result?.count
+ const count=typeof total==='number'&&Number.isSafeInteger(total)&&total>=0&&(!focus||total<=1)?total:null
+ const expectedRows=count===null?null:Math.min(pageSize,Math.max(0,count-offset))
+ const data=result?.error===null&&expectedRows!==null&&Array.isArray(result.data)&&
+  result.data.length===expectedRows&&result.data.every(row=>
+   row&&typeof row.id==='string'&&typeof row.title==='string'&&typeof row.due_at==='string'&&Number.isFinite(Date.parse(row.due_at))&&
+   knownStatuses.some(value=>value===row.status)&&(status==='all'||row.status===status)&&(!focus||row.id.toLowerCase()===focus.toLowerCase()))&&
+  new Set(result.data.map(row=>row.id.toLowerCase())).size===result.data.length?result.data:null
  const error=data===null
- const count=data&&typeof result?.count==='number'?result.count:null
  const pageHref=(target:number,filter=status)=>(adminTool?'/admin/management/':'/portals/administration/modules/')+kind+'?'+new URLSearchParams({page:String(target),...(filter==='all'?{}:{status:filter})}).toString()
  return <section id="administration-work-queue" tabIndex={-1} aria-labelledby="administration-work-queue-title" className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-5"><h2 id="administration-work-queue-title" className="text-lg font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{t.intro}</p>
   {events===null?<EventChoiceReadFailure locale={locale}/>:<form action={saveCase} className="grid gap-3 sm:grid-cols-2"><input type="hidden" name="kind" value={kind}/>
