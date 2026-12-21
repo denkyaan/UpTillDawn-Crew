@@ -92,7 +92,7 @@ test('break history stays scoped to the current session and preserves open break
  assert.deepEqual(x.calls[0].filters,[['user_id',person],['work_session_id',work]])
  assert.equal(x.calls[0].limit,30)
  assert.equal(x.calls[0].signal,signal)
- x.state.selection=ok
+ x.state.selection=good([])
  assert.deepEqual(await pauses.ownSessionBreaks(person,work,signal),[])
  x.state.selection=failure
  await assert.rejects(pauses.ownSessionBreaks(person,work,signal),{message:'break_history_unavailable'})
@@ -315,4 +315,39 @@ test('urgent incident retry keeps its operation until both the real incident ID 
    p_id:work,p_type:'incident',p_payload:{event_id:event,message:input.message,category:'equipment',urgency:'urgent'},
   }}])
  }
+})
+
+
+test('Worker break history never turns an unconfirmed read into a new pause action',async t=>{
+ const x=setup(t),signal=sig()
+ const open={id:item,work_session_id:work,started_at:'2026-12-15T12:00:00.000005Z',ended_at:null}
+ const prior={...open,id:event,started_at:'2026-12-15T13:00:00.000004+01:00',ended_at:open.started_at}
+ for(const response of [
+  ok,{data:[]},{data:[],error:false},good([null]),good([open,open]),good([open,{...open,id:event}]),
+  good([{...open,work_session_id:event}]),good([{...open,id:''}]),
+  good([{...open,started_at:'2026-02-31T12:00:00Z'}]),good([{...open,ended_at:undefined}]),
+  good([{...open,ended_at:'2026-12-15T12:00:00.000004Z'}]),
+ ]){
+  x.state.selection=response
+  await assert.rejects(pauses.ownSessionBreaks(person,work,signal),{message:'break_history_unavailable'})
+ }
+ x.state.selection=good([open,prior])
+ assert.deepEqual(await pauses.ownSessionBreaks(person,work,signal),[open,prior])
+})
+
+test('Worker only confirms pause writes and payable summaries with exact acknowledgements',async t=>{
+ const x=setup(t)
+ for(const response of [{data:item},{data:item,error:false},good({id:item}),good(null)]){
+  x.state.responses.upt_start_break=response
+  await assert.rejects(pauses.startOwnBreak(work),{message:'break_start_unconfirmed'})
+ }
+ for(const response of [{data:null},{data:null,error:false},good({ok:true}),good(item)]){
+  x.state.responses.upt_stop_break=response
+  await assert.rejects(pauses.stopOwnBreak(item),{message:'break_stop_unconfirmed'})
+ }
+ const summary={work_session_id:work,gross_seconds:5400,break_seconds:900,break_allowance_seconds:3600,regular_break_seconds:900,excess_break_seconds:0,break_balance_seconds:2700,net_payable_seconds:5400,active_break:false}
+ x.state.responses.upt_work_session_time_summary={data:[summary]}
+ await assert.rejects(pauses.ownSessionTimeSummary(work,sig()),{message:'time_summary_unavailable'})
+ assert.equal(x.calls.filter(c=>c.name==='upt_start_break').length,4)
+ assert.equal(x.calls.filter(c=>c.name==='upt_stop_break').length,4)
 })

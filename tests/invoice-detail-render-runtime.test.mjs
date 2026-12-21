@@ -237,3 +237,33 @@ test('invoice details distinguish approved credit, due state and missing, invali
  }})
  for(const label of ['Bank reference','Paid on','Recipient','Document number'])assert.ok(html.includes(label+': —'))
 })
+
+test('Original due status separates confirmed settlement from past-due invoices and uncertain balances in both portals',async()=>{
+ const copies={
+  nl:['Vervallen','Dagen vervallen','Geen openstaand saldo','Afgesloten'],
+  fr:['En retard','Jours de retard','Aucun solde restant','Clôturé'],
+  en:['Overdue','Days overdue','No outstanding balance','Closed'],
+  de:['Überfällig','Tage überfällig','Kein offener Saldo','Abgeschlossen'],
+ }
+ const due=document=>document.match(/<h2[^>]*>[^<]+<\/h2><dl[^>]*><div><dt[^>]*>[^<]+<\/dt><dd class="font-semibold">([^<]+)<\/dd><\/div><div><dt[^>]*>[^<]+<\/dt><dd class="font-semibold">#7 /)?.[1]
+ for(const admin of [false,true])for(const [locale,[overdue,days,noBalance,closed]] of Object.entries(copies)){
+  const past={...doc,issue_date:'1999-12-01',due_date:'2000-01-01'}
+  const scenarios=[
+   [past,{payment:read([{...payment,amount:93}])},noBalance],
+   [past,{payment:read([]),credit:read([{...credit,gross_amount:100}])},noBalance],
+   [past,{payment:read([{...payment,amount:92}])},overdue],
+   [past,{payment:read([{...payment,amount:100}]),credit:failed},overdue],
+   [{...past,status:'void'},{},closed],
+   [{...past,status:'paid'},{},closed],
+  ]
+  for(const [record,extra,expected] of scenarios){
+   const {html}=await render({admin,locale,overrides:{doc:read(record),...extra}})
+   const label=due(html)
+   assert.ok(label,locale)
+   if(expected===overdue){
+    assert.ok(label.startsWith(overdue+' · '),label)
+    assert.ok(label.endsWith(' '+days),label)
+   }else assert.equal(label,expected)
+  }
+ }
+})
