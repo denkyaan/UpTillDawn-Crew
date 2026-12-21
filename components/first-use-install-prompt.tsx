@@ -12,7 +12,9 @@ import {
 } from "@/lib/locale-preferences"
 import {
   PWA_INSTALL_PROMPT_EVENT,
+  PWA_INSTALL_PROMPT_PENDING_KEY,
   isInstalledPwa,
+  isPwaInstallStorageChange,
   readPwaInstallPrompt,
   dismissPwaInstallPrompt,
   clearQueuedPwaInstallPrompt,
@@ -96,11 +98,20 @@ export function FirstUseInstallPrompt(){
       completedFor.current=null
       evaluate()
     }
+    const refreshFromPeer=(event:StorageEvent)=>{
+      if(!isPwaInstallStorageChange(event.key))return
+      if(event.key===PWA_INSTALL_PROMPT_PENDING_KEY&&event.newValue==="1")completedFor.current=null
+      evaluate()
+    }
     const timer=window.setTimeout(evaluate,0)
+    window.addEventListener("storage",refreshFromPeer)
+    document.addEventListener("visibilitychange",refreshVisiblePage)
     window.addEventListener("focus",refreshVisiblePage)
     window.addEventListener(PWA_INSTALL_PROMPT_EVENT,requestInstall)
     return()=>{
       window.clearTimeout(timer)
+      window.removeEventListener("storage",refreshFromPeer)
+      document.removeEventListener("visibilitychange",refreshVisiblePage)
       window.removeEventListener(PWA_INSTALL_PROMPT_EVENT,requestInstall)
       window.removeEventListener("focus",refreshVisiblePage)
     }

@@ -2,6 +2,11 @@ export const PWA_INSTALL_PROMPT_PENDING_KEY='upt-pwa-install-prompt-pending'
 export const PWA_INSTALL_PROMPT_EVENT='uptilldawn-pwa-install-prompt-requested'
 
 const dismissedKey='upt-pwa-install-dismissed'
+
+export function isPwaInstallStorageChange(key:string|null){
+  // localStorage.clear() emits a storage event without a specific key.
+  return key===null||key===PWA_INSTALL_PROMPT_PENDING_KEY||key===dismissedKey
+}
 const fallback=new Map<string,string|null>()
 const lastObserved=new Map<string,string|null>()
 

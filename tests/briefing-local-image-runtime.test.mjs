@@ -755,3 +755,24 @@ test('Excel checklist booleans remain readable without turning adjacent numerica
 
 import {registerBriefingCsvPickerDecisions} from './helpers/briefing-office-decisions.mjs'
 registerBriefingCsvPickerDecisions(test,importBriefingLocally)
+
+
+test('both text and Office briefing previews declare when operational instructions would be clipped',async()=>{
+ const title='Entrance opening briefing'
+ const near=title+'\n'+'X'.repeat(25000-title.length-2)
+ const archive=new Zip()
+ archive.file('word/document.xml','<w:document><w:p><w:t>'+title+'</w:t></w:p><w:p><w:t>'+'X'.repeat(25001)+' tail</w:t></w:p></w:document>')
+ const docx=new File([await archive.generateAsync({type:'uint8array'})],'fixtures.docx',{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})
+ for(const [input,clipped] of [
+  [new File([' '+near+'Y '],'instructions.txt',{type:'text/plain'}),undefined],
+  [new File([near+'🧰','Last gate check'],'instructions.txt',{type:'text/plain'}),true],
+  [docx,true],
+ ]){
+  const imported=await importBriefingLocally(input,'en')
+  assert.equal(imported.title,title)
+  assert.equal(imported.sourceTextClipped,clipped)
+  assert.ok(imported.instructions.length<=25000)
+  assert.ok(!/[\uD800-\uDBFF]$/u.test(imported.instructions))
+  assert.equal(await input.arrayBuffer().then(data=>data.byteLength),input.size)
+ }
+})

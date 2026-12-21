@@ -17,6 +17,12 @@ const missingWorksheetText={
  en:'The Excel file is missing text referenced by a cell. Your edits were kept. Choose a corrected file or complete the briefing manually.',
  de:'In der Excel-Datei fehlt Text, auf den eine Zelle verweist. Deine Eingaben wurden beibehalten. Wähle eine korrigierte Datei oder fülle das Briefing manuell aus.',
 } as const
+const clippedSource={
+ nl:'De bron is te lang voor een volledige import. Je invoer is behouden. Kies een korter bestand of vul de briefing handmatig in.',
+ fr:'Le fichier est trop long pour être importé en entier. Votre saisie a été conservée. Choisissez un fichier plus court ou complétez le briefing manuellement.',
+ en:'The source is too long to import in full. Your edits were kept. Choose a shorter file or complete the briefing manually.',
+ de:'Die Quelle ist zu lang für einen vollständigen Import. Deine Eingaben wurden beibehalten. Wähle eine kürzere Datei oder fülle das Briefing manuell aus.',
+} as const
 const recoveryCopy={
  nl:{cancel:'Import annuleren',timeout:'Het lezen duurt te lang. Probeer opnieuw of vul de briefing handmatig in.',remove:'Importbijlagen losmaken (tekst behouden)',retry:'Dit bestand opnieuw lezen',tooLong:'Tekst te lang. Kort de instructies in tot maximaal {limit} tekens om op te slaan. De tekst is niet automatisch ingekort tot die limiet.'},
  fr:{cancel:'Annuler l’importation',timeout:'La lecture prend trop de temps. Réessayez ou remplissez le briefing manuellement.',remove:'Retirer les pièces jointes importées (garder le texte)',retry:'Relire ce fichier',tooLong:'Texte trop long. Réduisez les instructions à {limit} caractères maximum pour enregistrer. Le texte n’a pas été raccourci automatiquement à cette limite.'},
@@ -91,6 +97,10 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
    }
    if(result.missingWorksheetText){
     setMessage(missingWorksheetText[locale]);setImportFailed(true)
+    return
+   }
+   if(result.sourceTextClipped){
+    setMessage(clippedSource[locale]);setImportFailed(true)
     return
    }
    if(!result.title?.trim()&&!result.instructions?.trim()&&!result.images.length)throw new Error(t.importEmpty)

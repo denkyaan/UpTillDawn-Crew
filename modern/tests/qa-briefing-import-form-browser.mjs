@@ -184,6 +184,30 @@ try{
    assert.equal(await page.getByText(bodyLabel,{exact:true}).isVisible(),true)
    assert.match(await input.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent),/20/)
    assert.ok((await body.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent)).length>20)
+   if(process.env.QA_CLIPPED_BRIEFING_ONLY==='1'){
+    const title=page.getByRole('textbox',{name:titleLabel,exact:true})
+    const issue=page.getByRole('status').filter({hasText:{nl:'De bron is te lang voor een volledige import',fr:'Le fichier est trop long pour être importé en entier',en:'The source is too long to import in full',de:'Die Quelle ist zu lang für einen vollständigen Import'}[locale]})
+    for(const source of [
+     {name:'large.txt',mimeType:'text/plain',buffer:Buffer.from('New briefing title\n'+'X'.repeat(25001)+' tail')},
+     {name:'large.docx',mimeType:'application/octet-stream',buffer:makeZip([['word/document.xml','<w:document><w:p><w:t>New briefing title</w:t></w:p><w:p><w:t>'+'X'.repeat(25001)+' tail</w:t></w:p></w:document>']])},
+    ]){
+     await input.setInputFiles(source)
+     await issue.waitFor({timeout:1500})
+     assert.equal(await title.inputValue(),'Existing title')
+     assert.equal(await body.inputValue(),'Existing instructions')
+     const detach=page.getByRole('button',{name:remove,exact:true})
+     await (mobile?detach.tap():detach.click())
+     await issue.waitFor({state:'hidden'})
+     assert.equal(await input.evaluate(field=>field.files.length),0)
+    }
+    await input.setInputFiles({name:'short.txt',mimeType:'text/plain',buffer:Buffer.from('Correct briefing\nOpen the second gate')})
+    await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Correct briefing')
+    assert.equal(await body.inputValue(),'Correct briefing\nOpen the second gate')
+    assert.deepEqual(await page.evaluate(()=>window.submitted),[])
+    assert.deepEqual(unexpected,[])
+    console.log(JSON.stringify({locale,mobile,oversizedSourcePreservesDraft:true}))
+    continue
+   }
    if(incompleteSpreadsheetOnly){
     await input.setInputFiles(incompleteSpreadsheet)
     const issue=page.getByRole('status').filter({hasText:incompleteCopy[locale]})

@@ -49,7 +49,7 @@ const copy={
 }
 async function run(lang,mode){
  const localeOnly=mode.startsWith('late-mount')
- const ios=mode==='choice-error'||mode==='choice-stall'||mode==='late-mount-mobile'||mode==='installed-receipt-mobile'
+ const ios=mode==='choice-error'||mode==='choice-stall'||mode==='late-mount-mobile'||mode==='installed-receipt-mobile'||mode==='peer-storage-mobile'
  const ctx=await browser.newContext({locale:lang,viewport:ios?{width:390,height:844}:{width:1280,height:800},
   ...(ios?{isMobile:true,hasTouch:true,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'}:{})})
  try{
@@ -74,6 +74,31 @@ async function run(lang,mode){
   await page.goto(url)
   const dialog=page.getByRole('dialog')
   await dialog.waitFor()
+  if(mode.startsWith('peer-storage')){
+   const peer=await ctx.newPage()
+   await peer.goto(url)
+   const peerDialog=peer.getByRole('dialog')
+   await peerDialog.waitFor()
+   await peer.evaluate(()=>{localStorage.setItem('fixture-settings','yes')})
+   assert.equal(await dialog.count(),1)
+   await peerDialog.locator('button.absolute').click()
+   await peerDialog.waitFor({state:'hidden',timeout:1500})
+   await dialog.waitFor({state:'hidden',timeout:1500})
+   assert.equal(await page.evaluate(()=>window.proof.updates.length),0,'only the tab that dismissed may update the account')
+   await peer.evaluate(()=>window.proof.queue())
+   await dialog.waitFor({timeout:1500})
+   await page.evaluate(()=>localStorage.clear())
+   await peerDialog.waitFor({state:'hidden',timeout:1500})
+   assert.equal(await peer.evaluate(()=>window.proof.updates.length),1)
+   await page.evaluate(()=>window.proof.queue())
+   await peerDialog.waitFor({timeout:1500})
+   await peerDialog.locator('button.absolute').click()
+   await peerDialog.waitFor({state:'hidden',timeout:1500})
+   await dialog.waitFor({state:'hidden',timeout:1500})
+   assert.equal(await peer.evaluate(()=>window.proof.updates.length),2,'a fresh request from another tab can be dismissed')
+   await evidence?.finish(page)
+   return
+  }
   if(mode.startsWith('installed-receipt')){
    await page.evaluate(()=>window.dispatchEvent(new Event('appinstalled')))
    await dialog.waitFor({state:'hidden',timeout:3000})
@@ -209,7 +234,10 @@ async function run(lang,mode){
  }finally{await ctx.close()}
 }
 try{
- if(process.env.UPT_PWA_INSTALL_RECEIPT_ONLY==='1'){
+ if(process.env.UPT_PWA_PEER_STORAGE_ONLY==='1'){
+  for(const lang of Object.keys(copy))for(const mode of ['peer-storage','peer-storage-mobile'])await run(lang,mode)
+  console.log('PASS: 8 offline installation scenarios across browser tabs')
+ }else if(process.env.UPT_PWA_INSTALL_RECEIPT_ONLY==='1'){
   for(const lang of Object.keys(copy))for(const mode of ['installed-receipt','installed-receipt-mobile'])await run(lang,mode)
   console.log('PASS: 8 offline installation-receipt scenarios')
  }else if(process.env.UPT_PWA_ACCOUNT_RECOVERY_ONLY==='1'){

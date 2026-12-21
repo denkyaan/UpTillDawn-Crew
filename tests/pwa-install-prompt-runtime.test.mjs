@@ -287,3 +287,12 @@ test('the canonical PWA install module reconciles optional browser APIs without 
  assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:0})
  assert.deepEqual(events,[pwa.PWA_INSTALL_PROMPT_EVENT])
 })
+
+test('PWA peers react to installation changes and storage reset, not unrelated preferences',async()=>{
+ const {isPwaInstallStorageChange,PWA_INSTALL_PROMPT_PENDING_KEY}=await import('../lib/pwa-install-prompt.ts')
+ assert.equal(isPwaInstallStorageChange(PWA_INSTALL_PROMPT_PENDING_KEY),true)
+ assert.equal(isPwaInstallStorageChange('upt-pwa-install-dismissed'),true)
+ assert.equal(isPwaInstallStorageChange(null),true)
+ assert.equal(isPwaInstallStorageChange('upt-locale'),false)
+ assert.equal(isPwaInstallStorageChange('upt-pwa-install-dismissed-archive'),false)
+})

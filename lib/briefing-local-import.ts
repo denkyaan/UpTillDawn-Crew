@@ -9,7 +9,7 @@ import {withRequestDeadline} from "./request-deadline.ts"
 import {normalizeSpreadsheetElementNames,spreadsheetNamespaces} from "./spreadsheet-element-names.ts"
 
 type BriefingLocale="nl"|"fr"|"en"|"de"
-export type BriefingImportResult={title:string;instructions:string;images:File[];normalizedAttachment?:File;missingWorksheetText?:true}
+export type BriefingImportResult={title:string;instructions:string;images:File[];normalizedAttachment?:File;missingWorksheetText?:true;sourceTextClipped?:true}
 const MAX_FILE=20*1024*1024
 const MAX_OFFICE_ENTRY=8*1024*1024
 const MAX_OFFICE_TOTAL=24*1024*1024
@@ -417,8 +417,14 @@ async function convertBriefingImage(file:File,signal:AbortSignal){
 function boundedText(value:string,limit:number){
  return value.slice(0,limit).replace(/[\uD800-\uDBFF]$/u,"")
 }
+function cleanBriefingText(raw:string){
+ return raw.replace(/\u0000/g,"").replace(/\r\n?/g,"\n").replace(/[\u0001-\u0008\u000b-\u001f\u007f]/g,"").trim()
+}
 export function briefingDraftFromText(raw:string,filename:string):Pick<BriefingImportResult,"title"|"instructions">{
- const text=boundedText(raw.replace(/\u0000/g,"").replace(/\r\n?/g,"\n").replace(/[\u0001-\u0008\u000b-\u001f\u007f]/g,"").trim(),MAX_TEXT)
+ return briefingDraftFromCleanText(cleanBriefingText(raw),filename)
+}
+function briefingDraftFromCleanText(raw:string,filename:string):Pick<BriefingImportResult,"title"|"instructions">{
+ const text=boundedText(raw,MAX_TEXT)
  if(!text)return {title:"",instructions:""}
  const lines=text.split("\n").map(line=>line.trim()).filter(Boolean)
  const fallback=boundedText(filename.replace(/\.[^.]+$/,"").replace(/[_-]+/g," ").replace(/[\u0000-\u001f]/g," ").trim(),120)
@@ -475,7 +481,9 @@ export async function importBriefingLocally(file:File,locale:BriefingLocale,sign
   text=result.text
  }else throw Error("Unsupported briefing document")
  signal?.throwIfAborted()
- const draft=briefingDraftFromText(text,file.name)
+ const cleaned=cleanBriefingText(text)
+ const draft=briefingDraftFromCleanText(cleaned,file.name)
+ const sourceTextClipped=cleaned.length>MAX_TEXT
  if(!draft.instructions&&!images.length&&!missingWorksheetText)throw Error("No readable briefing text found")
- return {...draft,images,...(missingWorksheetText?{missingWorksheetText:true as const}:{}),...(file===original?{}:{normalizedAttachment:file})}
+ return {...draft,images,...(sourceTextClipped?{sourceTextClipped:true as const}:{}),...(missingWorksheetText?{missingWorksheetText:true as const}:{}),...(file===original?{}:{normalizedAttachment:file})}
 }
