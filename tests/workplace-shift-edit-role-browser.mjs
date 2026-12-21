@@ -4,15 +4,15 @@ import {build} from 'esbuild'
 import {chromium} from 'playwright'
 
 const shift={id:'fixture-shift',workplaceId:'fixture-bar',userId:'fixture-staff',roleName:'Teamleider bar',shiftKind:'event',
- scheduledStart:'2034-01-02T18:00:00Z',scheduledEnd:'2034-01-02T20:00:00Z',status:'scheduled',responseStatus:'pending',overlapAllowed:false}
+ scheduledStart:'2034-01-02T18:00:00Z',scheduledEnd:'2034-01-02T20:00:00Z',status:'scheduled',responseStatus:'pending',responseReason:'Fixture reason retained',overlapAllowed:false}
 const bundle=(await build({
  stdin:{resolveDir:process.cwd(),loader:'tsx',contents:
    "import {createRoot} from 'react-dom/client';import {WorkplaceShiftPlanner} from './components/crew/workplace-shift-planner';"+
    "const row="+JSON.stringify(shift)+";const query=new URLSearchParams(location.search);"+
    "window.fixtureWrites=[];document.documentElement.lang=query.get('locale');"+
-   "createRoot(document.querySelector('main')).render(<WorkplaceShiftPlanner workplaceId={row.workplaceId} eventId='fixture-event' isAdmin currentUserId='fixture-admin'"+
-   " workplaceName={query.get('workplace')||'Bar'} people={[]} shifts={[{...row,roleName:query.get('role')||row.roleName}]} locale={query.get('locale')}"+
-   " replacementCandidatesByShift={new Map()} swapCandidatesByShift={new Map()} openRequestShiftIds={[]}/>);"},
+   "createRoot(document.querySelector('main')).render(<WorkplaceShiftPlanner workplaceId={row.workplaceId} eventId='fixture-event' isAdmin={!query.has('own')} currentUserId={query.has('own')?row.userId:'fixture-admin'} requestNow={query.get('now')||'2034-01-02T17:00:00Z'}"+
+   " workplaceName={query.get('workplace')||'Bar'} people={[]} shifts={[{...row,roleName:query.get('role')||row.roleName,responseStatus:query.get('response')||row.responseStatus,confirmedAt:query.has('confirmed')?'2034-01-02T17:10:00Z':undefined,status:query.get('status')||row.status}]} locale={query.get('locale')}"+
+   " replacementCandidatesByShift={query.has('candidate')?new Map([[row.id,[{userId:'fixture-cover',fullName:'Fixture cover'}]]]):new Map()} swapCandidatesByShift={new Map()} openRequestShiftIds={query.has('openRequest')?[row.id]:[]}/>);"},
  bundle:true,jsx:'automatic',write:false,
  plugins:[{name:'local-workplace-edit',setup(b){
   b.onResolve({filter:/^@\/(?:lib\/actions\/uptilldawn|components\/crew\/driver-transport-form)$/},({path})=>({path,namespace:'fixture'}))
@@ -61,6 +61,36 @@ try{
    await open({workplace:'Merch'})
    assert.equal(await page.locator('input[name=role_name]').inputValue(),shift.roleName)
    console.log('PASS unrelated shift edit preserves stored role and still allows explicit change',locale,mobile?'mobile':'desktop')
+   const state=async(now,options={})=>{
+    await page.goto(base+'/?'+new URLSearchParams({locale,own:'1',now,...options}))
+    await page.getByText('Planning & diensten',{exact:true}).waitFor()
+    return {
+     confirm:await page.getByRole('button',{name:'SHIFT BEVESTIGEN',exact:true}).count(),
+     decline:await page.getByText('Ik kan deze dienst niet uitvoeren',{exact:true}).count(),
+     reconfirm:await page.getByRole('button',{name:'ALSNOCH BEVESTIGEN',exact:true}).count(),
+     reason:await page.getByText('Fixture reason retained',{exact:true}).count(),
+    }
+   }
+   assert.deepEqual(await state('2034-01-02T17:59:59.999999Z'),{confirm:1,decline:1,reconfirm:0,reason:0})
+   assert.deepEqual(await state('2034-01-02T18:00:00Z'),{confirm:1,decline:0,reconfirm:0,reason:0})
+   assert.deepEqual(await state('2034-01-02T20:00:00Z'),{confirm:1,decline:0,reconfirm:0,reason:0})
+   assert.deepEqual(await state('2034-01-02T20:00:00.000001Z'),{confirm:0,decline:0,reconfirm:0,reason:0})
+   assert.deepEqual(await state('2034-01-02T17:00:00Z',{response:'declined'}),{confirm:0,decline:0,reconfirm:1,reason:1})
+   assert.deepEqual(await state('2034-01-02T21:00:00Z',{response:'declined'}),{confirm:0,decline:0,reconfirm:0,reason:1})
+   assert.deepEqual(await state('2034-01-02T17:00:00Z',{status:'cancelled'}),{confirm:0,decline:0,reconfirm:0,reason:0})
+   await state('2034-01-02T21:00:00Z',{response:'accepted',confirmed:'1'})
+   assert.equal(await page.getByText('SHIFT BEVESTIGD',{exact:true}).count(),1)
+   await state('2034-01-02T17:00:00Z',{candidate:'1'})
+   assert.equal(await page.locator('select[name=replacement_user_id]').count(),1)
+   await state('2034-01-02T18:00:00Z',{candidate:'1'})
+   assert.equal(await page.locator('select[name=replacement_user_id]').count(),0)
+   const openCopy={nl:'Er staat al een wijzigingsaanvraag open voor deze dienst.',en:'A change request is already open for this shift.',
+    fr:'Une demande de modification est déjà ouverte pour ce service.',de:'Für diesen Dienst liegt bereits eine Änderungsanfrage vor.'}
+   await state('2034-01-02T18:00:00Z',{candidate:'1',openRequest:'1'})
+   assert.equal(await page.getByText(openCopy[locale],{exact:true}).count(),1)
+   assert.equal(await page.locator('select[name=replacement_user_id]').count(),0)
+   console.log('PASS exact shift acknowledgement, decline and historical controls',locale,mobile?'mobile':'desktop')
+
   }finally{await page.close()}
  }
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

@@ -1,4 +1,5 @@
 
+import {shiftResponseWindow} from '@/lib/crew/shift-response-window'
 import {RosterReasonTextarea} from '@/components/crew/roster-reason-textarea'
 import {operationalClock} from '@/lib/events/operational-clock'
 import type { SupportedUiLocale } from '@/lib/locale-preferences'
@@ -52,6 +53,7 @@ export function WorkplaceShiftPlanner({
  eventId,
  isAdmin,
  currentUserId,
+ requestNow,
  defaultStart,
  defaultEnd,
  workplaceName,
@@ -71,6 +73,7 @@ export function WorkplaceShiftPlanner({
  eventId:string
  isAdmin:boolean
  currentUserId:string
+ requestNow:string
  defaultStart?:string
  defaultEnd?:string
  workplaceName:string
@@ -142,7 +145,10 @@ export function WorkplaceShiftPlanner({
   {!availabilityUnavailable&&!people.length&&canManageShifts&&<p className="mt-3 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">Nog niemand heeft beschikbaarheid voor dit evenement aangeduid.</p>}
 
   <div className="mt-3 space-y-2">
-   {shifts.map(shift=><article key={shift.id} className="rounded-lg border p-3">
+   {shifts.map(shift=>{
+    const {canConfirm,canChange}=shiftResponseWindow(shift,requestNow)
+    const hasOpenRequest=openRequestShiftIds.includes(shift.id)
+    return <article key={shift.id} className="rounded-lg border p-3">
     <ShiftDecisionScope key={JSON.stringify([shift.userId,shift.status,shift.responseStatus,shift.confirmedAt])}>
     <div className="flex flex-wrap items-start justify-between gap-3">
      <div>
@@ -167,33 +173,33 @@ export function WorkplaceShiftPlanner({
         ? <div className="space-y-2 rounded-lg border border-red-500/40 bg-red-500/5 p-3">
             <p className="text-sm font-semibold text-red-600">SHIFT GEWEIGERD</p>
             {shift.responseReason&&<p className="text-sm text-muted-foreground">{shift.responseReason}</p>}
-            <ShiftRequestForm action={confirmShift} locale={locale} planning>
+            {canConfirm&&<ShiftRequestForm action={confirmShift} locale={locale} planning>
              <input type="hidden" name="shift_id" value={shift.id}/>
              <button className="w-full rounded-lg border p-3 font-bold">ALSNOCH BEVESTIGEN</button>
-            </ShiftRequestForm>
+            </ShiftRequestForm>}
           </div>
-        : <div className="space-y-2">
+        : canConfirm&&<div className="space-y-2">
             <ShiftRequestForm action={confirmShift} locale={locale} planning>
              <input type="hidden" name="shift_id" value={shift.id}/>
              <button className="w-full rounded-lg bg-violet-600 p-3 font-bold text-white">SHIFT BEVESTIGEN</button>
             </ShiftRequestForm>
-            <details className="rounded-lg border p-3">
+            {canChange&&<details className="rounded-lg border p-3">
              <summary className="cursor-pointer text-sm font-semibold">Ik kan deze dienst niet uitvoeren</summary>
              <ShiftRequestForm action={declineShift} locale={locale} planning className="mt-3 grid gap-2">
               <input type="hidden" name="shift_id" value={shift.id}/>
               <RosterReasonTextarea locale={locale} max={500} placeholder="Reden van weigering" className="rounded-lg border bg-background p-3"/>
               <button className="rounded-lg border border-red-500/50 p-3 font-bold text-red-600">DIENST WEIGEREN</button>
              </ShiftRequestForm>
-            </details>
+            </details>}
           </div>}
     </div>}
 
-    {!isAdmin&&shift.userId===currentUserId&&shift.status!=='cancelled'&&shift.responseStatus!=='declined'&&<OwnShiftChangeControls
+    {!isAdmin&&shift.userId===currentUserId&&shift.status!=='cancelled'&&shift.responseStatus!=='declined'&&(canChange||hasOpenRequest)&&<OwnShiftChangeControls
       locale={locale}
       shiftId={shift.id}
       replacementCandidates={replacementCandidatesByShift.get(shift.id)||[]}
       swapCandidates={swapCandidatesByShift.get(shift.id)||[]}
-      hasOpenRequest={openRequestShiftIds.includes(shift.id)}
+      hasOpenRequest={hasOpenRequest}
     />}
 
     {canManageShifts&&shift.status!=='cancelled'&&/driver/i.test(workplaceName)&&<DriverTransportForm shiftId={shift.id} artists={driverArtists} artistsUnavailable={driverArtistsUnavailable}/>}
@@ -221,7 +227,7 @@ export function WorkplaceShiftPlanner({
       <DateInput name="end" initial={shift.scheduledEnd}/>
       <label className="flex items-center gap-2"><input type="checkbox" name="overlap_allowed" defaultChecked={shift.overlapAllowed}/> Overlap toestaan</label>
      </ConfirmedWriteForm>
-     {!availabilityUnavailable&&people.some(person=>person.id!==shift.userId)&&<div className="mt-3 border-t pt-3">
+     {canConfirm&&!availabilityUnavailable&&people.some(person=>person.id!==shift.userId)&&<div className="mt-3 border-t pt-3">
       <p className="text-sm font-semibold">Personeelslid herplannen</p>
       <ShiftRequestForm action={reassignShift} locale={locale} planning className="mt-2 grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
        <input type="hidden" name="shift_id" value={shift.id}/>
@@ -240,7 +246,7 @@ export function WorkplaceShiftPlanner({
      </ShiftRequestForm>
     </details>}
     </ShiftDecisionScope>
-   </article>)}
+   </article>})}
    {!shifts.length&&<p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">Nog geen diensten ingepland voor deze werkplaats.</p>}
   </div>
  </section>

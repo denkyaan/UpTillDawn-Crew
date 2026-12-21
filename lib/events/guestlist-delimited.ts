@@ -65,6 +65,16 @@ export function hasGuestlistHeader(first:readonly string[]):boolean{
  const [name,kind,spots]=first
  if(name&&defaultGuestlistKinds.has(kind)&&(/^\d+$/.test(spots??'')||
   (!guestlistHeaderAliases.has(name)&&!guestlistHeaderAliases.has(spots??''))))return false
+ // A positional row may omit its kind. A detail that happens to say
+ // "Notes" or "Backstage" cannot identify a header by itself. Still allow
+ // named imports whose actual identity column follows custom columns.
+ if(name&&!kind&&!guestlistHeaderAliases.has(name)&&!guestlistHeaderAliases.has(spots??'')){
+  const identityColumn=first.slice(3).some(value=>{
+   const field=guestlistHeaderAliases.get(value)
+   return field==='name'||field==='artist'||field==='guest'
+  })
+  if(!identityColumn)return false
+ }
  return first.some(value=>guestlistHeaderAliases.has(value))
 }
 

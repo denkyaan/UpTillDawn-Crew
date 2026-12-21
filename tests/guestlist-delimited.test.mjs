@@ -64,3 +64,11 @@ test('mixed artist and guest lists keep their role but never silently drop a sec
    [['DJ Fixture','artist','2'],['Guest Fixture','guest','1']])
  }
 })
+
+test('positional details alone are not headings, but true identity headings can follow custom columns',()=>{
+ assert.equal(hasGuestlistHeader(['romy fixture','','2','water','notes']),false)
+ assert.equal(hasGuestlistHeader(['romy fixture','','2.5','water','notes']),false)
+ for(const label of ['nom','artiesten','gaste']){
+  assert.equal(hasGuestlistHeader(['registration code','','team',label,'notes']),true)
+ }
+})

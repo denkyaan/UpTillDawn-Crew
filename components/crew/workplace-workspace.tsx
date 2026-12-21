@@ -646,6 +646,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
               eventId={workplace.event_id}
               isAdmin={isAdmin}
               currentUserId={user.id}
+              requestNow={requestNow}
               defaultStart={workplace.default_shift_start||workplace.events?.start_at||undefined}
               defaultEnd={workplace.default_shift_end||workplace.events?.end_at||undefined}
               workplaceName={workplace.name}

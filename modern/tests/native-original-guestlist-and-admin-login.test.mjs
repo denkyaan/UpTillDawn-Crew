@@ -961,3 +961,27 @@ for(const [name,reply,status] of [
   assert.deepEqual(attempts[0].p_entries.map(row=>[row.name,row.spots]),[['Élodie Test','2']])
  })
 }
+
+for(const [locale,detail,separator] of [
+ ['nl','Backstage',';'],['fr','Remarques',';'],['en','Notes',','],['de','Notizen','\t'],
+]){
+ test('Worker does not mistake an ordinary '+locale+' note for the header of a positional guestlist',async()=>{
+  for(const [spots,status] of [['2',200],['2.5',400]]){
+   const f=db()
+   const rows=[['Romy Fixture','',spots,'Water',detail],['Second Fixture','Artist','1','','Confirmed']]
+   const file=new File([rows.map(row=>row.join(separator)).join('\r\n')],locale+'-positions.csv',{type:'text/csv'})
+   const result=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)))
+   assert.equal(result.status,status,await result.clone().text())
+   if(status===400){
+    assert.equal((await result.json()).code,'guestlist_invalid_spots')
+    assert.deepEqual(f.calls.map(call=>call.name),['upt_is_approved','upt_is_admin'])
+   }else{
+    assert.deepEqual(await result.json(),{inserted:2,duplicates:0,supplemented:0})
+    assert.deepEqual(f.calls.at(-1).args.p_entries,[
+     {name:'Romy Fixture',type:'guest',spots:'2',drinks:'Water',notes:detail,hospitality_notes:''},
+     {name:'Second Fixture',type:'artist',spots:'1',drinks:'',notes:'Confirmed',hospitality_notes:''},
+    ])
+   }
+  }
+ })
+}
