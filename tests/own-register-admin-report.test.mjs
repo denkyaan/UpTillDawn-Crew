@@ -132,3 +132,28 @@ test('the first correction page only accepts the database order, keeping confirm
   assert.equal(rejected?.totals.bookedCashCents,1200)
  }
 })
+
+test('cash receipts cannot be booked at the bar, and tokens cannot issue a loose half',()=>{
+ const empty=value(0,0,0,0,0)
+ const base={source:'own-register-receipts',scope:'event',eventId:'one',workplaceId:null,workSessionId:null}
+ for(const [station,receipt,reason] of [
+  ['bar',value(1,100,100,0,2),'bar accepts paper, not cash'],
+  ['bar',value(1,0,0,2,2),'bar cannot issue tokens'],
+  ['merch',value(2,1,1,0,0),'cash below recorded receipt count'],
+  ['merch',value(2,3,1,0,0),'booked amount below receipt count'],
+  ['merch',value(1,100,100,0,1),'merch cannot redeem bar tokens'],
+  ['merch',value(0,100,100,0,0),'cash without a receipt'],
+  ['tokens',value(1,100,100,3,0),'one and a half issued tokens'],
+ ]){
+  assert.equal(ownRegisterStationPossible(station,receipt),false,reason)
+  const report={...base,...receipt,outstandingHalfUnits:Math.max(0,receipt.issuedHalfUnits-receipt.redeemedHalfUnits),
+   stations:{tokens:empty,bar:empty,merch:empty,[station]:receipt}}
+  assert.equal(parse({status:'confirmed',report},'one',null),null,reason)
+ }
+ const tokens=value(1,1000,1000,10,0),bar=value(1,0,0,0,3)
+ const good={...base,...value(2,1000,1000,10,3),outstandingHalfUnits:7,
+  stations:{tokens,bar,merch:empty}}
+ const visible=parse({status:'confirmed',report:good},'one',null)
+ assert.equal(visible.outstandingHalfUnits,7,'paper issued in whole units can still be spent in half units')
+ assert.equal(visible.totals.bookedCashCents,1000,'bar paper movements never add cash revenue')
+})

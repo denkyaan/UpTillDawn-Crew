@@ -1,15 +1,15 @@
 import type {ReactNode} from "react"
 
-export function WhenLoading({loading,error,children}:{loading:boolean;error:string|null;children:ReactNode}){
- if(loading)return <p role="status" className="notice">Gegevens worden opgehaald…</p>
- if(error)return <p role="alert" className="error">Gegevens tijdelijk onbereikbaar. Er zijn geen wijzigingen uitgevoerd.</p>
+export function WhenLoading({loading,error,children,loadingLabel="Gegevens worden opgehaald…",failureLabel="Gegevens tijdelijk onbereikbaar. Er zijn geen wijzigingen uitgevoerd."}:{loading:boolean;error:string|null;children:ReactNode;loadingLabel?:string;failureLabel?:string}){
+ if(loading)return <p role="status" className="notice">{loadingLabel}</p>
+ if(error)return <p role="alert" className="error">{failureLabel}</p>
  return <>{children}</>
 }
-export function DataList({children,empty}:{children:ReactNode;empty:boolean}){
- return empty?<p className="muted">Geen gegevens beschikbaar voor je huidige toegang.</p>:<ul className="list">{children}</ul>
+export function DataList({children,empty,emptyLabel="Geen gegevens beschikbaar voor je huidige toegang."}:{children:ReactNode;empty:boolean;emptyLabel?:string}){
+ return empty?<p className="muted">{emptyLabel}</p>:<ul className="list">{children}</ul>
 }
-export function Refresh({onClick}:{onClick:()=>void}){
- return <button type="button" className="primary" onClick={onClick}>Vernieuwen</button>
+export function Refresh({onClick,label="Vernieuwen"}:{onClick:()=>void;label?:string}){
+ return <button type="button" className="primary" onClick={onClick}>{label}</button>
 }
 export function Timestamp({value,locale}:{value:string|null|undefined;locale?:string}){
  if(!value)return <span className="muted">—</span>

@@ -24,6 +24,18 @@ export function confirmInventoryMaterialPage(value:unknown,eventId:string|null,l
  return rows
 }
 
+/** The material page includes one lookahead; require the full requested window. */
+export function confirmInventoryMaterialWindow(
+ result:{data:unknown;error:unknown;count:number|null},eventId:string|null,offset:number,pageSize:number,
+){
+ const {data,error,count}=result
+ if(error!==null||typeof count!=="number"||!Number.isSafeInteger(count)||count<0||
+    !Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(pageSize)||pageSize<1)return null
+ const rows=confirmInventoryMaterialPage(data,eventId,pageSize+1)
+ const expected=Math.min(pageSize+1,Math.max(0,count-offset))
+ return rows?.length===expected?{rows,count}:null
+}
+
 /** Supplemental names cannot replace confirmed labels with malformed or unrelated rows. */
 export function confirmInventoryEventLabels(value:unknown,ids:readonly string[]):Array<{id:string;name:string}>|null{
  if(!Array.isArray(value)||value.length>ids.length)return null

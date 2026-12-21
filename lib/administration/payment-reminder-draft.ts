@@ -8,11 +8,13 @@ export const reminderUnconfirmed={
   de:'Die Änderung der Erinnerung ist nicht bestätigt. Prüfe die Rechnung, bevor du es erneut versuchst.',
 } as const
 
-export function nextPaymentReminderNumber(rows: unknown): number | undefined {
-  if(!Array.isArray(rows)||rows.length>1)return undefined
+/** Undefined means the verified limit was reached; null is an unconfirmed read. */
+export function nextPaymentReminderNumber(rows: unknown): number | null | undefined {
+  if(!Array.isArray(rows)||rows.length>1)return null
   if(rows.length===0)return 1
   const n=rows[0]?.reminder_number
-  if(typeof n==='number'&&Number.isInteger(n)&&n>=1&&n<9)return n+1
+  if(typeof n!=='number'||!Number.isInteger(n)||n<1||n>9)return null
+  return n===9?undefined:n+1
 }
 
 /** An incomplete history cannot assign the next sequential draft number. */

@@ -1180,7 +1180,7 @@ for(const [label,options,expected,n]of [
  ['the ledger is overpaid',{paid:25},'?error=1',4],
  ['reminder history is unavailable',{historyError:{code:'57014'}},'?reminderUnconfirmed=1',5],
  ['past reminders reached the ninth limit',{history:[{reminder_number:9}]},'?error=1',5],
- ['no next sequence can be established',{history:[{reminder_number:1},{reminder_number:1}]},'?error=1',5],
+ ['no next sequence can be established',{history:[{reminder_number:1},{reminder_number:1}]},'?reminderUnconfirmed=1',5],
  ['confirmed history progresses to the next sequence',{history:[{reminder_number:3}]},'',5],
 ])test('original reminder draft handles '+label+' without sending a message',async t=>{
  const f=reminderEnvironment(t,options)
@@ -1363,6 +1363,8 @@ test('Original reminder creation distinguishes unavailable invoice and balance r
   ['balance-unavailable','?reminderUnconfirmed=1',4],
   ['invoice-settled','?error=1',4],
   ['reminder-ledger-incomplete','?reminderUnconfirmed=1',5],
+  ['reminder-ledger-malformed','?reminderUnconfirmed=1',5],
+  ['reminder-limit-confirmed','?error=1',5],
   ['confirmed','',6],
  ]
  for(const [workspace,base] of [['admin',admin],['office',office]])for(const [mode,suffix,queryCount] of cases){
@@ -1394,7 +1396,11 @@ test('Original reminder creation distinguishes unavailable invoice and balance r
        if(mode==='balance-not-acknowledged')return {data:[],count:0}
        if(mode==='invoice-settled')return {data:[{amount:'20.00'}],count:1,error:null}
       }
-      if(table==='admin_payment_reminders')return mode==='reminder-ledger-incomplete'?{data:null,error:{code:'fixture_read_unavailable'}}:{data:[{reminder_number:2}],error:null}
+      if(table==='admin_payment_reminders'){
+       if(mode==='reminder-ledger-incomplete')return {data:null,error:{code:'fixture_read_unavailable'}}
+       if(mode==='reminder-ledger-malformed')return {data:[{}],error:null}
+       return {data:[{reminder_number:mode==='reminder-limit-confirmed'?9:2}],error:null}
+      }
       return {data:[],count:0,error:null}
      })()
      return Promise.resolve(result).then(ok,bad)

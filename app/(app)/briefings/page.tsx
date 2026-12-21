@@ -134,22 +134,19 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  const personReady=(row:AssignmentPerson)=>readNonemptyText(row.id)&&(row.full_name===null||typeof row.full_name==='string')
  const memberReady=(row:Pick<AssignmentMembership,'event_id'|'user_id'>)=>readNonemptyText(row.event_id)&&readNonemptyText(row.user_id)
  if(isAdmin){
-  const [eventResult,workplaceResult,personResult,membershipResult,shiftResult]=await Promise.all([
+  const [eventResult,workplaceResult,personResult,membershipResult]=await Promise.all([
    readBriefingPage(eventChoices),readBriefingPage(workplaceChoices),
    readBriefingPage(s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').eq('approved',true).order('full_name')),
    readBriefingPage(s.from('event_members').select('event_id,user_id')),
-   readBriefingPage(s.from('shifts').select('event_id,workplace_id,user_id').neq('status','cancelled')),
   ])
   const knownEvents=acknowledgedRows(eventResult,eventReady),knownWorkplaces=acknowledgedRows(workplaceResult,workplaceReady)
   const knownPeople=acknowledgedRows(personResult,personReady),knownMembers=acknowledgedRows(membershipResult,memberReady)
-  const knownShifts=acknowledgedRows(shiftResult,row=>memberReady(row)&&(row.workplace_id===null||readNonemptyText(row.workplace_id)))
   scopeReadError=!knownEvents||!knownWorkplaces
-  directoryReadError=!knownPeople||!knownMembers||!knownShifts
+  directoryReadError=!knownPeople||!knownMembers
   if(knownEvents)events=eventResult.data
   if(knownWorkplaces)workplaces=workplaceResult.data
   if(knownPeople)people=personResult.data
   if(knownMembers)memberships.push(...membershipResult.data.map(row=>({event_id:row.event_id,workplace_id:null,user_id:row.user_id})))
-  if(knownShifts)memberships.push(...shiftResult.data.map(row=>({event_id:row.event_id,workplace_id:row.workplace_id,user_id:row.user_id})))
  }else if(isResponsible){
   const result=await readBriefingPage(s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id))
   const knownAssignments=acknowledgedRows(result,row=>readNonemptyText(row.event_id)&&readNonemptyText(row.workplace_id))
@@ -238,6 +235,17 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   en:'Loading operational checklists…',de:'Operative Checklisten werden geladen…',
  }[locale]
  const creationReady=manager&&!scopeReadError&&!directoryReadError
+ // An Admin's shift assignment alone is not the event membership
+ // required by the personal-instruction action.
+ const recipientIds=new Set(people.map(person=>person.id))
+ const selectableEventIds=new Set(events.map(item=>item.id))
+ const canAssignPersonal=memberships.some(row=>recipientIds.has(row.user_id)&&selectableEventIds.has(row.event_id))
+ const recipientEmptyCopy={
+  nl:'Er zijn geen toegewezen medewerkers voor een persoonlijke instructie.',
+  fr:'Aucun membre affecté ne peut recevoir d’instruction personnelle.',
+  en:'No assigned crew members are available for a personal instruction.',
+  de:'Für eine persönliche Anweisung stehen keine zugewiesenen Teammitglieder zur Verfügung.',
+ }[locale]
  const eventSetupCopy={
   nl:isAdmin?'Maak eerst een evenement aan om instructies toe te voegen.':'Je hebt nog geen evenement toegewezen gekregen. Daarna kun je instructies voorbereiden.',
   en:isAdmin?'Create an event first to add instructions.':'You have not been assigned to an event yet. Once assigned, you can prepare instructions.',
@@ -250,7 +258,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  {manager&&(scopeReadError||directoryReadError)&&<p role="status" data-briefing-manager-scope-unavailable data-no-translate className="rounded-xl border p-4">{directoryReadError?briefingDirectoryUnavailableCopy[locale]:briefingScopeCopy[locale].notVerified} <a href="" className="font-semibold underline">{briefingScopeCopy[locale].retry}</a></p>}
  {creationReady&&events.length===0&&<p role="status" data-briefing-setup-required data-no-translate className="rounded-xl border p-4">{eventSetupCopy}</p>}
  {creationReady&&events.length>0&&<ManagerOnly><div className="grid gap-4 lg:grid-cols-2"><form action={createBriefing} className="grid gap-3 rounded-xl border p-4"><h2 className="font-bold">Nieuwe algemene instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect requirePerson={false} workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''}/><BriefingAnalysisFields eventName={eventNames.get(defaultEventId)} eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><BriefingMediaInput/><button data-briefing-create="true" className="rounded-xl bg-violet-600 p-3">Instructie aanmaken</button></form>
- <form action={createPersonalInstruction} className="grid gap-3 rounded-xl border border-violet-500 p-4"><h2 className="font-bold">Persoonlijke instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''} defaultPersonId={params.user||''}/><BriefingAnalysisFields bodyPlaceholder="Persoonlijke instructie" eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><BriefingMediaInput/><button className="rounded-xl bg-violet-600 p-3">Instructie toewijzen</button></form></div></ManagerOnly>}
+ {canAssignPersonal?<form action={createPersonalInstruction} className="grid gap-3 rounded-xl border border-violet-500 p-4"><h2 className="font-bold">Persoonlijke instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''} defaultPersonId={params.user||''}/><BriefingAnalysisFields bodyPlaceholder="Persoonlijke instructie" eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><BriefingMediaInput/><button className="rounded-xl bg-violet-600 p-3">Instructie toewijzen</button></form>:<p role="status" data-briefing-recipients-empty data-no-translate className="rounded-xl border p-4 text-sm text-muted-foreground">{recipientEmptyCopy}</p>}</div></ManagerOnly>}
  {manager&&checklistOptions.length>0&&<div data-briefing-checklists="true">
   <Suspense fallback={<p role="status" data-briefing-checklists-pending="true" className="rounded-2xl border p-4 text-sm text-muted-foreground">{checklistLoading}</p>}>
    <OperationalChecklistPanel userId={user.id} canManage={manager} canClose={manager} workplaceOptions={checklistOptions} locale={locale} templatesExpanded scope={contextEventId?{eventId:contextEventId,workplaceId:scopeWorkplaceId||undefined}:undefined} kinds={['opening','closing','safety','custom']}/>
@@ -259,7 +267,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  {listUnavailable&&<p role="status" data-briefing-list-unavailable="true" data-no-translate className="rounded-xl border p-4">
   {briefingListUnavailableCopy[locale]} <a href="" className="font-semibold underline">{briefingScopeCopy[locale].retry}</a>
  </p>}
- {!listUnavailable&&!manager&&assignedEventIds.size>0&&!hasStaffInstruction&&<p className="rounded-xl border p-4 text-muted-foreground">Nog geen instructies voor jouw evenement.</p>}
+ {!listUnavailable&&!manager&&hasOpenAssignedEvent&&!hasStaffInstruction&&<p className="rounded-xl border p-4 text-muted-foreground">Nog geen instructies voor jouw evenement.</p>}
  {(!generalAttachments||!personalAttachments)&&<p role="status" data-briefing-attachment-list-unavailable data-no-translate className="rounded-xl border p-4">
   {briefingAttachmentListCopy[locale]} <a href="" className="font-semibold underline">{briefingScopeCopy[locale].retry}</a>
  </p>}

@@ -22,8 +22,8 @@ import {EventChoiceReadFailure} from '@/components/administration/event-choice-r
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
 import {NotificationWriteForm} from "@/components/notification-write-form"
 import {withRequestDeadline} from "@/lib/request-deadline"
-import {confirmInventoryEventLabels,confirmInventoryMaterialPage} from "@/lib/administration/inventory-material-page"
-import {readAdministrationInventorySummary,inventorySummaryMatchesPage} from "@/lib/administration/inventory-discrepancy-summary"
+import {confirmInventoryEventLabels,confirmInventoryMaterialWindow} from "@/lib/administration/inventory-material-page"
+import {readAdministrationInventorySummary} from "@/lib/administration/inventory-discrepancy-summary"
 import {listPage} from "@/lib/list-query"
 import {readCompleteRowPages} from "@/lib/complete-row-pages"
 import {DateInput} from "@/components/crew/date-input"
@@ -469,11 +469,12 @@ export default async function AdministrationModulePage({params,searchParams,admi
  }
  const artistNow=new Date().getTime()
  const liveRecords = slug==="inventory"&&!inventoryScopeUnavailable
-    ? await withRequestDeadline(6_000,signal=>(selectedEvent?supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id").eq("event_id",selectedEvent):supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id"))
-     .order("id").range(inventoryStart,inventoryStart+inventoryPageSize).retry(false).abortSignal(signal)).catch(()=>({data:null,error:true}))
+    ? await withRequestDeadline(6_000,signal=>(selectedEvent?supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id",{count:"exact"}).eq("event_id",selectedEvent):supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id",{count:"exact"}))
+     .order("id").range(inventoryStart,inventoryStart+inventoryPageSize).retry(false).abortSignal(signal)).catch(()=>({data:null,error:true,count:null}))
     : null
- const confirmedInventoryRows=liveRecords?.error===null
-  ?confirmInventoryMaterialPage(liveRecords.data,selectedEvent,inventoryPageSize+1):null
+ const inventoryWindow=liveRecords?confirmInventoryMaterialWindow(liveRecords,selectedEvent,inventoryStart,inventoryPageSize):null
+ const confirmedInventoryRows=inventoryWindow?.rows??null
+ const previousInventoryPage=Math.min(inventoryPage-1,Math.max(1,Math.ceil((inventoryWindow?.count??0)/inventoryPageSize)))
  const visibleInventoryRows=confirmedInventoryRows?.slice(0,inventoryPageSize)??[]
  const inventoryEventIds=[...new Set(visibleInventoryRows.flatMap(record=>record.event_id?[record.event_id]:[]))]
  const inventoryEvents=inventoryEventIds.length
@@ -488,7 +489,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
  // override a verified page boundary or claim another event's totals.
  const inventorySummary=observedInventorySummary&&
   (!selectedEvent||observedInventorySummary.groups.every(group=>group.eventId===selectedEvent))&&
-  inventorySummaryMatchesPage(observedInventorySummary.totalItems,inventoryStart,confirmedInventoryRows?.length??null,inventoryPageSize)
+  (!inventoryWindow||String(inventoryWindow.count)===observedInventorySummary.totalItems)
   ?observedInventorySummary:null
  const locale=await requestUiLocale()
  const inventoryPickerCopy={
@@ -764,7 +765,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
   {slug==="inventory"&&confirmedInventoryRows!==null&&<nav data-no-translate aria-label={({nl:"Inventarispagina's",fr:"Pages d’inventaire",en:"Inventory pages",de:"Inventarseiten"} as const)[locale]} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm">
    <span>{({nl:"Pagina",fr:"Page",en:"Page",de:"Seite"} as const)[locale]} {inventoryPage}{inventorySummary?` · ${inventorySummary.totalItems} ${({nl:"materialen",fr:"articles",en:"items",de:"Artikel"} as const)[locale]}`:""}</span>
    <div className="flex gap-2">
-    {inventoryPage>1&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${inventoryPage-1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Vorige",fr:"Précédente",en:"Previous",de:"Zurück"} as const)[locale]}</Link>}
+    {inventoryPage>1&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${previousInventoryPage}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Vorige",fr:"Précédente",en:"Previous",de:"Zurück"} as const)[locale]}</Link>}
     {confirmedInventoryRows.length>inventoryPageSize&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Volgende",fr:"Suivante",en:"Next",de:"Weiter"} as const)[locale]}</Link>}
    </div>
   </nav>}

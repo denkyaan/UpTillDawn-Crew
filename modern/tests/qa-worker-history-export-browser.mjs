@@ -35,9 +35,15 @@ const words={
  en:['Export CSV','Could not export the CSV file. Try again.','"Subject";"Details";"Status";"Date"'],
  de:['CSV exportieren','CSV konnte nicht exportiert werden. Versuche es erneut.','"Betreff";"Details";"Status";"Datum"'],
 }
+const historyLabels={
+ nl:['Verkooptransacties','Vernieuwen','Geen gegevens beschikbaar voor je huidige toegang.','Gegevens tijdelijk onbereikbaar. Er zijn geen wijzigingen uitgevoerd.'],
+ fr:['Transactions de vente','Actualiser','Aucune donnée disponible pour votre niveau d’accès.','Données temporairement indisponibles. Aucune modification n’a été effectuée.'],
+ en:['Sales transactions','Refresh','No data available for your current access.','Data temporarily unavailable. No changes were made.'],
+ de:['Verkaufstransaktionen','Aktualisieren','Für deinen aktuellen Zugriff sind keine Daten verfügbar.','Daten vorübergehend nicht verfügbar. Es wurden keine Änderungen vorgenommen.'],
+}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
- await Promise.all(Object.entries(words).map(async([locale,[label,error,headers]])=>{
+ const outcomes=await Promise.allSettled(Object.entries(words).map(async([locale,[label,error,headers]])=>{
   for(const mobile of [false,true]){
    const page=await browser.newPage({locale,viewport:{width:mobile?390:1280,height:840},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block',acceptDownloads:true})
    try{
@@ -47,8 +53,8 @@ try{
      const url=route.request().url()
      if(url===bundleUrl)return route.fulfill({contentType:'text/javascript; charset=utf-8',body:Buffer.from(compiled)})
      if(url===origin+'/fixture')return route.fulfill({contentType:'text/html; charset=utf-8',body:`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script>
-      localStorage.setItem('uptilldawn-modern-locale','${locale}');window.rows=${JSON.stringify(rows)};window.mode='good';window.blockDownload=true;
-      const real=URL.createObjectURL;URL.createObjectURL=blob=>{if(window.blockDownload)throw new Error('Temporary local browser download issue');return real.call(URL,blob)};
+      localStorage.setItem('uptilldawn-modern-locale','${locale}');window.rows=${JSON.stringify(rows)};window.mode='good';window.blockDownload=true;window.exportAttempts=0;
+      const real=URL.createObjectURL;URL.createObjectURL=blob=>{window.exportAttempts++;if(window.blockDownload)throw new Error('Temporary local browser download issue');return real.call(URL,blob)};
       </script><script src="/history.js"></script>`})
      if(url===origin+'/favicon.ico')return route.fulfill({status:204})
      unexpected.push(url);return route.abort()
@@ -57,7 +63,9 @@ try{
     await page.goto(origin+'/fixture')
     const tap=x=>mobile?x.tap():x.click()
     const download=page.getByRole('button',{name:label,exact:true})
-    const refresh=page.getByRole('button',{name:'Vernieuwen',exact:true})
+    const [heading,refreshLabel,empty,readError]=historyLabels[locale]
+    const refresh=page.getByRole('button',{name:refreshLabel,exact:true})
+    await page.getByRole('heading',{name:heading,exact:true}).waitFor({timeout:3000})
     await page.getByText('Fixture Cola',{exact:true}).waitFor()
     if(process.env.UPT_HISTORY_EXPORT_BEFORE==='1'){
      await tap(page.getByRole('button',{name:'CSV exporteren',exact:true}))
@@ -68,21 +76,20 @@ try{
     assert.equal(await download.isEnabled(),true)
     assert.equal(new URL(page.url()).pathname,'/fixture')
     await page.evaluate(()=>window.blockDownload=false)
-    const result=page.waitForEvent('download')
-    await tap(download)
-    const file=await result
+    const [file]=await Promise.all([page.waitForEvent('download'),download.evaluate(button=>{button.click();button.click()})])
     assert.equal(file.suggestedFilename(),'verkooptransacties.csv')
     const csv=await readFile(await file.path(),'utf8')
     assert.ok(csv.startsWith('\ufeff'+headers+'\r\n'),locale)
     assert.match(csv,/Fixture Cola.*Budget €2.*completed/)
+    assert.equal(await page.evaluate(()=>window.exportAttempts),2,'one failed attempt and one successful attempt despite the double click')
     assert.equal(await page.getByText(error,{exact:true}).count(),0)
     await page.evaluate(()=>window.mode='empty')
     await tap(refresh)
-    await page.getByText('Geen gegevens beschikbaar voor je huidige toegang.',{exact:true}).waitFor()
+    await page.getByText(empty,{exact:true}).waitFor({timeout:3000})
     assert.equal(await download.isDisabled(),true)
     await page.evaluate(()=>window.mode='error')
     await tap(refresh)
-    await page.getByRole('alert').getByText('Gegevens tijdelijk onbereikbaar. Er zijn geen wijzigingen uitgevoerd.').waitFor()
+    await page.getByRole('alert').getByText(readError,{exact:true}).waitFor({timeout:3000})
     assert.equal(await download.isDisabled(),true)
     assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[])
     await evidence?.finish(page)
@@ -90,5 +97,6 @@ try{
    }finally{await page.close()}
   }
  }))
+ for(const outcome of outcomes)if(outcome.status==='rejected')throw outcome.reason
  evidence?.write()
 }finally{await browser.close()}

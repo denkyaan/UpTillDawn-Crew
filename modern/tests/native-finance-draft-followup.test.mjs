@@ -320,11 +320,14 @@ test('a reminder rejects unknown selection or save outcomes without replay, in b
     assert.equal(f.changes.length,1)
    }
   }
-  for(const reminderHistory of [null,[null],[{reminder_number:-1}],[{reminder_number:'2'}],[{reminder_number:9}],[{reminder_number:2},{reminder_number:1}]]){
+  for(const reminderHistory of [null,[null],[{reminder_number:-1}],[{reminder_number:'2'}],[{reminder_number:10}],[{reminder_number:2},{reminder_number:1}]]){
    const f=fixture({status:'issued',dueDate:'2020-03-29',reminderHistory})
-   assert.deepEqual(await run(f,modes[0][0],{...modes[0][1],admin_finance_workspace}),{redirect:path+'?error=1'})
+   assert.deepEqual(await run(f,modes[0][0],{...modes[0][1],admin_finance_workspace}),{redirect:path+'?reminderUnconfirmed=1'})
    assert.deepEqual(f.changes,[])
   }
+  const capped=fixture({status:'issued',dueDate:'2020-03-29',reminderHistory:[{reminder_number:9}]})
+  assert.deepEqual(await run(capped,modes[0][0],{...modes[0][1],admin_finance_workspace}),{redirect:path+'?error=1'})
+  assert.deepEqual(capped.changes,[])
  }
 })
 

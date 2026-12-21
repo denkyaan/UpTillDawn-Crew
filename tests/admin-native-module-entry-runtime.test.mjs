@@ -104,7 +104,8 @@ const standard={
  admin_artist_bookings:ack([{id:booking,artist_name:'Fixture artist',status:'enquiry',event_id:event,performance_at:stamp,follow_up_at:stamp}]),
  admin_counterparties:ack([{id:contact,name:'Fixture supplier',kind:'supplier'}]),
  admin_financial_payments:ack([]),admin_payment_reminders:ack([]),upt_administration_inventory_discrepancy_summary:ack([]),
- inventory_items:ack([{id:material,name:'Fixture material',event_id:event,missing_quantity:0,damaged_quantity:0}]),
+ inventory_items:filters=>ack([{id:material,name:'Fixture material',event_id:event,missing_quantity:0,damaged_quantity:0}],
+  (filters.find(([method])=>method==='range')?.[1]??0)+1),
  inventory_movements:ack([{id:id(60),created_at:stamp}]),
  admin_automation_runs:ack([]),timesheets:ack([]),tasks:ack([]),
 }
@@ -801,5 +802,46 @@ test('Documents retains the loaded event paperwork when its separate finance reg
   const noDocs=await render(name,locale,{event},{admin_financial_documents:ack([])})
   assert.ok(noDocs.html.includes(empty))
   assert.doesNotMatch(noDocs.html,/href=""/)
+ }
+})
+
+test('Original inventory verifies the exact lookahead window and returns from a vanished page without walking empty pages',async()=>{
+ const copies={nl:['Geen records gevonden.','Opnieuw proberen'],en:['No records found.','Try again'],
+  fr:['Aucun enregistrement trouvé.','Réessayer'],de:['Keine Einträge gefunden.','Erneut versuchen']}
+ const materials=Array.from({length:101},(_,index)=>stockRow(2000+index))
+ for(const name of ['inventory','officeInventory'])for(const [locale,[empty,retry]] of Object.entries(copies)){
+  const base=name==='inventory'?'/admin/management/inventory':'/portals/administration/modules/inventory'
+  const first={event,page:'1'}, totals=summary(104,[group(event,104)])
+  const show=await render(name,locale,first,{inventory_items:ack(materials,104),upt_administration_inventory_discrepancy_summary:totals})
+  assert.match(show.html,/Fixture stock 2099/)
+  assert.doesNotMatch(show.html,/Fixture stock 2100|data-inventory-records-unavailable/)
+  assert.ok(show.html.includes('href="'+base+'?page=2&amp;event='+event+'"'))
+  const query=show.reads.find(read=>read.key==='inventory_items')
+  assert.ok(query.filters.some(([method,,options])=>method==='select'&&options?.count==='exact'))
+  assert.ok(query.filters.some(([method,from,to])=>method==='range'&&from===0&&to===100))
+  for(const receipt of [ack([],104),ack(materials.slice(0,100),104),ack(materials.slice(0,1),null),
+   ack(materials,100),ack([],Infinity),ack([], -1)]){
+   const bad=await render(name,locale,first,{inventory_items:receipt,upt_administration_inventory_discrepancy_summary:totals})
+   assert.match(bad.html,/data-inventory-records-unavailable/)
+   assert.ok(bad.html.includes('href=""'))
+   assert.ok(bad.html.includes('>'+retry+'</a>'))
+   assert.ok(!bad.html.includes(empty))
+   assert.doesNotMatch(bad.html,/Fixture stock /)
+   assert.match(bad.html,/Fixture summary/)
+  }
+  const last=await render(name,locale,{event,page:'2'},{inventory_items:ack(materials.slice(0,4),104),
+   upt_administration_inventory_discrepancy_summary:totals})
+  assert.match(last.html,/Fixture stock 2003/)
+  assert.ok(last.html.includes('href="'+base+'?page=1&amp;event='+event+'"'))
+  assert.ok(!last.html.includes('?page=3'))
+  const removed=await render(name,locale,{event,page:'9999'},{inventory_items:ack([],104),
+   upt_administration_inventory_discrepancy_summary:totals})
+  assert.ok(removed.html.includes(empty))
+  assert.ok(removed.html.includes('href="'+base+'?page=2&amp;event='+event+'"'))
+  assert.ok(!removed.html.includes('?page=9998'))
+  const trulyEmpty=await render(name,locale,{event,page:'2'},{inventory_items:ack([],0),
+   upt_administration_inventory_discrepancy_summary:summary(0,[])})
+  assert.ok(trulyEmpty.html.includes(empty))
+  assert.ok(trulyEmpty.html.includes('href="'+base+'?page=1&amp;event='+event+'"'))
  }
 })

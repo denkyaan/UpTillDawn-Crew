@@ -38,8 +38,9 @@ test("the canonical shared finance page keeps submission explicit",()=>{
 test('only an authoritative prior sequence allows drafting the next reminder',()=>{
  assert.equal(nextPaymentReminderNumber([]),1)
  assert.equal(nextPaymentReminderNumber([{reminder_number:8}]),9)
- for(const rows of [null,{},[null],[{reminder_number:9}],[{reminder_number:0}],[{reminder_number:'3'}],[{reminder_number:2.5}],[{reminder_number:3},{reminder_number:2}]])
-  assert.equal(nextPaymentReminderNumber(rows),undefined)
+ assert.equal(nextPaymentReminderNumber([{reminder_number:9}]),undefined,'only the verified cap is intentional')
+ for(const rows of [null,{},[null],[{}],[{reminder_number:0}],[{reminder_number:'3'}],[{reminder_number:2.5}],[{reminder_number:10}],[{reminder_number:3},{reminder_number:2}]])
+  assert.equal(nextPaymentReminderNumber(rows),null,'incomplete history is not proof of reaching the cap')
  assert.deepEqual(Object.keys(reminderUnconfirmed),['nl','fr','en','de'])
  assert.equal(new Set(Object.values(reminderUnconfirmed)).size,4)
 })
@@ -75,4 +76,6 @@ test('reminder number lookup distinguishes a stalled or failed read from a verif
  assert.equal(await readNextPaymentReminder(async()=>({data:[],error:null})),1)
  assert.equal(await readNextPaymentReminder(async()=>({data:[{reminder_number:4}],error:null})),5)
  assert.equal(await readNextPaymentReminder(async()=>({data:[{reminder_number:9}],error:null})),undefined)
+ assert.equal(await readNextPaymentReminder(async()=>({data:[{reminder_number:10}],error:null})),null)
+ assert.equal(await readNextPaymentReminder(async()=>({data:[{}],error:null})),null)
 })

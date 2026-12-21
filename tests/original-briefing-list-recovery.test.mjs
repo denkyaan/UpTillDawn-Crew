@@ -135,7 +135,7 @@ const managerTables={
 }
 test('Original manager only opens briefing controls after its selected event and staff directory are confirmed',async()=>{
  for(const [role,table] of [['admin','upt_visible_operational_profiles'],['responsible_lead','upt_responsible_event_members'],
-  ['responsible_lead','responsible_assignments'],['admin','workplaces'],['admin','shifts']]){
+  ['responsible_lead','responsible_assignments'],['admin','workplaces']]){
   for(const odd of [{data:[]},{data:null,error:null},{data:[],error:{code:'timeout'}}]){
    const blocked=await render({...managerTables,[table]:odd},'en',{role,params:{event,workplace}})
    if(['workplaces','responsible_assignments'].includes(table)){
@@ -390,7 +390,6 @@ test('Original manager briefing shows a same-page retry instead of invalid assig
   ['responsible_lead','upt_responsible_event_members',[{id:null,full_name:'Incomplete member'}],'data-briefing-manager-scope-unavailable'],
   ['admin','upt_visible_operational_profiles',[{id:crew,full_name:{label:'Incomplete member'}}],'data-briefing-manager-scope-unavailable'],
   ['admin','event_members',[{event_id:event,user_id:null}],'data-briefing-manager-scope-unavailable'],
-  ['admin','shifts',[{event_id:event,workplace_id:null,user_id:null}],'data-briefing-manager-scope-unavailable'],
  ]){
   const failed=await render({...managerTables,[table]:ok(rows)},locale,{role,params:{event,workplace}})
   assert.ok(failed.html.includes(marker),role+' '+table+' '+locale)
@@ -499,4 +498,46 @@ test('Original Briefings keeps the event, workplace and person selection while d
  assert.match(duplicate.html,/data-briefing-acknowledgement-unavailable/)
  assert.match(duplicate.html,/Current personal/)
  assert.match(duplicate.html,/<p>Gelezen<\/p>/)
+})
+
+test('Original Briefings distinguishes a known empty recipient list from a directory outage',async()=>{
+ const labels={
+  nl:'Er zijn geen toegewezen medewerkers voor een persoonlijke instructie.',
+  fr:'Aucun membre affecté ne peut recevoir d’instruction personnelle.',
+  en:'No assigned crew members are available for a personal instruction.',
+  de:'Für eine persönliche Anweisung stehen keine zugewiesenen Teammitglieder zur Verfügung.',
+ }
+ for(const [locale,emptyCopy] of Object.entries(labels))for(const role of ['admin','responsible_lead']){
+  const opts={role,params:{event,workplace}}
+  const unavailable={data:null,error:{code:'timeout'}}
+  const emptyDirectory=role==='admin'?{event_members:ok([{event_id:event,user_id:actor}]),
+   shifts:ok([{event_id:event,workplace_id:workplace,user_id:crew}])}:{upt_responsible_event_members:ok([])}
+  const empty=await render({...managerTables,...emptyDirectory},locale,opts)
+  assert.match(empty.html,/data-briefing-create="true"/)
+  assert.match(empty.html,/data-briefing-checklists="true"/)
+  assert.ok(empty.html.includes(emptyCopy))
+  assert.doesNotMatch(empty.html,/>Instructie toewijzen<|data-briefing-manager-scope-unavailable/)
+  const failed=await render({...managerTables,[role==='admin'?'event_members':'upt_responsible_event_members']:unavailable},locale,opts)
+  assert.match(failed.html,/data-briefing-manager-scope-unavailable[^>]*>.*?href=""/)
+  assert.ok(!failed.html.includes(emptyCopy))
+  assert.doesNotMatch(failed.html,/>Instructie toewijzen</)
+  const recovered=await render(managerTables,locale,opts)
+  assert.match(recovered.html,/>Instructie toewijzen</)
+  assert.ok(!recovered.html.includes(emptyCopy))
+  if(role==='admin'){
+   assert.equal(recovered.reads.filter(([table])=>table==='shifts').length,1,'Only the personal active shift selection remains necessary')
+   const independent=await render({...managerTables,shifts:unavailable},locale,opts)
+   assert.match(independent.html,/>Instructie toewijzen</)
+   assert.doesNotMatch(independent.html,/data-briefing-manager-scope-unavailable/)
+  }
+ }
+})
+
+test('Original staff briefing does not show two different empty instructions for past-only assignments',async()=>{
+ const finished=await render({events:ok([]),event_members:ok([{event_id:event}])},'en',{role:'staff'})
+ assert.match(finished.html,/Instructies worden zichtbaar zodra je aan een evenement bent toegevoegd/)
+ assert.doesNotMatch(finished.html,/Nog geen instructies voor jouw evenement|data-briefing-list-unavailable/)
+ const current=await render({},'en',{role:'staff'})
+ assert.match(current.html,/Nog geen instructies voor jouw evenement/)
+ assert.doesNotMatch(current.html,/Instructies worden zichtbaar zodra/)
 })

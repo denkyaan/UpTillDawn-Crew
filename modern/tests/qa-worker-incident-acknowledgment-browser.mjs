@@ -52,6 +52,12 @@ const labels={
  en:['Acknowledge receipt (supervisor)','Acknowledging receipt…','Receipt could not be confirmed. Check the refreshed reports before trying again.'],
  de:['Empfang bestätigen (Verantwortliche)','Empfang wird bestätigt…','Der Empfang konnte nicht bestätigt werden. Prüfe die aktualisierten Meldungen, bevor du es erneut versuchst.'],
 }
+const localizedPage={
+ nl:['Mijn incidenten','Mijn incidentmeldingen','Open','Vernieuwen'],
+ fr:['Mes incidents','Mes signalements d’incident','Ouvert','Actualiser'],
+ en:['My incidents','My incident reports','Open','Refresh'],
+ de:['Meine Vorfälle','Meine Vorfallmeldungen','Offen','Aktualisieren'],
+}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  await Promise.all(Object.entries(labels).map(async([locale,[label,pending,error]])=>{
@@ -72,7 +78,12 @@ try{
     await evidence?.start(page)
     await page.goto(origin+'/fixture')
     const tap=x=>mobile?x.tap():x.click()
-    await tap(page.getByRole('button',{name:'Mijn incidenten',exact:true}))
+    const [tab,heading,status,refresh]=localizedPage[locale]
+    await page.getByRole('button',{name:tab,exact:true}).waitFor({timeout:2000})
+    await tap(page.getByRole('button',{name:tab,exact:true}))
+    await page.getByRole('heading',{name:heading,exact:true}).waitFor({timeout:2000})
+    await page.getByText(status,{exact:true}).waitFor({timeout:2000})
+    assert.equal(await page.getByRole('button',{name:refresh,exact:true}).isEnabled(),true)
     const action=page.getByRole('button',{name:label,exact:true})
     // Deliver two events in the same JavaScript turn, before React can disable the control.
     await action.evaluate(button=>{button.click();button.click()})

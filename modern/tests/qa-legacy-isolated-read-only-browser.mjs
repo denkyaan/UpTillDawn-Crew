@@ -83,9 +83,16 @@ const {outputFiles}=await build({absWorkingDir:root,outfile:'fixture.js',...plan
 })
 const evidence=plan.track(outputFiles)
 const compiled=outputFiles.find(x=>x.path.endsWith('.js')).contents
+const localizedControls={
+ nl:['Mijn materiaaluitleen','Verkoop','Verkooptransacties','CSV exporteren','Nieuwe incidenten zijn hier nog geblokkeerd.'],
+ fr:['Mes emprunts de matériel','Ventes','Transactions de vente','Exporter en CSV','Il n’est pas encore possible de signaler un incident ici.'],
+ en:['My borrowed equipment','Sales','Sales transactions','Export CSV','New incidents cannot yet be reported here.'],
+ de:['Meine ausgeliehene Ausrüstung','Verkäufe','Verkaufstransaktionen','CSV exportieren','Neue Vorfälle können hier noch nicht gemeldet werden.'],
+}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
- await Promise.all(['nl','fr','en','de'].map(async locale=>{
+ const outcomes=await Promise.allSettled(['nl','fr','en','de'].map(async locale=>{
+  const [borrowed,sales,salesHistory,csv,incidentHold]=localizedControls[locale]
   for(const mobile of [false,true]){
    const page=await browser.newPage({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
    try{
@@ -143,13 +150,13 @@ try{
      assert.equal(await summary.getByRole('alert').count(),0)
      assert.equal(await page.evaluate(()=>window.reads.filter(key=>key==='upt_work_session_time_summary').length),2)
      await button('Timesheets');await heading('Mijn uren indienen')
-     await button('Materiaal');await heading('Mijn materiaaluitleen')
+     await button('Materiaal');await heading(borrowed)
      assert.equal(await page.getByRole('button',{name:'Timesheet indienen',exact:true}).count(),0)
     })
     await check('/operations','ready',async()=>{
      await page.getByText('Fixture counter',{exact:true}).waitFor({timeout:5000})
-     await button('Verkoop');await heading('Verkooptransacties')
-     assert.equal(await page.getByRole('button',{name:'CSV exporteren',exact:true}).isDisabled(),true)
+     await button(sales);await heading(salesHistory)
+     assert.equal(await page.getByRole('button',{name:csv,exact:true}).isDisabled(),true)
     })
     await check('/responsible','ready',async()=>{
      await heading('Diensten per werkpost')
@@ -158,7 +165,7 @@ try{
      await page.locator('main, #mount').first().getByRole('heading',{level:3,name:timekeepingCopy(locale).pendingOut,exact:true}).waitFor({timeout:5000})
     })
     await check('/incident','ready',async()=>{
-     await page.getByText('Urgente meldingen worden in de bestaande app verwerkt. Nieuwe incidenten zijn hier nog geblokkeerd.',{exact:true}).waitFor({timeout:5000})
+     await page.getByText(incidentHold,{exact:true}).waitFor({timeout:5000})
      assert.equal(await page.locator('form').count(),0)
     })
     await check('/office','ready',async()=>{
@@ -166,11 +173,12 @@ try{
      await page.getByRole('region',{name:overview.heading}).waitFor({timeout:5000})
      await button('Documenten')
      await page.getByText('Fixture invoice',{exact:true}).waitFor({timeout:5000})
-     assert.equal(await page.getByRole('button',{name:'CSV exporteren',exact:true}).isEnabled(),true)
+     assert.equal(await page.getByRole('button',{name:csv,exact:true}).isEnabled(),true)
     })
     console.log('PASS isolated legacy migration controls with writes disabled',locale,mobile?'mobile':'desktop')
    }finally{await page.close()}
   }
  }))
+ for(const outcome of outcomes)if(outcome.status==='rejected')throw outcome.reason
  evidence?.write()
 }finally{await browser.close()}
