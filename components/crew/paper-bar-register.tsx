@@ -185,6 +185,9 @@ function TileRegister(props:RegisterProps){
  const firstMenu=useRef<HTMLButtonElement>(null)
  const firstVoucherCount=useRef<HTMLButtonElement>(null)
  const voucherFocusSource=useRef<HTMLButtonElement|null>(null)
+ const cashFocusSource=useRef<HTMLButtonElement|null>(null)
+ const finishButton=useRef<HTMLButtonElement>(null)
+
  useEffect(()=>{
   if(pending||!voucherFocusSource.current)return
   const source=voucherFocusSource.current
@@ -217,6 +220,19 @@ function TileRegister(props:RegisterProps){
  const cashOrder=checkCash?JSON.stringify(cashLines):null
  const tender=cashOnly&&(chosenTender!=='cash'||checkCash&&verifiedCashOrder!==cashOrder)?null:chosenTender
  const cashLocked=Boolean(checkCash&&chosenTender==='cash'&&verifiedCashOrder!==null)
+ useEffect(()=>{
+  if(pending||!cashFocusSource.current)return
+  const source=cashFocusSource.current
+  cashFocusSource.current=null
+  const active=source.ownerDocument.activeElement
+  if(active!==source&&active!==source.ownerDocument.body)return
+  // Cash precheck disables its button. Keep keyboard operators at the next
+  // available action, without stealing focus if they moved elsewhere.
+  if(cashLocked)finishButton.current?.focus()
+  else if(source.isConnected&&!source.disabled)source.focus()
+  else firstMenu.current?.focus()
+ },[pending,cashLocked])
+
  useStaffRegisterTenderGuard(!completed&&(voucherLocked||cashLocked))
  const practice=props.mode==='bar'&&props.cupPractice===true
  const signedBar=track&&!practice
@@ -292,11 +308,12 @@ function TileRegister(props:RegisterProps){
   }catch{setVoucherNotice('unavailable')}
   finally{busy.current=false;setPending(false)}
  }
- async function selectTender(method:MerchTender){
+ async function selectTender(method:MerchTender,source:HTMLButtonElement){
   if(busy.current||cashLocked)return
   setFailed(false)
   if(!checkCash){setTender(method);return}
   if(!safe||!valid||method!=='cash')return
+  cashFocusSource.current=source.ownerDocument.activeElement===source?source:null
   busy.current=true
   setTender(null)
   setVerifiedCashOrder(null)
@@ -397,7 +414,7 @@ function TileRegister(props:RegisterProps){
    {shortage&&<p role="status" id={helpId+'-shortage'}>{practiceShortage[locale]}</p>}
    {mode==='merch'&&!props.preview&&basket.size>0&&<div className={styles.tenders} role="group" aria-label={merchLabels[locale][3]}>
     {(cashOnly?merchMethods.slice(0,1):merchMethods).map(method=><button type="button" key={method} aria-pressed={tender===method}
-     disabled={pending||cashLocked||Boolean(checkCash&&(!safe||!valid))} onClick={()=>void selectTender(method)}>{cashOnly?cashOnlyLabel[locale]:merchTenderLabels[method]}</button>)}
+     disabled={pending||cashLocked||Boolean(checkCash&&(!safe||!valid))} onClick={event=>void selectTender(method,event.currentTarget)}>{cashOnly?cashOnlyLabel[locale]:merchTenderLabels[method]}</button>)}
    </div>}
    {cashLocked&&<div data-staff-merch-cash-reset>
     <p id={helpId+'-cash-return'}>{staffCashReturn[locale][1]}</p>
@@ -417,7 +434,9 @@ function TileRegister(props:RegisterProps){
    </dl>:<output className={styles.total}>{price(displayedTotal)}</output>}
    <div>
     <button type="button" disabled={(!basket.size&&!receivedUnits)||pending||voucherLocked||cashLocked} onClick={()=>{if(!busy.current&&!voucherLocked&&!cashLocked){props.releaseTender?.();setCart({basket:new Map(),cups:0});setReceived(emptyReceived);setTender(null);setCashNotice(null);setVouchersVerified(false);setVoucherNotice(null);setFailed(false)}}}>{cancel}</button>
-    <button type="button" disabled={!canPay||pending} aria-describedby={shortage?helpId+'-shortage':undefined} onClick={()=>void finish()}>{cashOnly?cashCheckoutLabel[locale]:checkout}</button>
+    <button type="button" ref={finishButton} disabled={!canPay||pending} aria-describedby={shortage?helpId+'-shortage':undefined}
+     onKeyDown={event=>{if(cashOnly&&event.repeat&&(event.key==='Enter'||event.key===' '))event.preventDefault()}}
+     onClick={()=>void finish()}>{cashOnly?cashCheckoutLabel[locale]:checkout}</button>
    </div>
   </footer>
  </section>

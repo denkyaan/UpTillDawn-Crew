@@ -1072,6 +1072,8 @@ test('Main responsible workplace task creation and removal stay scoped and disti
   ['removeTaskAssignment','saved',200],['removeTaskAssignment','assignment missing',422],
   ['removeTaskAssignment','unscoped task',422],['removeTaskAssignment','scope changed',422],
   ['removeTaskAssignment','feature off',422],['removeTaskAssignment','rejected',422],['removeTaskAssignment','unconfirmed',409],
+  ['removeTaskAssignment','assignment lookup unavailable',503],['removeTaskAssignment','workplace lookup unavailable',503],
+  ['removeTaskAssignment','feature lookup unavailable',503],['removeTaskAssignment','stale removal form',422],
  ]
  for(const [command,mode,status] of cases){
   const creating=command==='createTask',target=creating?'upt_create_assigned_task':'upt_remove_task_assignment'
@@ -1094,6 +1096,7 @@ test('Main responsible workplace task creation and removal stay scoped and disti
    const param=(name,value)=>assert.equal(url.searchParams.get(name),value)
    if(name==='upt_feature_allowed'){
     assert.deepEqual(await req.json(),{p_feature:'tasks',p_event:event,p_workplace:workplace})
+    if(mode==='feature lookup unavailable')return Response.json({code:'57014'},{status:400})
     return Response.json(mode!=='feature off')
    }
    assert.equal(req.method,'GET')
@@ -1105,13 +1108,15 @@ test('Main responsible workplace task creation and removal stay scoped and disti
    if(name==='task_assignments'){
     param('id','eq.'+assignment)
     param('select','id,tasks(event_id,workplace_id)')
-    if(mode==='assignment missing')return Response.json({code:'PGRST116'},{status:406})
+    if(mode==='assignment missing')return Response.json([])
+    if(mode==='assignment lookup unavailable')return Response.json({code:'57014'},{status:400})
     return Response.json({id:assignment,tasks:{event_id:event,workplace_id:mode==='unscoped task'?null:workplace}})
    }
    param('event_id','eq.'+event)
    if(name==='responsible_assignments'){
     param('workplace_id','eq.'+workplace)
     param('user_id','eq.'+actor)
+    if(mode==='workplace lookup unavailable')return Response.json({code:'57014'},{status:400})
     return Response.json(mode==='scope changed'?[]:[{workplace_id:workplace}])
    }
    param('user_id','in.('+other+')')
@@ -1132,6 +1137,7 @@ test('Main responsible workplace task creation and removal stay scoped and disti
   const id='lib/actions/uptilldawn.ts#'+command,fd=new FormData(),body=new FormData()
   for(const [k,v] of Object.entries(creating?{event_id:event,workplace_id:workplace,user_id:other,
    title:' Fixture setup ',description:'Stage signs'}:{assignment_id:assignment}))fd.set(k,v)
+  if(mode==='stale removal form')fd.append('assignment_id',key(34))
   body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
   const response=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
    headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
@@ -1142,9 +1148,13 @@ test('Main responsible workplace task creation and removal stay scoped and disti
   const preflight=['saved','rejected','unconfirmed'].includes(mode)
   assert.deepEqual(writes,preflight?[creating?{p_event:event,p_workplace:workplace,p_user:other,
    p_title:'Fixture setup',p_description:'Stage signs'}:{p_assignment:assignment}]:[],label)
-  const expectedReads=creating?['workplaces']:['task_assignments']
-  if(!['inactive workplace','other event','assignment missing','unscoped task'].includes(mode))expectedReads.push('responsible_assignments')
-  if(expectedReads.length>1&&mode!=='scope changed')expectedReads.push('upt_feature_allowed')
+  const expectedReads=creating?['workplaces']:mode==='stale removal form'?[]:['task_assignments']
+  if(expectedReads.length>0&&!['inactive workplace','other event','assignment missing','unscoped task','assignment lookup unavailable'].includes(mode))expectedReads.push('responsible_assignments')
+  if(expectedReads.length>1&&!['scope changed','workplace lookup unavailable'].includes(mode))expectedReads.push('upt_feature_allowed')
+  if(!creating&&status===503){
+   assert.equal(result.code,'task_removal_check_unavailable',label)
+   assert.match(result.error,/No assignment was removed/,label)
+  }
   if(creating&&expectedReads.length===3&&mode!=='feature off')expectedReads.push('event_members','event_availability')
   if(creating&&(preflight||mode==='moved to another workplace'))expectedReads.push('shifts')
   assert.deepEqual([...reads].sort(),expectedReads.sort(),label)

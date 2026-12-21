@@ -71,10 +71,10 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
  const calls=[]
  const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:effectiveRole}
  function query(table){
-  let inserted
+  let inserted,projection
   const platform=["staff_pay_rates","knowledge_articles"].includes(table)
   const q={
-   select:()=>q,eq:(...args)=>{if(table==="events")calls.push(["event-eq",...args]);if(table==="responsible_assignments")calls.push(["lead-eq",...args]);return q},neq:()=>q,is:()=>q,lte:()=>q,retry:value=>{if(platform)calls.push(["retry",value]);if(table==="events")calls.push(["event-retry",value]);if(table==="responsible_assignments")calls.push(["lead-retry",value]);return q},abortSignal:signal=>{if(platform)calls.push(["signal",signal]);if(table==="events")calls.push(["event-signal",signal]);if(table==="responsible_assignments")calls.push(["lead-signal",signal]);operationWrite?.(table,signal);return q},
+   select:columns=>{projection=columns;return q},eq:(...args)=>{if(table==="events")calls.push(["event-eq",...args]);if(table==="responsible_assignments")calls.push(["lead-eq",...args]);return q},neq:()=>q,is:()=>q,lte:()=>q,retry:value=>{if(platform)calls.push(["retry",value]);if(table==="events")calls.push(["event-retry",value]);if(table==="responsible_assignments")calls.push(["lead-retry",value]);return q},abortSignal:signal=>{if(platform)calls.push(["signal",signal]);if(table==="events")calls.push(["event-signal",signal]);if(table==="responsible_assignments")calls.push(["lead-signal",signal]);operationWrite?.(table,signal);return q},
    in:()=>q,order:()=>q,limit:()=>q,
    insert:(data)=>{inserted=data;calls.push(["insert",table,data]);return q},
    update:(data)=>{calls.push(["update",table,data]);return q},
@@ -82,7 +82,8 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    single:async()=>({data:table==="task_assignments"?
     (assignment===undefined?{id:task,tasks:{event_id:event,workplace_id:workplace}}:assignment):null,error}),
    maybeSingle:async()=>table==="responsible_assignments"?{data:leadScope,error}:table==="workplaces"?{data:knowledgeWorkplace,error}:platform?(platformInsert?platformInsert(inserted):{data:{id:inserted?.id},error}):({data:table==="task_assignments"?
-    (assignment===undefined?{id:task,tasks:{promotion_only:true,event_id:null}}:assignment):
+    (assignment===undefined?{id:task,tasks:projection==="id,tasks(event_id,workplace_id)"?
+     {event_id:event,workplace_id:workplace}:{promotion_only:true,event_id:null}}:assignment):
     table==="checklist_items"?(checklistRow===undefined?{id:task,photo_path:null}:checklistRow):table==="events"?eventReceipt:null,error:table==="events"?eventError:error}),
    then:(ok,no)=>Promise.resolve({
     data:table==="crew_notifications"?[]:null,error

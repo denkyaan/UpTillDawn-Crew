@@ -127,6 +127,7 @@ function fixture(createClient,mode,hold){
   }
   if(path.endsWith('/task_assignments')){
    if(mode==='remove-held-lookup')await hold(options.signal)
+   if(mode==='remove-read-unavailable')return Response.json({code:'57014',message:'fixture unavailable'},{status:400})
    return Response.json({id:mode==='remove-stale'?foreign:receipt,tasks:{event_id:event,workplace_id:desk}})
   }
   if(path.endsWith('/upt_remove_task_assignment')){

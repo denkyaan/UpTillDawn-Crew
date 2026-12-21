@@ -374,8 +374,9 @@ test('Task removal lookup is cancellable and cannot start a removal after its vi
    const {value,error}=await result
    assert.equal(aborted,true,runtime+' must stop the read for the selected assignment')
    if(runtime==='worker'){
-    assert.equal(value.status,409)
-    assert.equal((await value.json()).code,'task_removal_unconfirmed')
+    assert.equal(value.status,503)
+    assert.deepEqual(await value.json(),{code:'task_removal_check_unavailable',
+     error:'The assignment could not be checked. No assignment was removed. Try again.'})
    }else assert.equal(error?.cause,'task_removal_unconfirmed')
    assert.deepEqual(calls,[])
   }finally{

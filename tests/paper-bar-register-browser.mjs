@@ -59,6 +59,16 @@ else if(query.get('screen')==='signed-keyboard')root.render(<PaperBarRegister lo
  products={[{id:'sample',name:'Sample',menu:'softs',vouchers:2,available:4}]}
  checkVouchers={()=>new Promise(resolve=>{window.completeCheck=()=>resolve('matching')})}
  recordOrder={async order=>{window.orders.push(order);return true}}/>)
+else if(query.get('screen')==='staff-merch-keyboard'){
+ window.merchPrechecks=[]
+ root.render(<><button type="button">Fixture control</button><MerchTileRegister cashOnly locale={query.get('locale')||'nl'}
+  products={[{id:'shirt',name:'Fixture shirt',menu:'t-shirts',priceCents:1238,available:4}]}
+  checkCash={lines=>new Promise(resolve=>{
+   window.merchPrechecks.push(lines)
+   window.finishCashPrecheck=result=>resolve(result)
+  })}
+  recordOrder={async order=>{window.orders.push(order);return true}}/></>)
+}
 else if(query.get('screen')==='staff-bar'){
  const fixtureId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0')
  const scope={station:'bar',eventId:fixtureId(1),workplaceId:fixtureId(2),workSessionId:fixtureId(3)}
@@ -103,6 +113,67 @@ const url=`http://127.0.0.1:${server.address().port}`
 let browser
 try {
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ if(process.env.PAPER_REGISTER_MERCH_KEYBOARD_ONLY==='1'){
+  const copy={
+   nl:['Cash','Bevestig ontvangen cash','Afgerekend'],
+   en:['Cash','Confirm cash received','Order recorded'],
+   fr:['Espèces','Confirmer les espèces reçues','Commande encaissée'],
+   de:['Bar','Bargeldempfang bestätigen','Abgerechnet'],
+  }
+  for(const [locale,[cashLabel,confirmLabel,recorded]] of Object.entries(copy))for(const mobile of [false,true]){
+   const page=await browser.newPage({locale,isMobile:mobile,hasTouch:mobile,viewport:{width:mobile?390:1280,height:850}})
+   try{
+    await page.goto(url+'?screen=staff-merch-keyboard&locale='+locale)
+    const button=name=>page.getByRole('button',{name,exact:true})
+    const product=page.getByRole('button',{name:/Fixture shirt/})
+    await (mobile?product.tap():product.click())
+    const cash=button(cashLabel),confirm=button(confirmLabel)
+    assert.equal(await confirm.isDisabled(),true)
+    const start=async (count,hold=false)=>{
+     await cash.focus()
+     if(hold)await page.keyboard.down('Enter')
+     else await page.keyboard.press('Enter')
+     await page.waitForFunction(count=>window.merchPrechecks.length===count,count)
+     assert.equal(await confirm.isDisabled(),true)
+     assert.equal(await product.isDisabled(),true)
+    }
+    const finish=outcome=>page.evaluate(outcome=>window.finishCashPrecheck(outcome),outcome)
+    await start(1)
+    await finish('unavailable')
+    await page.locator('[data-staff-merch-tender-status="unavailable"]').waitFor()
+    await page.waitForFunction(label=>document.activeElement?.textContent===label,cashLabel,{timeout:1300})
+    assert.equal(await page.evaluate(()=>window.orders.length),0)
+    await start(2)
+    await finish('changed')
+    await page.locator('[data-staff-merch-tender-status="changed"]').waitFor()
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('data-menu')==='t-shirts',undefined,{timeout:1300})
+    assert.equal(await cash.count(),0)
+    await (mobile?product.tap():product.click())
+    await start(3,true)
+    await finish('matching')
+    await page.waitForFunction(label=>document.activeElement?.textContent===label,confirmLabel,{timeout:1300})
+    assert.equal(await confirm.isDisabled(),false)
+    assert.equal(await page.evaluate(()=>window.orders.length),0)
+    await page.keyboard.down('Enter')
+    assert.equal(await page.evaluate(()=>window.orders.length),0,'holding the precheck key cannot confirm physical cash')
+    await page.keyboard.up('Enter')
+    await page.keyboard.press('Enter')
+    await page.getByRole('heading',{name:recorded,exact:true}).waitFor()
+    assert.deepEqual(await page.evaluate(()=>window.orders),[{
+     tender:'cash',totalCents:1240,lines:[{productId:'shirt',quantity:1,price:1238}],
+    }])
+    await page.goto(url+'?screen=staff-merch-keyboard&locale='+locale)
+    await product.click()
+    await start(1)
+    await button('Fixture control').focus()
+    await finish('matching')
+    await page.waitForFunction(label=>[...document.querySelectorAll('button')].some(b=>b.textContent===label&&!b.disabled),confirmLabel)
+    assert.equal(await page.evaluate(()=>document.activeElement.textContent),'Fixture control','async readiness never takes focus after the operator has moved on')
+    assert.deepEqual(await page.evaluate(()=>window.merchPrechecks),[[{productId:'shirt',quantity:1,price:1238}]])
+    console.log('PASS signed Merch keyboard recovery and rounded cash confirmation',locale,mobile?'mobile':'desktop')
+   }finally{await page.close()}
+  }
+ }else{
  const desktop=await browser.newPage({viewport:{width:1280,height:850}})
  const localeHalf={
   nl:['1 halve bon ontvangen','1 bonnetje ontvangen','Ontvangen wissen','Afrekenen','Volgende'],
@@ -601,6 +672,7 @@ try {
  }
  console.log('Configured eco deposit in God Mode practice: exact half vouchers, automatic return cap, issued vouchers and shift totals in four languages × mobile and desktop.')
  console.log('Desktop: tiles, image, stock, click/hold/keyboard, mixed checkout, retry, duplicate lock; mobile: 3 columns, tap/hold/touch cancel, abort; 4 locales, merch tenders and catalogue editor and in-memory practice event passed.')
+ }
 } finally {
  await browser?.close()
  await new Promise(resolve=>server.close(resolve))

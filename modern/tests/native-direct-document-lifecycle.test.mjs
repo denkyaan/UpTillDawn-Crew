@@ -26,6 +26,7 @@ const operations=[
   ['remove-ok',200,null,['remove-assignment']],
   ['remove-unexpected',409,'task_removal_unconfirmed',['remove-assignment']],
   ['remove-unavailable',409,'task_removal_unconfirmed',['remove-assignment']],
+  ['remove-read-unavailable',503,'task_removal_check_unavailable',[]],
   ['remove-stale',422,null,[]],
  ]],
 ]
