@@ -40,13 +40,14 @@ function all(tree,predicate){
  if(!tree||typeof tree!=='object')return []
  return [...(predicate(tree)?[tree]:[]),...all(tree.props?.children,predicate)]
 }
-function fixture(t,locale='en'){
+function fixture(t,locale='en',eventId='event'){
  const slots=new Map(),loads=new Map(),calls=[],reads=[],refreshes=[],effects=[]
  let active,cursor
  const record={id:'attendance-in',user_id:'another-volunteer',requested_at:'2030-07-14T19:00:00Z',early_reason:'Briefing'}
  const make=(key,data)=>({data,loading:false,error:null,refresh(){refreshes.push(key)}})
  const r=make('in',[record]),o=make('out',[{id:'attendance-out',user_id:'another-volunteer',reviewer_kind:'admin'}])
- const f={locale,effects,loads,writable:true,replies:new Map([['pending-checkins:event',r],['pending-checkouts:event',o]]),
+ const scope=eventId||'admin'
+ const f={locale,effects,loads,writable:true,replies:new Map([['pending-checkins:'+scope,r],['pending-checkouts:'+scope,o]]),
   load(kind,args){reads.push([kind,...args]);return Promise.resolve([])},
   send:()=>Promise.resolve(),write(kind,args){calls.push([kind,...args]);return f.send()},
   useState(initial){
@@ -62,7 +63,7 @@ function fixture(t,locale='en'){
  }
  globalThis[slot]=f
  t.after(()=>delete globalThis[slot])
- const screen=()=>draw('screen',Review,{eventId:'event'})
+ const screen=()=>draw('screen',Review,{eventId})
  const row=kind=>{
   const x=all(screen(),html=>html.props?.kind===kind)[0]
   return x&&draw(x.props.row.id,x.type,x.props)
@@ -140,4 +141,41 @@ test('Worker review distinguishes read-only and own rows from empty and unavaila
  assert.ok(all(x.screen(),v=>v.props?.error==='request_failed').length)
  assert.equal(x.row('in'),undefined)
  assert.deepEqual(x.calls,[])
+})
+
+
+test('Worker administrator reviews all events, keeps an interrupted check-in refusal, and refreshes only after success',async t=>{
+ const x=fixture(t,'nl',null)
+ const initial=x.screen(),signal=new AbortController().signal
+ assert.deepEqual([...x.loads.keys()],['pending-checkins:admin','pending-checkouts:admin'])
+ for(const [,load] of x.loads.values())await load(signal)
+ assert.deepEqual(x.reads,[['in',null,signal],['out',null,signal]])
+ const refresh=all(initial,node=>typeof node.props?.onClick==='function')
+ refresh[1].props.onClick()
+ assert.deepEqual(x.refreshes,['out'])
+
+ x.click('in',1).onClick()
+ const setReason=value=>x.entries('in','textarea')[0].onChange({target:{value}})
+ const submit=()=>x.entries('in','form')[0].onSubmit({preventDefault(){}})
+ setReason('x'.repeat(501));submit()
+ assert.deepEqual(x.calls,[])
+ setReason('  Andere shift  ')
+ x.f.send=()=>Promise.reject(Error('connection interrupted'))
+ submit()
+ await new Promise(setImmediate)
+ assert.deepEqual(x.calls,[['in','attendance-in',false,'Andere shift']])
+ assert.ok(x.entries('in','p').some(p=>p.role==='alert'))
+ assert.equal(x.entries('in','textarea')[0].value,'  Andere shift  ')
+ assert.deepEqual(x.refreshes,['out'])
+ assert.equal(x.click('out',0).disabled,false)
+ x.f.writable=false
+ assert.equal(x.entries('in','button').length,0)
+ x.f.writable=true
+ x.f.send=async()=>{}
+ submit()
+ await new Promise(setImmediate)
+ assert.deepEqual(x.calls,[['in','attendance-in',false,'Andere shift'],['in','attendance-in',false,'Andere shift']])
+ assert.deepEqual(x.refreshes,['out','in'])
+ assert.equal(x.entries('in','textarea').length,0)
+ assert.ok(x.entries('in','p').some(p=>p.role==='status'))
 })

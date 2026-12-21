@@ -820,3 +820,55 @@ test('Original operations keeps the exact current session when its home shift ha
   assert.equal(failed.operational,null)
  })
 })
+
+test('Original Driver distinguishes a quiet shift, a missing active assignment, and confirmed arrival recovery',async t=>{
+ const secondTask=id(804),secondRide=id(805)
+ const second={...taskRow,task_id:secondTask,status:'arrived_event'}
+ const eventPoint={latitude:50.8798,longitude:4.7005}
+ const ownEvent={...ops.events[0],...eventPoint}
+ const read={...driverReads,events:acknowledged([ownEvent]),driver_sessions:acknowledged(null)}
+ const firstEnd={...rideRow,ended_at:'2030-01-04T20:06:00Z'}
+ const secondEnd={...firstEnd,id:secondRide,task_id:secondTask,ended_at:'2030-01-04T20:10:00Z'}
+ for(const locale of ['nl','en','fr','de'])await t.test(locale,async()=>{
+  const quiet=await render({...read,task_assignments:acknowledged([])},'staff',locale)
+  assert.equal(quiet.operational.isDriverSession,true)
+  assert.equal(quiet.operational.activeDriverSession,null)
+  assert.deepEqual(quiet.operational.driverEventPoint,eventPoint)
+  assert.deepEqual(quiet.operational.driverTasks,[])
+  assert.deepEqual(quiet.operational.endedDriverRides,[])
+  assert.ok(!quiet.reads.includes('driver_task_details'))
+  assert.ok(!quiet.reads.includes('driver_sessions:ended'))
+  assert.doesNotMatch(quiet.html,/data-operations-read-retry="driver-trip"/)
+  const missing=await render({...read,driver_sessions:acknowledged(rideRow),task_assignments:acknowledged([])},'staff',locale)
+  assert.equal(missing.operational.driverLoadFailed,true)
+  assert.equal(missing.operational.activeSession.id,sessionId)
+  assert.deepEqual(missing.operational.driverTasks,[])
+  assert.match(missing.html,/data-operations-read-retry="driver-trip"[^>]*>.*href=""/)
+  assert.ok(!missing.reads.includes('driver_sessions:ended'))
+  const history=await render({...read,task_assignments:acknowledged([{task_id:taskId},{task_id:secondTask}]),
+   driver_task_details:acknowledged([taskRow,second]),'driver_sessions:ended':acknowledged([secondEnd,firstEnd])},'staff',locale)
+  assert.deepEqual(history.operational.endedDriverRides,[secondEnd,firstEnd])
+  assert.deepEqual(history.operational.driverTasks,[taskRow,second])
+  assert.ok(history.scopes.some(([table,column,value])=>table==='driver_sessions'&&column==='task_id'&&value.join()===taskId+','+secondTask))
+  assert.doesNotMatch(history.html,/data-operations-read-retry="driver-trip"/)
+ })
+})
+
+test('Original Operations does not retain a partial live pause dashboard if the second batch fails',async()=>{
+ const live=Array.from({length:101},(_,index)=>liveShift(810+index))
+ const batches=[]
+ const firstPause={id:id(1010),work_session_id:live[0].session_id,user_id:live[0].user_id,
+  started_at:'2030-01-04T20:03:00Z',ended_at:null}
+ const base={time_review_requests:acknowledged([]),upt_visible_operational_profiles:acknowledged([]),upt_manager_live_sessions:acknowledged(live)}
+ const interrupted=await render({...base,live_breaks:(_from,_to,ids)=>{
+  batches.push(ids)
+  return ids.length===100?acknowledged([firstPause]):{data:null,error:{message:'Temporary outage'}}
+ }},'admin')
+ assert.deepEqual(batches.map(ids=>ids.length),[100,1])
+ assert.equal(interrupted.operational.liveBreaks,null)
+ assert.deepEqual(interrupted.operational.liveSessions,live)
+ assert.match(interrupted.html,/data-operations-read-retry="breaks"[^>]*>.*href=""/)
+ const fresh=await render({...base,live_breaks:(_from,_to,ids)=>acknowledged(ids.length===100?[firstPause]:[])},'admin')
+ assert.deepEqual(fresh.operational.liveBreaks,[firstPause])
+ assert.doesNotMatch(fresh.html,/data-operations-read-retry="breaks"/)
+})
