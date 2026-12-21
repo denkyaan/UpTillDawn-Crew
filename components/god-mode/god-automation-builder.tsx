@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { maxAutomationDelayMinutes, parseAutomationDelayMinutes, type AutomationAction, type AutomationTrigger } from '@/lib/automation-engine'
 import {withRequestDeadline} from '@/lib/request-deadline'
+import {confirmedGodAutomationRules,type ObservedAutomationRule as ExistingRule} from '@/lib/god-automation-rule-observation'
 import { makerAutomationHealth } from '@/lib/maker-automation-health'
 import { activeUiLocale, LANGUAGE_APPLIED_EVENT } from '@/lib/locale-preferences'
 
@@ -68,18 +69,6 @@ const changeLabels={
  de:{enable:'Aktivieren',disable:'Deaktivieren',retry:'Automatisierungen neu laden',saved:'Automatisierung gespeichert.',uncertain:'Änderung nicht bestätigt. Bitte zuerst den aktuellen Status prüfen.'},
 } as const
 
-type ExistingRule={automation_key:string;label:string;description:string;enabled:boolean;last_run_at?:string|null}
-function validRules(value:unknown):value is ExistingRule[]{
- if(!Array.isArray(value))return false
- const keys=new Set<string>()
- return value.every(rule=>{
-  if(!rule||typeof rule.automation_key!=='string'||!/^[a-z0-9_-]{1,120}$/.test(rule.automation_key)||
-     typeof rule.label!=='string'||typeof rule.description!=='string'||typeof rule.enabled!=='boolean'||keys.has(rule.automation_key))return false
-  keys.add(rule.automation_key)
-  return true
- })
-}
-
 export function GodAutomationBuilder({
   onPrepareAi,
 }:{
@@ -108,6 +97,7 @@ export function GodAutomationBuilder({
   const [ruleStatus,setRuleStatus]=useState<keyof typeof changes|null>(null)
   const [saving,setSaving]=useState(false)
   const pending=useRef(false)
+  const controlsUnavailable=saving||loadingRules||rulesUnavailable
 
   const loadRules=useCallback(async (signal?:AbortSignal)=>{
     try{
@@ -116,7 +106,7 @@ export function GodAutomationBuilder({
         if(!response.ok)throw new Error('Automation status unavailable')
         return await response.json() as {rules?:unknown}
       },signal)
-      if(!validRules(data?.rules))throw new Error('Automation status unavailable')
+      if(!confirmedGodAutomationRules(data?.rules))throw new Error('Automation status unavailable')
       if(!signal?.aborted){
         setExistingRules(data.rules);setObservedAt(Date.now())
         setRulesUnavailable(false);setRuleStatus(null)
@@ -215,9 +205,9 @@ export function GodAutomationBuilder({
         <p className="text-xs font-black uppercase tracking-wider text-violet-400">{copy.existing}</p>
         <p className="mt-2 text-sm text-muted-foreground">{loadingRules?health.loading:rulesUnavailable?health.failed:!existingRules.length?health.empty:existingRules.filter(rule=>rule.enabled).length+'/'+existingRules.length+' '+health.enabled}</p>
         <div className="mt-3 max-h-80 space-y-2 overflow-auto">{existingRules.map(rule=><article key={rule.automation_key} className="rounded-lg border p-3">
-          <div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold">{rule.label}</p><p className="mt-1 text-xs text-muted-foreground">{rule.description}</p></div><span className="rounded-full border px-2 py-1 text-[10px] font-black">{rule.enabled?copy.on:copy.off}</span></div>
-          <p className="mt-2 text-xs text-muted-foreground">{health[makerAutomationHealth(rule.enabled,rule.last_run_at,observedAt??NaN)]}</p>
-          <div className="mt-2 grid grid-cols-2 gap-2"><button type="button" disabled={saving||loadingRules||rulesUnavailable} onClick={()=>void toggleRule(rule)} className="rounded-lg border px-3 py-2 text-xs font-bold">{rule.enabled?changes.disable:changes.enable}</button><button type="button" onClick={()=>onPrepareAi('Pas de bestaande automation rule '+rule.automation_key+' aan. Behoud de bestaande automation-engine, auditlogging en autorisatie. Regel: '+rule.label+' — '+rule.description+'.','lib/automation-engine.ts',1)} className="rounded-lg border px-3 py-2 text-xs font-bold">{copy.edit}</button></div>
+          <div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold">{rule.label}</p><p className="mt-1 text-xs text-muted-foreground">{rule.description}</p></div><span className="rounded-full border px-2 py-1 text-[10px] font-black">{controlsUnavailable?health.unavailable:rule.enabled?copy.on:copy.off}</span></div>
+          {!controlsUnavailable&&<p className="mt-2 text-xs text-muted-foreground">{health[makerAutomationHealth(rule.enabled,rule.last_run_at,observedAt??NaN)]}</p>}
+          <div className="mt-2 grid grid-cols-2 gap-2"><button type="button" disabled={controlsUnavailable} onClick={()=>void toggleRule(rule)} className="rounded-lg border px-3 py-2 text-xs font-bold">{rule.enabled?changes.disable:changes.enable}</button><button type="button" disabled={controlsUnavailable} onClick={()=>onPrepareAi('Pas de bestaande automation rule '+rule.automation_key+' aan. Behoud de bestaande automation-engine, auditlogging en autorisatie. Regel: '+rule.label+' — '+rule.description+'.','lib/automation-engine.ts',1)} className="rounded-lg border px-3 py-2 text-xs font-bold">{copy.edit}</button></div>
         </article>)}</div>
         {rulesUnavailable&&<button type="button" disabled={loadingRules} onClick={()=>void reloadRules()} className="mt-3 rounded-lg border px-3 py-2 text-xs font-bold">{changes.retry}</button>}
         {ruleStatus&&<p role="status" className="mt-3 text-xs">{changes[ruleStatus]}</p>}

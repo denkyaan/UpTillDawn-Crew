@@ -1,3 +1,4 @@
+import {confirmedGodAutomationRules} from '@/lib/god-automation-rule-observation'
 import {SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from '@/lib/god-session-check'
 import { automationReadUnavailable, automationSaveUnconfirmed, godAutomationRequest, godAutomationRuleArgs, godAutomationRuleFields, parseGodAutomationRuleUpdate, observedGodAutomationSave } from '@/lib/god-automation-rule-update'
 import { authorizeStudio, studioBody, studioFailure, studioResponse, StudioError } from '@/lib/god-studio-server'
@@ -12,7 +13,7 @@ export async function GET(request: Request) {
     const result = await godAutomationRequest(()=>client.from('automation_rules')
       .select('automation_key,label,description,enabled,trigger_key,action_key,delay_minutes,reminder_minutes,escalation_minutes,audience,channels,auto_action,audit_enabled,cooldown_minutes,max_retries,last_run_at,settings')
       .order('automation_key'),request.signal)
-    if (!result || result.error || !Array.isArray(result.data)) throw new StudioError(automationReadUnavailable, 503)
+    if (!result || result.error!==null || !confirmedGodAutomationRules(result.data)) throw new StudioError(automationReadUnavailable, 503)
     return studioResponse({ rules: result.data })
   } catch (error) {
     return studioFailure(error)

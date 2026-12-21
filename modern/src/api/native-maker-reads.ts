@@ -1,3 +1,4 @@
+import {confirmedGodAutomationRules} from '../../../lib/god-automation-rule-observation.ts'
 import {automationReadUnavailable,godAutomationRequest} from "../../../lib/god-automation-rule-update.ts"
 import {errorReportStatusReceipt} from '../../../lib/error-report-status-receipt.ts'
 import {confirmedErrorReportRead,ERROR_REPORT_READ_UNAVAILABLE} from '../../../lib/error-report-storage-read.ts'
@@ -53,7 +54,7 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
    const result=await godAutomationRequest(()=>db.from("automation_rules")
     .select("automation_key,label,description,enabled,trigger_key,action_key,delay_minutes,reminder_minutes,escalation_minutes,audience,channels,auto_action,audit_enabled,cooldown_minutes,max_retries,last_run_at,settings")
     .order("automation_key"),request.signal)
-   if(!result||result.error||!Array.isArray(result.data))return studioMessage(automationReadUnavailable,503)
+   if(!result||result.error!==null||!confirmedGodAutomationRules(result.data))return studioMessage(automationReadUnavailable,503)
    return studio({rules:result.data})
   }
   if(path==="/api/god/preview-role"){

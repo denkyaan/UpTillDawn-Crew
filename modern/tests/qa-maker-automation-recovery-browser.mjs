@@ -13,6 +13,12 @@ const locales={
  en:['Enable','Disable','Reload automations','Change not confirmed. Check the current status first.','Automation saved.'],
  de:['Aktivieren','Deaktivieren','Automatisierungen neu laden','Änderung nicht bestätigt. Bitte zuerst den aktuellen Status prüfen.','Automatisierung gespeichert.'],
 }
+const statusCopies={
+ nl:['Bewerken via AI','Controlestatus niet beschikbaar','Nog geen geslaagde controle geregistreerd'],
+ fr:['Modifier avec l’IA','Statut du contrôle indisponible','Aucun contrôle réussi enregistré'],
+ en:['Edit with AI','Check status unavailable','No successful check recorded yet'],
+ de:['Mit KI bearbeiten','Prüfstatus nicht verfügbar','Noch keine erfolgreiche Prüfung erfasst'],
+}
 let javascript
 const server=createServer((req,res)=>{
  if(req.url==='/fixture.js'){res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});res.end(javascript)}
@@ -45,7 +51,7 @@ try{
     const req=route.request()
     if(req.method()==='GET'){
      sequence.push('GET')
-     if(++readCount===1)return route.fulfill({json:{rules:null}})
+     if(++readCount===1)return route.fulfill({json:{rules:[{...rule,enabled:'false'}]}})
      return route.fulfill({json:{rules:[{...rule,enabled}]}})
     }
     const change=req.postDataJSON()
@@ -58,17 +64,26 @@ try{
    await evidence?.start(page)
    await page.goto(origin+'/')
    const button=name=>page.getByRole('button',{name,exact:true})
+   const [edit,unknown,unchecked]=statusCopies[language]
+   const card=page.locator('article').filter({hasText:'Fixture rule'})
    await button(retry).waitFor()
    assert.equal(await button(enable).count(),0)
    await button(retry).click()
    await button(enable).waitFor()
+   assert.equal(await button(edit).isEnabled(),true)
    await button(enable).evaluate(el=>{el.click();el.click()})
    await page.getByText(uncertain,{exact:true}).waitFor()
    assert.equal(await button(enable).isDisabled(),true)
+   assert.equal(await button(edit).isDisabled(),true)
+   await card.getByText(unknown,{exact:true}).waitFor()
+   assert.equal(await card.getByText(unchecked,{exact:true}).count(),0)
    assert.equal(await button(disable).count(),0)
    assert.equal(await page.getByText(saved,{exact:true}).count(),0)
    await button(retry).click()
    await button(disable).waitFor()
+   await card.getByText(unchecked,{exact:true}).waitFor()
+   assert.equal(await button(edit).isEnabled(),true)
+   assert.equal(await card.getByText(unknown,{exact:true}).count(),0)
    assert.deepEqual(sequence,['GET','GET','POST','GET'])
    await button(disable).click()
    await page.getByText(saved,{exact:true}).waitFor()

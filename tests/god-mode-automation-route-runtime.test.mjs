@@ -16,7 +16,7 @@ const hooks=registerHooks({resolve(id,context,next){
 }})
 const route=await import(endpoint).finally(()=>hooks.deregister())
 const name='event_close_ready'
-const current={automation_key:name,channels:['in_app','push'],delay_minutes:0,
+const current={automation_key:name,label:'Fixture closure',description:'Synthetic',enabled:false,channels:['in_app','push'],delay_minutes:0,
  reminder_minutes:null,escalation_minutes:null,cooldown_minutes:60,max_retries:3}
 async function run({body,stored=current,list=[current],owner=true,ownerError=null,rpcError=null, signal, stallSave=false, observed}={}){
  const read=[],writes=[]
@@ -105,7 +105,12 @@ test('original maker never saves with an uncertain record or without ownership',
 test('original maker returns a real empty list only when the query returned an array',async()=>{
  assert.deepEqual((await run({list:[]})).data,{rules:[]})
  assert.deepEqual((await run()).data,{rules:[current]})
- for(const list of [null,{}])assert.equal((await run({list})).status,503)
+ for(const list of [null,{},[null],[{...current,enabled:'false'}],[current,{...current,enabled:true}],
+  [{...current,last_run_at:7}],[{...current,label:null}]]){
+  const result=await run({list})
+  assert.equal(result.status,503)
+  assert.deepEqual(result.writes,[])
+ }
 })
 
 test('original automation rules do not treat an interrupted owner check as a denial',async()=>{

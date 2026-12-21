@@ -9,10 +9,10 @@ const origin="https://uptilldawn-modern-main.uptilldawn.workers.dev"
 const qa="https://npbjrtiolqperdgljnhi.supabase.co"
 const validId="aaaabbbb-cccc-4ddd-8eee-000000000001"
 const cookie="uptilldawn-god-session=maker-token"
-const rule={automation_key:"fixture",enabled:true}
+const rule={automation_key:"fixture",label:"Fixture rule",description:"Synthetic",enabled:true,last_run_at:null}
 const roleRule=role=>({role,feature_key:"chat",label:"Fixture chat",group_key:"work",visible:true,enabled:true,condition_key:"always",sort_order:10,settings:{}})
 const errors=[{id:validId,status:"reported",route:"/fixture",error_message:"Synthetic report",created_at:"2026-03-16T18:00:00Z",updated_at:"2026-03-16T18:00:00Z",reported_count:1}]
-function fixture({valid=true,owner=true,approved=true,role="staff",report=errors,roleRules=args=>({data:[roleRule(args.p_role)],error:null})}={}){
+function fixture({valid=true,owner=true,approved=true,role="staff",report=errors,automationRows=[rule],roleRules=args=>({data:[roleRule(args.p_role)],error:null})}={}){
  const calls=[]
  const db={
   rpc:async(name,args)=>{
@@ -35,7 +35,7 @@ function fixture({valid=true,owner=true,approved=true,role="staff",report=errors
    if(table==="automation_rules")return {
     select:columns=>{
      calls.push(["select",columns])
-     return {order:key=>{calls.push(["order",key]);return Promise.resolve({data:[rule],error:null})}}
+     return {order:key=>{calls.push(["order",key]);return Promise.resolve({data:automationRows,error:null})}}
     }}
    if(table==="user_error_reports")return {
     select:columns=>{
@@ -107,6 +107,19 @@ test("Maker automation rules and preview role never trust browser-supplied role 
  const yes=await makerReadResponse(allowed.db,get("/api/god/preview-role"),cookie,"/api/god/preview-role")
  assert.deepEqual(await yes.json(),{role:"responsible_lead"})
 })
+test("Worker automation lists distinguish empty, disabled, malformed and contradictory rule receipts",async()=>{
+ const path="/api/god/automation-rules"
+ for(const [automationRows,status] of [[[],200],[[{...rule,enabled:false}],200],[[null],503],[[{...rule,enabled:"false"}],503],
+  [[rule,{...rule,enabled:false}],503],[[{...rule,description:4}],503],[[{...rule,last_run_at:{}}],503]]){
+  const f=fixture({automationRows})
+  const result=await makerReadResponse(f.db,get(path),cookie,path)
+  assert.equal(result.status,status)
+  assert.equal(result.headers.get("cache-control"),"no-store")
+  assert.deepEqual(await result.json(),status===200?{rules:automationRows}:{error:"De automatiseringsinstellingen zijn tijdelijk niet controleerbaar."})
+  assert.deepEqual(f.calls.map(x=>x[0]),["upt_god_session_valid","upt_current_is_owner","from","select","order"])
+ }
+})
+
 test("Maker data catalog, bounded row offset and error summary are token-scoped",async()=>{
  const f=fixture()
  const catalog=await makerReadResponse(f.db,get("/api/god/data"),cookie,"/api/god/data")
