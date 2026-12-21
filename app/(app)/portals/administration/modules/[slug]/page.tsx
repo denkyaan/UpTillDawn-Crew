@@ -477,8 +477,20 @@ export default async function AdministrationModulePage({params,searchParams,admi
  }
  const artistNow=new Date().getTime()
  const liveRecords = slug==="inventory"&&!inventoryScopeUnavailable
-    ? await withRequestDeadline(6_000,signal=>(selectedEvent?supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id",{count:"exact"}).eq("event_id",selectedEvent):supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id",{count:"exact"}))
-     .order("id").range(inventoryStart,inventoryStart+inventoryPageSize).retry(false).abortSignal(signal)).catch(()=>({data:null,error:true,count:null}))
+    ? await withRequestDeadline(6_000,async signal=>{
+     const items=supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id",{count:"exact"})
+     const window=await (selectedEvent?items.eq("event_id",selectedEvent):items)
+      .order("id").range(inventoryStart,inventoryStart+inventoryPageSize).retry(false).abortSignal(signal)
+     if(inventoryStart===0||window.status!==416||window.error?.code!=="PGRST103")return window
+     // A vanished page is confirmed by a single count in the same event scope.
+     signal.throwIfAborted()
+     const totals=supabase.from("inventory_items").select("id",{count:"exact",head:true})
+     const confirmation=await (selectedEvent?totals.eq("event_id",selectedEvent):totals).retry(false).abortSignal(signal)
+     signal.throwIfAborted()
+     const count=confirmation.count
+     return confirmation.error===null&&count!==null&&Number.isSafeInteger(count)&&count>=0&&count<=inventoryStart
+      ?{data:[],count,error:null}:window
+    }).catch(()=>({data:null,error:true,count:null}))
     : null
  const inventoryWindow=liveRecords?confirmInventoryMaterialWindow(liveRecords,selectedEvent,inventoryStart,inventoryPageSize):null
  const confirmedInventoryRows=inventoryWindow?.rows??null

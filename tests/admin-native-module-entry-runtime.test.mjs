@@ -121,7 +121,7 @@ async function render(name,locale='en',params={},overrides={}){
   let signal
   const settle=()=>{
    const head=filters.some(([method,,options])=>method==='select'&&options?.head===true)
-   const key=head&&table==='events'?'events:head':single&&table==='events'?'events:exact':table==='events'&&Object.hasOwn(source,'events:labels')&&filters.some(([method])=>method==='in')?'events:labels':table
+   const key=head&&Object.hasOwn(source,table+':head')?table+':head':single&&table==='events'?'events:exact':table==='events'&&Object.hasOwn(source,'events:labels')&&filters.some(([method])=>method==='in')?'events:labels':table
    assert.ok(Object.hasOwn(source,key),key)
    reads.push({key,filters,signal})
    const response=source[key]
@@ -847,6 +847,34 @@ test('Original inventory verifies the exact lookahead window and returns from a 
    upt_administration_inventory_discrepancy_summary:summary(0,[])})
   assert.ok(trulyEmpty.html.includes(empty))
   assert.ok(trulyEmpty.html.includes('href="'+base+'?page=1&amp;event='+event+'"'))
+ }
+})
+
+test('Original inventory restores a valid scoped page only after an exact empty-range confirmation',async()=>{
+ const outside={status:416,data:null,count:null,error:{code:'PGRST103'}}
+ const cases=[['inventory','/admin/management/inventory'],['officeInventory','/portals/administration/modules/inventory']]
+ for(const [name,path] of cases)for(const locale of ['nl','en','fr','de'])for(const scope of [null,event]){
+  const params={page:'4',...(scope?{event:scope}:{})}
+  const scoped=reads=>reads.filter(read=>read.key.startsWith('inventory_items'))
+  const check=(receipt,count)=>render(name,locale,params,{inventory_items:receipt,'inventory_items:head':count})
+  const recovered=await check(outside,{status:200,data:null,error:null,count:104})
+  const [get,head]=scoped(recovered.reads)
+  assert.ok(head)
+  assert.equal(get.signal,head.signal)
+  assert.ok(head.filters.some(([method,,options])=>method==='select'&&options?.head===true&&options?.count==='exact'))
+  assert.deepEqual(head.filters.filter(([method])=>method==='eq'),scope?[['eq','event_id',scope]]:[])
+  assert.equal(head.filters.some(([method])=>method==='range'),false)
+  assert.ok(recovered.html.includes('href="'+path+'?page=2'+(scope?'&amp;event='+scope:'')+'"'),locale)
+  assert.doesNotMatch(recovered.html,/data-inventory-records-unavailable|page=3/)
+  for(const count of [301,null,-1,1.5]){
+   const uncertain=await check(outside,{status:200,data:null,error:null,count})
+   assert.match(uncertain.html,/data-inventory-records-unavailable/)
+   assert.match(uncertain.html,/href=""/)
+   assert.doesNotMatch(uncertain.html,/\?page=2/)
+  }
+  const ordinaryFailure=await check({...outside,status:503},()=>assert.fail('HEAD only follows exact out-of-range errors'))
+  assert.equal(scoped(ordinaryFailure.reads).length,1)
+  assert.match(ordinaryFailure.html,/data-inventory-records-unavailable/)
  }
 })
 
