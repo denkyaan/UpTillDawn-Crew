@@ -17,7 +17,7 @@ const fixtures={
  '@/components/responsible/responsible-notification-focus':'import {jsx} from '+jsxRuntime+';export function ResponsibleNotificationFocus({anchor}){return jsx("output",{"data-fixture-incident-focus":anchor})}',
  '@/components/crew/incident-form':'import {jsx} from '+jsxRuntime+';export function IncidentForm({events,defaultEventId,defaultWorkplaceId}){return jsx("select",{disabled:!events.length,defaultValue:defaultEventId,"data-fixture-report-workplace":defaultWorkplaceId,children:events.map(event=>jsx("option",{value:event.id,children:event.name},event.id))})}',
  '@/components/crew/incident-controls':'import {jsx} from '+jsxRuntime+';export function IncidentControls({id,resolved}){return jsx("output",{"data-fixture-incident-control":id,"data-fixture-incident-resolved":resolved})}',
- '@/components/crew/emergency-information-panel':'import {jsx} from '+jsxRuntime+';export function EmergencyInformationPanel({info}){return jsx("output",{"data-fixture-emergency-event":info.eventId,children:info.eventName})}',
+ '@/components/crew/emergency-information-panel':'import {jsx} from '+jsxRuntime+';export function EmergencyInformationPanel({info}){return jsx("output",{"data-fixture-emergency-event":info.eventId,"data-fixture-emergency-updated":info.updatedAt,children:info.eventName})}',
 }
 const hooks=registerHooks({
  resolve(id,context,next){
@@ -43,7 +43,7 @@ const recent=row(id(5),'Synthetic recent report'),selected=row(older,'Synthetic 
 const complete=Array.from({length:500},(_,index)=>row(id(index+100),'Filler report'))
 const firstDossierSample=[recent,...complete.slice(0,99)]
 const reply=(data,count=null)=>({data,count,error:null})
-function render(hold){
+function render(hold,locale='fr'){
  const pages=[]
  const db={
   rpc(name){assert.equal(name,'upt_current_work_context');return {abortSignal:async()=>reply([])}},
@@ -68,7 +68,7 @@ function render(hold){
    return q
   },
  }
- globalThis[slot]={db,actor:{id:actor,role:'admin'},locale:'fr'}
+ globalThis[slot]={db,actor:{id:actor,role:'admin'},locale}
  const output=IncidentPage({searchParams:Promise.resolve({event,workplace,scope:'dossier',incident:older})})
   .then(renderToStaticMarkup).finally(()=>delete globalThis[slot])
  return {output,pages}
@@ -312,5 +312,44 @@ test('opening a specific acknowledged report focuses it ahead of recently resolv
   const plain=await scenario(options).output
   assert.ok(plain.indexOf(freshResolved.message)<plain.indexOf(olderAcknowledged.message))
   assert.doesNotMatch(plain,/data-fixture-incident-focus/)
+ }
+})
+
+
+test('an older incident with incomplete timeline data offers an exact dossier retry without hiding recent work',async()=>{
+ for(const locale of ['nl','fr','en','de']){
+  for(const receipt of [{data:[selected],count:501},reply([{...selected,created_at:'2034-02-31T12:00:00Z'}],501),
+   reply([{...selected,resolved_at:'unknown'}],501)]){
+   const {output}=render(()=>Promise.resolve(receipt),locale)
+   const html=await output
+   assert.match(html,/Synthetic recent report/)
+   assert.match(html,/data-incident-target-retry/)
+   assert.match(html,/href=""/)
+   assert.doesNotMatch(html,/Synthetic older report|data-fixture-incident-focus/)
+  }
+  const healed=await render(undefined,locale).output
+  assert.match(healed,/Synthetic older report/)
+  assert.match(healed,/data-fixture-incident-focus/)
+ }
+})
+
+test('only a single confirmed active event supplies unambiguous default emergency info for Admin',async()=>{
+ const confirmed={event_id:event,emergency_number:'112',first_aid_contact:null,security_contact:null,
+  assembly_point:null,procedure:null,updated_at:'2034-01-02T18:35:00.123456Z'}
+ for(const locale of ['nl','fr','en','de']){
+  const options={role:'admin',locale}
+  const out=(events,info,params={})=>scenario({...options,params,result:{events:reply(events),shifts:reply([]),event_emergency_information:info}}).output
+  const html=await out(members.slice(0,1),reply([confirmed]))
+  assert.ok(html.includes('data-fixture-emergency-event="'+event+'"'))
+  assert.match(html,/data-fixture-emergency-updated="2034-01-02T18:35:00.123456Z"/)
+  assert.match(html,/Synthetic recent report/)
+  assert.doesNotMatch(await out(members,reply([confirmed])),/data-fixture-emergency-event/)
+  assert.ok((await out(members,reply([confirmed]),{event})).includes('data-fixture-emergency-event="'+event+'"'))
+  for(const unavailable of [{data:[]},reply([{...confirmed,updated_at:'2034-02-31T18:35:00Z'}])]){
+   const problem=await out(members.slice(0,1),unavailable)
+   assert.match(problem,/data-incident-read-retry="emergency"/)
+   assert.doesNotMatch(problem,/data-fixture-emergency-event/)
+   assert.match(problem,/Synthetic recent report/)
+  }
  }
 })

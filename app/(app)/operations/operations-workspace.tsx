@@ -10,6 +10,7 @@ import {observeHandoverCandidates,observeHandoverInventory,observeShiftHandovers
 import {observeActiveDriverRide,observeDriverAssignments,observeDriverTasks,observeEndedDriverRides} from '@/lib/operations/driver-observation'
 import {confirmedEarlyStartReviews} from '@/lib/operations/early-start-review-list'
 import {findScheduledActiveShift,isExactActiveShift,isOpenWorkPauseReceipt,isOpenWorkSessionReceipt} from '@/lib/operations/active-shift-receipt'
+import {isPendingCheckoutList} from '@/lib/operations/attendance-decision-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {comparePostgresJsonTimestamps,postgresJsonTimestamp} from '@/lib/postgres-json-timestamp'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
@@ -131,7 +132,8 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   if(workplaces?.error!==null||!Array.isArray(workplaces.data)||pause?.error!==null||
     (session.data&&!isOpenWorkPauseReceipt(pause.data,session.data))||
     ownCheckins?.error!==null||!Array.isArray(ownCheckins.data)||
-    ownCheckouts?.error!==null||!Array.isArray(ownCheckouts.data))
+    ownCheckouts?.error!==null||!Array.isArray(ownCheckouts.data)||
+    (session.data&&!isPendingCheckoutList(ownCheckouts.data,session.data)))
     return readRetry('operations',workReadFailure)
 
   // An assigned responsible lead may monitor their workplace without being

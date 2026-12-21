@@ -59,7 +59,12 @@ function extract(bytes:Buffer,part:Part|undefined,limit=MAX_XML):string|null{
   part.method===8?inflateRawSync(raw,{maxOutputLength:limit+1}):null
  if(!unpacked||unpacked.length!==part.uncompressed||unpacked.length>limit)
   throw Error("Ongeldig Excelbestand.")
- return new TextDecoder("utf-8",{fatal:true}).decode(unpacked)
+ // Excel XML is usually UTF-8 but may carry an explicit UTF-16 BOM.
+ // Detect each part independently; CSV/text imports remain UTF-8-only.
+ const encoding=unpacked[0]===0xff&&unpacked[1]===0xfe?"utf-16le":
+  unpacked[0]===0xfe&&unpacked[1]===0xff?"utf-16be":"utf-8"
+ try{return new TextDecoder(encoding,{fatal:true}).decode(unpacked)}
+ catch{throw new GuestlistWorksheetConflict()}
 }
 function xmlText(s:string){
  return s.replace(/&#(x[0-9a-f]+|\d+);|&amp;|&lt;|&gt;|&quot;|&apos;/gi,v=>{

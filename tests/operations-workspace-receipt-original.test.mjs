@@ -593,3 +593,27 @@ test('Original Operations binds an active pause to the exact current session bef
  assert.equal(inactive.operational.activeBreak,null)
  assert.ok(!inactive.reads.includes('break_sessions'))
 })
+
+test('Original Operations does not restore the checkout button for incomplete current attendance reads',async()=>{
+ const active={id:id(74),user_id:actor,event_id:event,shift_id:shift,started_at:'2030-01-04T20:01:00Z',ended_at:null}
+ const base={work_sessions:acknowledged(active),upt_work_session_time_summary:acknowledged([])}
+ const own={id:id(75),user_id:actor,event_id:event,workplace_id:workplace,work_session_id:active.id,
+  shift_id:shift,requested_at:'2030-01-04T20:02:00Z',status:'pending'}
+ for(const row of [null,{...own,user_id:id(76)},{...own,event_id:id(77)},{...own,status:'approved'},
+  {...own,id:''},{...own,requested_at:'2030-02-31T20:02:00Z'},{...own,work_session_id:''},{...own,shift_id:{}},
+  {...own,workplace_id:0},
+ ]){
+  const view=await render({...base,check_outs:acknowledged([row])},'staff')
+  assert.match(view.html,/data-operations-read-retry="operations"/)
+  assert.equal(view.operational,null)
+ }
+ const duplicate=await render({...base,check_outs:acknowledged([own,own])},'staff')
+ assert.match(duplicate.html,/data-operations-read-retry="operations"/)
+ for(const rows of [[],[own],[{...own,work_session_id:null,shift_id:null,workplace_id:null}],
+  [{...own,id:id(78),work_session_id:id(79)},own],
+ ]){
+  const view=await render({...base,check_outs:acknowledged(rows)},'staff')
+  assert.doesNotMatch(view.html,/data-operations-read-retry="operations"/)
+  assert.deepEqual(view.operational.checkouts,rows)
+ }
+})

@@ -985,3 +985,68 @@ for(const [locale,detail,separator] of [
   }
  })
 }
+
+test('Worker imports ordinary UTF-16 Excel XML alongside UTF-8 parts without changing guest names',async t=>{
+ const require=createRequire(new URL("../../package.json",import.meta.url))
+ const Zip=createRequire(require.resolve('exceljs'))('jszip')
+ const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+ const spreadsheet='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+ const links='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+ const pack='http://schemas.openxmlformats.org/package/2006/relationships'
+ const workbook=`<workbook xmlns="${spreadsheet}" xmlns:r="${links}"><sheets><sheet name="Signed guest list" sheetId="2" r:id="primary"/></sheets></workbook>`
+ const relationship=`<Relationships xmlns="${pack}"><Relationship Id="primary" Target="worksheets/guests.xml" Type="${links}/worksheet"/></Relationships>`
+ const shared=`<sst xmlns="${spreadsheet}"><si/><si><r><t>Élodie</t></r><r><t xml:space="preserve"> 山田</t></r></si><si><t>Côté accueil 🎟️</t></si></sst>`
+ const worksheet=`<worksheet xmlns="${spreadsheet}"><sheetData>
+  <row r="1"><c r="A1" t="inlineStr"><is><t>Invités</t></is></c><c r="B1" t="inlineStr"><is><t>Places</t></is></c><c r="C1" t="inlineStr"><is><t>Remarques</t></is></c></row>
+  <row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2"><v>3</v></c><c r="C2" t="s"><v>2</v></c></row>
+  <row r="3"><c r="A3" t="inlineStr"><is><t>Jürgen 🥁</t></is></c><c r="B3"><v>1</v></c></row>
+ </sheetData></worksheet>`
+ const entries=[
+  {name:'Élodie 山田',type:'guest',spots:'3',notes:'Côté accueil 🎟️',drinks:'',hospitality_notes:''},
+  {name:'Jürgen 🥁',type:'guest',spots:'1',notes:'',drinks:'',hospitality_notes:''},
+ ]
+ function encodeXml(text,encoding){
+  if(encoding==='utf8')return Buffer.from('<?xml version="1.0" encoding="UTF-8"?>'+text,'utf8')
+  const raw=Buffer.from('<?xml version="1.0" encoding="UTF-16"?>'+text,'utf16le')
+  return encoding==='le'?Buffer.concat([Buffer.from([0xff,0xfe]),raw]):Buffer.concat([Buffer.from([0xfe,0xff]),raw.swap16()])
+ }
+ async function fileFor(encodings,zipCompression,truncate=false){
+  const zip=new Zip()
+  for(const [index,[name,body]] of [
+   ['xl/workbook.xml',workbook],['xl/_rels/workbook.xml.rels',relationship],
+   ['xl/sharedStrings.xml',shared],['xl/worksheets/guests.xml',worksheet],
+  ].entries()){
+   const bytes=encodeXml(body,encodings[index])
+   zip.file(name,truncate&&index===3?bytes.subarray(0,-1):bytes)
+  }
+  return new File([await zip.generateAsync({type:'uint8array',compression:zipCompression})],'regional-guests.xlsx',{type:mime})
+ }
+ for(const [label,encodings,compression] of [
+  ['standard UTF-8',['utf8','utf8','utf8','utf8'],'DEFLATE'],
+  ['all little-endian XML',['le','le','le','le'],'STORE'],
+  ['all big-endian XML',['be','be','be','be'],'DEFLATE'],
+  ['mixed workbook, link, string and worksheet encodings',['utf8','be','le','be'],'DEFLATE'],
+ ])await t.test(label,async()=>{
+  const stored=db()
+  const file=await fileFor(encodings,compression)
+  const response=await nativeGuestlistImport(stored,event,request('/api/guestlist/import',form(file)))
+  assert.equal(response.status,200,await response.clone().text())
+  assert.deepEqual(await response.json(),{inserted:2,duplicates:0,supplemented:0})
+  assert.deepEqual(stored.calls.filter(call=>call.name==='upt_guestlist_import'),[
+   {name:'upt_guestlist_import',args:{p_event:event,p_source_document:file.name,p_entries:entries}},
+  ])
+ })
+ await t.test('a truncated UTF-16 worksheet never imports a partial row, and a fresh selection works',async()=>{
+  const stored=db()
+  const encodings=['be','utf8','le','le']
+  const broken=await fileFor(encodings,'DEFLATE',true)
+  const result=await nativeGuestlistImport(stored,event,request('/api/guestlist/import',form(broken)))
+  assert.equal(result.status,400)
+  assert.equal((await result.json()).code,'guestlist_invalid_worksheet')
+  assert.deepEqual(stored.calls.map(call=>call.name),['upt_is_approved','upt_is_admin'])
+  const fresh=await fileFor(encodings,'DEFLATE')
+  const recovered=await nativeGuestlistImport(stored,event,request('/api/guestlist/import',form(fresh)))
+  assert.equal(recovered.status,200)
+  assert.deepEqual(stored.calls.at(-1).args.p_entries,entries)
+ })
+})

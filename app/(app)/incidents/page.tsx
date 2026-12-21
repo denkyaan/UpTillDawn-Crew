@@ -14,7 +14,7 @@ import {incidentMetadataLabel,incidentTimeFormatter} from '@/lib/events/incident
 import {incidentDossierCopy} from '@/lib/events/incident-dossier-copy'
 import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import {hasHelpId,observeIncidentRows} from '@/lib/events/incident-observations'
-import {comparePostgresJsonTimestamps} from '@/lib/postgres-json-timestamp'
+import {comparePostgresJsonTimestamps,postgresJsonTimestamp} from '@/lib/postgres-json-timestamp'
 import {readIncidentMedia} from '@/lib/crew/incident-media'
 
 export const dynamic='force-dynamic'
@@ -100,9 +100,12 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const knownEvents=observeIncidentRows({data:events,error:eventError},event=>hasHelpId(event.id)&&typeof event.name==='string')
   const knownShifts=observeIncidentRows({data:shifts,error:shiftError},shiftRow)
   const knownContexts=observeIncidentRows({data:currentContexts,error:currentContextError},shiftRow)
-  const knownIncidents=observeIncidentRows({data:incidents,error},incident=>
-    hasHelpId(incident.id)&&(incident.event_id===null||hasHelpId(incident.event_id))&&
-    typeof incident.message==='string'&&typeof incident.status==='string'&&typeof incident.created_at==='string')
+  type Report=NonNullable<typeof incidents>[number]
+  const validIncident=(incident:Report)=>Boolean(incident&&hasHelpId(incident.id)&&
+    (incident.event_id===null||hasHelpId(incident.event_id))&&typeof incident.message==='string'&&typeof incident.status==='string'&&
+    postgresJsonTimestamp(incident.created_at)&&[incident.acknowledged_at,incident.resolved_at,incident.escalated_at]
+      .every(time=>time==null||postgresJsonTimestamp(time)!==null))
+  const knownIncidents=observeIncidentRows({data:incidents,error},validIncident)
   const scopedEvent=dossierEvent?knownEvents?.find(event=>event.id===dossierEvent):null
   if(dossier&&!knownEvents)return dossierUnavailable(true)
   if(dossier&&!scopedEvent)return dossierUnavailable(false)
@@ -155,12 +158,14 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     const expectedWorkplace=notificationTargetId(params.workplace)
     const permittedWorkplace=!isResponsible||Boolean(expectedWorkplace&&responsiblePairs.has(`${expectedEvent}:${expectedWorkplace}`))
     if(expectedEvent&&activeEventIds.has(expectedEvent)&&permittedWorkplace&&(params.workplace===undefined||expectedWorkplace)){
-      const scopedRows=await withRequestDeadline(4200,signal=>readCompleteRowPages((from,to)=>{
+      const scopedRows=await withRequestDeadline(4200,signal=>readCompleteRowPages(async(from,to)=>{
         const query=s.from('incidents').select(incidentColumns,{count:'exact'}).eq('event_id',expectedEvent)
         if(expectedWorkplace)query.eq('workplace_id',expectedWorkplace)
         if(!manager)query.or(`reporter_id.eq.${user.id},user_id.eq.${user.id}`)
-        return query.order('id').retry(false).abortSignal(signal).range(from,to)
-      },row=>row&&row.event_id===expectedEvent&&(!expectedWorkplace||row.workplace_id===expectedWorkplace)?row.id:null,
+        const page=await query.order('id').retry(false).abortSignal(signal).range(from,to)
+        if(page.error!==null)throw Error('incident_target_unavailable')
+        return page
+      },row=>validIncident(row)&&row.event_id===expectedEvent&&(!expectedWorkplace||row.workplace_id===expectedWorkplace)?row.id:null,
       'incident_target_unavailable',signal)).catch(()=>null)
       if(!scopedRows)targetReadFailed=true
       else {
@@ -201,7 +206,8 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     },
   )
   const contexts=[...contextMap.values()]
-  const emergencyEvent=dossier?null:knownEvents.find(event=>event.id===(params.event||currentContext?.event_id||activeShift?.event_id))||null
+  const soleLiveEvent=isAdmin&&knownEvents.length===1?knownEvents[0]:null
+  const emergencyEvent=dossier?null:knownEvents.find(event=>event.id===(params.event||currentContext?.event_id||activeShift?.event_id||soleLiveEvent?.id))||null
   const emergencyInfo=emergencyEvent?emergencyByEvent?.get(emergencyEvent.id)||null:null
 
   const paths=[...new Set(visibleIncidents.flatMap(row=>row.photo_path?[row.photo_path]:[]))]

@@ -1,4 +1,5 @@
 import type {Tables} from '../../types/crew-database'
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 
 type EmergencyRow=Pick<Tables<'event_emergency_information'>,
  'event_id'|'emergency_number'|'first_aid_contact'|'security_contact'|'assembly_point'|'procedure'|'updated_at'>
@@ -12,12 +13,12 @@ function isEmergencyRow(value:unknown):value is EmergencyRow{
  const row=value as Record<string,unknown>
  return typeof row.event_id==='string'&&id.test(row.event_id)&&
   typeof row.emergency_number==='string'&&row.emergency_number.trim().length>=2&&
-  typeof row.updated_at==='string'&&Number.isFinite(Date.parse(row.updated_at))&&
+  postgresJsonTimestamp(row.updated_at)!==null&&
   contacts.every(field=>nullableText(row[field]))
 }
 
 export function observeEventEmergencyRead({data,error}:{data:unknown;error:unknown}){
- if(error||!Array.isArray(data))return null
+ if(error!==null||!Array.isArray(data))return null
  const byEvent=new Map<string,EmergencyRow>()
  for(const row of data){
   if(!isEmergencyRow(row)||byEvent.has(row.event_id.toLowerCase()))return null
