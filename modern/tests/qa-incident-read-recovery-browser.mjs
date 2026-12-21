@@ -40,6 +40,7 @@ const attachmentCopy={
 const malformedHelpOnly=process.env.UPT_INCIDENT_MALFORMED_HELP==='1'
 const malformedHelpBefore=malformedHelpOnly&&process.env.UPT_INCIDENT_MALFORMED_HELP_BEFORE==='1'
 const malformedEmergencyOnly=process.env.UPT_INCIDENT_MALFORMED_EMERGENCY==='1'
+const scopedEmergencyOnly=process.env.UPT_INCIDENT_SCOPED_EMERGENCY==='1'
 const malformedEmergencyBefore=process.env.UPT_INCIDENT_MALFORMED_EMERGENCY_BEFORE==='1'
 const emergencyContact='Synthetic first-aid desk'
 const emergencyRow=event_id=>({event_id,emergency_number:'112',first_aid_contact:emergencyContact,
@@ -89,7 +90,7 @@ try{
     let role='admin', outage='', noContext=false, targetCase='', mediaError='', mediaMissing='', mediaHeld=false
     let contextMode='',guardReads=0,eventContextReads=0
     let holdIncidentList=false, holdEmergency=false, emergencyState='known', malformedHelp=''
-    const targetReads=[],signedBatches=[]
+    const targetReads=[],signedBatches=[],emergencyReads=[]
     const writes=[], replays=[]
     let incidentReceipt=null
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -137,6 +138,13 @@ try{
      if(['responsible_assignments','event_emergency_information'].includes(outage)&&key===outage)
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(holdEmergency&&key==='event_emergency_information')return
+     if(scopedEmergencyOnly&&key==='event_emergency_information'){
+      const selected=loc.searchParams.get('event_id')
+      emergencyReads.push(selected)
+      if(emergencyState==='unavailable')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+      const rows=selected==='in.('+two+')'?[emergencyRow(two)]:[emergencyRow(two),{...emergencyRow(one),updated_at:null}]
+      return r.fulfill({status:200,json:rows,headers})
+     }
      if(malformedEmergencyOnly&&key==='event_emergency_information'){
       if(emergencyState==='missing')return r.fulfill({status:200,body:'null',contentType:'application/json',headers})
       const rows=emergencyState==='broken'?[null]:emergencyState==='empty'?[]:[
@@ -376,6 +384,30 @@ try{
      }
      assert.deepEqual(writes,[])
      if(!malformedHelpBefore)console.log('PASS malformed Help reads recover without changing portals',locale,mobile?'mobile':'desktop')
+     return
+    }
+    if(scopedEmergencyOnly){
+     for(const activeRole of ['staff','responsible_lead']){
+      role=activeRole
+      const base=origin+'/incidents'+query
+      const warning=page.locator('[data-incident-read-retry="emergency"]')
+      const contact=page.getByText(emergencyContact,{exact:true})
+      emergencyReads.length=0
+      emergencyState='unavailable'
+      await start(base)
+      await online(base)
+      await warning.waitFor()
+      assert.equal(await contact.count(),0)
+      emergencyState='known'
+      await touch(warning.getByRole('link',{name:retry,exact:true}))
+      await online(base)
+      await contact.waitFor()
+      await warning.waitFor({state:'detached'})
+      assert.deepEqual(emergencyReads,['in.('+two+')','in.('+two+')'])
+      assert.deepEqual(writes,[])
+      await evidence?.finish(page)
+      console.log('PASS routed emergency contact retries only the confirmed selected event',activeRole,locale,mobile?'mobile':'desktop')
+     }
      return
     }
     if(malformedEmergencyOnly){

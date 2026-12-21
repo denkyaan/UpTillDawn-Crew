@@ -595,6 +595,25 @@ test('Original Finance separates acknowledged empty data from lost receipts acro
   assert.equal(elements(partial.tree,item=>item.props?.['data-finance-related-unavailable']).length,2)
   assert.doesNotMatch(JSON.stringify(partial.tree),/Fixture invoice line|Fixture reminder/)
   assert.ok(JSON.stringify(partial.tree).includes('finance-document-'+doc.id))
+  for(const field of [
+   {created_at:'2000-02-30T12:00:00Z'},{created_at:'2000-01-01'}, {description:'  '},
+   {quantity:null},{unit_price:'not an amount'},{vat_rate:101},
+  ]){
+   const malformed=await render({admin_financial_lines:rows([{...line,...field}])})
+   assert.ok(has(malformed.tree,'data-finance-lines-unavailable'),JSON.stringify(field))
+   assert.ok(!has(malformed.tree,'data-finance-line'))
+   assert.match(JSON.stringify(malformed.tree),/Fixture reminder/)
+   assert.ok(JSON.stringify(malformed.tree).includes('finance-document-'+doc.id))
+  }
+  const exact=await render({admin_financial_lines:rows([
+   {...line,id:workflowId(74),description:'Later fixture line',created_at:'2000-01-01T10:00:00.001002Z'},
+   {...line,id:workflowId(72),description:'Earlier fixture line',created_at:'2000-01-01T11:00:00.001001+01:00',
+    quantity:'0.500',unit_price:'10.1250',vat_rate:'6.00'},
+   {...line,id:workflowId(73),description:'Same instant fixture line',created_at:'2000-01-01T10:00:00.001001Z'},
+  ])})
+  assert.ok(!has(exact.tree,'data-finance-lines-unavailable'))
+  assert.deepEqual(elements(exact.tree,node=>Boolean(node.props?.['data-finance-line'])).map(node=>node.props['data-finance-line']),
+   [workflowId(72),workflowId(73),workflowId(74)])
   const empty=await render({original:rows([]),events:rows([]),admin_financial_payments:rows([]),admin_payment_reminders:rows([]),admin_financial_lines:rows([])})
   assert.ok(!has(empty.tree,'data-finance-catalogue-unavailable'))
   assert.ok(has(empty.tree,'data-original-invoices-empty'))

@@ -67,7 +67,6 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const ownShifts=(signal:AbortSignal)=>s.from('shifts').select('id,event_id,workplace_id,scheduled_start,scheduled_end,events(name),workplaces(name)')
     .eq('user_id',user.id).neq('status','cancelled').neq('response_status','declined').lte('scheduled_start',now).gte('scheduled_end',now).order('scheduled_start').abortSignal(signal)
   const currentWork=(signal:AbortSignal)=>s.rpc('upt_current_work_context').abortSignal(signal)
-  const emergencyQuery=s.from('event_emergency_information').select('*')
   // The Promotion module is personal Help, even for users who also have
   // a manager role. Fetch only events/workplaces from the signed own scope.
   const promotionContext=promotionHelp?await Promise.all([contextRead(ownShifts),contextRead(currentWork)]):null
@@ -79,11 +78,20 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     const eventIds=[...new Set([...own.map(row=>row.event_id),...ongoing.map(row=>row.event_id)])]
     if(!eventIds.length)return noShift()
     eventQuery.in('id',eventIds)
-    emergencyQuery.in('event_id',eventIds)
   }
 
   const eventRead=contextRead(signal=>eventQuery.abortSignal(signal)).then(result=>
     observeIncidentRows(result,event=>hasHelpId(event.id)&&typeof event.name==='string'))
+  const emergencyRead=dossier?{data:[],error:null}:eventRead.then(async currentEvents=>{
+    if(!currentEvents)return {data:null,error:true}
+    if(!currentEvents.length)return {data:[],error:null}
+    const liveIds=[...new Set(currentEvents.map(event=>event.id))]
+    // An explicitly selected live event only needs its own emergency
+    // details. Unrelated records cannot obscure that event's valid contact.
+    const selected=params.event&&liveIds.includes(params.event)?[params.event]:liveIds
+    return contextRead(signal=>s.from('event_emergency_information').select('*')
+      .in('event_id',selected).retry(false).abortSignal(signal))
+  })
   const incidentRead=(async()=>{
     if(!dossier){
       // Apply the live event and personal scopes before ordering/limiting.
@@ -107,7 +115,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     incidentRead,
     promotionContext?.[0]??contextRead(ownShifts),
     promotionContext?.[1]??contextRead(currentWork),
-    dossier?{data:[],error:null}:withRequestDeadline(4200,signal=>emergencyQuery.abortSignal(signal)).catch(error=>({data:null,error})),
+    emergencyRead,
   ])
 
   const knownShifts=observeIncidentRows({data:shifts,error:shiftError},shiftRow)

@@ -9,6 +9,7 @@ import {FinanceCsvDownload} from "@/components/administration/finance-csv-downlo
 import {confirmFinancialAttachment,inspectFinancialAttachmentDuplicate,type FinancialAttachmentDb} from '@/lib/administration/financial-attachment-confirmation'
 import {canUseAdminFinance,financeWorkspaceField,financeWorkspacePath,officeFinancePath,adminFinancePath} from "@/lib/administration/finance-workspace"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
+import {comparePostgresJsonTimestamps,postgresJsonTimestamp} from '@/lib/postgres-json-timestamp'
 import {invoiceLineFormText,parseInvoiceLineForm} from '@/lib/administration/invoice-line-form'
 import {confirmPaymentReminder,eligiblePaymentReminder,readNextPaymentReminder,overdueCustomerInvoice,paymentReminderDraft,reminderUnconfirmed,validReminderRecipient} from "@/lib/administration/payment-reminder-draft"
 import {BillingAddressFields} from "@/components/administration/billing-address-fields"
@@ -734,7 +735,12 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  const lines=balances&&documentScope.length?await listWithinDeadline((from,to)=>supabase.from('admin_financial_lines')
    .select('id,document_id,description,quantity,unit_price,vat_rate,unit_code,vat_category,vat_exemption_reason,created_at',{count:'exact'})
    .in('document_id',documentScope).order('id').range(from,to),row=>row?.id):[]
- const lineList=lines?.every(line=>documentIds.has(line.document_id)&&typeof line.created_at==='string')?lines.sort((a,b)=>a.created_at.localeCompare(b.created_at)):null
+ const numericLineValue=(value:unknown)=>typeof value==='number'?Number.isFinite(value):
+  typeof value==='string'&&/^-?\d+(?:\.\d+)?$/.test(value)&&Number.isFinite(Number(value))
+ const lineList=lines?.every(line=>documentIds.has(line.document_id)&&typeof line.description==='string'&&line.description.trim()&&
+  postgresJsonTimestamp(line.created_at)!==null&&[line.quantity,line.unit_price,line.vat_rate].every(numericLineValue)&&
+  Number(line.vat_rate)>=0&&Number(line.vat_rate)<=100)?
+  lines.sort((a,b)=>(comparePostgresJsonTimestamps(a.created_at,b.created_at)??0)||a.id.localeCompare(b.id)):null
  const lineCopy={
   nl:['Factuurregels konden niet volledig worden geladen.','Factuurregels opnieuw laden'],
   fr:['Impossible de charger toutes les lignes de facture.','Recharger les lignes de facture'],

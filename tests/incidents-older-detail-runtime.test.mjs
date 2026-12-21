@@ -125,6 +125,7 @@ function scenario({role='staff',locale='en',params={},officeHelp=false,promotion
    in(...args){filters.push(['in',...args]);return q},
    or(...args){filters.push(['or',...args]);return q},
    neq(...args){filters.push(['neq',...args]);return q},
+   retry(value){assert.equal(value,false);return q},
    limit(n){filters.push(['limit',n]);return q},order(...args){filters.push(['order',...args]);return q},lte(){return q},gte(){return q},
    abortSignal(value){signal=value;return q},
    then(resolve,reject){
@@ -433,4 +434,33 @@ test('Original incident administrators retain the confirmed queue when personal 
  const staff=await scenario({result:{shifts:reply([]),upt_current_work_context:unavailable}}).output
  assert.match(staff,/data-incident-read-retry="context"/)
  assert.doesNotMatch(staff,/Synthetic recent report|data-fixture-incident-control/)
+})
+
+test('Original incident emergency details use only the verified live event scope and recover independently of the queue',async()=>{
+ const confirmed={event_id:event,emergency_number:'112',first_aid_contact:null,security_contact:null,
+  assembly_point:null,procedure:null,updated_at:'2034-01-02T18:35:00.123456Z'}
+ const unrelated={...confirmed,event_id:otherEvent,updated_at:'2034-02-31T19:00:00Z'}
+ for(const locale of ['nl','en','fr','de'])for(const [role,officeHelp] of [['admin',false],['responsible_lead',false],['staff',true]]){
+  const view=(info,params={event},events=reply(members))=>scenario({role,locale,officeHelp,params,result:{events,event_emergency_information:info}})
+  const recovered=view(filters=>{
+   const ids=filters.find(([method,column])=>method==='in'&&column==='event_id')?.[2]
+   return reply(ids?.length===1&&ids[0]===event?[confirmed]:[confirmed,unrelated])
+  })
+  const html=await recovered.output
+  assert.match(html,new RegExp('data-fixture-emergency-event="'+event+'"'))
+  assert.match(html,/data-fixture-emergency-updated="2034-01-02T18:35:00.123456Z"/)
+  assert.match(html,/Synthetic recent report/)
+  assert.doesNotMatch(html,/data-incident-read-retry="emergency"/)
+  const interrupted=view(unavailable)
+  const lost=await interrupted.output
+  assert.match(lost,/data-incident-read-retry="emergency".*href=""/)
+  assert.doesNotMatch(lost,/data-fixture-emergency-event/)
+  assert.match(lost,/Synthetic recent report/)
+  const knownEmpty=await view(reply([])).output
+  assert.match(knownEmpty,/data-fixture-emergency-event/)
+  assert.doesNotMatch(knownEmpty,/data-fixture-emergency-updated|data-incident-read-retry="emergency"/)
+  const wait=view(()=>assert.fail('Unverified events cannot supply an emergency-information request'),{event},unavailable)
+  assert.match(await wait.output,/data-incident-read-retry="context"/)
+  assert.ok(!wait.reads.some(read=>read.table==='event_emergency_information'))
+ }
 })
