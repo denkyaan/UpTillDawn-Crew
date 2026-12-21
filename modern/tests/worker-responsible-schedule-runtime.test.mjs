@@ -109,3 +109,26 @@ test('Worker admin can review attendance without a personal assignment',t=>{
  assert.deepEqual(scopes(),[null])
  assert.match(String(all(x.screen(),el=>el.type==='p')[0].props.children),/No assigned events/)
 })
+
+for(const locale of Object.keys(locales))test('Worker supervisor switches to a still-assigned event after a roster change: '+locale,async t=>{
+ const x=fixture(t,locale,'responsible')
+ const select=()=>all(x.screen(),el=>el.type==='select')[0]
+ select().props.onChange({target:{value:selection[1]}})
+ assert.equal(select().props.value,selection[1])
+ const firstSnapshot=x.plan()
+ assert.ok(firstSnapshot)
+ const fixtureSignal=new AbortController().signal
+ await x.loads.get('responsible-shifts:'+selection[1])[1](fixtureSignal)
+ x.assignments.data=[{event_id:selection[0]}]
+ assert.equal(select().props.value,selection[0])
+ assert.deepEqual(all(x.screen(),el=>el.type==='option').map(el=>el.props.value),[selection[0]])
+ const recovery=x.plan()
+ assert.ok(recovery)
+ await x.loads.get('responsible-shifts:'+selection[0])[1](fixtureSignal)
+ assert.deepEqual(x.reads,[['shifts',selection[1],fixtureSignal],['shifts',selection[0],fixtureSignal]])
+ assert.deepEqual(all(x.screen(),el=>Object.hasOwn(el.props??{},'eventId')).map(el=>el.props.eventId),[selection[0],selection[0]])
+ x.assignments.data=[]
+ assert.equal(x.plan(),undefined)
+ assert.equal(select(),undefined)
+ assert.deepEqual(all(x.screen(),el=>Object.hasOwn(el.props??{},'eventId')),[])
+})

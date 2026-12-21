@@ -773,3 +773,50 @@ test('Operations keeps its own retry screen when event or workplace directories 
   assert.doesNotMatch(verified.html,/data-operations-read-retry=/)
  }
 })
+
+test('Original Operations distinguishes a lead’s assigned workplace from a personal shift in all four languages',async t=>{
+ const other=id(782),arrival={id:id(781),event_id:event,user_id:id(777),workplace_id:workplace,status:'pending',reviewer_kind:null}
+ const responses={shifts:acknowledged([]),workplaces:acknowledged([...ops.workplaces,{id:other,event_id:event,name:'Second workplace'}]),
+  'check_ins:pending':acknowledged([arrival]),'check_outs:pending':acknowledged([])}
+ for(const locale of ['nl','en','fr','de'])await t.test(locale,async()=>{
+  const ready=await render(responses,'responsible_lead',locale)
+  assert.equal(ready.operational.manager,true)
+  assert.equal(ready.operational.personalWork,false)
+  assert.deepEqual(ready.operational.shifts,[])
+  assert.deepEqual(ready.operational.workplaces,ops.workplaces)
+  assert.equal(ready.operational.activeSession,null)
+  assert.deepEqual(ready.operational.checkins,[arrival])
+  assert.equal(ready.handover.scopes[0].workplaceId,workplace)
+  assert.ok(!ready.reads.includes('upt_current_work_context'))
+  assert.ok(!ready.reads.includes('upt_work_session_time_summary'))
+  assert.doesNotMatch(ready.html,/data-operations-read-retry=/)
+  const stopped=await render({...responses,'responsible_assignments:event_id':{data:null,error:{message:'unavailable'}}},'responsible_lead',locale)
+  assert.equal(stopped.operational,null)
+  assert.match(stopped.html,/data-operations-read-retry="scope"/)
+  assert.ok(!stopped.reads.includes('check_ins:pending'))
+  assert.ok(!stopped.reads.includes('upt_shift_handovers'))
+  await assert.rejects(render({...responses,'responsible_assignments:event_id':acknowledged([])},'responsible_lead',locale),/REDIRECT:\/events/)
+ })
+})
+
+test('Original operations keeps the exact current session when its home shift has elapsed and a successor shift is approaching',async t=>{
+ const current={id:id(791),event_id:event,user_id:actor,shift_id:shift,started_at:'2034-01-03T19:00:00Z',ended_at:null}
+ const home={id:shift,event_id:event,user_id:actor,workplace_id:workplace}
+ const next={id:id(792),event_id:event,user_id:actor,workplace_id:id(793),status:'scheduled'}
+ const destination={id:next.workplace_id,event_id:event,name:'Next workplace'}
+ const context={session_id:current.id,event_id:event,workplace_id:workplace}
+ const input={work_sessions:acknowledged(current),shifts:acknowledged([next]),workplaces:acknowledged([...ops.workplaces,destination]),
+  'shifts:exact':acknowledged(home),upt_current_work_context:acknowledged([context]),upt_work_session_time_summary:acknowledged([])}
+ for(const locale of ['nl','en','fr','de'])await t.test(locale,async()=>{
+  const view=await render(input,'staff',locale)
+  assert.deepEqual(view.operational.shifts,[next])
+  assert.deepEqual(view.operational.activeSession,current)
+  assert.equal(view.operational.activeWorkplaceId,workplace)
+  assert.deepEqual(view.operational.workplaces.map(row=>row.id),[workplace,next.workplace_id])
+  assert.ok(view.scopes.some(([table,column,value])=>table==='shifts'&&column==='id'&&value===current.shift_id))
+  assert.doesNotMatch(view.html,/data-operations-read-retry=/)
+  const failed=await render({...input,'shifts:exact':{data:home,error:{message:'temporarily unavailable'}}},'staff',locale)
+  assert.match(failed.html,/data-operations-read-retry="driver-shift"/)
+  assert.equal(failed.operational,null)
+ })
+})
