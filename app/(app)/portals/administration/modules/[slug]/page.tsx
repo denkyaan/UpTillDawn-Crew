@@ -398,7 +398,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const invoiceSummaryRead=slug==="invoices"?await withRequestDeadline(3600,signal=>{let query=supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date,document_number,currency,issue_date",{count:"exact"}).in("kind",["sales_invoice","purchase_invoice"])
   if(invoiceKindFilter)query=query.eq("kind",invoiceKindFilter)
   if(invoiceStatusFilter)query=query.eq("status",invoiceStatusFilter)
-  if(invoiceNumberFilter)query=query.ilike("document_number",`%${invoiceNumberFilter.replace(/[%,_\\]/g,"")}%`)
+  if(invoiceNumberFilter)query=query.ilike("document_number",`%${invoiceNumberFilter.replace(/[\\%_]/g,"\\$&")}%`)
   if(invoiceFromFilter)query=query.gte("issue_date",invoiceFromFilter)
   if(invoiceToFilter)query=query.lte("issue_date",invoiceToFilter)
   if(invoiceOverdueFilter)query=query.lt("due_date",invoiceToday).in("status",["approved","issued"])

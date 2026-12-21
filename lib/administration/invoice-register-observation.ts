@@ -3,7 +3,7 @@ export function confirmInvoiceRegisterPage<T>(
  observation:{data:T[]|null;count:number|null;error:unknown}|null,
  offset:number,pageSize:number,
 ):{data:T[];count:number}|null{
- if(!observation||observation.error||!Array.isArray(observation.data))return null
+ if(observation?.error!==null||!Array.isArray(observation.data))return null
  const {data,count}=observation
  if(typeof count!=='number'||!Number.isSafeInteger(count)||count<0||
   data.length!==Math.min(pageSize,Math.max(0,count-offset)))return null

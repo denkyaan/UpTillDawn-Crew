@@ -14,9 +14,9 @@ const bundle=(await build({
    "const manage=query.has('approvals'),approveMode=query.get('approvals');const checkout={...exactStop,id:'request',user_id:'other-staff',workplace_id:'bar'};"+
    "const stopRows=manage?(approveMode==='empty'||approveMode==='limited'?[]:[checkout]):query.get('stop')==='exact'?[oldStop,exactStop]:query.get('stop')==='other'?[{...oldStop,shift_id:'other-bar'},{...exactStop,event_id:'other'}]:[];"+
    "const alerts=manage?[{id:'alert',event_id:'event',kind:'missing-checkout',user_id:'other-staff',workplace_id:'bar',shift_id:'start',planned_end:'2026-12-05T05:30:00Z',observed_minutes:5}]:[];"+
-   "const rows=[shift('start','event','bar'),shift('other-bar','event','bar'),shift('merch','event','merch'),shift('other-merch','event','merch'),shift('outside','other','outside')];"+
+   "const rows=[shift('start','event','bar'),shift('other-bar','event','bar'),shift('merch','event','merch'),shift('other-merch','event','merch'),shift('outside','other','outside')];if(query.has('boundary')){rows[2].scheduled_start='2026-12-05T05:30:01Z';rows[2].scheduled_end='2026-12-05T05:30:03Z';rows[3].status='cancelled'}"+
    "function Fixture(){const [post,setPost]=useState(query.get('unknown')?null:'bar');useEffect(()=>{window.confirmPost=setPost},[]);"+
-   "return <Operations userId='staff' manager={manage} personalWork={!manage} isAdmin={manage} summaryAsOf={0} pendingApprovalsUnavailable={approveMode==='unavailable'} pendingApprovalsHaveMore={approveMode?.startsWith('limited')?{in:false,out:true}:undefined} focusKind={manage?'no-match':null} "+
+   "return <Operations userId='staff' manager={manage} personalWork={!manage} isAdmin={manage} summaryAsOf={Date.now()} pendingApprovalsUnavailable={approveMode==='unavailable'} pendingApprovalsHaveMore={approveMode?.startsWith('limited')?{in:false,out:true}:undefined} focusKind={manage?'no-match':null} "+
    "activeBreak={null} checkins={[]} checkouts={stopRows} shifts={rows} workplaces={posts} events={[{id:'event',name:'Fixture event'},{id:'other',name:'Outside event'}]} "+
    "liveSessions={[]} liveBreaks={[]} crewDirectory={[]} timeReviews={[]} operationalAlerts={alerts} activeWorkplaceId={post} "+
    "activeSession={{id:'work',started_at:'2026-12-05T05:10:00Z',event_id:'event',shift_id:'start'}} summary={null}/>};"+
@@ -48,6 +48,8 @@ try{
   const page=await browser.newPage({locale,isMobile:mobile,hasTouch:mobile,viewport:{width:mobile?390:1280,height:844}})
   try{
    await page.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort())
+   await page.clock.install({time:new Date('2026-12-05T05:29:59Z')})
+   await page.clock.pauseAt(new Date('2026-12-05T05:30:00Z'))
    const transition=page.getByRole('button',{name:'NIEUWE WERKPLEK — OVERGANG BEVESTIGEN',exact:true})
    const move=async(post)=>{
     await transition.waitFor()
@@ -66,6 +68,15 @@ try{
     ['staff','transition',{session_id:'work',workplace_id:'merch'}],
     ['staff','transition',{session_id:'work',workplace_id:'bar'}],
    ])
+   await page.goto(base+'/?locale='+locale+'&boundary=1')
+   await page.getByText('WERK ACTIEF',{exact:true}).waitFor()
+   assert.equal(await transition.count(),0,'a future shift is visible but cannot be entered')
+   await page.clock.fastForward(1250)
+   await transition.waitFor()
+   assert.equal(await transition.count(),1)
+   await page.clock.fastForward(2_000)
+   await transition.waitFor({state:'detached'})
+   assert.deepEqual(await page.evaluate(()=>window.fixtureWrites),[])
    await page.goto(base+'/?locale='+locale+'&unknown=1')
    await page.getByText('WERK ACTIEF',{exact:true}).waitFor()
    assert.equal(await transition.count(),0)
@@ -79,6 +90,7 @@ try{
    await page.goto(base+'/?locale='+locale+'&stop=other')
    await page.getByRole('link',{name:'STOPUREN AANVRAGEN'}).waitFor()
    assert.equal(await page.getByText('Stopuren aangevraagd',{exact:true}).count(),0)
+   await page.clock.resume()
    await page.goto(base+'/?locale='+locale+'&approvals=unavailable')
    await page.waitForFunction(()=>window.scrollTargets.includes('operations-alerts'))
    assert.equal(await page.locator('a[href="#operations-approval-request"]').count(),0)

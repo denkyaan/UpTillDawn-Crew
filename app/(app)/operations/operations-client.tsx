@@ -43,6 +43,9 @@ const attendanceCopy={
 type AttendanceFeedback=Exclude<keyof typeof attendanceCopy.nl,'check'>
 type AttendanceRequest=Pick<Tables<'check_ins'>,'id'|'user_id'|'event_id'|'shift_id'|'requested_at'>&{kind:'in'|'out';workplace_id:string|null}
 
+function workplaceTransitionActive(shift:Pick<Tables<'shifts'>,'status'|'scheduled_start'|'scheduled_end'>,now:number){
+ return shift.status!=='cancelled'&&Date.parse(shift.scheduled_start)<=now&&now<Date.parse(shift.scheduled_end)
+}
 type Summary=Database['public']['Functions']['upt_work_session_time_summary']['Returns'][number]
 type CrewMember={id:string;full_name:string|null;phone_number:string|null;profile_photo_url:string|null}
 type OperationalAlert=Database['public']['Functions']['upt_operational_alerts']['Returns'][number]
@@ -155,10 +158,28 @@ export default function OperationsClient(p:Props){
    p.checkouts.find(row=>sameWork(row)&&row.work_session_id===null&&
     (row.shift_id===null||row.shift_id===activeWork.shift_id))
  })():null
+ const [transitionNow,setTransitionNow]=useState(p.summaryAsOf)
+ useEffect(()=>{
+  if(!activeWork||!p.activeWorkplaceId)return
+  let timer:number|undefined
+  const update=()=>{
+   const now=Date.now()
+   setTransitionNow(now)
+   const next=p.shifts.reduce((edge,shift)=>{
+    if(shift.event_id!==activeWork.event_id||shift.workplace_id===p.activeWorkplaceId||shift.status==='cancelled')return edge
+    for(const boundary of [Date.parse(shift.scheduled_start),Date.parse(shift.scheduled_end)])
+     if(boundary>now&&boundary<edge)edge=boundary
+    return edge
+   },Infinity)
+   if(Number.isFinite(next))timer=window.setTimeout(update,Math.min(next-now,2_147_483_647))
+  }
+  update()
+  return()=>{if(timer!==undefined)window.clearTimeout(timer)}
+ },[activeWork,p.activeWorkplaceId,p.shifts])
  const transitionTargets=new Map<string,string>()
  if(activeWork&&p.activeWorkplaceId){
   for(const shift of p.shifts){
-   if(shift.event_id===activeWork.event_id&&shift.workplace_id!==p.activeWorkplaceId&&!transitionTargets.has(shift.workplace_id))
+   if(shift.event_id===activeWork.event_id&&shift.workplace_id!==p.activeWorkplaceId&&workplaceTransitionActive(shift,transitionNow)&&!transitionTargets.has(shift.workplace_id))
     transitionTargets.set(shift.workplace_id,shift.id)
   }
  }
@@ -191,7 +212,7 @@ export default function OperationsClient(p:Props){
  {checkin?.status==='pending'&&<p className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm">Wacht op goedkeuring door {checkin.reviewer_kind==='admin'?'admin':'de verantwoordelijke'}.</p>}
  {!p.activeSession&&(!checkin||checkin.status==='rejected')&&<Link className="block w-full rounded-xl bg-violet-600 p-4 text-center font-bold text-white" href="/qr">STARTUREN AANVRAGEN</Link>}
  {checkin?.status==='approved'&&!p.activeSession&&<p className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">Goedgekeurd. De werkregistratie wordt automatisch gestart.</p>}
- {transitionTargets.get(shift.workplace_id)===shift.id&&<button disabled={busy} className="w-full rounded-xl border p-4" onClick={()=>run(()=>work('transition',{session_id:p.activeSession!.id,workplace_id:shift.workplace_id}))}>NIEUWE WERKPLEK — OVERGANG BEVESTIGEN</button>}
+ {transitionTargets.get(shift.workplace_id)===shift.id&&<button disabled={busy} className="w-full rounded-xl border p-4" onClick={()=>{const now=Date.now();if(!workplaceTransitionActive(shift,now)){setTransitionNow(now);return}void run(()=>work('transition',{session_id:p.activeSession!.id,workplace_id:shift.workplace_id}))}}>NIEUWE WERKPLEK — OVERGANG BEVESTIGEN</button>}
  </article>})}</section>}
  {p.manager&&sortedAlerts.length>0&&<section id="operations-alerts" data-operations-alerts className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4" role="alert">
   <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-xl font-bold">Operationele waarschuwingen</h2><p className="text-sm text-muted-foreground">Live bezetting · start/stop-controle · pauzecontrole · no-show vanaf {noShowGraceMinutes()} min</p></div><span className="rounded-full border px-3 py-1 text-xs font-bold">{sortedAlerts.length} OPEN</span></div>

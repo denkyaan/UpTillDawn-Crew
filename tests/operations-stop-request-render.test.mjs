@@ -84,8 +84,8 @@ test('No active work session cannot display either stop action or requested stop
 
 test('Original Operations offers only real destination workplaces and allows returning to the starting workplace',()=>{
  const first=id(20),next=id(21),outside=id(22)
- const row=(id,event_id,workplace_id)=>({id,event_id,workplace_id,scheduled_start:'2026-12-05T05:10:00Z',scheduled_end:'2026-12-05T06:10:00Z'})
- const options={shifts:[row(shift,event,first),row(id(30),event,first),row(id(31),event,next),row(id(32),otherEvent,outside)],
+ const row=(id,event_id,workplace_id)=>({id,event_id,workplace_id,status:'active',scheduled_start:'2026-12-05T05:10:00Z',scheduled_end:'2026-12-05T06:10:00Z'})
+ const options={summaryAsOf:Date.parse('2026-12-05T05:40:00Z'),shifts:[row(shift,event,first),row(id(30),event,first),row(id(31),event,next),row(id(32),otherEvent,outside)],
   events:[{id:event,name:'Fixture event'},{id:otherEvent,name:'Fixture other event'}],
   workplaces:[{id:first,name:'Fixture origin'},{id:next,name:'Fixture destination'},{id:outside,name:'Fixture outside'}],
  }
@@ -165,4 +165,75 @@ test('An unavailable approvals list does not tell managers to request a second c
  assert.match(confirmed,new RegExp('href="#operations-approval-'+request.id+'"'))
  assert.match(confirmed,new RegExp('id="operations-approval-'+request.id+'"'))
  assert.doesNotMatch(confirmed,/zonder stopaanvraag/)
+})
+
+
+test('Upcoming, expired, cancelled or malformed shifts do not offer a transition while work is active',()=>{
+ const first=id(57),next=id(58),start='2026-12-05T05:40:00Z',end='2026-12-05T06:40:00Z'
+ const destination={id:id(59),event_id:event,workplace_id:next,status:'active',scheduled_start:start,scheduled_end:end}
+ const base={activeWorkplaceId:first,events:[{id:event,name:'Fixture event'}],workplaces:[{id:next,name:'Fixture destination'}]}
+ for(const [at,row,visible] of [
+  ['2026-12-05T05:39:59.999Z',destination,false],[start,destination,true],
+  ['2026-12-05T06:39:59.999Z',destination,true],[end,destination,false],
+  [start,{...destination,status:'cancelled'},false],[start,{...destination,scheduled_end:'invalid'},false],
+ ]){
+  const html=render([],{...base,summaryAsOf:Date.parse(at),shifts:[row]})
+  assert.equal(html.includes('OVERGANG BEVESTIGEN'),visible,at+' '+row.status+' '+row.scheduled_end)
+  assert.match(html,/data-action="break-start"/)
+  assert.match(html,/STOPUREN AANVRAGEN/)
+ }
+})
+
+test('Live crew distinguishes confirmed work, confirmed break and unknown break status',()=>{
+ const workplace=id(60), member={id:actor,full_name:'Fictieve medewerker',phone_number:'+32000000'}
+ const record={session_id:session,user_id:actor,event_id:event,workplace_name:'Fictieve toog',started_at:activeSession.started_at}
+ const pause={id:id(61),user_id:actor,work_session_id:session,ended_at:null}
+ const base={personalWork:false,manager:true,crewDirectory:[member],liveSessions:[record],workplaces:[{id:workplace,name:'Fictieve toog'}]}
+ for(const [breaks,status] of [[null,null],[[],'work'],[[{...pause,work_session_id:otherSession}],'work'],
+  [[{...pause,ended_at:'2026-12-05T05:30:00Z'}],'work'],[[pause],'break']]){
+  const html=render([],{...base,liveBreaks:breaks})
+  assert.match(html,/Fictieve medewerker/)
+  assert.match(html,/href="tel:\+32000000"/)
+  if(status)assert.match(html,new RegExp('data-live-activity="'+status+'"'))
+  else assert.doesNotMatch(html,/data-live-activity=/)
+ }
+ const hidden=render([],{...base,liveSessions:null})
+ assert.doesNotMatch(hidden,/data-operations-live-crew/)
+ assert.match(render([],{...base,liveSessions:[]}),/data-live-empty/)
+})
+
+test('Personal work summarizes confirmed minutes and only warns during a low-balance break',()=>{
+ const summary={gross_seconds:3600,break_seconds:900,break_balance_seconds:300}
+ const pause={id:id(62),work_session_id:session,started_at:'2026-12-05T05:30:00Z'}
+ for(const [activeBreak,break_balance_seconds,notice] of [[null,300,false],[pause,301,false],[pause,300,true],[pause,0,true]]){
+  const html=render([],{summary:{...summary,break_balance_seconds},activeBreak})
+  assert.match(html,/00:45:00/)
+  assert.match(html,/00:15:00/)
+  assert.equal(html.includes('Pauzetegoed bijna of volledig opgebruikt.'),notice)
+  assert.match(html,new RegExp('data-action="break-'+(activeBreak?'stop':'start')+'"'))
+ }
+})
+
+test('A manager sees relevant, identifiable requests before other reviews and keeps route-local alert links',()=>{
+ const post=id(63), mine={...pending,id:id(64),workplace_id:post,remote:true,early_reason:'Korte voorbereiding'}
+ const remote={...mine,id:id(65),user_id:otherActor,reviewer_kind:'admin'}
+ const general={...mine,id:id(66),user_id:otherActor,workplace_id:id(67),notes:null,remote:false}
+ const relevant={...mine,id:id(68),user_id:otherActor,reviewer_kind:'responsible'}
+ const crewDirectory=[{id:otherActor,full_name:'Fictieve collega'}]
+ const operationalAlerts=[
+  {id:id(69),kind:'inventory-low',event_id:event,workplace_id:post,user_id:null},
+  {id:id(70),kind:'briefing-unread',event_id:event,workplace_id:post,user_id:otherActor},
+ ]
+ const options={checkins:[general,mine,remote,relevant],personalWork:false,manager:true,focusWorkplaceId:post,crewDirectory,operationalAlerts}
+ const responsible=render([],options)
+ assert.match(responsible,/Fictieve collega/)
+ assert.match(responsible,/Reden vroegstart: Korte voorbereiding/)
+ assert.match(responsible,/REMOT(E)/)
+ assert.ok(responsible.indexOf('operations-approval-'+relevant.id)<responsible.indexOf('operations-approval-'+general.id))
+ assert.doesNotMatch(responsible,new RegExp('operations-approval-('+mine.id+'|'+remote.id+')'))
+ assert.match(responsible,/href="\/inventory\?event=[^"]+focus=inventory-low/)
+ const administration=render([],{...options,isAdmin:true,workspace:'administration',timeReviews:[]})
+ assert.match(administration,new RegExp('operations-approval-'+remote.id))
+ assert.match(administration,/href="\/portals\/administration\/modules\/briefings\?event=[^"]+focus=briefing-unread/)
+ assert.match(administration,/Geen vroegstarts te controleren/)
 })

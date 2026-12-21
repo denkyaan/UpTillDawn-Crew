@@ -33,12 +33,12 @@ function post(id,fields={},opts={}){
    "X-UpTillDawn-Action-Hint":id},body,signal:opts.signal
  })
 }
-function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead,driverCleanup,taskWrite,taskRead,taskCreate,taskRecipients=[],billingRead,briefingWrite,workAttachmentRead,workAttachmentUpload,workAttachmentLink}={}){
+function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead,driverCleanup,taskWrite,taskRead,taskCreate,taskRecipients=[],billingRead,briefingWrite,briefingManager,briefingFeature,briefingRecipient,workAttachmentRead,workAttachmentUpload,workAttachmentLink}={}){
  const calls=[]
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
  const query=table=>{
-  let changedBriefing,financeLineId,briefingId,attachmentCount,billingSignal,billingRetries,memberUserId
+  let changedBriefing,financeLineId,briefingId,attachmentCount,billingSignal,billingRetries,memberUserId,memberRead
   const q={
    select:(fields,options)=>{attachmentCount=table==="work_attachments"&&fields==="id"&&options?.head===true&&options?.count==="exact";return q},eq:(key,value)=>{if(table==="task_assignments")calls.push(["eq",key,value]);if(table==="admin_financial_lines"&&key==="id")financeLineId=value;if(table==="event_members"&&key==="user_id")memberUserId=value;return q},in:()=>q,is:()=>q,not:()=>q,
    lte:()=>q,neq:()=>q,order:()=>q,limit:()=>q,
@@ -50,7 +50,12 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
     return {data:{id:briefingId??subject,event_id:event,workplace_id:null,status:"draft"},error:null}
    },
    retry:value=>{billingRetries=value;return q},abortSignal:signal=>{billingSignal=signal;return q},
-   maybeSingle:async()=>{
+   maybeSingle:()=>{
+    if(table==="event_members"&&memberUserId){
+     memberRead=memberUserId===actorId?briefingManager:briefingRecipient
+     if(memberRead)return q
+    }
+    return (async()=>{
     if(table==="shifts")return {data:driverShift,error:null}
     if(table==="event_members"&&memberUserId)return {data:{user_id:memberUserId},error:null}
     if(changedBriefing)return briefingWrite?briefingWrite("update",billingSignal,{id:subject,...changedBriefing}):{data:{id:subject,...changedBriefing},error:null}
@@ -63,8 +68,12 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
     }
     if(table==="driver_task_details"){calls.push(["read",table]);return driverDetailsRead?.()??{data:null,error:null}}
     return {data:table==="admin_roster_proposals"&&roster?roster:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}
+    })()
    },
-   then:(resolve,reject)=>Promise.resolve().then(()=>attachmentCount?(workAttachmentRead?.(billingSignal)??{count:0,error:null}):table==="work_attachments"&&workAttachmentLink?workAttachmentLink(billingSignal):{data:taskRecipients.length&&["event_members","event_availability"].includes(table)?taskRecipients.map(user_id=>({user_id})):table==="admin_billing_profile"&&billingRead?[{singleton:true}]:[{id:financeLineId??subject}],error:null}).then(resolve,reject)
+   then:(resolve,reject)=>Promise.resolve().then(()=>{
+    if(memberRead){assert.equal(billingRetries,false);assert.ok(billingSignal instanceof AbortSignal);return memberRead()}
+    return attachmentCount?(workAttachmentRead?.(billingSignal)??{count:0,error:null}):table==="work_attachments"&&workAttachmentLink?workAttachmentLink(billingSignal):{data:taskRecipients.length&&["event_members","event_availability"].includes(table)?taskRecipients.map(user_id=>({user_id})):table==="admin_billing_profile"&&billingRead?[{singleton:true}]:[{id:financeLineId??subject}],error:null}
+   }).then(resolve,reject)
   }
   return q
  }
@@ -78,6 +87,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    }}
    return (async()=>{
    if(name==="upt_current_session_context")return {data:[user],error:null}
+   if(name==="upt_feature_allowed"&&briefingFeature)return briefingFeature(args)
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_my_portal_assignments")return {data:assignments,error:null}
    if(name==="upt_assign_task"&&taskWrite)return taskWrite(args)
@@ -966,5 +976,56 @@ test('office roster editing distinguishes a temporarily unreadable assignment li
    ['upt_is_admin','upt_my_portal_assignments']:['upt_is_admin'])
   assert.deepEqual(f.calls.filter(([,name])=>name==='upt_admin_roster_target'),
    status===200?[['rpc','upt_admin_roster_target',{p_id:subject,p_shift:event}]]:[])
+ }
+})
+
+test('Worker briefing and personal instruction keep interrupted source reads retryable and write only the confirmed scope',async()=>{
+ const manager={data:{event_id:event},error:null}
+ const available={data:true,error:null}
+ const recipient={data:{user_id:subject},error:null}
+ const outage={data:null,error:{code:'57014'}}
+ for(const name of ['createBriefing','createPersonalInstruction']){
+  const id=finalCrewActionIds.find(key=>key.endsWith('#'+name))
+  const personal=name==='createPersonalInstruction'
+  const fields={event_id:event,title:'Fixture crew handover',body:'Wait at the designated meeting point.',
+   ...(personal?{user_id:subject}:{})}
+  for(const [source,reply,status] of [
+   ['manager',outage,503],['manager',new Error('fixture response disconnected'),503],
+   ['manager',{data:null,error:null},422],['manager',{data:{event_id:subject},error:null},503],
+   ['feature',outage,503],['feature',new Error('fixture response disconnected'),503],
+   ['feature',{data:false,error:null},422],['feature',{data:null,error:null},503],
+   ...(personal?[
+    ['recipient',outage,503],['recipient',new Error('fixture response disconnected'),503],
+    ['recipient',{data:null,error:null},422],
+   ]:[]),
+   ['none',null,200],
+  ]){
+   const read=(kind,ready)=>()=>{
+    const result=source===kind?reply:ready
+    if(result instanceof Error)throw result
+    return result
+   }
+   const f=fixture({role:'responsible_lead',admin:false,briefingManager:read('manager',manager),
+    briefingFeature:read('feature',available),briefingRecipient:read('recipient',recipient)})
+   const response=await finalCrewActionResponse(post(id,fields),f.db,id)
+   const result=await response.json()
+   assert.equal(response.status,status,JSON.stringify({name,source,reply,result}))
+   if(status!==200){
+    assert.equal(result.refresh,undefined)
+    assert.equal(f.calls.some(call=>['insert','update','delete','upload'].includes(call[0])),false)
+   }else{
+    assert.equal(result.refresh,true)
+    const [[,table,values]]=f.calls.filter(call=>call[0]==='insert')
+    assert.equal(table,personal?'personal_instructions':'briefings')
+    assert.deepEqual(values,{
+     id:values.id,event_id:event,workplace_id:null,title:fields.title,body:fields.body,created_by:actorId,
+     ...(personal?{user_id:subject}:{})
+    })
+   }
+   const grants=f.calls.filter(call=>call[0]==='rpc'&&call[1]==='upt_feature_allowed')
+   assert.deepEqual(grants,source==='manager'?[]:[['rpc','upt_feature_allowed',{
+    p_feature:'briefings',p_event:event,p_workplace:undefined,
+   }]])
+  }
  }
 })

@@ -12,7 +12,7 @@ const shared=new URL('app/(app)/portals/administration/modules/[slug]/page.tsx',
 const officeDocs=new URL('app/(app)/portals/administration/modules/documents/page.tsx',root).href
 const officeInventory=new URL('app/(app)/portals/administration/modules/inventory/page.tsx',root).href
 const officeAutomations=new URL('app/(app)/portals/administration/modules/automations/page.tsx',root).href
-const officeEventModules=Object.fromEntries(['marketing','permits','ticketing','events'].map(name=>['office-'+name,new URL('app/(app)/portals/administration/modules/'+name+'/page.tsx',root).href]))
+const officeEventModules=Object.fromEntries(['marketing','permits','ticketing','events','invoices','banking','logistics','sponsors','reports'].map(name=>['office-'+name,new URL('app/(app)/portals/administration/modules/'+name+'/page.tsx',root).href]))
 const choiceRetry=new URL('components/administration/event-choice-read-failure.tsx',root).href
 const observed=new Set([shared,officeDocs,officeInventory,officeAutomations,choiceRetry,...Object.values(wrappers),...Object.values(officeEventModules)])
 const state='globalThis[Symbol.for("upt.admin.module.entry.fixture")]'
@@ -127,6 +127,7 @@ async function render(name,locale='en',params={},overrides={}){
    in(...args){filters.push(['in',...args]);return q},
    ilike(...args){filters.push(['ilike',...args]);return q},
    gte(...args){filters.push(['gte',...args]);return q},
+   lt(...args){filters.push(['lt',...args]);return q},
    lte(...args){filters.push(['lte',...args]);return q},
    order(...args){filters.push(['order',...args]);return q},
    range(...args){filters.push(['range',...args]);return q},
@@ -554,5 +555,139 @@ test('Administration event drafts preserve ordinary pending edits without trusti
   assert.match(readUnavailable.html,/href=""/)
   assert.match(readUnavailable.html,/name="event_id"/)
   assert.doesNotMatch(readUnavailable.html,/Fixture other event/)
+ }
+})
+
+test('invoice register treats ordinary invoice separators as literal and keeps selected filters through paging',async()=>{
+ const options={invoiceKind:'sales_invoice',invoiceStatus:'issued',invoiceNumber:'  FIX_2040  ',invoiceFrom:'2020-01-01',
+  invoiceTo:'2030-01-31',invoiceOverdue:'1',invoiceSort:'issued_desc',invoicePage:'2'}
+ const records=Array.from({length:50},(_,i)=>({...standard.admin_financial_documents.data[0],id:id(4100+i),kind:'sales_invoice',
+  status:'issued',document_number:'FIX_2040-'+i,issue_date:'2022-01-03',due_date:'2022-02-01'}))
+ const localized={nl:'Geen facturen gevonden.',fr:'Aucune facture.',en:'No invoices found.',de:'Keine Rechnungen gefunden.'}
+ for(const name of ['invoices','office-invoices'])for(const [locale,empty] of Object.entries(localized)){
+  const source={admin_financial_documents:filters=>filters.some(([method,column,value])=>
+   method==='ilike'&&column==='document_number'&&value==='%FIX\\_2040%')?ack(records,123):ack([],0)}
+  const {html,reads}=await render(name,locale,options,source)
+  assert.match(html,/FIX_2040-49/)
+  const register=reads.find(read=>read.key==='admin_financial_documents')
+  for(const entry of [['eq','kind','sales_invoice'],['eq','status','issued'],['ilike','document_number','%FIX\\_2040%'],
+   ['gte','issue_date','2020-01-01'],['lte','issue_date','2030-01-31'],['in','status',['approved','issued']],
+   ['order','issue_date',{ascending:false,nullsFirst:false}],['order','id',{ascending:true}],['range',50,99]]){
+   assert.ok(register.filters.some(filter=>JSON.stringify(filter)===JSON.stringify(entry)),JSON.stringify(entry))
+  }
+  assert.match(register.filters.find(([method,field])=>method==='lt'&&field==='due_date')[2],/^\d{4}-\d{2}-\d{2}$/)
+  const base=name==='invoices'?'/admin/management/invoices':'/portals/administration/modules/invoices'
+  assert.ok(html.includes('href="'+base+'/'+records[0].id+'"'))
+  for(const target of [1,3]){
+   assert.ok(html.includes('href="'+base+'?invoiceKind=sales_invoice&amp;invoiceStatus=issued&amp;invoiceNumber=FIX_2040&amp;invoiceFrom=2020-01-01&amp;invoiceTo=2030-01-31&amp;invoiceOverdue=1&amp;invoiceSort=issued_desc&amp;invoicePage='+target+'"'))
+  }
+  const rejected=await render(name,locale,options,{admin_financial_documents:{data:[],count:0}})
+  assert.match(rejected.html,/data-invoice-register-unavailable/)
+  assert.match(rejected.html,/invoicePage=2/)
+  assert.ok(!rejected.html.includes(empty))
+  const confirmedEmpty=await render(name,locale,options,{admin_financial_documents:ack([],0)})
+  assert.ok(confirmedEmpty.html.includes(empty))
+  assert.doesNotMatch(confirmedEmpty.html,/data-invoice-register-unavailable/)
+ }
+})
+
+test('finance register sorting and group totals reflect the real visible invoice page',async()=>{
+ const purchase=standard.admin_financial_documents.data[0]
+ const data=[{...purchase,document_number:null,issue_date:null,due_date:null,currency:null,gross_amount:'12.50'},
+  {...purchase,id:id(4301),status:'review',gross_amount:'1.40'},
+  {...purchase,id:id(4302),status:'paid',kind:'sales_invoice',currency:'USD',gross_amount:'20.00'},
+  {...purchase,id:id(4303),status:'void',kind:'sales_invoice',currency:'USD',gross_amount:'2.00'}]
+ for(const name of ['invoices','office-invoices']){
+  for(const [sort,column,ascending] of [
+   ['due_asc','due_date',true],['due_desc','due_date',false],['issued_desc','issue_date',false],
+   ['amount_desc','gross_amount',false],['amount_asc','gross_amount',true],
+   ['unexpected','due_date',true],
+  ]){
+   const {html,reads}=await render(name,'en',{invoiceSort:sort,invoicePage:'not-a-page'},{admin_financial_documents:ack(data)})
+   assert.match(html,/Visible total \(EUR\): 13\.90/)
+   assert.match(html,/Visible total \(USD\): 22\.00/)
+   for(const label of ['Draft invoices','Pending review','Paid invoices','Cancelled invoices','Without invoice number','Without invoice date']){
+    assert.ok(html.includes(label+': 1'),label)
+   }
+   for(const currency of ['EUR','USD'])assert.match(html,new RegExp(currency))
+   const register=reads.find(read=>read.key==='admin_financial_documents')
+   assert.deepEqual(register.filters.filter(([method])=>method==='order'),[
+    ['order',column,{ascending,nullsFirst:false}],['order','id',{ascending:true}],
+   ])
+   assert.deepEqual(register.filters.find(([method])=>method==='range'),['range',0,49])
+  }
+ }
+})
+
+test('banking samples remain independent and never substitute zero for an unavailable payment or reminder list',async()=>{
+ const payments=Array.from({length:11},(_,i)=>({id:id(4400+i),amount:'104.75',paid_on:'2030-01-03'}))
+ const reminders=Array.from({length:11},(_,i)=>({id:id(4450+i),status:'approved',subject:'Fixture reminder '+i,recipient_email:'fixture@example.invalid'}))
+ for(const name of ['banking','office-banking'])for(const locale of ['nl','en','fr','de']){
+  const shown=async(p,r)=>render(name,locale,{},{
+   admin_financial_payments:p,admin_payment_reminders:r,
+  })
+  const populated=await shown(ack(payments),ack(reminders))
+  assert.match(populated.html,/data-payment-summary-count="payments"[^>]*>11</)
+  assert.match(populated.html,/data-payment-summary-count="reminders"[^>]*>11</)
+  assert.match(populated.html,/Fixture reminder 9/)
+  assert.doesNotMatch(populated.html,/Fixture reminder 10|data-qa-control="work-queue-summary-retry"/)
+  const missing=await shown(failed,ack(reminders))
+  assert.match(missing.html,/data-qa-control="work-queue-summary-retry"/)
+  assert.match(missing.html,/data-payment-summary-count="payments"[^>]*>—</)
+  assert.match(missing.html,/Fixture reminder 9/)
+  const missingReminders=await shown(ack(payments),{data:[]})
+  assert.match(missingReminders.html,/data-qa-control="work-queue-summary-retry"/)
+  assert.match(missingReminders.html,/data-payment-summary-count="reminders"[^>]*>—</)
+  assert.match(missingReminders.html,/104[.,]75/)
+  const empty=await shown(ack([]),ack([]))
+  assert.match(empty.html,/data-payment-summary-count="reminders"[^>]*>0</)
+  assert.doesNotMatch(empty.html,/data-qa-control="work-queue-summary-retry"/)
+  assert.match(empty.html,name==='banking'?/href="\/admin\/management\/finance"/:/href="\/portals\/administration\/finance"/)
+ }
+})
+
+test('same-portal logistics and reporting distinguish confirmed zero and available samples from outages',async()=>{
+ for(const item of [
+  {slug:'logistics',key:'inventory_movements',row:{id:id(4500)},empty:'No inventory movements found.',loaded:'1 recent movements available'},
+  {slug:'reports',key:'timesheets',row:{id:id(4501),status:'approved'},empty:'0 timesheets in this sample',loaded:'1 timesheets in this sample'},
+ ])for(const name of [item.slug,'office-'+item.slug]){
+  const missing=await render(name,'en',{},{[item.key]:failed})
+  assert.match(missing.html,/role="alert"/)
+  assert.match(missing.html,/href=""/)
+  assert.ok(!missing.html.includes(item.empty))
+  const confirmed=await render(name,'en',{},{[item.key]:ack([item.row])})
+  assert.ok(confirmed.html.includes(item.loaded))
+  assert.doesNotMatch(confirmed.html,/href=""/)
+  const empty=await render(name,'en',{},{[item.key]:ack([])})
+  assert.ok(empty.html.includes(item.empty))
+  assert.doesNotMatch(empty.html,/href=""/)
+  if(item.slug==='logistics'){
+   const prefix=name==='logistics'?'/admin/management/':'/portals/administration/modules/'
+   assert.ok(confirmed.html.includes('href="'+prefix+'inventory"'))
+  }
+ }
+})
+
+test('relationship register keeps role labels, 100-row navigation and same-page retry within either portal',async()=>{
+ const rows=Array.from({length:101},(_,i)=>({id:id(4600+i),name:'Fixture relationship '+i,
+  kind:['customer','supplier','both','other'][i%4]}))
+ for(const name of ['sponsors','office-sponsors']){
+  const base=name==='sponsors'?'/admin/management/sponsors':'/portals/administration/modules/sponsors'
+  const first=await render(name,'en',{page:'2'},{admin_counterparties:ack(rows)})
+  assert.match(first.html,/Customer/)
+  assert.match(first.html,/Supplier/)
+  assert.match(first.html,/Customer and supplier/)
+  assert.match(first.html,/Unknown type/)
+  assert.match(first.html,/Fixture relationship 99</)
+  assert.doesNotMatch(first.html,/Fixture relationship 100</)
+  assert.ok(first.html.includes('href="'+base+'?page=3"'))
+  assert.ok(first.html.includes('href="'+base+'"'))
+  const unavailable=await render(name,'en',{page:'2'},{admin_counterparties:failed})
+  assert.match(unavailable.html,/Unable to load relationships/)
+  assert.ok(unavailable.html.includes('href="'+base+'?page=2"'))
+  assert.doesNotMatch(unavailable.html,/Fixture relationship|No relationships on this page/)
+  const empty=await render(name,'en',{page:'2'},{admin_counterparties:ack([])})
+  assert.match(empty.html,/No relationships on this page/)
+  assert.ok(empty.html.includes('href="'+base+'"'))
  }
 })

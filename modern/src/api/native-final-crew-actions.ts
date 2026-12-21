@@ -57,9 +57,13 @@ class CrewPreflightUnavailable extends Error{}
 type CrewRead<T>={data:T|null;error:unknown}
 async function scopedRead<T>(signal:AbortSignal,build:()=>CancellableQuery<CrewRead<T>>){
  signal.throwIfAborted()
- const result=await requestQueryOnce(build(),signal)
- signal.throwIfAborted()
- return result
+ try{
+  const result=await requestQueryOnce(build(),signal)
+  signal.throwIfAborted()
+  return result
+ }catch{
+  throw new CrewPreflightUnavailable()
+ }
 }
 async function crewPreflight<T>(signal:AbortSignal,load:(active:AbortSignal)=>Promise<T>){
  try{
@@ -75,14 +79,16 @@ async function eventManager(db:MegaDb,a:AuthContext,eventId:string,signal:AbortS
  const {data,error}=await scopedRead<{event_id:string}>(signal,()=>db.from("event_members").select("event_id")
   .eq("event_id",eventId).eq("user_id",a.id)
   .in("event_role",["responsible_lead","admin"]).maybeSingle())
- if(error||!data)throw Error("Manager not assigned to event")
+ if(error!==null||(data!==null&&data?.event_id!==eventId))throw new CrewPreflightUnavailable()
+ if(data===null)throw Error("Manager not assigned to event")
 }
 async function feature(db:MegaDb,a:AuthContext,name:string,event:string,workplace:string|null,signal:AbortSignal){
  if(manager(a)==="admin")return
  const {data,error}=await scopedRead<unknown>(signal,()=>db.rpc("upt_feature_allowed",{
   p_feature:name,p_event:event,p_workplace:workplace||undefined
  }))
- if(error||data!==true)throw Error("Feature unavailable")
+ if(error!==null||typeof data!=="boolean")throw new CrewPreflightUnavailable()
+ if(!data)throw Error("Feature unavailable")
 }
 async function workplaceEvent(fd:FormData,db:MegaDb,signal:AbortSignal,checkActive=false){
  const raw=String(fd.get("workplace_id")||"").trim()
