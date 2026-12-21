@@ -23,6 +23,8 @@ const incident=(id,event_id,message)=>({id,event_id,workplace_id:workplace,messa
 const alpha=incident('6ebe57fe-949f-4e31-bb5f-da5b0456de88',one,'Synthetic incident Alpha')
 const bravo={...incident('482657fe-949f-4e31-bb5f-da5b0456de88',two,'Synthetic incident Bravo'),
  category:'technical',urgency:'high',created_at:'2034-01-02T18:35:00Z',acknowledged_at:'2034-01-02T18:41:00Z'}
+const timelineOnly=process.env.UPT_INCIDENT_TIMELINE_ONLY==='1'
+const acknowledgement={nl:'Erkend:',fr:'Pris en charge:',en:'Acknowledged:',de:'Bestätigt:'}
 const metadata={nl:'Technisch · Hoog',fr:'Technique · Élevée',en:'Technical · High',de:'Technisch · Hoch'}
 const emergencyDeadlineOnly=process.env.UPT_INCIDENT_EMERGENCY_DEADLINE_ONLY==='1'
 const listDeadlineOnly=process.env.UPT_INCIDENT_LIST_DEADLINE_ONLY==='1'
@@ -204,7 +206,9 @@ try{
      const text=await heading.textContent()
      assert.ok(text.includes(metadata[locale]),text)
      assert.match(text,/19:35/)
-     assert.match(await list.innerText(),/19:41/)
+     const timeline=await list.innerText()
+     assert.ok(timeline.includes(acknowledgement[locale]),timeline)
+     assert.match(timeline,/19:41/)
     }
     const online=async target=>{await list.waitFor();assert.equal(page.url(),target);await verifyMetadata()}
     const start=async target=>{await evidence?.start(page);await goto(target)}
@@ -227,6 +231,17 @@ try{
     }
     const target=origin+'/incidents'+query
     const office=origin+'/portals/administration/modules/incidents'+query+'&help=1'
+    if(timelineOnly){
+     for(const [activeRole,url] of [['responsible_lead',target],['admin',office]]){
+      role=activeRole
+      await start(url)
+      await online(url)
+      assert.equal(await list.getByText(bravo.message,{exact:true}).count(),1)
+      console.log('PASS routed incident timeline language and Brussels time',activeRole,locale,mobile?'mobile':'desktop')
+     }
+     await evidence?.finish(page)
+     return
+    }
     if(targetDeadlineOnly){
      await page.clock.install()
      const secondPage=request=>{

@@ -148,6 +148,7 @@ test('Original urgent report never files against a previous event workplace',asy
   assert.deepEqual([...elements(workplace)].filter(node=>node.type==='option').map(node=>node.props.value),['',desk])
   select.props.onChange({target:{value:otherEvent}})
   assert.deepEqual(f.effects,[otherEvent,''])
+  f.current.values.set('workplace','') // Changing events visibly clears the old selection.
   await f.submit()
   assert.deepEqual(f.calls,[[user,{event_id:otherEvent,message:payload.message,category:payload.category,
    urgency:payload.urgency,people_involved:payload.people_involved},file]])
@@ -212,6 +213,33 @@ test('Original incident does not queue input outside the incident size limits',a
    assert.equal(f.resets,0)
    assert.equal(f.refresh,0)
    assert.ok(f.effects.some(value=>typeof value==='string'&&value.includes(text)),locale)
+  }finally{f.done()}
+ }
+})
+
+test('a stale incident workplace is not silently discarded and the reporter can explicitly continue without it',async t=>{
+ const oldDesk='93000000-0000-4000-8000-000000000008'
+ const selected=new File(['synthetic image'],'incident.webp',{type:'image/webp'})
+ for(const [locale,expect] of [
+  ['nl',/Kies een andere werkplek of ga verder zonder werkplek/],
+  ['en',/Choose another workplace or continue without one/],
+  ['fr',/Choisissez un autre poste ou continuez sans poste/],
+  ['de',/Wähle einen anderen Arbeitsplatz oder fahre ohne fort/],
+ ]){
+  const f=setup(t,{locale,file:selected,fields:{workplace:oldDesk}})
+  try{
+   await f.submit()
+   assert.match(f.effects.at(-1),expect)
+   assert.deepEqual(f.calls,[])
+   assert.equal(f.gps,0)
+   assert.equal(f.resets,0)
+   assert.equal(f.refresh,0)
+   assert.equal(f.current.values.get('message'),'  Synthetic incident  ')
+   f.current.values.set('workplace','')
+   await f.submit()
+   assert.deepEqual(f.calls,[[user,{event_id:event,message:payload.message,category:payload.category,
+    urgency:payload.urgency,people_involved:payload.people_involved,...coords},selected]])
+   assert.equal(f.resets,1)
   }finally{f.done()}
  }
 })

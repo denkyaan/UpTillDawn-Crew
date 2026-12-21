@@ -4,13 +4,12 @@ import { createClient } from '@/lib/supabase/crew-server'
 import { IncidentForm } from '@/components/crew/incident-form'
 import { IncidentControls } from '@/components/crew/incident-controls'
 import { EmergencyInformationPanel } from '@/components/crew/emergency-information-panel'
-import { nlStatus } from '@/lib/ui-nl'
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/actions/auth'
 import {requestUiLocale} from '@/lib/server-locale'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import {withRequestDeadline} from '@/lib/request-deadline'
-import {incidentMetadataLabel,incidentTimeFormatter} from '@/lib/events/incident-presentation'
+import {incidentMetadataLabel,incidentStatusLabel,incidentTimeFormatter,incidentTimelineCopy} from '@/lib/events/incident-presentation'
 import {incidentDossierCopy} from '@/lib/events/incident-dossier-copy'
 import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import {hasHelpId,observeIncidentRows} from '@/lib/events/incident-observations'
@@ -28,6 +27,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const locale=await requestUiLocale()
   const helpCopy=officeHelpCopy[locale]
   const incidentTime=incidentTimeFormatter(locale)
+  const timeline=incidentTimelineCopy[locale]
   const s=await createClient()
   const current=await getCurrentUser()
   if(!current)return null
@@ -238,7 +238,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     (batch,seconds)=>s.storage.from('incident-photos').createSignedUrls(batch,seconds))
 
   return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
-    <div><h1 className="text-3xl font-black" data-no-translate={scopedHelp||undefined}>{scopedHelp?helpCopy.heading:manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
+    <div data-no-translate><h1 className="text-3xl font-black">{scopedHelp?helpCopy.heading:manager?timeline.managerHeading:timeline.heading}</h1>{manager&&<p className="text-sm text-muted-foreground">{timeline.managerIntro}</p>}</div>
     {!dossier&&isAdmin&&!knownContexts&&retryRead('context')}
     {!dossier&&emergencyUnavailable&&retryRead('emergency')}
     {emergencyEvent&&!emergencyUnavailable&&<EmergencyInformationPanel
@@ -270,7 +270,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
       defaultWorkplaceId={currentContext?.workplace_id||activeShift?.workplace_id}
     />}
 
-    <h2 className="text-xl font-bold">{manager?'Open help oproepen':'Mijn help oproepen'}</h2>
+    <h2 data-no-translate className="text-xl font-bold">{manager?timeline.openReports:timeline.myReports}</h2>
     {mediaReadFailed&&<section data-incident-media-retry data-no-translate className="space-y-2 rounded-xl border p-3">
       <p role="status">{mediaRetryCopy[locale]}</p><a href="" className="inline-flex rounded-xl border px-4 py-3 font-semibold">{dossierCopy.retry}</a>
     </section>}
@@ -282,24 +282,24 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     {listFailed
       ? retryRead('list')
       : !visibleIncidents.length
-        ? <p className="text-muted-foreground">Geen help oproepen.</p>
+        ? <p data-no-translate className="text-muted-foreground">{timeline.empty}</p>
         : visibleIncidents.map(i=>{
           const focused=requestedIncident?i===exactIncident:scopedFocus(i)
           const id=i.id===legacyAnchor?'help-focus':'incident-'+i.id
           return <article id={id} tabIndex={i===exactIncident?-1:undefined} key={i.id} className={'scroll-mt-24 rounded-xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}>
             <div className="flex items-start justify-between gap-3">
-              <p className="whitespace-pre-wrap">{i.message}</p>
-              <div className="flex flex-wrap justify-end gap-2">
-                <span className="rounded-full border px-2 py-1 text-xs font-bold">{nlStatus(i.status)}</span>
-                {i.escalated_at&&!i.resolved_at&&<span className="rounded-full border border-red-500/50 bg-red-500/10 px-2 py-1 text-xs font-black text-red-600">GEËSCALEERD</span>}
+              <p data-no-translate className="whitespace-pre-wrap">{i.message}</p>
+              <div data-no-translate className="flex flex-wrap justify-end gap-2">
+                <span className="rounded-full border px-2 py-1 text-xs font-bold">{incidentStatusLabel(i.status,locale)}</span>
+                {i.escalated_at&&!i.resolved_at&&<span className="rounded-full border border-red-500/50 bg-red-500/10 px-2 py-1 text-xs font-black text-red-600">{timeline.escalated}</span>}
               </div>
             </div>
             <p data-incident-metadata data-no-translate className="mt-2 text-sm text-muted-foreground">{incidentTime(i.created_at)} · {incidentMetadataLabel(i.category,locale)} · {incidentMetadataLabel(i.urgency,locale)}</p>
-            {i.people_involved&&<p className="mt-1 text-sm text-muted-foreground">Betrokken: {i.people_involved}</p>}
-            {i.action_taken&&<p className="mt-1 text-sm text-muted-foreground">Actie: {i.action_taken}</p>}
-            {i.escalated_at&&<p className="mt-1 text-sm font-semibold text-red-600">Na 5 minuten zonder erkenning geëscaleerd naar admin · {incidentTime(i.escalated_at)}</p>}
-            {i.acknowledged_at&&<p className="text-sm text-muted-foreground">Erkend: {incidentTime(i.acknowledged_at)}</p>}
-            {i.resolved_at&&<p className="text-sm text-muted-foreground">Opgelost: {incidentTime(i.resolved_at)}</p>}
+            {i.people_involved&&<p data-no-translate className="mt-1 text-sm text-muted-foreground">{timeline.people}: {i.people_involved}</p>}
+            {i.action_taken&&<p data-no-translate className="mt-1 text-sm text-muted-foreground">{timeline.action}: {i.action_taken}</p>}
+            {i.escalated_at&&<p data-no-translate className="mt-1 text-sm font-semibold text-red-600">{timeline.escalation} · {incidentTime(i.escalated_at)}</p>}
+            {i.acknowledged_at&&<p data-no-translate className="text-sm text-muted-foreground">{timeline.acknowledged}: {incidentTime(i.acknowledged_at)}</p>}
+            {i.resolved_at&&<p data-no-translate className="text-sm text-muted-foreground">{timeline.resolved}: {incidentTime(i.resolved_at)}</p>}
             {i.photo_path&&<IncidentMedia url={signedMedia.get(i.photo_path)} video={isVideo(i.photo_path)} locale={locale}/>}
             {manager&&<IncidentControls id={i.id} status={i.status} resolved={Boolean(i.resolved_at)} locale={locale}/>}
           </article>})}

@@ -155,16 +155,19 @@ test('live work keeps the active event selectable when no scheduled shift choice
  }
 })
 
+const emptyReportCopy={nl:'Geen help oproepen.',fr:'Aucune demande d’aide.',en:'No help requests.',de:'Keine Hilfeanfragen.'}
+
 test('Original Help distinguishes known empty, incident outage and emergency information outage across all locales',async()=>{
  const copies={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
  for(const [locale,retry] of Object.entries(copies)){
   const empty=await scenario({locale,officeHelp:true,result:{incidents:reply([])}}).output
-  assert.match(empty,/Geen help oproepen/)
+  assert.ok(empty.includes(emptyReportCopy[locale]),locale)
   assert.doesNotMatch(empty,/data-incident-read-retry/)
   const incomplete=await scenario({locale,officeHelp:true,result:{incidents:unavailable,event_emergency_information:unavailable}}).output
   for(const kind of ['list','emergency'])assert.match(incomplete,new RegExp('data-incident-read-retry="'+kind+'"[^>]*>.*?href=""[^>]*>'+retry+'<'))
   assert.match(incomplete,/data-fixture-report-workplace/)
-  assert.doesNotMatch(incomplete,/Geen help oproepen|data-fixture-emergency-event/)
+  assert.equal(incomplete.includes(emptyReportCopy[locale]),false)
+  assert.doesNotMatch(incomplete,/data-fixture-emergency-event/)
   const recovered=await scenario({locale,officeHelp:true,params:{event,workplace,user:actor,incident:ownReport.id}}).output
   assert.match(recovered,new RegExp('data-fixture-incident-focus="incident-'+ownReport.id+'"'))
   assert.match(recovered,new RegExp('id="incident-'+ownReport.id+'" tabindex="-1"'))
@@ -220,7 +223,7 @@ test('Original dossier labels missing and unconfirmed results separately before 
  }
  const empty=await scenario({...options,result:{incidents:reply([],0)}}).output
  assert.match(empty,/data-incident-dossier="true"/)
- assert.match(empty,/Geen help oproepen/)
+ assert.match(empty,/No help requests/)
  assert.doesNotMatch(empty,/data-incident-read-retry|data-fixture-emergency-event/)
 })
 
@@ -238,9 +241,9 @@ test('confirmed manager reports preserve live incident text during partial media
  assert.match(html,/Vorfallmedium wird geprüft oder ist nicht verfügbar/)
  assert.match(html,/Fixture people/)
  assert.match(html,/Fixture action/)
- assert.match(html,/GEËSCALEERD/)
- assert.match(html,/Erkend:/)
- assert.match(html,/Opgelost:/)
+ assert.match(html,/ESKALIERT/)
+ assert.match(html,/Bestätigt:/)
+ assert.match(html,/Gelöst:/)
  assert.match(html,/id="help-focus"/)
  const green=await scenario({...options,signed:[{path:video.photo_path,signedUrl:'/fixture-video'},{path:photo.photo_path,signedUrl:'/fixture-image'}]}).output
  assert.match(green,/<img src="\/fixture-image"/)
@@ -270,7 +273,8 @@ test('event dossier confirms a complete first sample before calling it empty or 
    const html=await output
    assert.match(html,/data-incident-dossier-unavailable/)
    assert.match(html,/href=""/)
-   assert.doesNotMatch(html,/Geen help oproepen|Synthetic recent report|Verified dossier report/)
+   assert.equal(html.includes(emptyReportCopy[locale]),false)
+   assert.doesNotMatch(html,/Synthetic recent report|Verified dossier report/)
   }
   const exact=await scenario({...options,result:{incidents:reply(reports,100)}}).output
   assert.match(exact,/data-incident-dossier="true"/)
@@ -396,11 +400,12 @@ test('Original live incident views verify the latest scoped sample without losin
    const html=await output
    assert.match(html,new RegExp('data-incident-read-retry="list"[^>]*>.*?href=""[^>]*>'+retry+'<'))
    assert.match(html,/data-fixture-emergency-event/)
-   assert.doesNotMatch(html,/Geen help oproepen|Synthetic recent report|Fixture live report/)
+   assert.equal(html.includes(emptyReportCopy[locale]),false)
+   assert.doesNotMatch(html,/Synthetic recent report|Fixture live report/)
    if(role!=='admin')assert.match(html,/data-fixture-report-workplace/)
   }
   const empty=await scenario({...opts,result:{events:reply(members.slice(0,1)),incidents:reply([],0)}}).output
-  assert.match(empty,/Geen help oproepen/)
+  assert.ok(empty.includes(emptyReportCopy[locale]),locale)
   assert.doesNotMatch(empty,/data-incident-read-retry="list"/)
  }
  const unconfirmed=scenario({role:'admin',result:{events:unavailable}})
@@ -493,4 +498,27 @@ test('Help distinguishes a known second event, an obsolete work context and a fa
  assert.match(unavailableContext,/data-incident-read-retry="context"/)
  assert.match(unavailableContext,/Synthetic recent report/)
  assert.match(unavailableContext,new RegExp('data-fixture-emergency-event="'+event+'"'))
+})
+
+test('incident details localize resolved and escalated timelines in all four languages without altering the report',async()=>{
+ const entries=[
+  ['nl','Opgelost','Erkend','GEËSCALEERD','Betrokken','Actie'],
+  ['fr','Résolu','Pris en charge','TRANSMIS','Personnes impliquées','Action effectuée'],
+  ['en','Resolved','Acknowledged','ESCALATED','People involved','Action taken'],
+  ['de','Gelöst','Bestätigt','ESKALIERT','Beteiligte Personen','Maßnahme'],
+ ]
+ for(const [locale,resolved,acknowledged,escalated,people,action] of entries){
+  const done={...selected,status:'resolved',resolved_at:'2034-01-02T18:43:00Z',acknowledged_at:'2034-01-02T18:41:00Z',
+   people_involved:'Fixture people',action_taken:'Fixture action'}
+  const pending={...selected,status:'in_progress',escalated_at:'2034-01-02T18:42:00Z'}
+  const html=await render(()=>Promise.resolve(reply([done],501)),locale).output
+  const unfinished=await render(()=>Promise.resolve(reply([pending],501)),locale).output
+  assert.ok(html.includes('>'+resolved+'</span>'),locale)
+  assert.ok(html.includes(acknowledged+': '),locale)
+  assert.ok(html.includes(people+': Fixture people'),locale)
+  assert.ok(html.includes(action+': Fixture action'),locale)
+  assert.ok(html.includes('Synthetic older report'),locale)
+  assert.ok(unfinished.includes('>'+escalated+'</span>'),locale)
+  assert.ok(unfinished.includes('19:42:00'),locale)
+ }
 })

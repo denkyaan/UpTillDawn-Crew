@@ -12,11 +12,14 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
  stdin:{resolveDir:root,loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import {IncidentForm} from './components/crew/incident-form'
- createRoot(document.querySelector('main')).render(<IncidentForm userId="fixture-staff"
+ const root=createRoot(document.querySelector('main'))
+ const contexts=[{event_id:'one',workplace_id:'first',event_name:'Fixture event',workplace_name:'First station'},
+  {event_id:'two',workplace_id:'second',event_name:'Other fixture event',workplace_name:'Second station'}]
+ const render=contexts=>root.render(<IncidentForm userId="fixture-staff"
   events={location.hash==='#no-event'?[]:[{id:'one',name:'Fixture event'},{id:'two',name:'Other fixture event'}]}
-  contexts={[{event_id:'one',workplace_id:'first',event_name:'Fixture event',workplace_name:'First station'},
-   {event_id:'two',workplace_id:'second',event_name:'Other fixture event',workplace_name:'Second station'}]}
-  defaultEventId="one" defaultWorkplaceId="first" locale={document.documentElement.lang}/>)
+  contexts={contexts} defaultEventId="one" defaultWorkplaceId="first" locale={document.documentElement.lang}/>)
+ render(contexts)
+ window.removeFirstWorkplace=()=>render(contexts.slice(1))
  `},define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'fixture-queue',setup(b){
   b.onResolve({filter:/^(next\/navigation|@\/lib\/crew-queue)$/},a=>({path:a.path,namespace:'stub'}))
   b.onLoad({filter:/.*/,namespace:'stub'},a=>({loader:'js',contents:a.path==='next/navigation'
@@ -30,6 +33,12 @@ const copy={
  fr:['Envoyer en urgence','Signalement enregistré sur cet appareil','Le signalement n’a pas pu être enregistré','Retirer la pièce jointe'],
  en:['Send urgent report','Report saved on this device','The report could not be saved','Remove attachment'],
  de:['Dringende Meldung senden','Meldung auf diesem Gerät gespeichert','Die Meldung konnte nicht gespeichert werden','Anhang entfernen'],
+}
+const staleCopy={
+ nl:/Kies een andere werkplek of ga verder zonder werkplek/,
+ fr:/Choisissez un autre poste ou continuez sans poste/,
+ en:/Choose another workplace or continue without one/,
+ de:/Wähle einen anderen Arbeitsplatz oder fahre ohne fort/,
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
@@ -134,6 +143,25 @@ try{
    })
    await send(8)
    assert.equal('latitude' in (await queued())[7].payload,false)
+   await page.locator('select[name="event"]').selectOption('one')
+   const workplaceOption=page.locator('select[name="workplace"]')
+   await workplaceOption.selectOption('first')
+   await message.fill('Fictional preserved draft')
+   await file.setInputFiles({name:'selected.png',mimeType:'image/png',buffer:Buffer.from('fixture')})
+   await page.evaluate(()=>window.removeFirstWorkplace())
+   await workplaceOption.locator('option[value="first"]').waitFor({state:'attached'})
+   await tap(button)
+   await status.filter({hasText:staleCopy[locale]}).waitFor()
+   assert.equal((await queued()).length,8)
+   assert.equal(await message.inputValue(),'Fictional preserved draft')
+   assert.equal(await file.evaluate(el=>el.files[0]?.name),'selected.png')
+   await workplaceOption.selectOption('')
+   await tap(button)
+   await expectCount(9)
+   await status.filter({hasText:saved}).waitFor()
+   assert.equal('workplace_id' in (await queued())[8].payload,false)
+   assert.equal((await queued())[8].file,'selected.png')
+   assert.equal((await queued())[8].payload.message,'Fictional preserved draft')
    assert.deepEqual(errors,[])
    await evidence?.finish(page)
    await page.goto(origin+'/incidents#no-event')
@@ -142,7 +170,7 @@ try{
    assert.equal(await button.isDisabled(),true)
    assert.ok(await page.locator('[role="status"]').textContent())
    assert.equal((await queued()).length,0)
-   console.log(JSON.stringify({locale,mobile,locationCases:7,queueFailureRetained:true,localOnly:true}))
+   console.log(JSON.stringify({locale,mobile,locationCases:7,staleWorkplaceRecovered:true,queueFailureRetained:true,localOnly:true}))
   }finally{await page.close()}
  }
  evidence?.write()

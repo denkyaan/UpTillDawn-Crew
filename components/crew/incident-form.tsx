@@ -21,10 +21,10 @@ const fieldLabels={
  de:{heading:'Dringende Meldung',event:'Veranstaltung',selectEvent:'Veranstaltung auswählen',noEvent:'Für diese Meldung ist keine Veranstaltung verfügbar.',workplace:'Arbeitsplatz (optional)',noWorkplace:'Kein bestimmter Arbeitsplatz',people:'Beteiligte Personen (optional)',message:'Was ist passiert?',category:'Kategorie',categories:['Allgemein','Medizinisch','Arbeitssicherheit','Sicherheitsdienst','Material','Technik','Personal'],urgency:'Dringlichkeit',priorities:['Normal','Hoch','Dringend'],media:'Optionales Foto oder Video',removeMedia:'Anhang entfernen',limits:'Foto bis zu 10 MB · Video bis zu 50 MB.',saving:'Wird gespeichert…',send:'Dringende Meldung senden',required:'Beschreibe zuerst, was passiert ist.',saved:'Meldung auf diesem Gerät gespeichert. Prüfe den Versandstatus in der Warteschlange.',failed:'Die Meldung konnte nicht gespeichert werden. Prüfe oder entferne gegebenenfalls den Anhang und versuche es erneut.'},
 } as const
 const incidentFieldHelp={
- nl:{message:'Beschrijf kort wat er is gebeurd (maximaal 4.000 tekens).',people:'Vermeld alleen noodzakelijke gegevens (maximaal 2.000 tekens).'},
- en:{message:'Briefly describe what happened (up to 4,000 characters).',people:'Include only necessary information (up to 2,000 characters).'},
- fr:{message:'Décrivez brièvement les faits (4 000 caractères maximum).',people:'Indiquez uniquement les informations nécessaires (2 000 caractères maximum).'},
- de:{message:'Beschreibe kurz den Vorfall (bis zu 4.000 Zeichen).',people:'Gib nur notwendige Informationen an (bis zu 2.000 Zeichen).'},
+ nl:{unavailableWorkplace:'Werkplek niet meer beschikbaar',chooseWorkplace:'Kies een andere werkplek of ga verder zonder werkplek. Je melding is niet verstuurd.',message:'Beschrijf kort wat er is gebeurd (maximaal 4.000 tekens).',people:'Vermeld alleen noodzakelijke gegevens (maximaal 2.000 tekens).'},
+ en:{unavailableWorkplace:'Workplace no longer available',chooseWorkplace:'Choose another workplace or continue without one. Your report was not sent.',message:'Briefly describe what happened (up to 4,000 characters).',people:'Include only necessary information (up to 2,000 characters).'},
+ fr:{unavailableWorkplace:'Poste indisponible',chooseWorkplace:'Choisissez un autre poste ou continuez sans poste. Votre signalement n’a pas été envoyé.',message:'Décrivez brièvement les faits (4 000 caractères maximum).',people:'Indiquez uniquement les informations nécessaires (2 000 caractères maximum).'},
+ de:{unavailableWorkplace:'Arbeitsplatz nicht mehr verfügbar',chooseWorkplace:'Wähle einen anderen Arbeitsplatz oder fahre ohne fort. Deine Meldung wurde nicht gesendet.',message:'Beschreibe kurz den Vorfall (bis zu 4.000 Zeichen).',people:'Gib nur notwendige Informationen an (bis zu 2.000 Zeichen).'},
 } as const
 const categories=['general','medical','safety','security','equipment','technical','staff'] as const
 const priorities=['normal','high','urgent'] as const
@@ -48,12 +48,13 @@ export function IncidentForm({
   const submitting=useRef(false)
   const [status,setStatus]=useState('')
   const [eventId,setEventId]=useState(defaultEventId||'')
-  const [workplaceId,setWorkplaceId]=useState(defaultWorkplaceId||'')
+  const [workplaceId,setWorkplaceId]=useState(contexts.some(context=>context.event_id===defaultEventId&&context.workplace_id===defaultWorkplaceId)?defaultWorkplaceId||'':'')
   const [file,setFile]=useState<File|null>(null)
   const fileInput=useRef<HTMLInputElement>(null)
   const router=useRouter()
   const labels=fieldLabels[locale]
   const help=incidentFieldHelp[locale]
+  const staleWorkplace=Boolean(eventId&&workplaceId&&!contexts.some(context=>context.event_id===eventId&&context.workplace_id===workplaceId))
 
   return <form data-no-translate className="space-y-3 rounded-2xl border border-red-500 p-5" onSubmit={async e=>{
     e.preventDefault()
@@ -68,6 +69,7 @@ export function IncidentForm({
     const urgency=String(fd.get('urgency')||'normal')
     const peopleInvolved=String(fd.get('people_involved')||'').trim()
     if(!events.some(event=>event.id===selectedEvent)){setStatus(events.length?labels.selectEvent:labels.noEvent);return}
+    if(workplaceValue&&!selectedWorkplace){setStatus(help.chooseWorkplace);return}
     if(!message){setStatus(labels.required);return}
     if(message.length>4000){setStatus(help.message);return}
     if(peopleInvolved.length>2000){setStatus(help.people);return}
@@ -91,7 +93,6 @@ export function IncidentForm({
       return
     }finally{submitting.current=false;setBusy(false)}
     form.reset()
-    if(workplaceValue&&!selectedWorkplace)setWorkplaceId('')
     setFile(null)
     setStatus(labels.saved)
     router.refresh()
@@ -114,6 +115,7 @@ export function IncidentForm({
       <span data-no-translate>{labels.workplace}</span>
     <select name="workplace" value={workplaceId} onChange={e=>setWorkplaceId(e.target.value)} className="w-full rounded-lg border bg-background p-3">
       <option value="">{labels.noWorkplace}</option>
+      {staleWorkplace&&<option value={workplaceId}>{help.unavailableWorkplace}</option>}
       {contexts.filter(context=>!eventId||context.event_id===eventId).map(context=>
         <option key={`${context.event_id}:${context.workplace_id}`} value={context.workplace_id}>{context.workplace_name}</option>
       )}
