@@ -14,5 +14,7 @@ test('finance page exposes missing review fields and guards review button',()=>{
  assert.match(page,/Missing before review/)
  assert.match(page,/Ready for review/)
  assert.match(page,/next!=='review'/)
- assert.match(page,/d\.counterparty_id&&d\.document_number/)
+ assert.match(page,/invoiceDraft&&!d\.counterparty_id/)
+ assert.match(page,/!d\.document_number\?\.trim\(\)/)
+ assert.match(page,/creditDraft&&!d\.original_invoice_id/)
 })

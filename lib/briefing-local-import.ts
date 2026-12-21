@@ -418,12 +418,22 @@ export async function importBriefingLocally(file:File,locale:"nl"|"fr"|"en"|"de"
   text=result.text;images=result.images
  }else if(file.type==="text/plain"||file.type==="text/csv"){
   if(!/\.(txt|csv)$/i.test(file.name))throw Error("Invalid text extension")
-  text=await withRequestDeadline(15_000,async deadline=>{
+  const decoded=await withRequestDeadline(15_000,async deadline=>{
    const bytes=new Uint8Array(await file.arrayBuffer())
    deadline.throwIfAborted()
-   if(bytes.subarray(0,512).includes(0))throw Error("Invalid text file")
-   return validUtf8(bytes)
+   // Excel and other Office apps can export text with an explicit Unicode BOM.
+   // Attached text is converted back to UTF-8; content and filename stay intact.
+   const encoding=bytes[0]===0xff&&bytes[1]===0xfe?"utf-16le":
+    bytes[0]===0xfe&&bytes[1]===0xff?"utf-16be":"utf-8"
+   const content=new TextDecoder(encoding,{fatal:true}).decode(bytes)
+   if(content.includes("\0"))throw Error("Invalid text file")
+   return {content,reencode:encoding!=="utf-8"}
   },signal)
+  text=decoded.content
+  if(decoded.reencode){
+   file=new File([text],file.name,{type:file.type,lastModified:file.lastModified})
+   if(file.size>MAX_FILE)throw Error("Briefing must be 20 MB or smaller")
+  }
  }else if(["application/pdf","image/png","image/jpeg","image/webp"].includes(file.type)){
   // Cap decoded image memory on mobile for JPEG/PNG/WebP, not just upload bytes.
   const source=file.type==="application/pdf"?file:await imageAsBoundedPng(file,signal)

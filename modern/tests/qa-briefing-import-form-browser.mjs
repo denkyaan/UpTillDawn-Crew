@@ -130,6 +130,10 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
  }}],define:{'process.env.NODE_ENV':'"production"'}})
 const bundle=outputFiles.find(file=>!file.path.endsWith('.map')),evidence=plan.track(outputFiles)
 const wordLayoutOnly=process.argv.includes('--word-layout-only')
+const unicodeTextOnly=process.argv.includes('--unicode-text-only')
+const unicodeText='Équipe 🧰\r\nOuverture\t18:30\r\nRemettre le badge à Zoë.'
+const unicodeTextFile={name:'programme.txt',mimeType:'application/octet-stream',
+ buffer:Buffer.concat([Buffer.from([0xff,0xfe]),Buffer.from(unicodeText,'utf16le')])}
 async function verifyWordDraft(page,input,body,save,mobile,manualImages){
  const value='Instructions for the crew\nBring the radio.\nGate\tEast'
  await input.setInputFiles(wordBlankRuns)
@@ -162,6 +166,22 @@ try{
    assert.equal(await page.getByText(bodyLabel,{exact:true}).isVisible(),true)
    assert.match(await input.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent),/20/)
    assert.ok((await body.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent)).length>20)
+   if(unicodeTextOnly){
+    await input.setInputFiles(unicodeTextFile)
+    await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Équipe 🧰')
+    const instructions=unicodeText.replaceAll('\r\n','\n')
+    assert.equal(await body.inputValue(),instructions)
+    assert.equal(await input.evaluate(field=>field.files[0]?.text()),unicodeText)
+    const save=page.getByRole('button',{name:'Save fixture',exact:true})
+    await (mobile?save.tap():save.click())
+    assert.equal(await page.evaluate(()=>window.submittedMime),'text/plain')
+    assert.deepEqual(await page.evaluate(()=>window.submitted),[[instructions,'programme.txt',[]]])
+    assert.deepEqual(await page.evaluate(()=>window.ocr),[])
+    assert.deepEqual(unexpected,[])
+    await evidence?.finish(page)
+    console.log(JSON.stringify({locale,mobile,unicodeBriefingAttachmentVerified:true,externalRequests:0}))
+    continue
+   }
    if(wordLayoutOnly){
     await verifyWordDraft(page,input,body,page.getByRole('button',{name:'Save fixture',exact:true}),mobile,[])
     assert.deepEqual(unexpected,[])

@@ -402,6 +402,11 @@ test('Original Finance keeps draft, collection and status decisions on the selec
   fixture(15,{status:'issued',gross_amount:'1.01'}),
   fixture(16,{status:'issued'}),
   fixture(17,{status:'issued'}),
+  fixture(18,{kind:'credit_note',original_invoice_id:workflowId(4),gross_amount:0}),
+  fixture(19,{kind:'credit_note',original_invoice_id:workflowId(4),document_number:' '}),
+  fixture(20,{kind:'credit_note',original_invoice_id:workflowId(4),gross_amount:15,counterparty_id:null,issue_date:null,due_date:null}),
+  fixture(21,{kind:'credit_note',original_invoice_id:null}),
+
  ]
  const rows=data=>({data,count:data.length,error:null})
  const reminder={id:workflowId(31),document_id:workflowId(4),reminder_number:1,status:'draft',recipient_email:'billing@example.invalid',
@@ -409,7 +414,7 @@ test('Original Finance keeps draft, collection and status decisions on the selec
  const payment={id:workflowId(32),document_id:workflowId(4),amount:30,paid_on:'2000-02-03',bank_reference:'Fixture bank entry'}
  const line={id:workflowId(33),document_id:workflowId(1),description:'Fixture line',quantity:1,unit_price:100,vat_rate:0,created_at:'2000-02-02T10:00:00Z'}
  const params={error:'1',conflict:'1',duplicate:'1',attachmentUnconfirmed:'1',contactUnconfirmed:'1',reminderUnconfirmed:'1',draftUnconfirmed:'1',paymentUnconfirmed:'1'}
- function transport({payments=true,reminders=true,parties=true}={}){
+ function transport({payments=true,reminders=true,parties=true,lines=true}={}){
   return {
    rpc(name,args){
     if(name==='upt_administration_finance_summary')return query({data:{...summary,documents:String(docs.length),drafts:'4',paid_cents:'21102',overdue_cents:'17000',overdue_61_plus:'2'},error:null})
@@ -435,7 +440,7 @@ test('Original Finance keeps draft, collection and status decisions on the selec
      events:rows([{id:workflowId(34),name:'Fixture event'}]),
      admin_financial_payments:payments?rows([payment]):{data:[],count:1,error:null},
      admin_payment_reminders:reminders?rows([reminder]):{data:[],count:1,error:null},
-     admin_financial_attachments:rows([]),admin_financial_lines:rows([line])}
+     admin_financial_attachments:rows([]),admin_financial_lines:lines?rows([line]):{data:[],count:1,error:null}}
     assert.ok(Object.hasOwn(source,name),name)
     return query(source[name])
    }
@@ -472,7 +477,7 @@ test('Original Finance keeps draft, collection and status decisions on the selec
    const clerk=await financePage(transport(),withRequestDeadline,locale,{approved:true,realIsAdmin:false,role:'staff'})({
     searchParams:Promise.resolve({}),
    })
-   assert.deepEqual([1,2,4,5,7,11,15].map(n=>statuses(clerk,n)),[['review'],[],[],[],[],[],[]])
+   assert.deepEqual([1,2,4,5,7,11,15,18,19,20,21].map(n=>statuses(clerk,n)),[['review'],[],[],[],[],[],[],[],[],['review'],[]])
    assert.equal(elements(clerk,item=>item.type?.name==='FinanceCsvDownload').length,1)
    assert.equal(elements(card(clerk,11),item=>item.props?.['data-finance-overpayment']===true)[0]?.props.children,excessCopy)
   }
@@ -490,6 +495,12 @@ test('Original Finance keeps draft, collection and status decisions on the selec
   assert.equal(formActions(card(tree,4),'editPaymentReminderDraft').length,1)
   for(const n of [5,6,8,9])assert.ok(!JSON.stringify(card(tree,n)).includes(collection))
   for(const n of [5,9])assert.equal(formActions(card(tree,n),'recordFinancialPayment').length,0)
+  assert.deepEqual([18,19,20,21].map(n=>statuses(tree,n)),[[],[],['review'],[]])
+  for(const n of [18,19,21])assert.ok(JSON.stringify(card(tree,n)).includes(missing))
+  assert.ok(JSON.stringify(card(tree,20)).includes(ready))
+  const incompleteLines=await render({lines:false})
+  assert.deepEqual([1,18,19,20,21].map(n=>statuses(incompleteLines,n)),[[],[],[],['review'],[]])
+  assert.equal(elements(incompleteLines,item=>item.props?.['data-finance-lines-unavailable']===true).length,1)
   const recovery=await render({payments:false,reminders:false,parties:false})
   assert.equal(findDraftCreate(recovery).canSave,false)
   assert.ok(JSON.stringify(card(recovery,1)).includes(unavailable))
