@@ -20,6 +20,12 @@ const fieldLabels={
  en:{heading:'Urgent report',event:'Event',selectEvent:'Select an event',noEvent:'No event is available for this report.',workplace:'Workplace (optional)',noWorkplace:'No specific workplace',people:'People involved (optional)',message:'What is happening?',category:'Category',categories:['General','Medical','Safety','Security','Equipment','Technical','Staff'],urgency:'Urgency',priorities:['Normal','High','Urgent'],media:'Optional photo or video',removeMedia:'Remove attachment',limits:'Photo up to 10 MB · video up to 50 MB.',saving:'Saving…',send:'Send urgent report',required:'Describe what is happening first.',saved:'Report saved on this device. Check the queue for delivery status.',failed:'The report could not be saved. Check or remove the attachment, if any, and try again.'},
  de:{heading:'Dringende Meldung',event:'Veranstaltung',selectEvent:'Veranstaltung auswählen',noEvent:'Für diese Meldung ist keine Veranstaltung verfügbar.',workplace:'Arbeitsplatz (optional)',noWorkplace:'Kein bestimmter Arbeitsplatz',people:'Beteiligte Personen (optional)',message:'Was ist passiert?',category:'Kategorie',categories:['Allgemein','Medizinisch','Arbeitssicherheit','Sicherheitsdienst','Material','Technik','Personal'],urgency:'Dringlichkeit',priorities:['Normal','Hoch','Dringend'],media:'Optionales Foto oder Video',removeMedia:'Anhang entfernen',limits:'Foto bis zu 10 MB · Video bis zu 50 MB.',saving:'Wird gespeichert…',send:'Dringende Meldung senden',required:'Beschreibe zuerst, was passiert ist.',saved:'Meldung auf diesem Gerät gespeichert. Prüfe den Versandstatus in der Warteschlange.',failed:'Die Meldung konnte nicht gespeichert werden. Prüfe oder entferne gegebenenfalls den Anhang und versuche es erneut.'},
 } as const
+const incidentFieldHelp={
+ nl:{message:'Beschrijf kort wat er is gebeurd (maximaal 4.000 tekens).',people:'Vermeld alleen noodzakelijke gegevens (maximaal 2.000 tekens).'},
+ en:{message:'Briefly describe what happened (up to 4,000 characters).',people:'Include only necessary information (up to 2,000 characters).'},
+ fr:{message:'Décrivez brièvement les faits (4 000 caractères maximum).',people:'Indiquez uniquement les informations nécessaires (2 000 caractères maximum).'},
+ de:{message:'Beschreibe kurz den Vorfall (bis zu 4.000 Zeichen).',people:'Gib nur notwendige Informationen an (bis zu 2.000 Zeichen).'},
+} as const
 const categories=['general','medical','safety','security','equipment','technical','staff'] as const
 const priorities=['normal','high','urgent'] as const
 
@@ -47,6 +53,7 @@ export function IncidentForm({
   const fileInput=useRef<HTMLInputElement>(null)
   const router=useRouter()
   const labels=fieldLabels[locale]
+  const help=incidentFieldHelp[locale]
 
   return <form data-no-translate className="space-y-3 rounded-2xl border border-red-500 p-5" onSubmit={async e=>{
     e.preventDefault()
@@ -62,6 +69,8 @@ export function IncidentForm({
     const peopleInvolved=String(fd.get('people_involved')||'').trim()
     if(!events.some(event=>event.id===selectedEvent)){setStatus(events.length?labels.selectEvent:labels.noEvent);return}
     if(!message){setStatus(labels.required);return}
+    if(message.length>4000){setStatus(help.message);return}
+    if(peopleInvolved.length>2000){setStatus(help.people);return}
     submitting.current=true
     setBusy(true);setStatus('')
     try{
@@ -124,11 +133,13 @@ export function IncidentForm({
     </div>
     <label className="grid gap-1 text-sm">
       <span data-no-translate>{labels.people}</span>
-      <input name="people_involved" maxLength={2000} className="w-full rounded-lg border bg-background p-3"/>
+      <input name="people_involved" maxLength={2000} aria-describedby="original-incident-people-help" className="w-full rounded-lg border bg-background p-3"/>
+      <span className="text-xs text-muted-foreground" id="original-incident-people-help">{help.people}</span>
     </label>
     <label className="grid gap-1 text-sm">
       <span data-no-translate>{labels.message}</span>
-      <textarea name="message" required maxLength={4000} className="min-h-28 w-full rounded-lg border bg-background p-3"/>
+      <textarea name="message" required maxLength={4000} aria-describedby="original-incident-message-help" className="min-h-28 w-full rounded-lg border bg-background p-3"/>
+      <span className="text-xs text-muted-foreground" id="original-incident-message-help">{help.message}</span>
     </label>
     <label className="block text-sm">{labels.media}
       <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" onChange={e=>setFile(e.target.files?.[0]||null)} className="mt-1 block w-full rounded-lg border bg-background p-3"/>

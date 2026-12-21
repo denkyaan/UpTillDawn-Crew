@@ -56,7 +56,7 @@ function setup(t,option){
   urgency:'urgent',people_involved:'  Fixture crew  ',...option.fields}))f.current.values.set(key,value)
  f.tree=IncidentForm({userId:user,events:[{id:event,name:'Fixture event'},...(option.otherEvent?[{id:option.otherEvent,name:'Next event'}]:[])],contexts:[{
   event_id:event,workplace_id:desk,event_name:'Fixture event',workplace_name:'Fixture desk',
- }],locale:'en',defaultEventId:event,defaultWorkplaceId:desk})
+ }],locale:option.locale??'en',defaultEventId:event,defaultWorkplaceId:desk})
  f.submit=()=>f.tree.props.onSubmit({preventDefault(){},currentTarget:f.current})
  f.done=()=>{form.mock.restore();Object.defineProperty(globalThis,'navigator',oldNavigator);delete globalThis[slot]}
  return f
@@ -197,4 +197,21 @@ test('Removing a selected incident attachment clears the native input without di
   assert.equal(f.current.values.get('message'),'  Synthetic incident  ')
   assert.deepEqual(f.calls,[])
  }finally{f.done()}
+})
+
+test('Original incident does not queue input outside the incident size limits',async t=>{
+ for(const [locale,body,people] of [
+  ['nl','4.000 tekens','2.000 tekens'],['en','4,000 characters','2,000 characters'],
+  ['fr','4 000 caractères','2 000 caractères'],['de','4.000 Zeichen','2.000 Zeichen'],
+ ])for(const [fields,text] of [[{message:'x'.repeat(4001)},body],[{people_involved:'y'.repeat(2001)},people]]){
+  const f=setup(t,{locale,fields})
+  try{
+   await f.submit()
+   assert.equal(f.gps,0)
+   assert.deepEqual(f.calls,[])
+   assert.equal(f.resets,0)
+   assert.equal(f.refresh,0)
+   assert.ok(f.effects.some(value=>typeof value==='string'&&value.includes(text)),locale)
+  }finally{f.done()}
+ }
 })

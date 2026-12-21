@@ -40,21 +40,22 @@ function findNode(node,accept){
  else return findNode(node.props?.children,accept)
 }
 const findForm=node=>findNode(node,child=>child.type==='form')
-function setup(t,{geolocation,readError=false,loading=false,online=true,resetError=false,refresherError=false}={}){
+function setup(t,{geolocation,readError=false,loading=false,online=true,resetError=false,refresherError=false,locale="nl"}={}){
  const received=[],effects=[],picker=Promise.withResolvers()
- const storage={received,effects,picker,stateIndex:0,fail:true,confirmed:0,resets:0,shifts:{data:[{event_id:'event-fixture',workplace_id:'bar'}],loading,error:readError}}
+ const storage={received,effects,picker,locale,stateIndex:0,fail:true,confirmed:0,resets:0,reloads:0,focused:[],shifts:{refresh:()=>storage.reloads++,data:[{event_id:'event-fixture',workplace_id:'bar'}],loading,error:readError}}
  storage.submit=async input=>{received.push(input);if(storage.fail)throw Error('Local receipt unavailable')}
  globalThis[slot]=storage
  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator')
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{onLine:online,get geolocation(){return geolocation?.(picker)}}})
  const fields=new RealFormData()
  fields.set('message','Fixture incident')
+ storage.fields=fields
  const mock=t.mock.method(globalThis,'FormData',function(){return fields})
  const form=findForm(IncidentReport({onSubmitted:()=>{
   storage.confirmed++
   if(refresherError)throw Error('Local refresh failed')
  }}))
- const currentTarget={reset(){storage.resets++;if(resetError)throw Error('Local form reset failed')}}
+ const currentTarget={elements:{namedItem(name){return {focus(){storage.focused.push(name)}}}},reset(){storage.resets++;if(resetError)throw Error('Local form reset failed')}}
  const original=form.props.onSubmit
  const submit=()=>{
   const results=original({preventDefault(){},currentTarget})
@@ -211,4 +212,88 @@ test('Worker incident refuses to silently switch when an event or workplace disa
   assert.equal(f.received[0].workplaceId,'other-workplace')
  }finally{f.cleanup()}
  })
+})
+
+test('Worker incident shows localized controls, a retry on unavailable shifts, and offline or confirmed receipts',async t=>{
+ for(const [locale,copy] of Object.entries({
+  nl:['Urgent incident melden','Incident indienen','Opnieuw proberen','Geen beschikbare evenementen','Nog niet verzonden','server bevestigd'],
+  en:['Report an urgent incident','Submit incident','Try again','No available events','Not sent yet','confirmed by the server'],
+  fr:['Signaler un incident urgent','Envoyer le signalement','Réessayer','Aucun événement disponible','Pas encore envoyé','confirmé par le serveur'],
+  de:['Dringenden Vorfall melden','Vorfall melden','Erneut versuchen','Keine verfügbaren Veranstaltungen','Noch nicht gesendet','vom Server bestätigt'],
+ }))await t.test(locale,async sub=>{
+  const f=setup(sub,{online:false})
+  f.storage.locale=locale
+  const get=()=>{f.storage.stateIndex=0;return IncidentReport({})}
+  const children=(node)=>node?.props?.children
+  const button=(view,predicate)=>findNode(view,node=>node.type==='button'&&predicate(node))
+  try{
+   assert.equal(children(findNode(get(),node=>node.type==='h2')),copy[0])
+   assert.equal(children(button(get(),node=>node.props.className==='primary')),copy[1])
+   f.storage.shifts.error='request_failed'
+   const failed=get()
+   assert.equal(button(failed,node=>node.props.className==='primary').props.disabled,true)
+   const retry=button(failed,node=>node.props.type==='button')
+   assert.equal(children(retry),copy[2])
+   retry.props.onClick()
+   assert.equal(f.storage.reloads,1)
+   f.storage.shifts.error=null
+   f.storage.shifts.data=[]
+   assert.ok(findNode(get(),node=>node.type==='p'&&node.props.role==='status'&&children(node).includes(copy[3])))
+   f.storage.shifts.data=[{event_id:'event-fixture',workplace_id:'bar'}]
+   const form=findForm(get())
+   const action={preventDefault(){},currentTarget:{reset(){}}}
+   form.props.onSubmit(action)
+   await new Promise(setImmediate)
+   assert.ok(f.effects.some(value=>typeof value==='string'&&value.includes(copy[4])),locale)
+   f.storage.fail=false
+   form.props.onSubmit(action)
+   await new Promise(setImmediate)
+   assert.ok(f.effects.some(value=>typeof value==='string'&&value.includes(copy[5])),locale)
+  }finally{f.cleanup()}
+ })
+})
+
+test('Worker incident keeps a pinned draft while shift refresh is loading or temporarily unavailable',async t=>{
+ const f=setup(t)
+ f.storage.locale='en'
+ f.storage.inputState=['event-fixture','bar']
+ try{
+  for(const [loading,error,copy] of [[true,null,'Loading shifts'],[false,'request_failed','Could not load your shifts']]){
+   f.storage.stateIndex=0
+   Object.assign(f.storage.shifts,{data:null,loading,error})
+   const view=IncidentReport({})
+   assert.ok(findNode(view,node=>node.type==='p'&&typeof node.props.children==='string'&&node.props.children.includes(copy)))
+   assert.equal(findNode(view,node=>node.type==='p'&&typeof node.props.children==='string'&&node.props.children.includes('no longer available')),undefined)
+   findForm(view).props.onSubmit({preventDefault(){},currentTarget:{reset(){assert.fail('Unsent draft was reset')}}})
+   await new Promise(setImmediate)
+   assert.deepEqual(f.received,[])
+   assert.deepEqual(f.storage.inputState,['event-fixture','bar'])
+  }
+  f.storage.stateIndex=0
+  Object.assign(f.storage.shifts,{data:[{event_id:'event-fixture',workplace_id:'bar'}],loading:false,error:null})
+  const recovered=IncidentReport({})
+  assert.equal(findNode(recovered,node=>node.type==='select'&&node.props.required).props.value,'event-fixture')
+  assert.equal(findNode(recovered,node=>node.type==='select'&&node.props.value==='bar').props.value,'bar')
+  assert.equal(findNode(recovered,node=>node.type==='button'&&node.props.className==='primary').props.disabled,false)
+ }finally{f.cleanup()}
+})
+
+test('Worker incident explains blank or oversized input before trying location or a write',async t=>{
+ const f=setup(t,{locale:'en',geolocation(){assert.fail('Validation must run before asking for location')}})
+ try{
+  for(const [fields,name,copy] of [
+   [{message:'   ',people:''},'message','at least 3'],
+   [{message:'  ab  ',people:''},'message','at least 3'],
+   [{message:'x'.repeat(4001),people:''},'message','4,000'],
+   [{message:'Fixture incident',people:'x'.repeat(2001)},'people','2,000'],
+  ]){
+   for(const [key,value] of Object.entries(fields))f.storage.fields.set(key,value)
+   await f.submit()
+   await new Promise(setImmediate)
+   assert.ok(f.effects.some(value=>typeof value==='string'&&value.includes(copy)),name)
+   assert.equal(f.storage.focused.at(-1),name)
+   assert.deepEqual(f.received,[])
+   assert.equal(f.storage.resets,0)
+  }
+ }finally{f.cleanup()}
 })

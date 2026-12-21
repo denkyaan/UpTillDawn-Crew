@@ -83,7 +83,7 @@ test("incident retries reuse operation UUID and location; no fake offline dispat
  const qr=read("components/crew/qr-shift-request.tsx")
  assert.ok(incident.includes("previous?.signature===signature?previous"))
  assert.ok(incident.includes("operationId:next.operationId,position:next.position"))
- assert.ok(incident.includes("NIET verzonden"))
+ assert.ok(incident.includes("Offline: Nog niet verzonden."))
  assert.match(qr,/checked.action === 'requested' && !maySubmit/)
  assert.match(qr,/options.recovery \? undefined : options.contact/)
  assert.match(read("lib/qr-attendance-copy.ts"),/Je startaanvraag wacht op een beslissing/)
