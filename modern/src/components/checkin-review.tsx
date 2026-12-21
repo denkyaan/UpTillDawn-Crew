@@ -1,4 +1,4 @@
-import {useState} from "react"
+import {useRef,useState} from "react"
 import {useSession} from "../lib/session"
 import {usePrivateQuery} from "../lib/use-private-query"
 import {pendingReviewCheckins,pendingReviewCheckouts,decideAllowedCheckin,decideAllowedCheckout,type PendingCheckin,type PendingCheckout} from "../lib/checkin-review"
@@ -13,32 +13,37 @@ function CheckinRow({row,onDecision,kind}:{row:PendingCheckin|PendingCheckout;on
  const {locale}=useLocale(),t=workflowCopy(locale)
  const tt=timekeepingCopy(locale)
  const [reason,setReason]=useState("")
+ const inFlight=useRef(false)
  const [busy,setBusy]=useState(false)
+ const [completed,setCompleted]=useState(false)
  const [rejecting,setRejecting]=useState(false)
  const [notice,setNotice]=useState("")
  async function decide(approve:boolean){
-  if(busy||row.user_id===uid||!writesAvailable())return
+  if(inFlight.current||row.user_id===uid||!writesAvailable())return
+  const notes=reason.trim()
+  if(!approve&&(notes.length<3||notes.length>500))return
+  inFlight.current=true
   setBusy(true);setNotice("")
-  try{if(kind==="in")await decideAllowedCheckin(row.id,approve,reason)
-   else await decideAllowedCheckout(row.id,approve,reason)
-   setNotice(t.decisionDone);setRejecting(false);onDecision()}
-  catch{setNotice(t.decisionFailed)}
-  finally{setBusy(false)}
+  try{if(kind==="in")await decideAllowedCheckin(row.id,approve,approve?"":notes)
+   else await decideAllowedCheckout(row.id,approve,approve?"":notes)}
+  catch{inFlight.current=false;setBusy(false);setNotice(kind==="in"?t.decisionFailed:tt.checkoutDecisionFailed);return}
+  // Keep the acknowledged row locked until the fresh pending list replaces it.
+  setCompleted(true);setBusy(false);setNotice(kind==="in"?t.decisionDone:tt.checkoutDecisionDone);setRejecting(false);onDecision()
  }
  return <li><div className="row"><strong>{kind==="out"?tt.checkOut:tt.checkIn} · {row.user_id.slice(0,8)}</strong>
   <span className="muted">{row.reviewer_kind||"responsible"}</span></div>
   <p><Timestamp value={row.requested_at}/></p>
   {"early_reason" in row&&row.early_reason&&<p className="muted">{row.early_reason}</p>}
-  {writesAvailable()&&row.user_id!==uid&&<div>
+  {writesAvailable()&&row.user_id!==uid&&!completed&&<div>
    <div className="row"><button type="button" disabled={busy} onClick={()=>void decide(true)}>{t.approve}</button>
     <button type="button" disabled={busy} onClick={()=>setRejecting(v=>!v)}>{t.deny}</button></div>
    {rejecting&&<form onSubmit={e=>{e.preventDefault();void decide(false)}}>
-    <label>{t.reason}<textarea required minLength={3} maxLength={500} value={reason}
+    <label>{t.reason}<textarea disabled={busy} required minLength={3} maxLength={500} value={reason}
      onChange={e=>setReason(e.target.value)}/></label>
     <button type="submit" disabled={busy||reason.trim().length<3}>{t.deny}</button>
    </form>}
   </div>}
-  {notice&&<p role="status">{notice}</p>}
+  {notice&&<p role={completed?"status":"alert"}>{notice}</p>}
  </li>
 }
 export default function CheckinReview({eventId}:{eventId:string|null}){

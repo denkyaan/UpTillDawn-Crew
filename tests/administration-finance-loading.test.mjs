@@ -564,8 +564,12 @@ test('Original Finance separates acknowledged empty data from lost receipts acro
   assert.ok(has(lostLedger.tree,'data-finance-ledger-unavailable'))
   assert.deepEqual(lostLedger.read,['upt_administration_finance_summary'])
   assert.equal(findDraftCreate(lostLedger.tree),null)
-  for(const receipt of [withoutAck('documents'),rows([null]),rows([doc,doc]),rows([{...doc,currency:'???'}])]){
-   const lostRegister=await render({documents:receipt})
+  for(const [receipt,ledgerCount] of [
+   [withoutAck('documents'),'1'],[rows([null]),'1'],[rows([doc,doc]),'2'],[rows([{...doc,currency:'???'}]),'1'],
+   [rows([]),'1'],[rows([doc]),'2'],[rows([doc,{...doc,id:workflowId(66)}]),'1'],
+  ]){
+   const lostRegister=await render({documents:receipt,upt_administration_finance_summary:{...current.upt_administration_finance_summary,
+    data:{...current.upt_administration_finance_summary.data,documents:ledgerCount}}})
    assert.ok(has(lostRegister.tree,'data-finance-document-balance-unavailable'))
    assert.equal(findDraftCreate(lostRegister.tree).canSave,true,'Verified draft choices do not depend on the recent documents panel')
    assert.ok(!lostRegister.read.includes('upt_administration_document_balances'))
@@ -595,6 +599,14 @@ test('Original Finance separates acknowledged empty data from lost receipts acro
   assert.ok(!has(empty.tree,'data-finance-catalogue-unavailable'))
   assert.ok(has(empty.tree,'data-original-invoices-empty'))
   assert.equal(findDraftCreate(empty.tree).canSave,true)
+  const cappedDocs=Array.from({length:100},(_,index)=>({...doc,id:workflowId(index+500),document_number:'Batch '+index}))
+  const capped=await render({documents:rows(cappedDocs),
+   admin_financial_lines:rows([]),admin_financial_payments:rows([]),admin_payment_reminders:rows([]),
+   upt_administration_document_balances:rows(cappedDocs.map(row=>({...balance,id:row.id}))),
+   upt_administration_finance_summary:{...current.upt_administration_finance_summary,data:{...current.upt_administration_finance_summary.data,documents:'9223372036854775807'}},
+  })
+  assert.ok(!has(capped.tree,'data-finance-document-balance-unavailable'))
+  assert.match(JSON.stringify(capped.tree),/Batch 99/)
   const recovered=await render()
   assert.match(JSON.stringify(recovered.tree),/Fixture invoice line.*Fixture reminder|Fixture reminder.*Fixture invoice line/)
   assert.ok(!has(recovered.tree,'data-finance-lines-unavailable'))

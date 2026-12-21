@@ -875,3 +875,33 @@ test('Original Documents never opens an empty picker and restores the current po
   assert.deepEqual(older.reads.filter(read=>read.key.startsWith('events')).map(read=>read.key),['events','events:exact'])
  }
 })
+
+test('Original Inventory uses confirmed catalogue labels beyond visible shortcuts and retries only unresolved event names',async()=>{
+ const labels={
+  nl:['Evenementgegevens niet beschikbaar','Onbekend evenement'],
+  fr:['Données événement indisponibles','Événement inconnu'],
+  en:['Event details unavailable','Unknown event'],
+  de:['Veranstaltungsdaten nicht verfügbar','Unbekannte Veranstaltung'],
+ }
+ const listed=manyEvents.at(-1),missing=id(480)
+ const records=[{...stockRow(4801,listed.id),name:'Catalogue-labelled material'},{...stockRow(4802,missing),name:'Material with missing event label'}]
+ for(const name of ['inventory','officeInventory'])for(const [locale,[unavailable,unknown]] of Object.entries(labels)){
+  const options={events:ack(manyEvents),inventory_items:ack(records),upt_administration_inventory_discrepancy_summary:summary(2,[group(listed.id,1,listed.name),group(missing,1,'Missing event')])}
+  const interrupted=await render(name,locale,{}, {...options,'events:labels':failed})
+  assert.ok(interrupted.html.includes(unavailable),locale)
+  assert.match(interrupted.html,/data-inventory-event-labels-retry[^>]*>[^<]*</)
+  assert.match(interrupted.html,new RegExp('Catalogue-labelled material.*?'+listed.name+'</span>'))
+  assert.match(interrupted.html,/Material with missing event label/)
+  assert.deepEqual(interrupted.reads.filter(r=>r.key==='events:labels').map(r=>r.filters.find(([kind])=>kind==='in')),[['in','id',[missing]]])
+  const absent=await render(name,locale,{}, {...options,'events:labels':ack([])})
+  assert.ok(absent.html.includes(unknown),locale)
+  assert.doesNotMatch(absent.html,/data-inventory-event-labels-retry/)
+  const fresh=await render(name,locale,{}, {...options,'events:labels':ack([{id:missing,name:'Confirmed event label'}])})
+  assert.match(fresh.html,/Material with missing event label.*?Confirmed event label/)
+  assert.doesNotMatch(fresh.html,/data-inventory-event-labels-retry/)
+  const confirmed=await render(name,locale,{}, {...options,inventory_items:ack(records.slice(0,1)),
+   upt_administration_inventory_discrepancy_summary:summary(1,[group(listed.id,1,listed.name)]),'events:labels':failed})
+  assert.match(confirmed.html,new RegExp('Catalogue-labelled material.*?'+listed.name+'</span>'))
+  assert.ok(!confirmed.reads.some(r=>r.key==='events:labels'))
+ }
+})

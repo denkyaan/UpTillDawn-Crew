@@ -1,10 +1,10 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import {createRequire} from "node:module"
+import {BriefingZipFixture} from "../../tests/helpers/briefing-zip-fixture.mjs"
 import {readFileSync} from "node:fs"
 import {normalizeSpreadsheetElementNames} from '../../lib/spreadsheet-element-names.ts'
 import {buildXlsx} from "../src/api/worker-xlsx.ts"
-import {nativeGuestlistImport,nativeGuestlistXlsx} from "../src/api/native-original-guestlist.ts"
+import {guestlistDeclaredWorksheetRows,nativeGuestlistImport,nativeGuestlistXlsx} from "../src/api/native-original-guestlist.ts"
 import {forwardMainAuth} from "../src/api/main-auth.ts"
 import {report} from "../scripts/legacy-route-audit.mjs"
 import app from "../src/api/worker.ts"
@@ -853,14 +853,12 @@ test('guestlist import keeps displayed text without appending Excel pronunciatio
 })
 
 test('Worker imports the declared first Strict Excel sheet and rejects ambiguous or mismatched relationships before writing',async t=>{
- const require=createRequire(new URL("../../package.json",import.meta.url))
- const Zip=createRequire(require.resolve("exceljs"))("jszip")
  const sheet="http://purl.oclc.org/ooxml/spreadsheetml/main"
  const strict="http://purl.oclc.org/ooxml/officeDocument/relationships"
  const transitional="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
  const pack="http://schemas.openxmlformats.org/package/2006/relationships"
  for(const scenario of ["strict relationship","wrong relationship type","two relationship IDs"])await t.test(scenario,async()=>{
-  const zip=new Zip()
+  const zip=new BriefingZipFixture()
   const ambiguity=scenario==="two relationship IDs"?' legacy:id="second"':""
   zip.file("xl/workbook.xml",`<x:workbook xmlns:x="${sheet}" xmlns:k="${strict}" xmlns:legacy="${transitional}"><x:sheets><x:sheet name="Gasten" k:id="first"${ambiguity}/></x:sheets></x:workbook>`)
   const rel=scenario==="wrong relationship type"?transitional:strict
@@ -987,8 +985,6 @@ for(const [locale,detail,separator] of [
 }
 
 test('Worker imports ordinary UTF-16 Excel XML alongside UTF-8 parts without changing guest names',async t=>{
- const require=createRequire(new URL("../../package.json",import.meta.url))
- const Zip=createRequire(require.resolve('exceljs'))('jszip')
  const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
  const spreadsheet='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
  const links='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -1011,7 +1007,7 @@ test('Worker imports ordinary UTF-16 Excel XML alongside UTF-8 parts without cha
   return encoding==='le'?Buffer.concat([Buffer.from([0xff,0xfe]),raw]):Buffer.concat([Buffer.from([0xfe,0xff]),raw.swap16()])
  }
  async function fileFor(encodings,zipCompression,truncate=false){
-  const zip=new Zip()
+  const zip=new BriefingZipFixture()
   for(const [index,[name,body]] of [
    ['xl/workbook.xml',workbook],['xl/_rels/workbook.xml.rels',relationship],
    ['xl/sharedStrings.xml',shared],['xl/worksheets/guests.xml',worksheet],
@@ -1052,18 +1048,14 @@ test('Worker imports ordinary UTF-16 Excel XML alongside UTF-8 parts without cha
 })
 
 test('Worker Excel guest counts preserve numeric values and never treat checkboxes as seats', async t=>{
- const require=createRequire(new URL('../../package.json',import.meta.url))
- const Zip=createRequire(require.resolve('exceljs'))('jszip')
  const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
- const existing=buildXlsx([{name:'Guestlist',rows:[['Naam','Plaatsen','Notities'],['Mina Fixture',2,'Reminder']]}])
+ const sheetNs='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
  async function send(countCell,noteCell='<c r="C2" t="inlineStr"><is><t>Reminder</t></is></c>'){
-  const zip=await Zip.loadAsync(existing)
-  const part='xl/worksheets/sheet1.xml'
-  const original=await zip.file(part).async('string')
-  const xml=original.replace(/<c\b[^>]*\br="B2"[^>]*>.*?<\/c>/s,countCell)
-   .replace(/<c\b[^>]*\br="C2"[^>]*>.*?<\/c>/s,noteCell)
-  assert.notEqual(xml,original)
-  zip.file(part,xml)
+  const zip=new BriefingZipFixture()
+  zip.file('xl/worksheets/sheet1.xml',`<worksheet xmlns="${sheetNs}"><sheetData>
+   <row r="1"><c r="A1" t="inlineStr"><is><t>Naam</t></is></c><c r="B1" t="inlineStr"><is><t>Plaatsen</t></is></c><c r="C1" t="inlineStr"><is><t>Notities</t></is></c></row>
+   <row r="2"><c r="A2" t="inlineStr"><is><t>Mina Fixture</t></is></c>${countCell}${noteCell}</row>
+  </sheetData></worksheet>`)
   const file=new File([await zip.generateAsync({type:'uint8array',compression:'DEFLATE'})],'counts.xlsx',{type:mime})
   const stored=db()
   const response=await nativeGuestlistImport(stored,event,request('/api/guestlist/import',form(file)))
@@ -1093,3 +1085,6 @@ test('Worker Excel guest counts preserve numeric values and never treat checkbox
   }
  })
 })
+
+import {registerGuestlistWorkbookChartCases} from '../../tests/helpers/guestlist-workbook-chart-cases.mjs'
+registerGuestlistWorkbookChartCases(test,guestlistDeclaredWorksheetRows,nativeGuestlistXlsx)

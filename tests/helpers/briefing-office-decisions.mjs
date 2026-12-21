@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict'
+import {BriefingZipFixture} from './briefing-zip-fixture.mjs'
+
+const sheetSpace='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+const slidesSpace='http://schemas.openxmlformats.org/presentationml/2006/main'
+const relSpace='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+const packageSpace='http://schemas.openxmlformats.org/package/2006/relationships'
+const mime='application/vnd.openxmlformats-officedocument.'
+const slideMime=mime+'presentationml.presentation',sheetMime=mime+'spreadsheetml.sheet'
+const relationship=(id,target,kind,mode='')=>`<Relationship Id="${id}" Target="${target}" Type="${relSpace}/${kind}" ${mode}/>`
+const links=items=>`<Relationships xmlns="${packageSpace}">${items.join('')}</Relationships>`
+const workbook=items=>`<workbook xmlns="${sheetSpace}" xmlns:rel="${relSpace}"><sheets>${items.join('')}</sheets></workbook>`
+async function office(zip,name,type,compression='DEFLATE'){
+ return new File([await zip.generateAsync({type:'uint8array',compression})],name,{type})
+}
+
+export function registerBriefingOfficeDecisions(test,importBriefing){
+ test('legacy worksheet discovery shares the same resource budget as declared workbooks',async()=>{
+  const zip=new BriefingZipFixture()
+  for(let i=1;i<=100;i++){
+   const name='sheet'+i+'.xml'
+   zip.file('xl/worksheets/'+name,`<worksheet xmlns="${sheetSpace}"><sheetData><row><c t="s"><v>${i===99?1:i===100?2:0}</v></c></row></sheetData></worksheet>`)
+  }
+  zip.file('xl/sharedStrings.xml',`<sst xmlns="${sheetSpace}"><si><t>Opening routine</t></si><si><t>Last handover</t></si><si><t>Past supported limit</t></si></sst>`)
+  const result=await importBriefing(await office(zip,'crew.xlsx',sheetMime),'en')
+  const rows=result.instructions.split('\n')
+  assert.equal(rows.length,99)
+  assert.equal(rows[0],'Opening routine')
+  assert.equal(rows.at(-1),'Last handover')
+  assert.ok(!result.instructions.includes('Past supported limit'))
+ })
+ test('briefing workbook accepts named worksheets and skips a chart or dialog sheet before crew content',async()=>{
+  const zip=new BriefingZipFixture().file('xl/workbook.xml',workbook([
+   '<sheet rel:id="chart"/>','<sheet rel:id="dialog"/>','<sheet rel:id="items"/>',
+  ])).file('xl/_rels/workbook.xml.rels',links([
+   relationship('chart','chartsheets/chart1.xml','chartsheet'),
+   relationship('dialog','dialogsheets/dialog1.xml','dialogsheet'),
+   relationship('items','/xl/worksheets/doorPlan.xml','worksheet','TargetMode="Internal"'),
+  ])).file('xl/worksheets/doorPlan.xml',`<worksheet xmlns="${sheetSpace}"><sheetData>
+   <row/><row><c t="inlineStr"><is><rPh><t>hidden</t></rPh><t>Entrée équipe</t></is></c>
+   <c t="b"><v>0</v></c><c t="b"><v>1</v></c></row></sheetData></worksheet>`)
+  const file=await office(zip,'doors.xlsx',sheetMime,'STORE')
+  const result=await importBriefing(file,'fr')
+  assert.equal(result.instructions,'Entrée équipe | FAUX | VRAI')
+ })
+ test('briefing presentation recovers declared slide order, literal text and paired soft breaks',async()=>{
+  const deck=`<p:presentation xmlns:p="${slidesSpace}" xmlns:link="${relSpace}"><p:sldIdLst>
+   <p:sldId link:id="second"/><p:sldId link:id="first"/></p:sldIdLst></p:presentation>`
+  const a='http://purl.oclc.org/ooxml/drawingml/main'
+  const first=`<x:p xmlns:x="${a}"><x:t>Debrief &#88; &#x1F9F0;</x:t></x:p>`
+  const second=`<x:p xmlns:x="${a}"><x:t><![CDATA[Entry <A> & B]]></x:t><x:br></x:br><x:t>Brief at 17h</x:t></x:p>`
+  const zip=new BriefingZipFixture().file('ppt/presentation.xml',deck).file('ppt/_rels/presentation.xml.rels',links([
+   relationship('first','slides/slide1.xml','slide'),relationship('second','./slides/opening.xml','slide'),
+  ])).file('ppt/slides/slide1.xml',first).file('ppt/slides/opening.xml',Buffer.concat([Buffer.from([0xff,0xfe]),Buffer.from(second,'utf16le')]))
+  const result=await importBriefing(await office(zip,'doors.pptx',slideMime),'en')
+  assert.equal(result.title,'Entry <A> & B')
+  assert.equal(result.instructions,'Entry <A> & B\nBrief at 17h\nDebrief X 🧰')
+ })
+}

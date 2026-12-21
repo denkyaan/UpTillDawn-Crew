@@ -110,24 +110,34 @@ function firstWorksheet(bytes:Buffer,parts:Map<string,Part>,requireDeclared:bool
  const [book,...bookTags]=workbookTags(workbook),[links,...linkTags]=workbookTags(rels)
  const workbookNs=workbookNamespaces(book?.[2]??"")
  const packageNs=workbookNamespaces(links?.[2]??"")
- const sheet=bookTags.find(([,tag,attrs])=>workbookTag(tag,attrs,"sheet",spreadsheetNamespaces,workbookNs))
- const sheetNs=new Map([...workbookNs,...workbookNamespaces(sheet?.[2]??"")])
- const sheetLinks=sheet?[...sheetNs].flatMap(([prefix,uri])=>{
-  if(!prefix||!workbookLinkNamespaces.includes(uri))return []
-  const id=attr(sheet[2],prefix.replace(/[.]/g,"\\.")+":id")
-  return id?[{id,uri}]:[]
- }):[]
- const link=sheetLinks.length===1?sheetLinks[0]:null
- const relations=link?linkTags.filter(([,tag,attrs])=>
-  workbookTag(tag,attrs,"Relationship",packageLinkNamespace,packageNs)&&attr(attrs,"Id")===link.id):[]
- const relation=relations.length===1?relations[0]:null
- if(!relation||!link||attr(relation[2],"Type")!==link.uri+"/worksheet")throw Error("Ongeldig Excel-werkblad.")
- const target=attr(relation[2],"Target")
- // Never substitute sheet1 for unresolved advertised metadata or select a
- // different guestlist just because the physical ZIP entry comes first.
- const name=target.startsWith("/")?target.slice(1):"xl/"+target.replace(/^\.\//,"")
- if(!/^xl\/worksheets\/[A-Za-z0-9_.-]+\.xml$/.test(name))throw Error("Ongeldig Excel-werkblad.")
- return extract(bytes,parts.get(name))
+ const sheets=bookTags.filter(([,tag,attrs])=>workbookTag(tag,attrs,"sheet",spreadsheetNamespaces,workbookNs))
+ if(!sheets.length)throw Error("Ongeldig Excel-werkblad.")
+ for(const sheet of sheets){
+  const sheetNs=new Map([...workbookNs,...workbookNamespaces(sheet[2])])
+  const sheetLinks=[...sheetNs].flatMap(([prefix,uri])=>{
+   if(!prefix||!workbookLinkNamespaces.includes(uri))return []
+   const id=attr(sheet[2],prefix.replace(/[.]/g,"\\.")+":id")
+   return id?[{id,uri}]:[]
+  })
+  const link=sheetLinks.length===1?sheetLinks[0]:null
+  const relations=link?linkTags.filter(([,tag,attrs])=>
+   workbookTag(tag,attrs,"Relationship",packageLinkNamespace,packageNs)&&attr(attrs,"Id")===link.id):[]
+  const relation=relations.length===1?relations[0]:null
+  if(!relation||!link)throw Error("Ongeldig Excel-werkblad.")
+  const type=attr(relation[2],"Type")
+  // Dashboard and dialog tabs cannot contain the guest rows. Skip only a
+  // positively identified non-worksheet tab, never an unavailable worksheet.
+  if(type===link.uri+"/chartsheet"||type===link.uri+"/dialogsheet")continue
+  if(type!==link.uri+"/worksheet")throw Error("Ongeldig Excel-werkblad.")
+  const target=attr(relation[2],"Target")
+  // Never substitute sheet1 for unresolved advertised metadata or select a
+  // different guestlist just because the physical ZIP entry comes first.
+  const name=target.startsWith("/")?target.slice(1):"xl/"+target.replace(/^\.\//,"")
+  if(!/^xl\/worksheets\/[A-Za-z0-9_.-]+\.xml$/.test(name))throw Error("Ongeldig Excel-werkblad.")
+  return extract(bytes,parts.get(name))
+ }
+ return null
+
 }
 class GuestlistWorksheetConflict extends Error{
  constructor(){super("Ongeldig Excel-werkblad. Exporteer het bestand opnieuw en probeer nog eens.")}

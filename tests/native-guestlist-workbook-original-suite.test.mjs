@@ -223,3 +223,6 @@ test('Strict Excel roster follows its declared first sheet and keeps shared note
   assert.deepEqual(desk.writes.map(row=>row.p_entries),[expected])
  }
 })
+
+import {registerGuestlistWorkbookChartCases} from './helpers/guestlist-workbook-chart-cases.mjs'
+registerGuestlistWorkbookChartCases(test,guestlistDeclaredWorksheetRows,nativeGuestlistXlsx)

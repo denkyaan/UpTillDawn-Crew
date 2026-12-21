@@ -476,13 +476,15 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const confirmedInventoryRows=inventoryWindow?.rows??null
  const previousInventoryPage=Math.min(inventoryPage-1,Math.max(1,Math.ceil((inventoryWindow?.count??0)/inventoryPageSize)))
  const visibleInventoryRows=confirmedInventoryRows?.slice(0,inventoryPageSize)??[]
- const inventoryEventIds=[...new Set(visibleInventoryRows.flatMap(record=>record.event_id?[record.event_id]:[]))]
+ const inventoryEventNames=new Map([...inventoryEventChoices,...(inventoryFilterEvents??[])].map(event=>[event.id,event.name]))
+ const inventoryEventIds=[...new Set(visibleInventoryRows.flatMap(record=>record.event_id&&!inventoryEventNames.has(record.event_id)?[record.event_id]:[]))]
  const inventoryEvents=inventoryEventIds.length
   ? await withRequestDeadline(2_500,signal=>supabase.from("events").select("id,name").in("id",inventoryEventIds).retry(false).abortSignal(signal))
    .catch(()=>({data:null,error:true}))
   : null
  const inventoryLabels=inventoryEvents?.error===null?confirmInventoryEventLabels(inventoryEvents.data,inventoryEventIds):null
- const inventoryEventNames=new Map([...inventoryEventChoices,...(inventoryLabels??[])].map(event=>[event.id,event.name]))
+ for(const event of inventoryLabels??[])inventoryEventNames.set(event.id,event.name)
+ const inventoryEventLabelsUnavailable=inventoryEventIds.length>0&&inventoryLabels===null
  const inventorySummaryResponse=await inventorySummaryRequest
  const observedInventorySummary=inventorySummaryResponse?.error===null?readAdministrationInventorySummary(inventorySummaryResponse.data):null
  // Independent reads can momentarily disagree. A stale total must never
@@ -757,6 +759,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
   </section>}
   {liveRecords&&<section id="administration-live-records" className="scroll-mt-24 rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Actuele gegevens",fr:"Données actuelles",en:"Live records",de:"Aktuelle Daten"} as const)[locale]}</h2>
+   {inventoryEventLabelsUnavailable&&<a data-inventory-event-labels-retry data-no-translate className="inline-block text-sm font-semibold underline" href="">{readRetryLabel}</a>}
    {confirmedInventoryRows===null?<div className="mt-3 space-y-2 text-sm text-muted-foreground" data-no-translate data-inventory-records-unavailable>
     <p role="alert">{ui[locale].notAvailable}</p><a href="" className="font-semibold underline">{({nl:"Opnieuw proberen",fr:"Réessayer",en:"Try again",de:"Erneut versuchen"} as const)[locale]}</a>
    </div>

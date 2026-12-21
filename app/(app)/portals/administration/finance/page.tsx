@@ -633,6 +633,8 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   </div>
  </main>
  const noFinancialDocuments=ledger.documents==='0'
+ const recentDocumentLimit=100
+ const expectedRecentDocuments=Math.min(recentDocumentLimit,Number(ledger.documents))
  // The lists used by forms are complete or unavailable, never a partial
  // choice that can look like an intentional blank. Keep them within the
  // same concurrent read budget as the other lazy query builders.
@@ -647,7 +649,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   noFinancialDocuments?Promise.resolve({data:[],error:null}):deferred(()=>withRequestDeadline(7500,signal=>
    requestQueryOnce(supabase.from('admin_financial_documents')
     .select('id,kind,document_number,net_amount,tax_amount,gross_amount,currency,status,created_at,original_invoice_id,due_date,issue_date,counterparty_id,notes,buyer_reference,order_reference,delivery_date,delivery_country')
-    .order('created_at',{ascending:false}).limit(100),signal)).catch(()=>({data:null,error:true}))),
+    .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(recentDocumentLimit),signal)).catch(()=>({data:null,error:true}))),
   deferred(()=>listWithinDeadline((from,to)=>(supabase as unknown as SupabaseClient).from('admin_counterparties')
    .select('id,name,kind,email,vat_number,enterprise_number,street_address,postal_code,city,country_code,iban,bic,payment_terms_days,peppol_endpoint',{count:'exact'})
    .order('name').order('id').range(from,to),party=>party?.id)),
@@ -659,7 +661,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
     .in('kind',creditNoteSourceKinds).in('status',creditNoteSourceStatuses).eq('currency',creditNoteDraftCurrency).order('created_at',{ascending:false}).order('id').range(from,to),
    creditNoteSourceOptionId)),
  ],3)
- const documents=recentDocuments.error===null&&Array.isArray(recentDocuments.data)&&recentDocuments.data.every(doc=>
+ const documents=recentDocuments.error===null&&Array.isArray(recentDocuments.data)&&recentDocuments.data.length===expectedRecentDocuments&&recentDocuments.data.every(doc=>
   doc&&typeof doc.id==='string'&&doc.id.trim()&&typeof doc.kind==='string'&&typeof doc.status==='string'&&
   typeof doc.currency==='string'&&/^[A-Z]{3}$/.test(doc.currency))&&
   new Set(recentDocuments.data.map(doc=>doc.id)).size===recentDocuments.data.length?recentDocuments.data:null

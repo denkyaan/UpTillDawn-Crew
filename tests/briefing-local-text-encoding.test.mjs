@@ -71,3 +71,6 @@ test('a cancelled local import never reopens a selected briefing file',async()=>
  await assert.rejects(importBriefingLocally(source,'en',controller.signal),{name:'AbortError'})
  assert.equal(reads,0)
 })
+
+import {registerBriefingOfficeDecisions} from './helpers/briefing-office-decisions.mjs'
+registerBriefingOfficeDecisions(test,importBriefingLocally)
