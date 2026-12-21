@@ -15,6 +15,25 @@ async function office(zip,name,type,compression='DEFLATE'){
 }
 
 export function registerBriefingOfficeDecisions(test,importBriefing){
+ test('local Word briefings keep visible styled lines, tabs and literal characters in both Unicode encodings',async()=>{
+  const mimeType=mime+'wordprocessingml.document'
+  const ns='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const body=`<?xml version="1.0"?><document xmlns="${ns}" xmlns:other="urn:editor"><body>
+    <p/><p><t>Opening crew</t></p><!-- <p><t>Editorial note</t></p> -->
+    <p><t>Entrée &amp; badge</t><tab/><t>18 h</t><cr></cr><t>Key &#x1F511;&#13;Room</t>
+     <t/><other:t>not visible</other:t><t>&lt;Zone&gt;&#1;&#xD800;&#x1000000;&#x9;OK</t></p>
+  </body></document>`
+  for(const encoding of ['utf8','utf16le','utf16be']){
+   let contents=Buffer.from(body,'utf8')
+   if(encoding!=='utf8'){
+    const utf=Buffer.from(body,'utf16le')
+    contents=encoding==='utf16le'?Buffer.concat([Buffer.of(0xff,0xfe),utf]):Buffer.concat([Buffer.of(0xfe,0xff),utf.swap16()])
+   }
+   const zip=new BriefingZipFixture().file('word/document.xml',contents)
+   const result=await importBriefing(await office(zip,'crew.docx',mimeType),'fr')
+   assert.deepEqual(result,{title:'Opening crew',instructions:'Opening crew\nEntrée & badge\t18 h\nKey 🔑\nRoom<Zone>\tOK',images:[]})
+  }
+ })
  test('legacy worksheet discovery shares the same resource budget as declared workbooks',async()=>{
   const zip=new BriefingZipFixture()
   for(let i=1;i<=100;i++){

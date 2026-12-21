@@ -19,8 +19,7 @@ import { administrationDraftLocation } from "@/lib/administration/event-draft-lo
 import { administrationDraftFields } from "@/lib/administration/event-draft-input"
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
 import {EventChoiceReadFailure} from '@/components/administration/event-choice-read-failure'
-import {NotificationDismissButton} from "@/components/notification-dismiss-button"
-import {NotificationWriteForm} from "@/components/notification-write-form"
+import AdministrationNotifications from "@/app/(app)/portals/administration/modules/notifications/page"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {confirmInventoryEventLabels,confirmInventoryMaterialWindow} from "@/lib/administration/inventory-material-page"
 import {readAdministrationInventorySummary} from "@/lib/administration/inventory-discrepancy-summary"
@@ -28,7 +27,6 @@ import {listPage} from "@/lib/list-query"
 import {readCompleteRowPages} from "@/lib/complete-row-pages"
 import {DateInput} from "@/components/crew/date-input"
 import {markAllNotificationsRead} from "@/lib/actions/uptilldawn"
-import { administrationNotificationHref } from "@/lib/administration/navigation"
 import {externalServicesReadiness} from "@/lib/administration/external-services-readiness"
 import {integrationServicesForWorkspace} from "@/lib/administration/integration-placement"
 import {ExternalServicesReadiness} from "@/components/admin/external-services-readiness"
@@ -238,10 +236,13 @@ function ArtistRegisterNavigation({kind,locale,page,received,href}:{kind:ArtistL
  </nav>
 }
 
-export default async function AdministrationModulePage({params,searchParams,adminTool=false}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;bookingPage?:string;followUpPage?:string;status?:string;case?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;create?:string;draft?:string}>;adminTool?:boolean}){
+export default async function AdministrationModulePage({params,searchParams,adminTool=false}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;bookingPage?:string;followUpPage?:string;status?:string;case?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;view?:string;create?:string;draft?:string}>;adminTool?:boolean}){
  const {slug}=await params
  if(adminTool&&!(["staff","reports","automations","marketing","logistics","permits","inventory","ticketing","documents","sponsors","artists","contracts","invoices","banking"] as readonly string[]).includes(slug))notFound()
- const {event:requestedEvent,page:requestedPage,bookingPage,followUpPage,status:requestedCaseStatus,case:requestedCase,invoiceKind,invoiceStatus,invoicePage,invoiceNumber,invoiceFrom,invoiceTo,invoiceOverdue,invoiceSort,notificationPage,create:requestedCreate,draft:requestedDraft}=await (searchParams??Promise.resolve({event:undefined,page:undefined,bookingPage:undefined,followUpPage:undefined,status:undefined,case:undefined,invoiceKind:undefined,invoiceStatus:undefined,invoicePage:undefined,invoiceNumber:undefined,invoiceFrom:undefined,invoiceTo:undefined,invoiceOverdue:undefined,invoiceSort:undefined,notificationPage:undefined,create:undefined,draft:undefined}))
+ // The static route owns the inbox. Keep one renderer even if an older
+ // route adapter still dispatches the dynamic Administration module.
+ if(slug==="notifications")return AdministrationNotifications({searchParams:searchParams??Promise.resolve({})})
+ const {event:requestedEvent,page:requestedPage,bookingPage,followUpPage,status:requestedCaseStatus,case:requestedCase,invoiceKind,invoiceStatus,invoicePage,invoiceNumber,invoiceFrom,invoiceTo,invoiceOverdue,invoiceSort,create:requestedCreate,draft:requestedDraft}=await (searchParams??Promise.resolve({event:undefined,page:undefined,bookingPage:undefined,followUpPage:undefined,status:undefined,case:undefined,invoiceKind:undefined,invoiceStatus:undefined,invoicePage:undefined,invoiceNumber:undefined,invoiceFrom:undefined,invoiceTo:undefined,invoiceOverdue:undefined,invoiceSort:undefined,create:undefined,draft:undefined}))
  const adminModule=administrationModules.find(item=>item.slug===slug&&slug!=="dashboard"&&slug!=="finance")
  if(!adminModule)notFound()
  if(slug==="contacts")redirect("/portals/administration/counterparties")
@@ -259,7 +260,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
  }
  const canUseAdminTools=current.role==='admin'&&!current.account_blocked&&(current.realIsAdmin&&current.approved||current.isOwner)
  // Staff only renders the payroll event links. Do not initialize finance dates,
- // invoice filters, notification pagination or inventory aggregations for it.
+ // invoice filters or inventory aggregations for it.
  if(slug==="staff"){
   const intro=administrationWorkspaceIntro.staff
   if(!intro)notFound()
@@ -453,13 +454,6 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const draftReadUnavailableLabel=({nl:"Het gekozen concept kon niet worden geladen.",fr:"Impossible de charger le brouillon sélectionné.",en:"Unable to load the selected draft.",de:"Der gewählte Entwurf konnte nicht geladen werden."} as const)
  const selectedDraft=listedDraft??exactDraft
  const registerEvents=[...(selectedDraft?[selectedDraft]:[]),...(confirmedEventRows??[]).filter(event=>event.id!==selectedDraft?.id)]
- const notificationPageNumber=listPage(notificationPage,99999)
- const notificationPageSize=50
- const notificationOffset=(notificationPageNumber-1)*notificationPageSize
- const notificationRows=slug==="notifications"?await supabase.from("crew_notifications").select("id,kind,link,read_at").eq("user_id",current.id).neq("kind","error_report").order("created_at",{ascending:false}).order("id",{ascending:false}).range(notificationOffset,notificationOffset+notificationPageSize):null
- const unreadNotificationCount=slug==="notifications"?await supabase.from("crew_notifications").select("id",{count:"exact",head:true}).eq("user_id",current.id).neq("kind","error_report").is("read_at",null):null
- const notificationHasNext=!notificationRows?.error&&(notificationRows?.data?.length??0)>notificationPageSize
- const visibleNotifications=notificationRows?.error?[]:(notificationRows?.data?.slice(0,notificationPageSize)??[])
  const artistPages={bookingPage:listPage(bookingPage,artistMaxPage),followUpPage:listPage(followUpPage,artistMaxPage)}
  const artistBookingOffset=(artistPages.bookingPage-1)*artistPageSize.bookingPage
  const followUpOffset=(artistPages.followUpPage-1)*artistPageSize.followUpPage
@@ -697,12 +691,6 @@ export default async function AdministrationModulePage({params,searchParams,admi
      </div>}
      {canUseAdminTools&&<Link prefetch={false} href={eventManagementPath('administration',item.id)} data-qa-control="office-event-row" data-office-event-state={item.status==='archived'?'archived':'active'} className="inline-block text-xs font-semibold text-violet-400">{({nl:"Evenement beheren",fr:"Gérer l’événement",en:"Manage event",de:"Veranstaltung verwalten"} as const)[locale]}</Link>}
     </li>)}</ul>:confirmedEventRows!==null&&!draftReadUnavailable?<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>:null}
-  </section>}
-  {slug==="notifications"&&<section id="administration-notifications" className="scroll-mt-24 rounded-2xl border bg-card p-5">
-   <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">{({nl:"Mijn meldingen",fr:"Mes notifications",en:"My notifications",de:"Meine Benachrichtigungen"} as const)[locale]}</h2>{!notificationRows?.error&&!unreadNotificationCount?.error&&(unreadNotificationCount?.count??0)>0&&<NotificationWriteForm action={markAllAdministrationNotificationsRead} locale={locale}><button type="submit" className="rounded-lg border px-3 py-2 text-sm font-medium">{({nl:"Alle meldingen als gelezen markeren (ook andere pagina’s)",fr:"Marquer toutes les notifications comme lues (toutes les pages)",en:"Mark all notifications as read (all pages)",de:"Alle Benachrichtigungen als gelesen markieren (alle Seiten)"} as const)[locale]}</button></NotificationWriteForm>}{!notificationRows?.error&&visibleNotifications.length>0&&<NotificationDismissButton action={markAllAdministrationNotificationsRead} locale={locale}/>}</div>
-   {notificationRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Meldingen konden niet worden geladen.",fr:"Impossible de charger les notifications.",en:"Unable to load notifications.",de:"Benachrichtigungen konnten nicht geladen werden."} as const)[locale]}</p>:visibleNotifications.length?<ul className="mt-3 divide-y">{visibleNotifications.map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><div className="min-w-0"><span className="font-medium">{item.kind}</span>{administrationNotificationHref(item.link)&&<Link prefetch={false} href={administrationNotificationHref(item.link)!} className="ml-3 inline-flex rounded-lg border px-3 py-2 text-xs text-violet-400">{({nl:"Openen",fr:"Ouvrir",en:"Open",de:"Öffnen"} as const)[locale]}</Link>}</div><div className="flex items-center gap-3"><span className="text-xs text-muted-foreground">{item.read_at?({nl:"Gelezen",fr:"Lu",en:"Read",de:"Gelesen"} as const)[locale]:({nl:"Ongelezen",fr:"Non lu",en:"Unread",de:"Ungelesen"} as const)[locale]}</span>{!item.read_at&&<form action={markAdministrationNotificationRead}><input type="hidden" name="notification_id" value={item.id}/><button type="submit" className="rounded-lg border px-3 py-2 text-xs font-medium">{({nl:"Markeer gelezen",fr:"Marquer comme lu",en:"Mark read",de:"Als gelesen markieren"} as const)[locale]}</button></form>}</div></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen meldingen gevonden.",fr:"Aucune notification.",en:"No notifications found.",de:"Keine Benachrichtigungen gefunden."} as const)[locale]}</p>}
-   {!notificationRows?.error&&(notificationPageNumber>1||notificationHasNext)&&<nav aria-label={({nl:"Meldingspagina’s",fr:"Pages des notifications",en:"Notification pages",de:"Benachrichtigungsseiten"} as const)[locale]} className="mt-4 flex items-center justify-between gap-3"><span className="text-sm">{({nl:"Pagina",fr:"Page",en:"Page",de:"Seite"} as const)[locale]} {notificationPageNumber}</span><div className="flex gap-2">{notificationPageNumber>1&&<Link prefetch={false} href={`/portals/administration/modules/notifications?notificationPage=${notificationPageNumber-1}`} className="rounded-lg border px-3 py-2 text-sm">{({nl:"Vorige",fr:"Précédent",en:"Previous",de:"Zurück"} as const)[locale]}</Link>}{notificationHasNext&&<Link prefetch={false} href={`/portals/administration/modules/notifications?notificationPage=${notificationPageNumber+1}`} className="rounded-lg border px-3 py-2 text-sm">{({nl:"Volgende",fr:"Suivant",en:"Next",de:"Weiter"} as const)[locale]}</Link>}</div></nav>}
-   <p className="mt-4 text-xs text-muted-foreground">{({nl:"Meldingen zijn hierboven zichtbaar. Open een melding via de bijbehorende veilige doelpagina.",fr:"Les notifications sont affichées ci-dessus. Ouvrez leur destination autorisée.",en:"Notifications are listed above. Open their authorized destination when available.",de:"Benachrichtigungen stehen oben. Öffnen Sie bei Bedarf das zulässige Ziel."} as const)[locale]}</p>
   </section>}
   {slug==="artists"&&<section className="rounded-2xl border bg-card p-5">
    <Link prefetch={false} href={(adminTool?adminArtistRegisterPath:"/portals/administration/modules/artists")+"/new"} className="mb-3 inline-flex rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white">{({nl:"DJ-boeking toevoegen",fr:"Ajouter une réservation DJ",en:"Add DJ booking",de:"DJ-Buchung hinzufügen"} as const)[locale]}</Link>

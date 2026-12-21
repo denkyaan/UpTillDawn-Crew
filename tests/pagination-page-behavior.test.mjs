@@ -52,11 +52,14 @@ function loadPage(path,db){
  const source=readFileSync(path,'utf8')
  const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText
  const moduleExports={exports:{}}
+ const loadSharedNotificationPage=path.startsWith('app/(app)/notifications/')?()=>null:loadPage('app/(app)/notifications/page.tsx',db)
  const mocks={
   '@/lib/administration/movement-sample':{confirmedMovementCount,movementSampleSize},
   '@/lib/administration/confirmed-route-list':{confirmedRouteLists,hasText,maybeText},
   '@/lib/request-deadline':{withRequestDeadline},
   '@/lib/push-security':{confirmedPushUnreadCount},
+  '@/app/(app)/notifications/page':{__esModule:true,default:loadSharedNotificationPage},
+  '@/lib/administration/access':{administrationAccess:async()=>({ok:true,db,user})},
   '@/lib/notification-inbox-read':{confirmedNotificationInboxPage,confirmedNotificationInboxSample},
   '@/lib/list-query':{listPage,escapeLikeSearch},
   '@/lib/promotion-task-observations':{observePromotionTaskList,observePromotionEvidenceList},
@@ -76,6 +79,7 @@ function loadPage(path,db){
  }
  const stub=()=>null
  const require=name=>{
+  if(name==='@/app/(app)/portals/administration/modules/notifications/page')return {__esModule:true,default:loadPage('app/(app)/portals/administration/modules/notifications/page.tsx',db)}
   if(mocks[name])return mocks[name]
   if(name==='@/components/notification-badge-sync')return {NotificationBadgeSync:()=>null}
   if(name.startsWith('@/components/')||name==='next/link')return {__esModule:true,default:stub}
@@ -97,18 +101,28 @@ for(const scenario of [
  {name:'promotion administration',path:directory+'administration/promotion-tasks/page.tsx',table:'tasks',params:{page:'2',q:'100%_crew'},start:50},
  {name:'shared notification inbox',path:'app/(app)/notifications/page.tsx',table:'crew_notifications',params:{page:'2'},start:50},
  {name:'promotion assignment list',path:directory+'promotion/tasks/page.tsx',table:'task_assignments',params:{page:'2'},start:100},
- {name:'administration notification module',path:directory+'administration/modules/[slug]/page.tsx',table:'crew_notifications',params:{notificationPage:'2'},start:50,slug:'notifications'},
+ {name:'canonical Administration notification bookmark',path:directory+'administration/modules/notifications/page.tsx',table:'crew_notifications',params:{notificationPage:'3'},start:100,scope:'administration'},
+ {name:'explicit Administration inbox filter wins over a legacy page',path:directory+'administration/modules/notifications/page.tsx',table:'crew_notifications',params:{notificationPage:'3',page:'2',view:'unread'},start:50,scope:'administration'},
+ {name:'administration notification module',path:directory+'administration/modules/[slug]/page.tsx',table:'crew_notifications',params:{notificationPage:'2'},start:50,slug:'notifications',scope:'administration'},
 ]){
  test(scenario.name+' requests and renders page two',async()=>{
   const {db,calls}=database(scenario.table)
   const page=loadPage(scenario.path,db)
-  const tree=await page({searchParams:Promise.resolve(scenario.params),params:Promise.resolve({slug:scenario.slug})})
+  let tree=await page({searchParams:Promise.resolve(scenario.params),params:Promise.resolve({slug:scenario.slug})})
+  if(scenario.scope){
+   const params=await tree.props.searchParams
+   assert.equal(params.scope,scenario.scope)
+   assert.equal(params.view,scenario.params.view??'all')
+   tree=await tree.type(tree.props)
+  }
   const range=calls.find(call=>call.table===scenario.table&&call.method==='range')
   assert.ok(range,'Missing database pagination')
   assert.equal(range.args[0],scenario.start)
   const nodes=elements(tree)
   const hrefs=nodes.map(node=>node.props?.href).filter(value=>typeof value==='string')
-  assert.ok(hrefs.some(href=>href.includes('page=1')||href.includes('notificationPage=1')),'Missing working previous page link')
+  const previous=scenario.start===100&&scenario.scope?'2':'1'
+  assert.ok(hrefs.some(href=>new URL(href,'http://fixture.invalid').searchParams.get('page')===previous),'Missing working previous page link')
+  if(scenario.scope)assert.ok(hrefs.some(href=>href.startsWith('/portals/administration/modules/notifications?')&&new URL(href,'http://fixture.invalid').searchParams.get('view')===(scenario.params.view??'all')))
   if(scenario.params.q){
    assert.ok(calls.some(call=>call.method==='ilike'&&call.args[1]===String.raw`%100\%\_crew%`),'Search wildcards must remain literal')
    assert.ok(hrefs.some(href=>href.includes('q=100%25_crew')),'Pagination lost the search filter')
@@ -280,7 +294,7 @@ test('Original promotion picker requires a stable exact roster across pages befo
    })},
   }
   const page=loadPage(directory+'administration/promotion-tasks/page.tsx',db)
-  const tree=await page({searchParams:Promise.resolve({})})
+  let tree=await page({searchParams:Promise.resolve({})})
   const nodes=elements(tree)
   assert.ok(renderedText(tree).includes('Flyer briefing'),mode)
   assert.deepEqual(reads.filter(r=>r[0]==='event_members').map(r=>r[1]),[0,1000],mode)

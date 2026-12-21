@@ -483,3 +483,49 @@ test('an upload rejected after its deadline cannot start a second save or leave 
   assert.deepEqual(x.calls[2].paths,[path])
  }finally{reply.resolve();t.mock.timers.reset()}
 })
+
+test('personal workplace lookup handles all incomplete individual options and then recovers on the same form',async t=>{
+ const x=setup(t)
+ const names=['upt_own_workplace_preference','upt_profile_workplace_options']
+ const pc=x.state.replies
+ const signal=new AbortController().signal
+ pc[names[0]]={data:locationId,error:null}
+ const malformed=[null,'Bar',{}, {id:locationId}, {name:'Bar'},
+  {id:32,name:'Bar'}, {id:'temporary key',name:'Bar'}, {id:locationId,name:0}, {id:locationId,name:'\t'}]
+ pc[names[1]]={data:malformed,error:null}
+ await assert.rejects(profile.ownWorkplacePreferences(signal),{message:'workplace_preference_unavailable'})
+ assert.deepEqual(x.names(),names)
+ pc[names[1]]={data:[...malformed,{id:locationId,name:'  Bar  '}],error:null}
+ assert.deepEqual(await profile.ownWorkplacePreferences(signal),{preferred:locationId,options:[{id:locationId,name:'Bar'}]})
+ assert.deepEqual(x.names(),[...names,...names])
+})
+
+test('personal photo preview can remain unavailable without starting an update or blocking a later read',async t=>{
+ const x=setup(t)
+ assert.equal(await profile.signedOwnPhoto(''),null)
+ assert.deepEqual(x.names(),[])
+ const path=uid+'/fixture.png'
+ for(const photo of [
+  {data:null,error:null},{data:null,error:{message:'photo unavailable for now'}},
+  {data:{},error:null},{data:{signedUrl:null},error:null},
+  {data:{signedUrl:'https://fixture.invalid/photo'},error:{message:'signing failed'}}
+ ]){
+  x.state.photo=photo
+  assert.equal(await profile.signedOwnPhoto(path),null)
+ }
+ x.state.photo={data:{signedUrl:'https://fixture.invalid/photo'},error:null}
+ assert.equal(await profile.signedOwnPhoto(path),x.state.photo.data.signedUrl)
+ assert.deepEqual(x.calls,Array.from({length:6},()=>({name:'sign',path,ttl:180})))
+})
+
+test('admin profile can confirm required completion without loading or overwriting staff workplace preferences',async t=>{
+ const x=setup(t)
+ await profile.saveOwnProfile(uid,admin,null,true)
+ assert.deepEqual(x.names(),['verify',update,completion,mark])
+ assert.equal(x.calls[1].args.p_profile_photo_path,undefined)
+ assert.equal(x.calls[1].args.p_home_address,undefined)
+ x.calls.length=0
+ x.state.replies[mark]={data:true,error:{message:'temporary completion failure'}}
+ await assert.rejects(profile.saveOwnProfile(uid,admin,null,true),{message:'profile_partially_saved'})
+ assert.deepEqual(x.names(),['verify',update,completion,mark])
+})

@@ -20,10 +20,10 @@ test('navigation closes expanded subtabs on pathname changes',()=>{
 })
 
 test('notification action stays inside the notifications module',()=>{
- const page=readFileSync('app/(app)/portals/administration/modules/[slug]/page.tsx','utf8')
- assert.match(page,/id="administration-notifications"/)
- assert.match(page,/action={markAdministrationNotificationRead}/)
- assert.match(page,/action={markAllAdministrationNotificationsRead}/)
+ const page=readFileSync('app/(app)/notifications/page.tsx','utf8')
+ assert.match(page,/action=\{markNotificationRead\}/)
+ assert.match(page,/action=\{markAllNotificationsRead\}/)
+ assert.match(page,/scope==='administration'\?'\/portals\/administration\/modules\/notifications'/)
  assert.doesNotMatch(page,/href="#administration-notifications"/)
 })
 
@@ -34,7 +34,7 @@ test('notification read action is restricted to the current user and approved ad
  const single=source.slice(source.indexOf('async function markAdministrationNotificationRead'),source.indexOf('async function markAllAdministrationNotificationsRead'))
  assert.doesNotMatch(single,/from\('crew_notifications'\)\.update/)
  assert.ok(source.includes("canOpenPortal('administration'"))
- assert.ok(source.includes('action={markAdministrationNotificationRead}'))
+ assert.match(source,/if\(slug==="notifications"\)return AdministrationNotifications/)
 })
 
 test('bulk notification read only updates unread notifications owned by the current user',()=>{
@@ -48,23 +48,23 @@ test('bulk notification read only updates unread notifications owned by the curr
  assert.ok(bulk.includes("notificationInboxIntent(fd)"))
  assert.ok(bulk.includes("rpc('upt_manage_own_notification_inbox'"))
  assert.doesNotMatch(action,/from\('crew_notifications'\)\.update/)
- assert.ok(source.includes('action={markAllAdministrationNotificationsRead}'))
- for(const label of ['Alle meldingen als gelezen markeren (ook andere pagina’s)','Marquer toutes les notifications comme lues (toutes les pages)','Mark all notifications as read (all pages)','Alle Benachrichtigungen als gelesen markieren (alle Seiten)'])assert.ok(source.includes(label))
+ const page=readFileSync('app/(app)/notifications/page.tsx','utf8')
+ assert.ok(page.includes('action={markAllNotificationsRead}'))
+ for(const label of ['Alles als gelezen (alle pagina’s)','Tout marquer comme lu (toutes les pages)','Mark all as read (all pages)','Alle als gelesen markieren (alle Seiten)'])assert.ok(page.includes(label))
 })
 
-test('administration notification links use safe route resolver rather than raw database links',()=>{
- const source=readFileSync('app/(app)/portals/administration/modules/[slug]/page.tsx','utf8')
- assert.ok(source.includes('administrationNotificationHref(item.link)'))
- assert.ok(source.includes('href={administrationNotificationHref(item.link)!}'))
- assert.ok(!source.includes('href={item.link}'))
- for(const label of ['Openen','Ouvrir','Open','Öffnen'])assert.ok(source.includes(label))
+test('administration notification links use the shared safe resolver rather than raw database links',()=>{
+ const source=readFileSync('app/(app)/notifications/page.tsx','utf8')
+ assert.match(source,/scope==='administration'\?administrationNotificationHref\(n\.link\)/)
+ assert.match(source,/<NotificationOpenLink href=\{safeLink\}/)
+ assert.ok(!source.includes('href={n.link}'))
 })
 
 test('actual administration notification route forwards pagination to inbox',()=>{
  const wrapper=readFileSync('app/(app)/portals/administration/modules/notifications/page.tsx','utf8')
  const inbox=readFileSync('app/(app)/notifications/page.tsx','utf8')
  assert.ok(wrapper.includes("scope:'administration'"))
- assert.ok(wrapper.includes('searchParams={Promise.resolve({page'))
+ assert.match(wrapper,/page:useLegacyPage\?notificationPage:page/)
  assert.ok(inbox.includes('.range(offset,offset+pageSize)'))
  assert.ok(inbox.includes("confirmedNotificationInboxPage(data,pageSize,selectedView)"))
  assert.ok(inbox.includes("const visibleRows=inboxPage?.rows??null"))

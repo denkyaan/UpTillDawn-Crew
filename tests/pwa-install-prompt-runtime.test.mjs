@@ -236,3 +236,54 @@ test('A later blocked storage read preserves the previously confirmed install an
  assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
  assert.deepEqual(events,[pwa.PWA_INSTALL_PROMPT_EVENT,pwa.PWA_INSTALL_PROMPT_EVENT])
 })
+
+test('the canonical PWA install module reconciles optional browser APIs without forgetting the user decision',async t=>{
+ const pwa=await import('../lib/pwa-install-prompt.ts')
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'window'),values=new Map(),events=[]
+ const dismissed='upt-pwa-install-dismissed',pending=pwa.PWA_INSTALL_PROMPT_PENDING_KEY
+ let allowed=true
+ const unavailable=()=>{throw new DOMException('Optional browser service unavailable','NotSupportedError')}
+ const w={
+  get localStorage(){
+   if(!allowed)return unavailable()
+   return {getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)}
+  },
+  dispatchEvent:event=>events.push(event.type),
+ }
+ t.after(()=>{
+  Object.defineProperty(globalThis,'window',{configurable:true,value:w})
+  allowed=true;pwa.clearQueuedPwaInstallPrompt(true)
+  if(previous)Object.defineProperty(globalThis,'window',previous);else delete globalThis.window
+ })
+ delete globalThis.window
+ pwa.dismissPwaInstallPrompt()
+ assert.equal(pwa.isInstalledPwa(),false)
+ Object.defineProperty(globalThis,'window',{configurable:true,value:w})
+ w.navigator={standalone:true}
+ w.matchMedia=unavailable
+ assert.equal(pwa.isInstalledPwa(),true)
+ w.matchMedia=()=>undefined
+ assert.equal(pwa.isInstalledPwa(),true)
+ w.navigator=undefined
+ assert.equal(pwa.isInstalledPwa(),false)
+ Object.defineProperty(w,'navigator',{configurable:true,get:unavailable})
+ assert.equal(pwa.isInstalledPwa(),false)
+ pwa.queuePwaInstallPrompt()
+ assert.equal(values.get(pending),'1')
+ allowed=false
+ const stamp=Date.now()
+ pwa.dismissPwaInstallPrompt()
+ const observed=pwa.readPwaInstallPrompt()
+ assert.equal(observed.pending,false)
+ assert.ok(observed.dismissedAt>=stamp&&observed.dismissedAt<=Date.now())
+ assert.equal(values.get(pending),'1','blocked browser storage did not persist the change yet')
+ allowed=true
+ assert.deepEqual(pwa.readPwaInstallPrompt(),observed)
+ assert.equal(values.get(dismissed),String(observed.dismissedAt))
+ assert.equal(values.has(pending),false)
+ pwa.clearQueuedPwaInstallPrompt()
+ assert.deepEqual(pwa.readPwaInstallPrompt(),observed,'closing optional install UI is not a successful installation')
+ pwa.clearQueuedPwaInstallPrompt(true)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:0})
+ assert.deepEqual(events,[pwa.PWA_INSTALL_PROMPT_EVENT])
+})

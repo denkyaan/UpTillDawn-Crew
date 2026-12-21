@@ -9,12 +9,13 @@ const root=new URL('../',import.meta.url)
 const wrapperNames=['artists','automations','banking','contracts','documents','inventory','invoices','logistics','marketing','payroll','permits','reports','sponsors','ticketing']
 const wrappers=Object.fromEntries(wrapperNames.map(name=>[name,new URL('app/(app)/admin/management/'+name+'/page.tsx',root).href]))
 const shared=new URL('app/(app)/portals/administration/modules/[slug]/page.tsx',root).href
+const officeNotifications=new URL('app/(app)/portals/administration/modules/notifications/page.tsx',root).href
 const officeDocs=new URL('app/(app)/portals/administration/modules/documents/page.tsx',root).href
 const officeInventory=new URL('app/(app)/portals/administration/modules/inventory/page.tsx',root).href
 const officeAutomations=new URL('app/(app)/portals/administration/modules/automations/page.tsx',root).href
 const officeEventModules=Object.fromEntries(['marketing','permits','ticketing','events','invoices','banking','logistics','sponsors','reports','artists','settings','staff'].map(name=>['office-'+name,new URL('app/(app)/portals/administration/modules/'+name+'/page.tsx',root).href]))
 const choiceRetry=new URL('components/administration/event-choice-read-failure.tsx',root).href
-const observed=new Set([shared,officeDocs,officeInventory,officeAutomations,choiceRetry,...Object.values(wrappers),...Object.values(officeEventModules)])
+const observed=new Set([shared,officeNotifications,officeDocs,officeInventory,officeAutomations,choiceRetry,...Object.values(wrappers),...Object.values(officeEventModules)])
 const state='globalThis[Symbol.for("upt.admin.module.entry.fixture")]'
 const slot=Symbol.for('upt.admin.module.entry.fixture')
 const react=JSON.stringify(import.meta.resolve('react/jsx-runtime'))
@@ -22,6 +23,8 @@ const standIn=(component,markup)=>'import {jsx} from '+react+';export function '
 const defaultStandIn=(name,markup)=>standIn(name,markup)+';export default '+name
 const ticketStandIn=(name,kind)=>defaultStandIn(name,'return jsx("output",{'+JSON.stringify('data-ticket-'+kind)+':props.events.map(row=>row.id).join("|")})')
 const mocks={
+ '@/app/(app)/notifications/page':defaultStandIn('NotificationPage','throw Error("Await the stub with search params")')+
+  ';NotificationPage.scoped=true',
  '@/app/(app)/audit/page':'export default function AuditPage(){return null}',
  '@/components/administration/billing-profile':defaultStandIn('BillingProfile','return jsx("output",{"data-billing-state":props.failed?"retry":"ready"})'),
  '@/components/administration/office-admin-operation':standIn('OfficeAdminOperation','return jsx("output",{"data-workspace":props.back})'),
@@ -86,7 +89,7 @@ const hook=registerHooks({
 })
 const pages={}
 try{
- for(const [name,url] of Object.entries({...wrappers,...officeEventModules,officeDocs,officeInventory,officeAutomations}))pages[name]=await import(url)
+ for(const [name,url] of Object.entries({...wrappers,...officeEventModules,shared,officeNotifications,officeDocs,officeInventory,officeAutomations}))pages[name]=await import(url)
 }finally{hook.deregister()}
 
 const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
@@ -971,4 +974,27 @@ test('Original payroll handles the actual 416 vanished offset through one bounde
    }
   }
  }
+})
+
+
+test('Administration static and legacy module inboxes route the same bookmarks to one scoped renderer',async()=>{
+ globalThis[slot]={locale:'nl',actor:office,db:{from:()=>assert.fail('Inbox wrapper must not run a second notification query')}}
+ try{
+  for(const [input,expected] of [
+   [{},{page:undefined,view:undefined}],
+   [{notificationPage:'3'},{page:'3',view:'all'}],
+   [{notificationPage:'3',view:'unread'},{page:'3',view:'unread'}],
+   [{notificationPage:'9',page:'2'},{page:'2',view:undefined}],
+   [{page:'1',view:'all'},{page:'1',view:'all'}],
+  ]){
+   for(const route of [params=>pages.officeNotifications.default(params),
+    params=>pages.shared.default({...params,params:Promise.resolve({slug:'notifications'})})]){
+    const view=await route({searchParams:Promise.resolve(input)})
+    assert.equal(view.type.scoped,true)
+    assert.deepEqual(await view.props.searchParams,{...expected,scope:'administration'})
+   }
+  }
+  const fallback=await pages.shared.default({params:Promise.resolve({slug:'notifications'})})
+  assert.deepEqual(await fallback.props.searchParams,{page:undefined,view:undefined,scope:'administration'})
+ }finally{delete globalThis[slot]}
 })

@@ -11,7 +11,9 @@ const verifyPayload=process.env.UPT_INBOX_INVALID_PAYLOADS_ONLY==='1'
 const sampleConflict=process.env.UPT_INBOX_SAMPLE_CONFLICT
 const verifyScopeRows=process.env.UPT_INBOX_SCOPE_ROWS_ONLY==='1'
 const scopeRowsBefore=verifyScopeRows&&process.env.UPT_INBOX_SCOPE_ROWS_BEFORE==='1'
-const verifyAdministration=process.env.UPT_INBOX_ADMINISTRATION==='1'
+const legacyBookmark=process.env.UPT_INBOX_LEGACY_PAGE_ONLY==='1'
+const legacyBefore=legacyBookmark&&process.env.UPT_INBOX_LEGACY_BEFORE==='1'
+const verifyAdministration=legacyBookmark||process.env.UPT_INBOX_ADMINISTRATION==='1'
 const verifySingleRead=process.env.UPT_INBOX_SINGLE_READ==='1'
 const verifyBulkIncomplete=process.env.UPT_INBOX_BULK_INCOMPLETE==='1'
 const verifyBulkCount=process.env.UPT_INBOX_BULK_COUNT_UNKNOWN==='1'
@@ -24,7 +26,7 @@ const verifyShellStorage=process.env.UPT_INBOX_SHELL_STORAGE==='1'
 const verifyPromotionLinks=process.env.UPT_INBOX_PROMOTION_LINKS==='1'
 const verifyStall=process.env.UPT_INBOX_STALLED_READS_ONLY==='1'
 const reproduceStall=verifyStall&&process.env.UPT_INBOX_STALLED_READS_BEFORE==='1'
-const port=verifyBadgeAgreement?(agreementBefore?55449:verifyAdministration?55448:55447):verifyBadgeFreshness?55446:verifyShellStorage?55445:verifyPromotionLinks?55444:verifyAdministration?55443:55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const port=legacyBookmark?(legacyBefore?55451:55450):verifyBadgeAgreement?(agreementBefore?55449:verifyAdministration?55448:55447):verifyBadgeFreshness?55446:verifyShellStorage?55445:verifyPromotionLinks?55444:verifyAdministration?55443:55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
@@ -68,7 +70,7 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[retryLabel,emptyLabel,removeLabel]] of Object.entries(copies))for(const mobile of [false,true]){
-  if((before||scopeRowsBefore||agreementBefore)&&(locale!=='nl'||mobile))continue
+  if((before||scopeRowsBefore||agreementBefore||legacyBefore)&&(locale!=='nl'||mobile))continue
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -88,6 +90,7 @@ try{
    const assignments=verifyAdministration?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
     [{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'events',role:'event_staff',approved:true,revoked_at:null}]
    let stage='list-error',listReads=0,samples=0,writes=0
+   const legacyQueries=[]
    const pending=[], bulkRequests=[]
    let bulkReceipt=null, singleReceipt=null
    const singleRequests=[]
@@ -177,6 +180,11 @@ try{
      }
      listReads++
      assert.equal(loc.searchParams.get('limit'),'51')
+     if(stage==='legacy-bookmark'){
+      const read=loc.searchParams.get('read_at')
+      legacyQueries.push({offset:Number(loc.searchParams.get('offset')),read})
+      return r.fulfill({status:200,json:[{...row,read_at:read?null:'2026-03-08T10:01:00Z'}],headers})
+     }
      assert.equal(loc.searchParams.get('read_at'),stage==='scope-all-confirmed'?null:'is.null')
      if(stage==='scope-stale-row'||stage==='scope-all-confirmed')
       return r.fulfill({status:200,json:[{...row,read_at:'2026-03-08T10:01:00Z'}],headers})
@@ -205,6 +213,28 @@ try{
    const inbox=page.locator('main').last()
    const retry=inbox.getByRole('link',{name:retryLabel,exact:true})
    const remove=inbox.getByRole('button',{name:removeLabel,exact:true})
+   if(legacyBookmark){
+    stage='legacy-bookmark'
+    const path='/portals/administration/modules/notifications'
+    await page.goto(origin+path+'?notificationPage=3',{waitUntil:'domcontentloaded'})
+    await inbox.getByRole('heading',{name:row.title,exact:true}).waitFor()
+    if(legacyBefore){
+     assert.deepEqual(legacyQueries.at(-1),{offset:0,read:'is.null'})
+     console.log('REPRO: the Administration bookmark ignored its requested page and switched to unread')
+     continue
+    }
+    assert.deepEqual(legacyQueries.at(-1),{offset:100,read:null})
+    assert.equal(new URL(page.url()).pathname,path)
+    await inbox.locator('a[href^="'+path+'?page=2&view=all"]').waitFor()
+    await page.goto(origin+path+'?notificationPage=3&page=2&view=unread',{waitUntil:'domcontentloaded'})
+    await inbox.getByRole('heading',{name:row.title,exact:true}).waitFor()
+    assert.deepEqual(legacyQueries.at(-1),{offset:50,read:'is.null'})
+    assert.equal(new URL(page.url()).pathname,path)
+    await inbox.locator('a[href^="'+path+'?page=1&view=unread"]').waitFor()
+    assert.equal(writes,0)
+    console.log(locale, mobile?'mobile':'desktop','legacy and explicit Administration inbox pages verified')
+    continue
+   }
    if(verifyBadgeAgreement){
     const path=(verifyAdministration?'/portals/administration/modules/notifications':mobile?'/notifications':'/portals/promotion/notifications')+'?view=unread'
     stage='agreement-low'

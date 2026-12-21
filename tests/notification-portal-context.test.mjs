@@ -19,8 +19,9 @@ test('shared inbox keeps filters and pagination inside the selected portal',()=>
 test('Administration wrapper forwards the requested view with its access gate',()=>{
   assert.match(admin,/administrationAccess\(\)/)
   assert.match(admin,/if\(access\.status===503\)return <AdministrationUnavailable[\s\S]*redirect\(access\.status===401\?'\/login\/administration':'\/portals'\)/)
-  assert.match(admin,/const \{page,view\}=await searchParams/)
-  assert.match(admin,/\{page,view,scope:\x27administration\x27\}/)
+  assert.match(admin,/const \{page,view,notificationPage\}=await searchParams/)
+  assert.match(admin,/view:view\?\?/)
+  assert.match(admin,/scope:\x27administration\x27/)
 })
 
 test('Promotion wrapper preserves view and paging in the promotion portal',()=>{

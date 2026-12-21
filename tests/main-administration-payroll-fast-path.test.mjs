@@ -23,6 +23,7 @@ const forward=(path,names)=>names.map(name=>
 const mocks={
  'next/link':forward('next/link',['default']),
  'next/navigation':forward('next/navigation',['redirect','notFound']),
+ '@/app/(app)/portals/administration/modules/notifications/page':'export default function AdministrationNotifications(){throw Error("Payroll must not open the inbox")}',
  'next/cache':'export function revalidatePath(){throw Error("unexpected write")}',
  '@/components/administration/verified-xlsx-download':forward('@/components/administration/verified-xlsx-download',['VerifiedXlsxDownload']),
  '@/components/administration/payroll-download':forward('@/components/administration/payroll-download',['PayrollDownload']),
