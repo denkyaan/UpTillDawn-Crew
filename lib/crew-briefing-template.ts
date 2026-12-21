@@ -66,16 +66,17 @@ export function generateCrewBriefingDraft(context: CrewBriefingEventContext) {
  const endDate=safeBriefingValue(context.endDate)
  const startDate=safeBriefingValue(context.date)
  const eventEnd=endTime&&endDate&&startDate&&endDate!==startDate?`${endTime} (${endDate})`:endTime
- const replacements: Array<[string,string|undefined]>=[
+ const replacements=new Map<string,string|undefined>([
   ['Evenement: [naam]',name?`Evenement: ${name}`:undefined],
   ['Datum: [datum]',safeBriefingValue(context.date)?.replace(/^/,'Datum: ')],
   ['Eventuren: [start – einde]',startTime&&eventEnd?`Eventuren: ${startTime} – ${eventEnd}`:undefined],
   ['Adres: [locatie]',safeBriefingValue(context.address)?.replace(/^/,'Adres: ')],
   ['[Per werkpost de taken, hulpmiddelen en escalatieprocedure]',safeBriefingValue(context.workplace)?.replace(/^/,'Werkpost: ')]
- ]
- let body: string=CREW_BRIEFING_TEMPLATE_BODY
- for(const [placeholder,replacement] of replacements)if(replacement)body=body.replace(placeholder,replacement)
- return {title:name?CREW_BRIEFING_TEMPLATE_TITLE.replace('[evenement]',name):CREW_BRIEFING_TEMPLATE_TITLE,body}
+ ])
+ // Replace only original template lines. Event values are literal and are
+ // never parsed as replacement patterns or inspected for another field.
+ const body=CREW_BRIEFING_TEMPLATE_BODY.split('\n').map(line=>replacements.get(line)??line).join('\n')
+ return {title:name?CREW_BRIEFING_TEMPLATE_TITLE.replace('[evenement]',()=>name):CREW_BRIEFING_TEMPLATE_TITLE,body}
 }
 
 

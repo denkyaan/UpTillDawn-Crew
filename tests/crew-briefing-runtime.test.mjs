@@ -63,3 +63,16 @@ test('review flags blank and single-character bracket placeholders',()=>{
  assert.equal(review.ready,false)
  assert.deepEqual(review.missing,['leeg invulveld'])
 })
+
+test('template generation keeps literal event and workplace text separate from the template tokens',()=>{
+ const name='Late set $&'
+ const date='Adres: [locatie]'
+ const address="Site $$ and $'"
+ const workplace='Stage $&'
+ const draft=generateCrewBriefingDraft({name,date,address,workplace})
+ assert.equal(draft.title,'Crewbriefing – '+name)
+ const lines=draft.body.split('\n')
+ for(const line of ['Evenement: '+name,'Datum: '+date,'Adres: '+address,'Werkpost: '+workplace])assert.ok(lines.includes(line),line)
+ assert.ok(lines.includes('Eventuren: [start – einde]'))
+ assert.ok(lines.includes('[Rol – naam – telefoonnummer]'))
+})

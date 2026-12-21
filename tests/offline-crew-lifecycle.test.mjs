@@ -1069,6 +1069,39 @@ test('a late storage upload cannot send a chat photo, and retry uses its origina
  assert.deepEqual(await queue.queuedUploads(a),[])
 })
 
+for(const kind of ['operation','upload'])test('a late failed '+kind+' replay does not restore an explicitly discarded local row',async t=>{
+ const x=setup(t),upload=kind==='upload'
+ const id=upload?(await queue.enqueueChatPhoto(a,'general','Discard while confirming',
+  new File(['fixture photo'],'offline.png',{type:'image/png'}))).id:
+  await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'})
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers()
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  entered.resolve()
+  return reply.promise
+ }
+ x.net.onLine=true
+ const replay=(upload?queue.synchronizeUploads(a):queue.synchronize(a)).then(()=>null,error=>error)
+ const read=()=>upload?queue.queuedUploads(a):queue.queued(a)
+ try{
+  await entered.promise
+  assert.equal(await (upload?queue.discardQueuedUpload(a,id):queue.discardQueuedOperation(a,id)),true)
+  assert.deepEqual(await read(),[])
+  reply.resolve({data:null,error:{code:'PGRST000',message:'fixture connection unavailable'}})
+  const result=await replay
+  if(upload)assert.match(result?.message,/UPLOAD_SYNC_FAILED/)
+  else assert.equal(result,null)
+  assert.deepEqual(await read(),[],'late acknowledgement failure must not recreate the deleted row')
+  assert.deepEqual(x.calls.map(([name,args])=>[name,upload?args.p_operation:args.p_id]),
+   [[upload?'upt_send_chat_photo_message_operation_v2':'upt_sync_operation',id]])
+  await (upload?queue.synchronizeUploads(a):queue.synchronize(a))
+  assert.equal(x.calls.length,1,'an explicitly discarded row must not be sent again')
+ }finally{
+  reply.resolve({data:null,error:{code:'PGRST000',message:'fixture connection unavailable'}})
+  await replay
+ }
+})
+
 test('discarding the same locally queued photo twice emits one change and leaves other work pending',async t=>{
  const x=setup(t)
  const file=new File(['fixture photo'],'guestlist.png',{type:'image/png'})

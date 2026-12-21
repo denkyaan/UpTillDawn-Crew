@@ -6,6 +6,8 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39589'
+const drainRace=process.env.UPT_SYNC_DISCARD_DRAIN_RACE==='1'
+const drainRaceBefore=drainRace&&process.env.UPT_SYNC_DISCARD_DRAIN_RACE_BEFORE==='1'
 const plan=browserEvidencePlan({root,fixture:'sync-discard',tracked:['components/crew/sync-center.tsx','lib/crew-queue.ts'],bundleUrl:origin+'/bundle.js'})
 const stubs={
  '@/lib/providers':'export const useAuth=()=>({user:{id:"fixture-crew"}})',
@@ -19,6 +21,9 @@ const stubs={
    rpc:async(name,args)=>{
     if(name!=='upt_sync_operation')throw Error('Unexpected queued action')
     window.fixture.sent.push(args)
+    if(window.fixture.deferResult)return await new Promise(resolve=>{
+     window.fixture.finishDrain=()=>resolve({data:null,error:{code:'PGRST000',message:'fixture connection unavailable'}})
+    })
     return {data:{id:'10000000-0000-4000-8000-000000000003'},error:null}
    },
   }
@@ -28,7 +33,7 @@ const {outputFiles}=await build({...plan.buildOptions,bundle:true,write:false,ab
  stdin:{resolveDir:root,loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
   import {SyncCenter} from './components/crew/sync-center'
-  import {enqueue} from './lib/crew-queue'
+  import {enqueue,synchronize} from './lib/crew-queue'
   import {LocaleSync} from './components/locale-sync'
   const fixture={writes:[],rejects:[],sent:[],abort:true}
   window.fixture=fixture
@@ -36,6 +41,11 @@ const {outputFiles}=await build({...plan.buildOptions,bundle:true,write:false,ab
   fixture.saveChecklist=()=>enqueue('fixture-crew','checklist_item',{
    item_id:'10000000-0000-4000-8000-000000000003',done:true,
   })
+  fixture.startDrain=()=>{
+   fixture.allowSync=true
+   fixture.deferResult=true
+   fixture.drain=synchronize('fixture-crew')
+  }
   const open=()=>new Promise((resolve,reject)=>{
    const request=indexedDB.open('uptilldawn-operations',2)
    request.onupgradeneeded=()=>{
@@ -127,6 +137,7 @@ const absent={
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
 try{
  for(const [lang,[opLabel,uploadLabel,error,opSuccess,uploadSuccess,opConfirm,uploadConfirm]] of Object.entries(labels))for(const mobile of [false,true]){
+  if(drainRaceBefore&&(lang!=='nl'||mobile))continue
   const page=await browser.newPage({locale:lang,offline:true,isMobile:mobile,hasTouch:mobile,viewport:{width:mobile?390:1280,height:840}})
   await coverage?.start(page)
   const errors=[]
@@ -148,6 +159,35 @@ try{
    })
    const [message]=await Promise.all([dialog,button.click()])
    return message
+  }
+  if(drainRace){
+   const operation=page.getByRole('button',{name:opLabel,exact:true})
+   const upload=page.getByRole('button',{name:uploadLabel,exact:true})
+   await page.evaluate(()=>{window.fixture.abort=false})
+   assert.equal(await clickDialog(upload,true),uploadConfirm)
+   await page.getByRole('status').filter({hasText:uploadSuccess}).waitFor()
+   assert.deepEqual(await ids('uploads'),[])
+   await page.context().setOffline(false)
+   await page.evaluate(()=>{window.fixture.startDrain()})
+   await page.waitForFunction(()=>typeof window.fixture.finishDrain==='function')
+   assert.equal(await clickDialog(operation,true),opConfirm)
+   await page.getByRole('status').filter({hasText:opSuccess}).waitFor()
+   assert.deepEqual(await ids('operations'),[])
+   await page.evaluate(()=>{window.fixture.finishDrain();return window.fixture.drain})
+   if(drainRaceBefore){
+    assert.deepEqual(await ids('operations'),['fixture-action'])
+    console.log('REPRO explicitly deleted local action returns after a late failed synchronization')
+   }else{
+    assert.deepEqual(await ids('operations'),[])
+    await page.locator('article').waitFor({state:'detached'})
+    assert.deepEqual(await page.evaluate(()=>window.fixture.sent.map(row=>row.p_id)),['fixture-action'])
+    assert.deepEqual(await page.evaluate(()=>window.fixture.rejects),[])
+    assert.deepEqual(errors,[])
+    console.log('PASS real IndexedDB does not recreate an explicitly removed queue entry',lang,mobile?'mobile':'desktop')
+   }
+   await coverage?.finish(page)
+   await page.close()
+   continue
   }
   for(const [store,id,otherStore,otherId,label,success,confirm] of [
    ['operations','fixture-action','uploads','fixture-file',opLabel,opSuccess,opConfirm],
@@ -234,6 +274,6 @@ try{
   await page.close()
  }
  coverage?.write()
- console.log('Offline queue: 8/8 profiles; real IndexedDB rollback, explicit removal ordered pause and checklist confirmation')
+ if(!drainRace)console.log('Offline queue: 8/8 profiles; real IndexedDB rollback, explicit removal ordered pause and checklist confirmation')
 
 }finally{await browser.close()}
