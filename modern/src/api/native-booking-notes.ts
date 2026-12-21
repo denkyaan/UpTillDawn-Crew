@@ -16,10 +16,12 @@ const schema=z.object({
 }).strict()
 
 export async function nativeBookingNotesGet(db:SupabaseClient,request:Request){
- const bookingId=new URL(request.url).searchParams.get("bookingId")
- if(bookingId&&!z.string().uuid().safeParse(bookingId).success)return Response.json({error:"Invalid booking"},{status:400})
+ const params=new URL(request.url).searchParams
+ const bookingIds=params.getAll("bookingId"),bookingId=bookingIds[0]??null
+ if(bookingIds.length>1||(bookingId!==null&&!z.string().uuid().safeParse(bookingId).success))
+  return Response.json({error:"Invalid booking"},{status:400})
  if(!bookingId){
-  const selection=readBookingNoteSearch(new URL(request.url).searchParams)
+  const selection=readBookingNoteSearch(params)
   if(!selection)return Response.json({error:"Invalid search"},{status:400})
   const {page,term}=selection
   const pageSize=bookingNoteChoicesPageSize

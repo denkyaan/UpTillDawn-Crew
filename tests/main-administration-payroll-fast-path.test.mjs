@@ -1,39 +1,75 @@
-import {confirmedMovementCount,movementSampleSize} from '../lib/administration/movement-sample.ts'
-import {confirmedRelationshipPage} from '../lib/administration/relationship-register-observation.ts'
-import {confirmInvoiceRegisterPage} from '../lib/administration/invoice-register-observation.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
-import {runInNewContext} from 'node:vm'
+import {existsSync,readFileSync} from 'node:fs'
+import {registerHooks} from 'node:module'
 import ts from 'typescript'
-import {jsx,jsxs,Fragment} from 'react/jsx-runtime'
+import {jsx} from 'react/jsx-runtime'
 import {renderToStaticMarkup} from 'react-dom/server'
-import {listPage} from '../lib/list-query.ts'
-import {withRequestDeadline} from '../lib/request-deadline.ts'
-import {openAutomationTaskStatuses,readAutomationRuns,readAutomationTasks,readOpenAutomationTasks} from '../lib/administration/automation-observations.ts'
-
-import {confirmedPayrollEventPage} from '../lib/administration/payroll-event-page.ts'
-import {confirmedArtistRegister} from '../lib/administration/artist-register-observation.ts'
-import {confirmedReportTimesheetCount,reportTimesheetSampleSize} from '../lib/administration/report-timesheet-sample.ts'
 
 const eventId=index=>'11111111-2222-4333-8444-'+String(index).padStart(12,'0')
 
-const file='app/(app)/portals/administration/modules/[slug]/page.tsx'
-const source=readFileSync(file,'utf8')
-const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText
+const root=new URL('../',import.meta.url)
+const file=new URL('app/(app)/portals/administration/modules/[slug]/page.tsx',root).href
+const slot=Symbol.for('upt.main.payroll.fast.fixture')
+const state='globalThis[Symbol.for("upt.main.payroll.fast.fixture")]'
 const roles={right:{id:'right-id',approved:true,realIsAdmin:false,isOwner:false},blocked:{id:'right-id',approved:true,account_blocked:true,realIsAdmin:false,isOwner:false},head:{id:'head-id',approved:true,role:'admin',realIsAdmin:true,isOwner:false}}
 const titles={nl:'Loonexport',fr:'Export paie',en:'Payroll export',de:'Lohnexport'}
 const headings={nl:'Payroll-export van goedgekeurde uren',fr:'Export des heures approuvées pour la paie',en:'Approved hours for payroll export',de:'Genehmigte Stunden für Lohnexport'}
 const otherTools=['reports','automations','marketing','sponsors']
+
+const forward=(path,names)=>names.map(name=>
+ 'const '+(name==='default'?'renderLink':name)+'=(...args)=>'+state+'['+JSON.stringify(path)+']['+JSON.stringify(name)+'](...args);'+
+ (name==='default'?'export default renderLink':'export {'+name+'}')).join(';')
+const mocks={
+ 'next/link':forward('next/link',['default']),
+ 'next/navigation':forward('next/navigation',['redirect','notFound']),
+ 'next/cache':'export function revalidatePath(){throw Error("unexpected write")}',
+ '@/components/administration/verified-xlsx-download':forward('@/components/administration/verified-xlsx-download',['VerifiedXlsxDownload']),
+ '@/components/administration/payroll-download':forward('@/components/administration/payroll-download',['PayrollDownload']),
+ '@/lib/actions/auth':forward('@/lib/actions/auth',['getCurrentUser']),
+ '@/lib/actions/uptilldawn':'export function markAllNotificationsRead(){throw Error("unexpected write")}',
+ '@/lib/server-locale':forward('@/lib/server-locale',['requestUiLocale']),
+ '@/lib/supabase/crew-server':forward('@/lib/supabase/crew-server',['createClient']),
+ '@/lib/portal-access-server':forward('@/lib/portal-access-server',['currentPortalAssignments']),
+ '@/lib/portal-access':forward('@/lib/portal-access',['canOpenPortal']),
+ '@/lib/administration/modules':'export const administrationModules='+JSON.stringify(['staff',...otherTools].map(slug=>({slug,title:titles}))),
+ '@/lib/administration/workspace-copy':'export const administrationWorkspaceIntro='+JSON.stringify(Object.fromEntries(['staff',...otherTools].map(slug=>[slug,titles]))),
+ '@/lib/administration/invoice-filter-validation':forward('@/lib/administration/invoice-filter-validation',['invoiceDateRange']),
+ '@/lib/administration/integration-management-access':'export function integrationManagementAccess(){throw Error("unexpected integration")}',
+}
+const hook=registerHooks({
+ resolve(id,context,next){
+  if(context.parentURL&&decodeURI(context.parentURL)===file){
+   if(Object.hasOwn(mocks,id))return {url:'data:text/javascript,'+encodeURIComponent(mocks[id]),shortCircuit:true}
+   if(id.startsWith('@/components/')){
+    // This fixture only mounts the explicitly selected payroll download widgets.
+    const name=id.split('/').at(-1).split('-').map(word=>word[0].toUpperCase()+word.slice(1)).join('')
+    const code='const '+name+'=()=>{throw Error("Unexpected independent widget: '+name+'")};export {'+name+'};export default '+name
+    return {url:'data:text/javascript,'+encodeURIComponent(code),shortCircuit:true}
+   }
+  }
+  if(id.startsWith('@/'))return next(new URL(id.slice(2)+'.ts',root).href,context)
+  if(id.startsWith('.')&&!/\.[a-z]+$/i.test(id)&&context.parentURL?.startsWith(root.href)){
+   const candidate=new URL(id+'.ts',context.parentURL)
+   if(existsSync(candidate))return next(candidate.href,context)
+  }
+  return next(id,context)
+ },
+ load(url,context,next){
+  if(decodeURI(url)!==file)return next(url,context)
+  return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{
+   jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,inlineSources:true,inlineSourceMap:true,
+  }}).outputText}
+ },
+})
+const {default:ModulePage}=await import(file).finally(()=>hook.deregister())
 
 function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:eventId(0),name:'QA event'}],adminTool=false,slug='staff',page,automation={},relationships}={}){
  const calls=[]
  const redirect=path=>{throw Error('REDIRECT:'+path)}
  const query={select(fields){calls.push('select:'+fields);return query},order(col,options){calls.push('order:'+col+':'+options.ascending);return query},limit(n){calls.push('limit:'+n);return Promise.resolve({data:events})},range(from,to){calls.push('range:'+from+'-'+to);return {retry(enabled){assert.equal(enabled,false);calls.push('retry:false');return {abortSignal(signal){assert.ok(signal instanceof AbortSignal);calls.push('abort-signal:events');return Promise.resolve({data:events.slice(from,to+1)})}}}}}}
  const modules={
-  '@/lib/administration/movement-sample':{confirmedMovementCount,movementSampleSize},
-  'react/jsx-runtime':{jsx,jsxs,Fragment},
-  'next/link':{__esModule:true,default:({prefetch,...props})=>{assert.equal(prefetch,false);return jsx('a',props)}},
+  'next/link':{default:({prefetch,...props})=>{assert.equal(prefetch,false);return jsx('a',props)}},
   'next/navigation':{redirect,notFound:()=>{throw Error('NOT_FOUND')}},
   '@/components/administration/verified-xlsx-download':{VerifiedXlsxDownload:({href,filename,locale:downloadLocale,children})=>{
    assert.equal(href,'/api/uptilldawn/export')
@@ -70,23 +106,13 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:eventId(
   }})},
   '@/lib/portal-access-server':{currentPortalAssignments:async()=>{calls.push('assignments');return {data:[],error:null}}},
   '@/lib/portal-access':{canOpenPortal:()=>canOpen},
-  '@/lib/administration/modules':{administrationModules:['staff',...otherTools].map(slug=>({slug,title:titles}))},
-  '@/lib/administration/workspace-copy':{administrationWorkspaceIntro:Object.fromEntries(['staff',...otherTools].map(slug=>[slug,titles]))},
-  '@/lib/administration/invoice-register-observation':{confirmInvoiceRegisterPage},
   '@/lib/administration/invoice-filter-validation':{invoiceDateRange:()=>{if(slug==='staff')throw Error('INVOICE_INITIALIZED_ON_STAFF_ROUTE');return {from:null,to:null}}},
-  '@/lib/administration/inventory-discrepancy-summary':{readAdministrationInventorySummary:()=>null},
-  '@/lib/administration/inventory-material-page':{confirmInventoryEventLabels:()=>null,confirmInventoryMaterialPage:()=>null},
-  '@/lib/administration/payroll-event-page':{confirmedPayrollEventPage},
-  '@/lib/administration/artist-register-observation':{confirmedArtistRegister},
-  '@/lib/administration/relationship-register-observation':{confirmedRelationshipPage},
-  '@/lib/administration/report-timesheet-sample':{confirmedReportTimesheetCount,reportTimesheetSampleSize},
-  '@/lib/list-query':{listPage},
-  '@/lib/request-deadline':{withRequestDeadline},
-  '@/lib/administration/automation-observations':{openAutomationTaskStatuses,readAutomationRuns,readAutomationTasks,readOpenAutomationTasks},
  }
- const exports={}
- runInNewContext(compiled,{exports,require:name=>modules[name]??{}})
- return {calls,render:async()=>renderToStaticMarkup(await exports.default({params:Promise.resolve({slug}),searchParams:Promise.resolve({page}),adminTool}))}
+ return {calls,render:async()=>{
+  globalThis[slot]=modules
+  try{return renderToStaticMarkup(await ModulePage({params:Promise.resolve({slug}),searchParams:Promise.resolve({page}),adminTool}))}
+  finally{delete globalThis[slot]}
+ }}
 }
 
 test('authorized deputy renders exactly the usual localized payroll link with one event query',async()=>{

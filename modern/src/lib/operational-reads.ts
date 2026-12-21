@@ -21,30 +21,38 @@ export type ResponsibleAssignment={id:string;event_id:string;workplace_id:string
 export type PromotionTask={id:string;task_id:string;event_id:string|null;title:string;description:string|null;status:string;confirmed_at:string|null}
 
 function failed(error:unknown,code:string):void{if(error)throw new Error(code)}
+function confirmedOperationalRows<T>(reply:{data:unknown;error:unknown;status:number},limit:number,code:string):T[]{
+ if(reply.error!==null)throw new Error(code)
+ if(reply.status===204&&reply.data===null)return []
+ if(!Array.isArray(reply.data)||reply.data.length>limit)throw new Error(code)
+ const ids=new Set<string>()
+ for(const value of reply.data as unknown[]){
+  if(!value||typeof value!=="object"||!("id" in value)||
+    typeof value.id!=="string"||!value.id.trim()||ids.has(value.id))throw new Error(code)
+  ids.add(value.id)
+ }
+ return reply.data as T[]
+}
 export async function ownShifts(uid:string,signal:AbortSignal):Promise<Shift[]>{
- const {data,error}=await supabase().from("shifts").select("id,event_id,workplace_id,role_name,scheduled_start,scheduled_end,status,response_status,shift_kind,confirmed_at")
+ const receipt=await supabase().from("shifts").select("id,event_id,workplace_id,role_name,scheduled_start,scheduled_end,status,response_status,shift_kind,confirmed_at")
   .eq("user_id",uid).neq("status","cancelled").order("scheduled_start",{ascending:false}).limit(80).abortSignal(signal)
- failed(error,"shifts_unavailable")
- return (data||[]) as Shift[]
+ return confirmedOperationalRows<Shift>(receipt,80,"shifts_unavailable")
 }
 export async function ownCheckIns(uid:string,signal:AbortSignal):Promise<CheckIn[]>{
- const {data,error}=await supabase().from("check_ins").select("id,event_id,workplace_id,type,status,requested_at,decided_at")
+ const receipt=await supabase().from("check_ins").select("id,event_id,workplace_id,type,status,requested_at,decided_at")
   .eq("user_id",uid).order("created_at",{ascending:false}).limit(80).abortSignal(signal)
- failed(error,"checkins_unavailable")
- return (data||[]) as CheckIn[]
+ return confirmedOperationalRows<CheckIn>(receipt,80,"checkins_unavailable")
 }
 export async function ownCheckOuts(uid:string,signal:AbortSignal):Promise<CheckOut[]>{
- const {data,error}=await supabase().from("check_outs")
+ const receipt=await supabase().from("check_outs")
   .select("id,event_id,status,requested_at,decided_at")
   .eq("user_id",uid).order("requested_at",{ascending:false}).limit(80).abortSignal(signal)
- failed(error,"checkouts_unavailable")
- return (data||[]) as CheckOut[]
+ return confirmedOperationalRows<CheckOut>(receipt,80,"checkouts_unavailable")
 }
 export async function ownHours(uid:string,signal:AbortSignal):Promise<WorkSession[]>{
- const {data,error}=await supabase().from("work_sessions").select("id,event_id,shift_id,started_at,ended_at,status")
+ const receipt=await supabase().from("work_sessions").select("id,event_id,shift_id,started_at,ended_at,status")
   .eq("user_id",uid).order("created_at",{ascending:false}).limit(80).abortSignal(signal)
- failed(error,"hours_unavailable")
- return (data||[]) as WorkSession[]
+ return confirmedOperationalRows<WorkSession>(receipt,80,"hours_unavailable")
 }
 export async function ownProfile(uid:string,signal:AbortSignal):Promise<Profile|null>{
  // Public profiles has SELECT revoked in BOTH QA and production. Only the
@@ -62,28 +70,24 @@ export async function ownProfile(uid:string,signal:AbortSignal):Promise<Profile|
  return {...details[0],app_profile_completed:state.completed} as Profile
 }
 export async function ownNotifications(uid:string,signal:AbortSignal):Promise<Notification[]>{
- const {data,error}=await supabase().from("crew_notifications").select("id,title,body,kind,read_at,created_at,link")
+ const receipt=await supabase().from("crew_notifications").select("id,title,body,kind,read_at,created_at,link")
   .eq("user_id",uid).neq("kind","error_report").order("created_at",{ascending:false}).limit(70).abortSignal(signal)
- failed(error,"notifications_unavailable")
- return (data||[]) as Notification[]
+ return confirmedOperationalRows<Notification>(receipt,70,"notifications_unavailable")
 }
 export async function allowedWorkplaces(signal:AbortSignal):Promise<Workplace[]>{
- const {data,error}=await supabase().from("workplaces").select("id,event_id,name,description,minimum_staff,target_staff,is_active")
+ const receipt=await supabase().from("workplaces").select("id,event_id,name,description,minimum_staff,target_staff,is_active")
   .eq("is_active",true).order("sort_order").limit(100).abortSignal(signal)
- failed(error,"workplaces_unavailable")
- return (data||[]) as Workplace[]
+ return confirmedOperationalRows<Workplace>(receipt,100,"workplaces_unavailable")
 }
 export async function allowedInventory(signal:AbortSignal):Promise<InventoryItem[]>{
- const {data,error}=await supabase().from("inventory_items").select("id,event_id,workplace_id,name,category,available_quantity,total_quantity,missing_quantity,damaged_quantity,is_active")
+ const receipt=await supabase().from("inventory_items").select("id,event_id,workplace_id,name,category,available_quantity,total_quantity,missing_quantity,damaged_quantity,is_active")
   .eq("is_active",true).order("name").limit(100).abortSignal(signal)
- failed(error,"inventory_unavailable")
- return (data||[]) as InventoryItem[]
+ return confirmedOperationalRows<InventoryItem>(receipt,100,"inventory_unavailable")
 }
 export async function ownIncidents(uid:string,signal:AbortSignal):Promise<Incident[]>{
- const {data,error}=await supabase().from("incidents").select("id,event_id,workplace_id,reporter_id,description,message,status,created_at,urgency")
+ const receipt=await supabase().from("incidents").select("id,event_id,workplace_id,reporter_id,description,message,status,created_at,urgency")
   .eq("reporter_id",uid).order("created_at",{ascending:false}).limit(60).abortSignal(signal)
- failed(error,"incidents_unavailable")
- return (data||[]) as Incident[]
+ return confirmedOperationalRows<Incident>(receipt,60,"incidents_unavailable")
 }
 export async function allowedBriefings(signal:AbortSignal):Promise<Briefing[]>{
  const {data,error}=await supabase().from("briefings").select("id,event_id,workplace_id,title,body,version,required,updated_at")
@@ -120,16 +124,14 @@ export async function responsibleShifts(eventId:string,signal:AbortSignal):Promi
  return confirmedResponsibleRows<Shift>(data,error,"event_id",eventId,"responsible_shifts_unavailable")
 }
 export async function administrationDocuments(signal:AbortSignal):Promise<FinancialDocument[]>{
- const {data,error}=await supabase().from("admin_financial_documents").select("id,kind,document_number,issue_date,due_date,currency,gross_amount,status,peppol_status,event_id")
+ const receipt=await supabase().from("admin_financial_documents").select("id,kind,document_number,issue_date,due_date,currency,gross_amount,status,peppol_status,event_id")
   .order("created_at",{ascending:false}).limit(100).abortSignal(signal)
- failed(error,"financial_documents_unavailable")
- return (data||[]) as FinancialDocument[]
+ return confirmedOperationalRows<FinancialDocument>(receipt,100,"financial_documents_unavailable")
 }
 export async function administrationPayments(signal:AbortSignal):Promise<FinancialPayment[]>{
- const {data,error}=await supabase().from("admin_financial_payments").select("id,document_id,amount,paid_on,created_at")
+ const receipt=await supabase().from("admin_financial_payments").select("id,document_id,amount,paid_on,created_at")
   .order("created_at",{ascending:false}).limit(100).abortSignal(signal)
- failed(error,"financial_payments_unavailable")
- return (data||[]) as FinancialPayment[]
+ return confirmedOperationalRows<FinancialPayment>(receipt,100,"financial_payments_unavailable")
 }
 export async function promotionTasks(uid:string,signal:AbortSignal):Promise<PromotionTask[]>{
  // Current user's assignment IDs are the only task actions exposed in this

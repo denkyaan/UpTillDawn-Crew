@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {GuestlistLocalReadUnavailable,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '../lib/events/guestlist-document-read.ts'
+import {GuestlistLocalReadUnavailable,readGuestlistDelimitedText,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '../lib/events/guestlist-document-read.ts'
 test('guestlist conversion accepts documented text formats only and bounds the model input',()=>{
  const text='A'.repeat(120_050)
  assert.equal(readGuestlistDocumentText([{format:'markdown',data:text}]).length,120_000)
@@ -41,4 +41,18 @@ test('stalled guestlist form input has a fixed deadline and releases its stream'
  await rejected
  assert.equal(cancelled,1)
  assert.equal(body.locked,false)
+})
+
+test('guestlist text input retains accents and distinguishes local encoding from a cancelled provider conversion',async()=>{
+ const signal=new AbortController().signal
+ assert.equal(await readGuestlistDelimitedText(new File(['\uFEFFNaam\nZoë'], 'names.csv'),signal),'Naam\nZoë')
+ await assert.rejects(readGuestlistDelimitedText(new File([Uint8Array.of(0xff)],'names.csv'),signal),/UTF-8/)
+ const local=new AbortController()
+ local.abort()
+ await assert.rejects(readGuestlistDelimitedText(new File(['Naam'], 'names.csv'),local.signal),GuestlistLocalReadUnavailable)
+ const failure=new Error('Synthetic conversion validation failure')
+ await assert.rejects(withGuestlistDocumentDeadline(async()=>{throw failure}),error=>error===failure)
+ const provider=new AbortController()
+ provider.abort()
+ await assert.rejects(withGuestlistDocumentDeadline(async()=>assert.fail('cancelled conversion was started'),provider.signal),/tijdelijk niet beschikbaar/)
 })

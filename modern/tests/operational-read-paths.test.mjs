@@ -75,6 +75,27 @@ for(const [name,path,args,params,error,row] of operationalCases)test(name+' keep
  assert.equal(calls.length,3)
 })
 
+for(const [name,path,args,params,error,row] of operationalCases.filter(([name])=>[
+ 'ownShifts','ownCheckIns','ownCheckOuts','ownHours','ownNotifications','allowedWorkplaces',
+ 'allowedInventory','ownIncidents','administrationDocuments','administrationPayments',
+].includes(name)))test(name+' does not mistake an incomplete table response for a confirmed empty list',async t=>{
+ let response
+ const calls=fixture(t,({path:requested})=>{assert.equal(requested,path);return response})
+ const read=()=>operational[name](...args,signal())
+ for(const body of [null,{records:[]},[null],[[]],[{}],[{...row,id:' '}],
+  [row,{...row}],Array.from({length:Number(params.limit)+1},(_,i)=>({...row,id:'fixture-'+i}))]){
+  response=reply(body)
+  await assert.rejects(read(),{message:error})
+ }
+ response=reply([])
+ assert.deepEqual(await read(),[])
+ response=new Response(null,{status:204})
+ assert.deepEqual(await read(),[])
+ response=reply([row])
+ assert.deepEqual(await read(),[row])
+ assert.equal(calls.length,11)
+})
+
 test('profile uses only current-user read RPCs and keeps incomplete setup distinct from missing identity',async t=>{
  const details=[{id:uid,full_name:'Crew Fixture',app_profile_completed:true}]
  let data=details, completion=[{required:true,completed:false}], unavailable=''

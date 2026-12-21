@@ -387,3 +387,24 @@ test('Worker booking note form rejects an unfinished JSON transmission without c
  assert.deepEqual(f.reads,[])
  assert.deepEqual(f.changes,[])
 })
+
+for(const [runtime,handlers] of Object.entries(runtimes)){
+ test(runtime+' rejects an incomplete booking selection rather than opening the list or first dossier',async()=>{
+  for(const query of [
+   'bookingId=', 'bookingId=unknown', 'bookingId='+bookingId+'&bookingId='+key(8),
+   'bookingId='+bookingId+'&bookingId='+bookingId,
+  ]){
+   const calls=[]
+   const db={from(table){calls.push(table);throw Error('An ambiguous selection must not open a dossier')}}
+   const result=await handlers.GET(db,new Request(origin+path+'?'+query))
+   assert.equal(result.status,400,query)
+   assert.deepEqual(await result.json(),{error:'Invalid booking'})
+   assert.equal(result.headers.get('location'),null)
+   assert.deepEqual(calls,[],query)
+  }
+  const f=fixture()
+  const valid=await handlers.GET(f.db,new Request(origin+path+'?bookingId='+bookingId))
+  assert.equal(valid.status,200)
+  assert.deepEqual(await valid.json(),{booking,audit:[historyRow]})
+ })
+}

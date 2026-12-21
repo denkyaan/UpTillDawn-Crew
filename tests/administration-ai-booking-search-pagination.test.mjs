@@ -5,7 +5,8 @@ import {readBookingNoteSearch} from '../lib/administration/booking-note-choices.
 const route=readFileSync("app/api/administration/assistant/booking-notes/route.ts","utf8")
 const ui=readFileSync("components/administration/administration-ai-booking-notes.tsx","utf8")
 test("artist search is bounded, excludes cancelled bookings and uses deterministic paging",()=>{
- assert.match(route,/const selection=readBookingNoteSearch\(new URL\(request.url\)\.searchParams\)/)
+ assert.match(route,/const params=new URL\(request.url\)\.searchParams/)
+ assert.match(route,/const selection=readBookingNoteSearch\(params\)/)
  assert.equal(readBookingNoteSearch(new URLSearchParams({search:'x'.repeat(81)})),null)
  assert.equal(readBookingNoteSearch(new URLSearchParams({page:'0.5'})),null)
  assert.equal(readBookingNoteSearch(new URLSearchParams({page:'1001'})),null)

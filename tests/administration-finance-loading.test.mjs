@@ -1,41 +1,67 @@
-import {readFinanceLedgerSummary} from '../lib/administration/finance-summary.ts'
-import {creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId} from '../lib/administration/credit-note-source.ts'
-import {financeWorkspaceField,financeWorkspacePath} from '../lib/administration/finance-workspace.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
-import {createRequire} from 'node:module'
-import {runInNewContext} from 'node:vm'
+import {existsSync,readFileSync} from 'node:fs'
+import {registerHooks} from 'node:module'
 import ts from 'typescript'
-import {peppolFieldLabels,localeIndex} from '../lib/administration/peppol-copy.ts'
+import {withRequestDeadline} from '../lib/request-deadline.ts'
 import {parseDocumentBalanceEvidence} from '../lib/administration/document-balance-evidence.ts'
-import {requestQueryOnce,withRequestDeadline} from '../lib/request-deadline.ts'
-import {boundedQueries} from '../lib/administration/bounded-queries.ts'
-import {readCompleteRowPages} from '../lib/complete-row-pages.ts'
-import {eligiblePaymentReminder} from '../lib/administration/payment-reminder-draft.ts'
 
-const require=createRequire(import.meta.url)
-function DraftCreateFixture(){assert.fail('Server component proof must not execute the interactive client form')}
 function findDraftCreate(value){
  if(!value||typeof value!=='object')return null
  if(Array.isArray(value))return value.map(findDraftCreate).find(Boolean)??null
  if(value.type===DraftCreateFixture)return value.props
  return findDraftCreate(value.props?.children)
 }
-const source=readFileSync('app/(app)/portals/administration/finance/page.tsx','utf8')
+const root=new URL('../',import.meta.url)
+const file=new URL('app/(app)/portals/administration/finance/page.tsx',root).href
+const slot=Symbol.for('upt.finance.loading.fixture')
+const state='globalThis[Symbol.for("upt.finance.loading.fixture")]'
+const mocks={
+ 'next/link':'export default function Link(){return null}',
+ 'next/cache':'export function revalidatePath(){throw Error("unexpected write")}',
+ 'next/navigation':'export function redirect(){throw Error("unexpected redirect")}',
+ '@/lib/actions/auth':'export const getCurrentUser=async()=>({approved:true,realIsAdmin:true,role:"admin"})',
+ '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
+ '@/lib/portal-access-server':'export async function currentPortalAssignments(){throw Error("unexpected assignment call")}',
+ '@/lib/server-locale':'export async function requestUiLocale(){return "en"}',
+ '@/lib/request-deadline':'export {requestQueryOnce} from '+JSON.stringify(new URL('lib/request-deadline.ts',root).href)+
+  ';export const withRequestDeadline=(...args)=>'+state+'.deadline(...args)',
+ '@/components/administration/finance-draft-create-form':'export function FinanceDraftCreateForm(){throw Error("Server component proof must not execute the interactive client form")}',
+}
+const {FinanceDraftCreateForm:DraftCreateFixture}=await import('data:text/javascript,'+encodeURIComponent(mocks['@/components/administration/finance-draft-create-form']))
+const hook=registerHooks({
+ resolve(id,context,next){
+  if(context.parentURL===file){
+   if(Object.hasOwn(mocks,id))return {url:'data:text/javascript,'+encodeURIComponent(mocks[id]),shortCircuit:true}
+   if(id.startsWith('@/components/')){
+    const name=id.split('/').at(-1).split('-').map(word=>word[0].toUpperCase()+word.slice(1)).join('')
+    const code='const '+name+'=()=>null;export {'+name+'};export default '+name
+    return {url:'data:text/javascript,'+encodeURIComponent(code),shortCircuit:true}
+   }
+   if(id==='node:crypto')return {url:'data:text/javascript,export const randomUUID=()=>"87654321-0000-4000-8000-000000000001"',shortCircuit:true}
+  }
+  if(id.startsWith('@/'))return next(new URL(id.slice(2)+'.ts',root).href,context)
+  if(id.startsWith('.')&&!/\.[a-z]+$/i.test(id)&&context.parentURL?.startsWith(root.href)){
+   const candidate=new URL(id+'.ts',context.parentURL)
+   if(existsSync(candidate))return next(candidate.href,context)
+  }
+  return next(id,context)
+ },
+ load(url,context,next){
+  if(url!==file)return next(url,context)
+  return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{
+   jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,inlineSources:true,inlineSourceMap:true,
+  }}).outputText}
+ },
+})
+const {default:FinancePage}=await import(file).finally(()=>hook.deregister())
+
 function financePage(db,deadline=withRequestDeadline){
- const constants=source.slice(source.indexOf('const copy ='),source.indexOf('async function financeAccess('))
- const page=source.slice(source.indexOf('export default async function FinancePage('))
- const compiled=ts.transpileModule(constants+page,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText
- const exported={}
- const actions=Object.fromEntries([...source.matchAll(/async function (\w+)\(/g)].map(match=>[match[1],()=>null]))
- runInNewContext(compiled,{
-  ...actions,exports:exported,require,readFinanceLedgerSummary,boundedQueries,requestQueryOnce,withRequestDeadline:deadline,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
-  creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId,
-  financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
-  Link:()=>null,FinancialAttachmentDownload:()=>null,randomUUID:()=> "87654321-0000-4000-8000-000000000001",FinanceDraftCreateForm:DraftCreateFixture,FinanceCsvDownload:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
- })
- return exported.default
+ return async props=>{
+  globalThis[slot]={db,deadline}
+  try{return await FinancePage(props)}
+  finally{delete globalThis[slot]}
+ }
 }
 const summary={documents:'0',drafts:'0',paid_cents:'0',outstanding_cents:'0',overdue_cents:'0',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'0'}
 function query(result,onStart,onQuery){

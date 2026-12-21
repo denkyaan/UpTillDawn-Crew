@@ -18,15 +18,17 @@ export async function GET(request:Request){
  const user=await getCurrentUser()
  if(!user)return Response.json({error:"Unauthorized"},{status:401})
  if((!user.approved||user.account_blocked)&&!user.isOwner)return Response.json({error:"Forbidden"},{status:403})
- const bookingId=new URL(request.url).searchParams.get("bookingId")
- if(bookingId&&!z.string().uuid().safeParse(bookingId).success)return Response.json({error:"Invalid booking"},{status:400})
+ const params=new URL(request.url).searchParams
+ const bookingIds=params.getAll("bookingId"),bookingId=bookingIds[0]??null
+ if(bookingIds.length>1||(bookingId!==null&&!z.string().uuid().safeParse(bookingId).success))
+  return Response.json({error:"Invalid booking"},{status:400})
  const db=await createClient()
  if(!user.isAdmin&&!user.isOwner){
   const {data,error}=await db.rpc("upt_my_portal_assignments")
   if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))return Response.json({error:"Forbidden"},{status:403})
  }
  if(!bookingId){
-  const selection=readBookingNoteSearch(new URL(request.url).searchParams)
+  const selection=readBookingNoteSearch(params)
   if(!selection)return Response.json({error:"Invalid search"},{status:400})
   const {page,term}=selection
   const pageSize=bookingNoteChoicesPageSize
