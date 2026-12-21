@@ -1,3 +1,5 @@
+import {postgresJsonTimestamp} from './postgres-json-timestamp.ts'
+
 export type TimeSession={id:string;user_id:string;event_id:string;started_at:string;ended_at:string|null;workplace_id:string|null}
 export type TimeBreak={work_session_id:string;started_at:string;ended_at:string|null}
 export type Transition={work_session_id:string;to_workplace_id:string;confirmed_at:string}
@@ -7,8 +9,18 @@ export function allocateTime(sessions:TimeSession[],breaks:TimeBreak[],transitio
  const rows:TimeSegment[]=[];const allowance=new Map<string,number>(),previousEnd=new Map<string,number>()
  const sessionBounds=new Map<string,{start:number;end:number}>()
  const breakRanges=new Map<string,[number,number][]>(),points=new Map<string,{at:number;workplace:string}[]>()
- const date=(value:string)=>typeof value==='string'?Date.parse(value):NaN
- const endTime=(value:string|null)=>value===null?now:date(value)
+ // Keep exact comparisons with integer microseconds relative to the
+ // allocation clock; public segment timestamps still use epoch milliseconds.
+ const origin=Math.trunc(now)
+ const date=(value:string)=>{
+  if(typeof value!=='string')return NaN
+  const withSeconds=value.replace(/^(\d{4}-\d\d-\d\dT\d\d:\d\d)(Z|[+-]\d\d:\d\d)$/,'$1:00$2')
+  const persisted=postgresJsonTimestamp(withSeconds)
+  if(!persisted)return NaN
+  const instant=(persisted.instant-origin)*1000+persisted.subMillisecond
+  return Number.isSafeInteger(instant)?instant:NaN
+ }
+ const endTime=(value:string|null)=>value===null?Math.round((now-origin)*1000):date(value)
  for(const session of sessions){
   if(!session.id?.trim()||!session.user_id?.trim()||!session.event_id?.trim()||sessionBounds.has(session.id))throw new Error('Invalid or duplicate work session identity')
   const start=date(session.started_at),end=endTime(session.ended_at)
@@ -43,8 +55,8 @@ export function allocateTime(sessions:TimeSession[],breaks:TimeBreak[],transitio
  const changes=(points.get(s.id)??[]).sort((a,b)=>a.at-b.at)
  let cursor=start
  for(const point of [...changes,{at:end,workplace:null}]){
- if(point.at>cursor){const duration=(point.at-cursor)/1000;const pause=merged.reduce((n,[a,b])=>n+Math.max(0,Math.min(b,point.at)-Math.max(a,cursor))/1000,0);const regular=Math.min(available,pause);available-=regular;const excess=pause-regular
- rows.push({sessionId:s.id,userId:s.user_id,eventId:s.event_id,workplaceId:workplace,start:cursor,end:point.at,grossSeconds:duration,regularBreakSeconds:regular,excessBreakSeconds:excess,netSeconds:Math.max(0,duration-excess)})}
+ if(point.at>cursor){const duration=(point.at-cursor)/1e6;const pause=merged.reduce((n,[a,b])=>n+Math.max(0,Math.min(b,point.at)-Math.max(a,cursor)),0)/1e6;const regular=Math.min(available,pause);available-=regular;const excess=pause-regular
+ rows.push({sessionId:s.id,userId:s.user_id,eventId:s.event_id,workplaceId:workplace,start:origin+cursor/1000,end:origin+point.at/1000,grossSeconds:duration,regularBreakSeconds:regular,excessBreakSeconds:excess,netSeconds:Math.max(0,duration-excess)})}
  cursor=point.at;workplace=point.workplace
  }
  allowance.set(key,available)

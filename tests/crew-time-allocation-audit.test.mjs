@@ -53,3 +53,24 @@ test('cross-station, overlapping pauses remain exact without scanning every othe
  assert.ok(breakReads<=breaks.length*2,'inspect pause ownership once, not once per work session')
  assert.ok(transitionReads<=tri.length*2,'inspect transition ownership once, not once per work session')
 })
+
+test('invalid persisted calendar dates cannot become a work segment, break, or transfer on another day',()=>{
+ const bad='2025-02-29T10:00:00Z'
+ const valid={...session,started_at:'2025-03-01T08:00:00Z',ended_at:'2025-03-01T12:00:00Z'}
+ assert.throws(()=>allocateTime([{...valid,started_at:bad}],[],[],0),/Invalid work interval/)
+ assert.throws(()=>allocateTime([valid],[{work_session_id:'s',started_at:bad,ended_at:'2025-03-01T11:00:00Z'}],[],0),/Invalid break interval/)
+ assert.throws(()=>allocateTime([valid],[],[{work_session_id:'s',to_workplace_id:'merch',confirmed_at:bad}],0),/Invalid workplace transition/)
+})
+
+test('distinct recorded microsecond transitions allocate time to each workplace without false duplicates',()=>{
+ const shifts={...session,started_at:'2026-01-01T08:00:00.000100Z',ended_at:'2026-01-01T08:00:00.000900Z'}
+ const transfers=[
+  {work_session_id:'s',to_workplace_id:'ticket',confirmed_at:'2026-01-01T09:00:00.000200+01:00'},
+  {work_session_id:'s',to_workplace_id:'merch',confirmed_at:'2026-01-01T08:00:00.000400Z'},
+ ]
+ const pauses=[{work_session_id:'s',started_at:'2026-01-01T08:00:00.000300Z',ended_at:'2026-01-01T08:00:00.000500Z'}]
+ const segments=allocateTime([shifts],pauses,transfers,Date.parse('2026-01-01T08:01:00Z'))
+ assert.deepEqual(segments.map(x=>[x.workplaceId,x.grossSeconds,x.regularBreakSeconds]),[
+  ['bar',0.0001,0],['ticket',0.0002,0.0001],['merch',0.0005,0.0001],
+ ])
+})

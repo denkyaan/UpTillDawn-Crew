@@ -278,8 +278,9 @@ test('normal presentation speaker notes and plain-text drafts preserve accented 
   ["ppt/slides/slide2.xml",'<p:sld><a:p><a:t>   </a:t></a:p><a:p><a:t>Consignes du vestiaire</a:t></a:p></p:sld>'],
  ])
  const result=await importBriefingLocally(source,"fr")
- assert.deepEqual(result,{title:"Rassemblement : café & entrée",
-  instructions:"Rassemblement : café & entrée\nÉquipe de nuit\nConsignes du vestiaire",images:[]})
+ // The on-screen slide is the heading; speaker notes still follow the slides.
+ assert.deepEqual(result,{title:"Équipe de nuit",
+  instructions:"Équipe de nuit\nConsignes du vestiaire\nRassemblement : café & entrée",images:[]})
  await assert.rejects(importBriefingLocally(new File(["Consignes"],"clipboard",{type:"application/octet-stream"}),"fr"),/Unsupported briefing document/)
  const restored=await importBriefingLocally(new File(["Consignes\rArrivée : 18 h"],"clipboard.txt",{type:"application/octet-stream"}),"fr")
  assert.equal(restored.instructions,"Consignes\nArrivée : 18 h")

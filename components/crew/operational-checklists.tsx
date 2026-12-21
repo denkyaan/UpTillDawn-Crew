@@ -102,7 +102,7 @@ export async function OperationalChecklistPanel({
     }
     return checklistQuery
   },deadline).catch(()=>unavailable)
-  if(error||!validOperationalChecklists(checklists))return readFailure('read')
+  if(error!==null||!validOperationalChecklists(checklists))return readFailure('read')
 
   const visibleChecklists=(checklists||[]).filter(row=>(!kinds||kinds.includes(row.kind as ChecklistKind)) &&
     (!scope||(row.event_id===scope.eventId&&(!scope.workplaceId||row.workplace_id===scope.workplaceId))))
@@ -113,12 +113,12 @@ export async function OperationalChecklistPanel({
     checklistLabels(workplaceIds,ids=>s.from('workplaces').select('id,name,catalog_workplace_id').in('id',ids).abortSignal(deadline),deadline),
     checklistLabels(eventIds,ids=>s.from('events').select('id,name').in('id',ids).abortSignal(deadline),deadline),
     checklistIds.length?withRequestDeadline(7000,signal=>readChecklistItemPages(checklistIds,(ids,from,to)=>s.from('checklist_items')
-      .select('id,checklist_id,label,required,requires_photo,sort_order,completed_at,completed_by,photo_path')
-      .in('checklist_id',ids).order('sort_order').order('id').range(from,to).abortSignal(signal)),deadline)
+      .select('id,checklist_id,label,required,requires_photo,sort_order,completed_at,completed_by,photo_path',{count:'exact'})
+      .in('checklist_id',ids).order('sort_order').order('id').range(from,to).retry(false).abortSignal(signal),signal),deadline)
       .catch(()=>null):Promise.resolve([]),
     templateRead,
   ])
-  const templatesUnavailable=Boolean(templateError)||!validOperationalChecklistTemplates(templates)
+  const templatesUnavailable=templateError!==null||!validOperationalChecklistTemplates(templates)
   const workplacesById=new Map(workplaceRows.map(row=>[row.id,row]))
   const eventsById=new Map(eventRows.map(row=>[row.id,row.name]))
 

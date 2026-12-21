@@ -70,6 +70,11 @@ function documentLines(xml:string){
  const content=paragraphs.length?paragraphs.map(match=>match[2]??""):[xml]
  return content.map(textNodes).filter(value=>value.trim()).join("\n")
 }
+function spreadsheetTextNodes(xml:string){
+ // Pronunciation guides annotate the displayed value and must not become
+ // part of crew names or operational instructions.
+ return textNodes(xml.replace(/<rPh(?=[\s/>])[^>]*?(?:\/>|>[\s\S]*?<\/rPh>)/g,""))
+}
 function spreadsheetLines(xml:string,strings:string[]){
  const rows=xml.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)
  const output:string[]=[]
@@ -87,7 +92,7 @@ function spreadsheetLines(xml:string,strings:string[]){
    const index=value?.trim()??""
    const text=type==="s"
     ?(/^[0-9]+$/.test(index)?strings[Number(index)]??"":"")
-    :type==="inlineStr"?textNodes(content):value?decodedXml(value):""
+    :type==="inlineStr"?spreadsheetTextNodes(content):value?decodedXml(value):""
    if(text.trim())cells.push(text.trim())
   }
   if(cells.length)output.push(cells.join(" | "))
@@ -169,13 +174,17 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
  signal.throwIfAborted()
  if(bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4)throw Error("Invalid Office signature")
  const entries=readDirectory(bytes)
- const xmlEntries=entries.filter(e=>(
+ const textEntries=entries.filter(e=>(
   format.extension==="docx"?/^word\/(document|header\d+|footer\d+)\.xml$/.test(e.name):
   format.extension==="pptx"?/^ppt\/(slides\/slide\d+|notesSlides\/notesSlide\d+)\.xml$/.test(e.name):
   /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/.test(e.name)
- )).slice(0,100)
- if(!xmlEntries.length)throw Error("No readable Office content")
- xmlEntries.sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true}))
+ ))
+ if(!textEntries.length)throw Error("No readable Office content")
+ // Slides are the primary briefing. Keep presenter notes after them rather
+ // than treating a private reminder as the auto-generated briefing title.
+ const notes=(entry:Entry)=>entry.name.startsWith("ppt/notesSlides/")?1:0
+ textEntries.sort((a,b)=>notes(a)-notes(b)||a.name.localeCompare(b.name,"en",{numeric:true}))
+ const xmlEntries=textEntries.slice(0,100)
  const xmls=new Map<string,string>()
  let total=0
  for(const entry of xmlEntries){
@@ -185,7 +194,7 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
   xmls.set(entry.name,format.extension==="xlsx"?normalizeSpreadsheetElementNames(xml):xml)
  }
  // Every shared-string entry occupies one index, even when it is empty.
- const strings=Array.from((xmls.get("xl/sharedStrings.xml")||"").matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g),match=>textNodes(match[1]??""))
+ const strings=Array.from((xmls.get("xl/sharedStrings.xml")||"").matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g),match=>spreadsheetTextNodes(match[1]??""))
  let text=""
  for(const [name,xml] of xmls){
   if(name==="xl/sharedStrings.xml")continue

@@ -170,8 +170,8 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
    if(!controller.signal.aborted)setChecklistList({scope:taskKey,attempt:checklistRetry,rows})
   }
   void withRequestDeadline(7000,signal=>readChecklistItemPages(checklistIds,(ids,from,to)=>db.from("checklist_items")
-   .select("id,checklist_id,label,required,requires_photo,completed_at,completed_by,photo_path")
-   .in("checklist_id",ids).order("sort_order").order("id").range(from,to).retry(false).abortSignal(signal)),
+   .select("id,checklist_id,label,required,requires_photo,completed_at,completed_by,photo_path",{count:"exact"})
+   .in("checklist_id",ids).order("sort_order").order("id").range(from,to).retry(false).abortSignal(signal),signal),
    controller.signal).then(rows=>finish(validOperationalChecklistItems(rows)?rows:null),()=>finish(null))
   return()=>controller.abort()
  },[db,active,loading,error,activeTaskKey,taskKey,checklistIds,checklistRetry])

@@ -455,3 +455,67 @@ test('offline Office briefings read Strict Open XML Word, PowerPoint and Excel t
   })
  })
 })
+
+test('PowerPoint briefing headings come from the slides before presenter notes',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const archive=new Zip()
+ const drawing='http://schemas.openxmlformats.org/drawingml/2006/main'
+ const presentation='http://schemas.openxmlformats.org/presentationml/2006/main'
+ for(const [path,root,line] of [
+  ['notesSlides/notesSlide10.xml','notes','Check last gate with the lead'],
+  ['slides/slide10.xml','sld','Close crew gate'],
+  ['notesSlides/notesSlide2.xml','notes','Speaker reminder: radio check'],
+  ['slides/slide2.xml','sld','Open crew gate'],
+ ]){
+  archive.file('ppt/'+path,`<p:${root} xmlns:p="${presentation}" xmlns:a="${drawing}"><p:sp><a:p><a:r><a:t>${line}</a:t></a:r></a:p></p:sp></p:${root}>`)
+ }
+ const bytes=await archive.generateAsync({type:'uint8array',compression:'DEFLATE'})
+ const draft=await importBriefingLocally(new File([bytes],'gates.pptx',{type:'application/vnd.openxmlformats-officedocument.presentationml.presentation'}),'en')
+ assert.deepEqual(draft,{
+  title:'Open crew gate',
+  instructions:'Open crew gate\nClose crew gate\nSpeaker reminder: radio check\nCheck last gate with the lead',
+  images:[],
+ })
+})
+
+test('XLSX briefing keeps display names without pronunciation notes in shared or inline cells',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+ for(const [prefix,namespace,compression] of [
+  ['', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main','STORE'],
+  ['m:', 'http://purl.oclc.org/ooxml/spreadsheetml/main','DEFLATE'],
+ ]){
+  const archive=new Zip()
+  const declaration=prefix?'xmlns:m':'xmlns'
+  const E=(tag,text,attrs='')=>`<${prefix}${tag}${attrs?' '+attrs:''}>${text}</${prefix}${tag}>`
+  const annotated=E('t','受付・入口')+E('rPh',E('t','うけつけ・いりぐち'),'sb="0" eb="5"')
+  archive.file('xl/sharedStrings.xml',E('sst',E('si',annotated),declaration+'="'+namespace+'"'))
+  const desk=E('r',E('t','案内'))+E('rPh',E('t','あんない'),'sb="0" eb="2"')+E('r',E('t','確認'))
+  const row=E('row',E('c',E('v','0'),'t="s"')+E('c',E('is',desk),'t="inlineStr"'))
+  archive.file('xl/worksheets/sheet1.xml',E('worksheet',E('sheetData',row),declaration+'="'+namespace+'"'))
+  const bytes=await archive.generateAsync({type:'uint8array',compression})
+  assert.deepEqual(await importBriefingLocally(new File([bytes],'opening.xlsx',{type}),'fr'),{
+   title:'受付・入口 | 案内確認',
+   instructions:'受付・入口 | 案内確認',
+   images:[],
+  })
+ }
+})
+
+test('embedded notes never exhaust the bounded PowerPoint scan before primary slides',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const archive=new Zip()
+ for(let n=100;n>=1;n--){
+  archive.file('ppt/notesSlides/notesSlide'+n+'.xml','<a:p><a:r><a:t>Reminder '+n+'</a:t></a:r></a:p>')
+ }
+ archive.file('ppt/slides/slide24.xml','<a:p><a:r><a:t>Confirmed shift plan</a:t></a:r></a:p>')
+ const bytes=await archive.generateAsync({type:'uint8array',compression:'STORE'})
+ const result=await importBriefingLocally(new File([bytes],'shift.pptx',{
+  type:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+ }),'nl')
+ const lines=result.instructions.split('\n')
+ assert.equal(result.title,'Confirmed shift plan')
+ assert.equal(lines.length,100)
+ assert.equal(lines[1],'Reminder 1')
+ assert.equal(lines.at(-1),'Reminder 99')
+})

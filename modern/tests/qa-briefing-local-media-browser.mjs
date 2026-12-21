@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
+import {createRequire} from 'node:module'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
@@ -33,6 +34,19 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
  }}],define:{'process.env.NODE_ENV':'"production"'}})
 const bundle=outputFiles.find(file=>!file.path.endsWith('.map')),evidence=plan.track(outputFiles)
 const locales={nl:'nld',fr:'fra',en:'eng',de:'deu'}
+const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+const officeType='application/vnd.openxmlformats-officedocument.'
+const slides=new Zip()
+slides.file('ppt/notesSlides/notesSlide1.xml','<a:p><a:r><a:t>Radio reminder</a:t></a:r></a:p>')
+slides.file('ppt/slides/slide1.xml','<a:p><a:r><a:t>Opening crew briefing</a:t></a:r></a:p>')
+const workbook=new Zip()
+const sheetNs='http://purl.oclc.org/ooxml/spreadsheetml/main'
+workbook.file('xl/sharedStrings.xml',`<m:sst xmlns:m="${sheetNs}"><m:si><m:t>受付・入口</m:t><m:rPh sb="0" eb="5"><m:t>うけつけ・いりぐち</m:t></m:rPh></m:si></m:sst>`)
+workbook.file('xl/worksheets/sheet1.xml',`<m:worksheet xmlns:m="${sheetNs}"><m:sheetData><m:row><m:c t="s"><m:v>0</m:v></m:c><m:c t="inlineStr"><m:is><m:t>案内</m:t><m:rPh sb="0" eb="2"><m:t>あんない</m:t></m:rPh></m:is></m:c></m:row></m:sheetData></m:worksheet>`)
+const officeFiles=await Promise.all([
+ [slides,'crew.pptx','presentationml.presentation'],
+ [workbook,'crew.xlsx','spreadsheetml.sheet'],
+].map(async([zip,name,extension])=>[await zip.generateAsync({type:'base64',compression:'DEFLATE'}),name,officeType+extension]))
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,language] of Object.entries(locales))for(const mobile of [false,true]){
@@ -49,7 +63,7 @@ try{
    await page.addInitScript(()=>{window.ocr=[]})
    await evidence?.start(page)
    await page.goto(origin+'/briefing')
-   const result=await page.evaluate(async locale=>{
+   const result=await page.evaluate(async ({locale,officeFiles})=>{
     const outcomes=[]
     const canvas=document.createElement('canvas')
     canvas.width=2400;canvas.height=120
@@ -65,17 +79,26 @@ try{
     window.outcome='   '
     let noDraft
     try{await window.importLocally(pdf,locale)}catch(e){noDraft=e.message}
-    return {ocr:window.ocr,outcomes,noDraft}
-   },locale)
+    const office=[]
+    for(const [encoded,name,type] of officeFiles){
+     const bytes=Uint8Array.from(atob(encoded),char=>char.charCodeAt(0))
+     office.push(await window.importLocally(new File([bytes],name,{type}),locale))
+    }
+    return {ocr:window.ocr,outcomes,noDraft,office}
+   },{locale,officeFiles})
    assert.deepEqual(result.ocr.map(x=>[x.name,x.type,x.language,x.size,x.limit]),[
     ...Array.from({length:4},()=>['preview.png','image/png',language,[2200,110],20*1024*1024]),
     ...Array.from({length:2},()=>['briefing.pdf','application/pdf',language,null,20*1024*1024]),
    ])
    assert.deepEqual(result.outcomes,Array.from({length:5},()=>({title:'Fixture transcription',instructions:'Fixture transcription\nCheck labels before saving.',images:[]})))
    assert.equal(result.noDraft,'No readable briefing text found')
+   assert.deepEqual(result.office,[
+    {title:'Opening crew briefing',instructions:'Opening crew briefing\nRadio reminder',images:[]},
+    {title:'受付・入口 | 案内',instructions:'受付・入口 | 案内',images:[]},
+   ])
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
-   console.log(JSON.stringify({locale,mobile,realCanvasConversions:4,ocr:'local fixture only'}))
+   console.log(JSON.stringify({locale,mobile,realCanvasConversions:4,officePackages:2,ocr:'local fixture only'}))
   }finally{await page.close()}
  }
  evidence?.write()
