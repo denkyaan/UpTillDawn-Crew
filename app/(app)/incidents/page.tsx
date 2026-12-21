@@ -130,7 +130,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   if(!isAdmin&&!activeShifts.length&&!currentContext)redirect('/events')
   if(!knownEvents?.length){
     if(!isAdmin)redirect('/events')
-    return <main className="mx-auto max-w-4xl p-4 md:p-8"><p className="rounded-xl border p-4 text-muted-foreground">Incidenten zijn beschikbaar vanaf de start van een lopend evenement.</p></main>
+    return <main className="mx-auto max-w-4xl p-4 md:p-8" data-no-translate><p role="status" className="rounded-xl border p-4 text-muted-foreground">{incidentsNotOpen[locale]}</p></main>
   }
 
   const listFailed=!knownIncidents||!responsibleAssignments
@@ -281,6 +281,13 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
           </article>})}
   </main>
 }
+
+const incidentsNotOpen={
+ nl:'Incidenten zijn beschikbaar vanaf de start van een lopend evenement.',
+ fr:'Les incidents sont disponibles dès le début d’un événement en cours.',
+ en:'Incidents are available from the start of an active event.',
+ de:'Vorfälle sind ab dem Start einer laufenden Veranstaltung verfügbar.',
+} as const
 
 const officeHelpCopy={
  nl:{heading:'Hulp melden',noShift:'Geen actieve shift',unavailable:'Hulp melden is beschikbaar tijdens je shift bij een lopend evenement.',load:'Huidige werkcontext kon niet worden geladen.',listFailed:'Incidentmeldingen konden niet worden geladen.',emergencyFailed:'Noodinformatie kon niet worden geladen.'},

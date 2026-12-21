@@ -31,7 +31,11 @@ function setup(t){
   uuid:assertUuid,
   verify:async()=>{calls.push({kind:'verify'});if(!state.active)throw Error('authentication_required');return self},
   db:{
-   rpc(name,args){calls.push({kind:'rpc',name,args});return state.result instanceof Error?Promise.reject(state.result):Promise.resolve(state.result)},
+   rpc(name,args){
+    calls.push({kind:'rpc',name,args})
+    if(typeof state.result==='function')return state.result()
+    return state.result instanceof Error?Promise.reject(state.result):Promise.resolve(state.result)
+   },
    from(table){
     const c={kind:'read',table};calls.push(c)
     const q={select:value=>{c.fields=value.split(',');return q},order:(key,option)=>{c.order=[key,option];return q},limit:n=>{c.limit=n;return q},
@@ -143,4 +147,47 @@ test('a stalled promotion review settles as unconfirmed and does not replay a la
  finish(ok)
  await Promise.resolve()
  assert.deepEqual(x.calls,[verified,call])
+})
+
+const crewDecisions=[
+ [()=>ops.acknowledgeOwnBriefing(record),'upt_acknowledge_briefing',{p_briefing:record},'briefing_rejected'],
+ [()=>ops.confirmOwnShift(record),'upt_confirm_shift',{p_shift:record},'shift_confirmation_rejected'],
+ [()=>ops.declineOwnShift(record,'Planning is gewijzigd'),'upt_respond_shift',{p_shift:record,p_response:'declined',p_reason:'Planning is gewijzigd'},'shift_decline_rejected'],
+ [()=>ops.acknowledgeAllowedIncident(record),'upt_acknowledge_incident',{p_incident:record},'incident_acknowledgement_rejected'],
+]
+for(const [run,name,args,error] of crewDecisions)test(name+' only treats the completed void reply as confirmation',async t=>{
+ const x=setup(t)
+ for(const result of [{}, {error:null},{data:null},{data:true,error:null},{data:null,error:{message:'Offline'}},new Error('Connection interrupted')]){
+  x.state.result=result
+  x.calls.length=0
+  await assert.rejects(run(),{message:error})
+  assert.deepEqual(x.calls,[verified,rpc(name,args)])
+ }
+ x.calls.length=0
+ x.state.result=ok
+ await run()
+ assert.deepEqual(x.calls,[verified,rpc(name,args)])
+})
+test('a held crew decision releases the controls at the deadline without replaying the action',async t=>{
+ const x=setup(t)
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const [run,name,args,error] of crewDecisions){
+  x.calls.length=0
+  const entered=Promise.withResolvers(),transport=Promise.withResolvers(),retries=[]
+  const q={
+   retry(enabled){retries.push(enabled);return q},
+   abortSignal(signal){entered.resolve(signal);return transport.promise}
+  }
+  x.state.result=()=>q
+  const settled=assert.rejects(run(),{message:error})
+  const signal=await entered.promise
+  assert.equal(signal.aborted,false)
+  assert.deepEqual(retries,[false])
+  t.mock.timers.tick(7000)
+  await settled
+  assert.equal(signal.aborted,true)
+  transport.resolve(ok)
+  await new Promise(setImmediate)
+  assert.deepEqual(x.calls,[verified,rpc(name,args)])
+ }
 })

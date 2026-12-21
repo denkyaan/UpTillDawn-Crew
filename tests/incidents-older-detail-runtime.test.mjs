@@ -183,7 +183,7 @@ test('personal Help presents a known no-shift result without falling back to oth
  const staffWithoutShift=scenario({result:{shifts:reply([])}})
  await assert.rejects(staffWithoutShift.output,/REDIRECT:\/events/)
  const noEvent=await scenario({role:'admin',result:{events:reply([])}}).output
- assert.match(noEvent,/Incidenten zijn beschikbaar vanaf de start/)
+ assert.match(noEvent,/Incidents are available from the start/)
 })
 
 test('Promotion Help keeps its current assigned event and workplace in its personal reporting view',async()=>{
@@ -351,5 +351,22 @@ test('only a single confirmed active event supplies unambiguous default emergenc
    assert.doesNotMatch(problem,/data-fixture-emergency-event/)
    assert.match(problem,/Synthetic recent report/)
   }
+ }
+})
+
+test('Admin sees localized incident availability only when the event list is confirmed empty',async()=>{
+ for(const [locale,copy,retry] of [
+  ['nl','Incidenten zijn beschikbaar vanaf de start van een lopend evenement.','Opnieuw proberen'],
+  ['fr','Les incidents sont disponibles dès le début d’un événement en cours.','Réessayer'],
+  ['en','Incidents are available from the start of an active event.','Try again'],
+  ['de','Vorfälle sind ab dem Start einer laufenden Veranstaltung verfügbar.','Erneut versuchen'],
+ ]){
+  const confirmed=await scenario({locale,role:'admin',result:{events:reply([])}}).output
+  assert.ok(confirmed.includes(copy),locale)
+  assert.doesNotMatch(confirmed,/data-incident-read-retry|data-fixture-incident-control/)
+  const interrupted=await scenario({locale,role:'admin',result:{events:unavailable}}).output
+  assert.ok(!interrupted.includes(copy),locale)
+  assert.ok(interrupted.includes(retry),locale)
+  assert.match(interrupted,/data-incident-read-retry="context"/)
  }
 })

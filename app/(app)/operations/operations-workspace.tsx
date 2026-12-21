@@ -315,13 +315,22 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     .every(value=>typeof value==='string'&&value.trim())&&typeof row.workplace_name==='string'&&
     postgresJsonTimestamp(row.started_at)!==null?row.session_id:null,'live_sessions_unavailable',signal)).catch(()=>null):null
   // Crew labels are independent of verified shift and handover controls.
-  const readCrewDirectory=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>
-    withRequestDeadline(3400,load).catch(()=>null)
+  type CrewDirectoryMember={id:string;full_name:string|null;phone_number:string|null;profile_photo_url:string|null}
+  const readCrewDirectory=(load:(from:number,to:number,signal:AbortSignal)=>PromiseLike<{
+    data:CrewDirectoryMember[]|null;error:unknown;count:number|null
+  }>)=>withRequestDeadline(3400,signal=>readCompleteRowPages(async(from,to)=>{
+    const response=await load(from,to,signal)
+    if(response.error!==null)throw Error('crew_directory_unavailable')
+    return response
+  },member=>member&&typeof member.id==='string'&&member.id.trim()&&
+    [member.full_name,member.phone_number,member.profile_photo_url].every(value=>value===null||typeof value==='string')?
+    member.id:null,'crew_directory_unavailable',signal)).catch(()=>null)
   const directoryReads=isAdmin
-    ?[readCrewDirectory(signal=>s.rpc('upt_visible_operational_profiles',undefined,{get:true})
-      .select('id,full_name,phone_number,profile_photo_url').eq('approved',true).abortSignal(signal))]
-    :isResponsible?responsibleScope.map(assignment=>readCrewDirectory(signal=>
-      s.rpc('upt_responsible_crew_directory',{event_uuid:assignment.event_id,workplace_uuid:assignment.workplace_id}).abortSignal(signal)
+    ?[readCrewDirectory((from,to,signal)=>s.rpc('upt_visible_operational_profiles',undefined,{get:true,count:'exact'})
+      .select('id,full_name,phone_number,profile_photo_url').eq('approved',true).order('id').range(from,to).retry(false).abortSignal(signal))]
+    :isResponsible?responsibleScope.map(assignment=>readCrewDirectory((from,to,signal)=>
+      s.rpc('upt_responsible_crew_directory',{event_uuid:assignment.event_id,workplace_uuid:assignment.workplace_id},{count:'exact'})
+        .order('id').range(from,to).retry(false).abortSignal(signal)
     )):[]
   let handoverScopes:HandoverScope[]=[]
   let handoverCandidates:HandoverCandidate[]=[]
@@ -395,7 +404,6 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
 
   let liveSessions:ManagerLiveSession[]|null=null
   let liveBreaks:Tables<'break_sessions'>[]|null=null
-  type CrewDirectoryMember={id:string;full_name:string|null;phone_number:string|null;profile_photo_url:string|null}
 
   if(manager){
     const liveResult=await liveRead
@@ -433,11 +441,11 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const directoryRows=await Promise.all(directoryReads)
   const uniqueCrew=new Map<string,CrewDirectoryMember>()
   for(const row of directoryRows){
-    if(row?.error!==null||!Array.isArray(row.data)){
+    if(row===null){
       crewDirectoryUnavailable=true
       continue
     }
-    for(const member of row.data)uniqueCrew.set(member.id,member)
+    for(const member of row)uniqueCrew.set(member.id,member)
   }
   const crewDirectory=[...uniqueCrew.values()]
   const directoryRetryNotice={

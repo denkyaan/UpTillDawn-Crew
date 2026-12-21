@@ -617,3 +617,37 @@ test('Original Operations does not restore the checkout button for incomplete cu
   assert.deepEqual(view.operational.checkouts,rows)
  }
 })
+
+test('Original operational directory distinguishes full pages, failed late pages and independent staff controls',async()=>{
+ const member=n=>({id:id(n+500),full_name:'Crew '+n,phone_number:null,profile_photo_url:null})
+ const members=Array.from({length:501},(_,n)=>member(n))
+ for(const [role,table,extra] of [
+  ['admin','upt_visible_operational_profiles',{time_review_requests:acknowledged([])}],
+  ['responsible_lead','upt_responsible_crew_directory',{}],
+ ]){
+  const readRanges=[]
+  const complete=await render({...extra,[table]:(from,to)=>{
+   readRanges.push([from,to]);return {...acknowledged(members.slice(from,to+1)),count:members.length}
+  }},role)
+  assert.deepEqual(readRanges,[[0,499],[500,999]])
+  assert.equal(complete.operational.crewDirectoryUnavailable,false)
+  assert.deepEqual(complete.operational.crewDirectory.at(-1),member(500))
+  for(const locale of ['nl','fr','en','de']){
+   const cases=[
+    {...acknowledged([]),count:1},
+    {data:[],count:0},
+    acknowledged([null]),
+    acknowledged([{...member(1),phone_number:42}]),
+    (from,to)=>from===0?{...acknowledged(members.slice(from,to+1)),count:501}:acknowledged([]),
+   ]
+   for(const receipt of cases){
+    const fixture=await render({...extra,[table]:receipt},role,locale)
+    assert.match(fixture.html,/data-operations-read-retry="directory"/)
+    assert.deepEqual(fixture.operational.crewDirectory,[])
+    assert.equal(fixture.operational.crewDirectoryUnavailable,true)
+    assert.deepEqual(fixture.operational.liveSessions,[])
+    assert.ok(fixture.operational.shifts.length)
+   }
+  }
+ }
+})
