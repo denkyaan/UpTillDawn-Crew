@@ -21,6 +21,21 @@ test('quoted titles and venue names do not discard structured Facebook event det
   endAt:'2026-12-21T03:30:00.000Z',imageUrl:'https://example.invalid/fixture.jpg'})
 })
 
+test('literal entity-looking names are kept and address parts have one separator',async t=>{
+ html(t,script(JSON.stringify({'@type':'Event',name:'Atelier &amp;quot;Lumière&amp;quot; &amp; Scène',
+  location:{name:' Halle &quot;Nord&quot; ',address:{streetAddress:'  Rue des Fêtes 1 ',postalCode:' 1000 ',addressLocality:' Bruxelles  ',addressRegion:' ',addressCountry:' BE '}},
+ })))
+ const event=await fetchFacebookEventInfo(url)
+ assert.equal(event.name,'Atelier &quot;Lumière&quot; & Scène')
+ assert.equal(event.venue,'Halle "Nord"')
+ assert.equal(event.address,'Rue des Fêtes 1, 1000, Bruxelles, BE')
+})
+
+test('fallback preserves the literal spelling of an entity in the event title',async t=>{
+ html(t,`<meta property="og:title" content="Werkplaats &amp;lt;3 &amp; zomer | Facebook">`)
+ assert.equal((await fetchFacebookEventInfo(url)).name,'Werkplaats &lt;3 & zomer')
+})
+
 test('whole-script HTML escaping still imports and invalid earlier scripts are skipped',async t=>{
  const metadata={'@type':'Event',name:'Fictional gig',location:{name:'Hall B',address:'Teststraat 2'},startDate:1797796800}
  html(t,script('invalid json')+script(JSON.stringify(metadata).replaceAll('"','&quot;')))

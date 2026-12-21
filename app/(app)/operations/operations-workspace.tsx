@@ -140,7 +140,8 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const openSession=session.data
   const expectedShift=openSession?.shift_id?{id:openSession.shift_id,eventId:openSession.event_id,userId:current.id}:null
   const sessionShift=expectedShift?findScheduledActiveShift(shifts.data,expectedShift):null
-  const [verifiedSessionShift,scopedAssignments]=await Promise.all([
+  const showTransitions=!isAdmin&&Boolean(openSession&&shifts.data.some(shift=>shift.event_id===openSession.event_id))
+  const [verifiedSessionShift,scopedAssignments,workContext]=await Promise.all([
     !sessionShift&&expectedShift
       ?readWork(signal=>s.from('shifts').select('id,user_id,event_id,workplace_id')
         .eq('id',expectedShift.id).eq('user_id',expectedShift.userId).eq('event_id',expectedShift.eventId)
@@ -150,7 +151,11 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       ?readWork(signal=>s.from('responsible_assignments').select('event_id,workplace_id')
         .eq('user_id',current.id).in('event_id',operationalEventIds).retry(false).abortSignal(signal))
       :{data:[],error:null},
+    showTransitions?readWork(signal=>s.rpc('upt_current_work_context').retry(false).abortSignal(signal)):{data:[],error:null},
   ])
+  const contextRow=workContext?.error===null&&Array.isArray(workContext.data)&&workContext.data.length===1?workContext.data[0]:null
+  const activeWorkplaceId=showTransitions&&openSession&&contextRow&&contextRow.session_id===openSession.id&&contextRow.event_id===openSession.event_id&&
+    workplaces.data.some(post=>post.id===contextRow.workplace_id&&post.event_id===openSession.event_id)?contextRow.workplace_id:null
   if(scopedAssignments?.error!==null||!Array.isArray(scopedAssignments.data))
     return readRetry('scope',workReadFailure)
   const verifiedShift=verifiedSessionShift?.data
@@ -450,6 +455,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     {alertsUnavailable&&readRetry('alerts','Operationele controles konden niet worden geladen. Probeer opnieuw.',true)}
     {summariesUnavailable&&readRetry('time-summary',summaryReadFailure,true)}
     {(driverLoadFailed||assignmentsUnavailable)&&readRetry('driver-trip',driverTripRetryNotice,true)}
+    {showTransitions&&!activeWorkplaceId&&readRetry('workplace-transition',workReadFailure,true)}
     {pendingApprovalsUnavailable
       ?readRetry('pending-approvals',pendingApprovalsNotice,true)
       :(pendingIns.hasMore||pendingOuts.hasMore)&&readRetry('review-limit',boundedReviews,true)}
@@ -466,6 +472,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     events={operationalEvents}
     workplaces={scopedWorkplaces}
     activeSession={personalWork?session.data:null}
+    activeWorkplaceId={activeWorkplaceId}
     activeBreak={personalWork?pause.data:null}
     checkins={scopedCheckins}
     checkouts={scopedCheckouts}

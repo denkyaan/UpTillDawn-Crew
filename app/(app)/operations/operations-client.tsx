@@ -48,7 +48,7 @@ type ManagerLiveSession=Database['public']['Functions']['upt_manager_live_sessio
 type DriverTask={task_id:string;direction:string;passenger_name:string;passenger_phone:string;address:string;scheduled_at:string;estimated_drive_minutes:number|null;expected_km:number|null;status:string;eta_at:string|null;guestlist_entry_id:string|null}
 type DriverSummary={event_seconds:number;driving_seconds:number;total_km:number}
 type DriverDashboard=Database['public']['Functions']['upt_driver_dashboard']['Returns'][number]
-type Props={workspace?:OperationsWorkspaceKind;userId:string;shifts:Tables<'shifts'>[];events:Tables<'events'>[];workplaces:Tables<'workplaces'>[];activeSession:Tables<'work_sessions'>|null;activeBreak:Tables<'break_sessions'>|null;checkins:Tables<'check_ins'>[];checkouts:Tables<'check_outs'>[];manager:boolean;pendingApprovalsUnavailable?:boolean;isAdmin:boolean;personalWork:boolean;summary:Summary|null;summaryAsOf:number;liveSessions:ManagerLiveSession[]|null;liveBreaks:Tables<'break_sessions'>[]|null;crewDirectory:CrewMember[];crewDirectoryUnavailable?:boolean;timeReviews:Tables<'time_review_requests'>[]|null;operationalAlerts:OperationalAlert[];focusUserId?:string|null;focusWorkplaceId?:string|null;focusKind?:string|null;isDriverSession?:boolean;activeDriverSession?:DriverRide|null;endedDriverRides?:DriverRide[];driverLoadFailed?:boolean;driverSummary?:DriverSummary|null;driverTasks?:DriverTask[];driverDashboard?:DriverDashboard[];driverEventPoint?:{latitude:number;longitude:number}|null}
+type Props={workspace?:OperationsWorkspaceKind;userId:string;shifts:Tables<'shifts'>[];events:Tables<'events'>[];workplaces:Tables<'workplaces'>[];activeSession:Tables<'work_sessions'>|null;activeWorkplaceId?:string|null;activeBreak:Tables<'break_sessions'>|null;checkins:Tables<'check_ins'>[];checkouts:Tables<'check_outs'>[];manager:boolean;pendingApprovalsUnavailable?:boolean;isAdmin:boolean;personalWork:boolean;summary:Summary|null;summaryAsOf:number;liveSessions:ManagerLiveSession[]|null;liveBreaks:Tables<'break_sessions'>[]|null;crewDirectory:CrewMember[];crewDirectoryUnavailable?:boolean;timeReviews:Tables<'time_review_requests'>[]|null;operationalAlerts:OperationalAlert[];focusUserId?:string|null;focusWorkplaceId?:string|null;focusKind?:string|null;isDriverSession?:boolean;activeDriverSession?:DriverRide|null;endedDriverRides?:DriverRide[];driverLoadFailed?:boolean;driverSummary?:DriverSummary|null;driverTasks?:DriverTask[];driverDashboard?:DriverDashboard[];driverEventPoint?:{latitude:number;longitude:number}|null}
 export default function OperationsClient(p:Props){
  const router=useRouter();const [busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejectionReasons,setRejectionReasons]=useState<Record<string,string>>({}),[alertNow,setAlertNow]=useState(0)
  const s=useMemo(()=>createClient(),[])
@@ -146,6 +146,13 @@ export default function OperationsClient(p:Props){
  // Match the QR flow: only legacy requests without a work session use the event fallback.
  const pendingStop=activeWork?p.checkouts.find(row=>row.user_id===p.userId&&row.status==='pending'&&
   (row.work_session_id===activeWork.id||(row.work_session_id===null&&row.event_id===activeWork.event_id))):null
+ const transitionTargets=new Map<string,string>()
+ if(activeWork&&p.activeWorkplaceId){
+  for(const shift of p.shifts){
+   if(shift.event_id===activeWork.event_id&&shift.workplace_id!==p.activeWorkplaceId&&!transitionTargets.has(shift.workplace_id))
+    transitionTargets.set(shift.workplace_id,shift.id)
+  }
+ }
  const approvals=(p.manager?[
   ...p.checkins.filter(row=>row.status==='pending'&&row.user_id!==p.userId&&(p.isAdmin||row.reviewer_kind!=='admin')).map(row=>({...row,kind:'in' as const})),
   ...p.checkouts.filter(row=>row.status==='pending'&&row.user_id!==p.userId&&(p.isAdmin||row.reviewer_kind!=='admin')).map(row=>({...row,kind:'out' as const}))
@@ -175,7 +182,7 @@ export default function OperationsClient(p:Props){
  {checkin?.status==='pending'&&<p className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm">Wacht op goedkeuring door {checkin.reviewer_kind==='admin'?'admin':'de verantwoordelijke'}.</p>}
  {!p.activeSession&&(!checkin||checkin.status==='rejected')&&<Link className="block w-full rounded-xl bg-violet-600 p-4 text-center font-bold text-white" href="/qr">STARTUREN AANVRAGEN</Link>}
  {checkin?.status==='approved'&&!p.activeSession&&<p className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">Goedgekeurd. De werkregistratie wordt automatisch gestart.</p>}
- {p.activeSession?.event_id===shift.event_id&&p.activeSession.shift_id!==shift.id&&<button disabled={busy} className="w-full rounded-xl border p-4" onClick={()=>run(()=>work('transition',{session_id:p.activeSession!.id,workplace_id:shift.workplace_id}))}>NIEUWE WERKPLEK — OVERGANG BEVESTIGEN</button>}
+ {transitionTargets.get(shift.workplace_id)===shift.id&&<button disabled={busy} className="w-full rounded-xl border p-4" onClick={()=>run(()=>work('transition',{session_id:p.activeSession!.id,workplace_id:shift.workplace_id}))}>NIEUWE WERKPLEK — OVERGANG BEVESTIGEN</button>}
  </article>})}</section>}
  {p.manager&&sortedAlerts.length>0&&<section data-operations-alerts className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4" role="alert">
   <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-xl font-bold">Operationele waarschuwingen</h2><p className="text-sm text-muted-foreground">Live bezetting · start/stop-controle · pauzecontrole · no-show vanaf {noShowGraceMinutes()} min</p></div><span className="rounded-full border px-3 py-1 text-xs font-bold">{sortedAlerts.length} OPEN</span></div>

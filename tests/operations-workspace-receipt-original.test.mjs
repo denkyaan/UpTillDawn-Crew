@@ -44,6 +44,12 @@ const ops={events:[{id:event,name:'Event fixture'}],shifts:[{id:shift,event_id:e
 async function render(overrides={},role='responsible_lead',locale='en',options={}){
  const ctx={actor:role===null?null:{id:actor,role,isEditMode:options.isEditMode},locale,reads:[],scopes:[],operational:null,handover:null}
  const responses={...Object.fromEntries(Object.entries(ops).map(([name,value])=>[name,acknowledged(value)])),...overrides}
+ const session=responses.work_sessions?.data
+ const originalShift=responses.shifts?.data?.find?.(row=>row.id===session?.shift_id)??responses['shifts:exact']?.data
+ if(!Object.hasOwn(overrides,'upt_current_work_context'))responses.upt_current_work_context=acknowledged(session&&originalShift?[{
+  session_id:session.id,event_id:session.event_id,workplace_id:originalShift.workplace_id,
+ }]:[])
+
  ctx.db={from(table){
   let fields,liveBreaks=false,exactShift=false,exactTask=false,endedRide=false,pending=false
   const settle=(from,to)=>{
@@ -473,4 +479,30 @@ test('Original shift review distinguishes an unavailable departures page from an
  assert.doesNotMatch(recovered.html,/data-operations-read-retry="pending-approvals"/)
  assert.deepEqual(recovered.operational.checkins,[row])
  assert.deepEqual(recovered.operational.checkouts,[])
+})
+
+test('Original Operations uses only the confirmed current workplace for moves and retries without hiding work',async()=>{
+ const active={id:id(61),user_id:actor,event_id:event,shift_id:shift,started_at:'2030-01-04T20:01:00Z',ended_at:null}
+ const newWorkplace=id(62)
+ const context={session_id:active.id,event_id:event,workplace_id:newWorkplace}
+ const common={work_sessions:acknowledged(active),workplaces:acknowledged([...ops.workplaces,{id:newWorkplace,event_id:event,name:'Fixture destination'}])}
+ for(const locale of ['nl','en','fr','de']){
+  const current=await render({...common,upt_current_work_context:acknowledged([context])},'staff',locale)
+  assert.equal(current.operational.activeWorkplaceId,newWorkplace,locale)
+  assert.equal(current.operational.activeSession.id,active.id)
+  assert.equal(current.operational.shifts.length,1,'return to the scheduled workplace with a later transition')
+  assert.doesNotMatch(current.html,/data-operations-read-retry="workplace-transition"/)
+  for(const receipt of [
+   {data:[context]},acknowledged([]),acknowledged([context,context]),
+   acknowledged([{...context,session_id:id(63)}]),acknowledged([{...context,event_id:id(64)}]),
+   acknowledged([{...context,workplace_id:id(65)}]),
+  ]){
+   const unknown=await render({...common,upt_current_work_context:receipt},'staff',locale)
+   assert.match(unknown.html,/data-operations-read-retry="workplace-transition"[^>]*>.*href=""/)
+   assert.equal(unknown.operational.activeWorkplaceId,null)
+   assert.equal(unknown.operational.activeSession.id,active.id)
+  }
+ }
+ const noWork=await render({},'staff')
+ assert.ok(!noWork.reads.includes('upt_current_work_context'))
 })

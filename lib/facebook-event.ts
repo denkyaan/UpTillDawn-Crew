@@ -1,7 +1,11 @@
 import {withRequestDeadline} from './request-deadline.ts'
 
 export type FacebookEventInfo = {sourceUrl:string;name:string|null;venue:string|null;address:string|null;startAt:string|null;endAt:string|null;imageUrl:string|null}
-function decodeHtml(value:string){return value.replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">")}
+const htmlEntities:Record<string,string>={"&amp;":"&","&quot;":'"',"&#39;":"'","&lt;":"<","&gt;":">"}
+function decodeHtml(value:string){
+ // Decode the original references once, not entity-looking text in their replacements.
+ return value.replace(/&(?:amp|quot|#39|lt|gt);/g,entity=>htmlEntities[entity])
+}
 function escapeRegex(value:string){return value.replace(/[.*+?^$()|[\]\\]/g,"\\$&")}
 function meta(html:string,key:string){
  const keyName=key.toLowerCase()
@@ -36,7 +40,7 @@ function iso(value:unknown):string|null{
  return year>=1&&year<=9999?instant.toISOString():null
 }
 function findEvent(node:unknown):Record<string,unknown>|null{if(!node)return null;if(Array.isArray(node)){for(const item of node){const found=findEvent(item);if(found)return found}return null}if(typeof node!=="object")return null;const record=node as Record<string,unknown>;const type=record["@type"];if(type==="Event"||(Array.isArray(type)&&type.includes("Event")))return record;for(const value of Object.values(record)){const found=findEvent(value);if(found)return found}return null}
-function locationParts(value:unknown){if(!value||typeof value!=="object")return {venue:null as string|null,address:null as string|null};const location=value as Record<string,unknown>;const venue=typeof location.name==="string"?location.name.trim()||null:null;const raw=location.address;if(typeof raw==="string")return {venue,address:raw.trim()||null};if(raw&&typeof raw==="object"){const a=raw as Record<string,unknown>;const parts=[a.streetAddress,a.postalCode,a.addressLocality,a.addressRegion,a.addressCountry].filter((item):item is string=>typeof item==="string"&&Boolean(item.trim()));return {venue,address:parts.join(", ")||null}}return {venue,address:null}}
+function locationParts(value:unknown){if(!value||typeof value!=="object")return {venue:null as string|null,address:null as string|null};const location=value as Record<string,unknown>;const venue=typeof location.name==="string"?location.name.trim()||null:null;const raw=location.address;if(typeof raw==="string")return {venue,address:raw.trim()||null};if(raw&&typeof raw==="object"){const a=raw as Record<string,unknown>;const parts=[a.streetAddress,a.postalCode,a.addressLocality,a.addressRegion,a.addressCountry].filter((item):item is string=>typeof item==="string").map(item=>item.trim()).filter(Boolean);return {venue,address:parts.join(", ")||null}}return {venue,address:null}}
 function structuredImage(value:unknown){
  for(const entry of Array.isArray(value)?value:[value]){
   const raw=entry&&typeof entry==="object"?(entry as Record<string,unknown>).url:entry

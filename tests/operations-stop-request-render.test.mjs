@@ -81,3 +81,20 @@ test('No active work session cannot display either stop action or requested stop
  const html=render([pending],{activeSession:null})
  assert.doesNotMatch(html,/Stopuren aangevraagd|STOPUREN AANVRAGEN|data-action="break-start"/)
 })
+
+test('Original Operations offers only real destination workplaces and allows returning to the starting workplace',()=>{
+ const first=id(20),next=id(21),outside=id(22)
+ const row=(id,event_id,workplace_id)=>({id,event_id,workplace_id,scheduled_start:'2026-12-05T05:10:00Z',scheduled_end:'2026-12-05T06:10:00Z'})
+ const options={shifts:[row(shift,event,first),row(id(30),event,first),row(id(31),event,next),row(id(32),otherEvent,outside)],
+  events:[{id:event,name:'Fixture event'},{id:otherEvent,name:'Fixture other event'}],
+  workplaces:[{id:first,name:'Fixture origin'},{id:next,name:'Fixture destination'},{id:outside,name:'Fixture outside'}],
+ }
+ for(const [activeWorkplaceId,count,expected] of [[first,1,'Fixture destination'],[next,1,'Fixture origin'],[null,0,null]]){
+  const html=render([],{...options,activeWorkplaceId})
+  const controls=[...html.matchAll(/<article\b[^>]*>[\s\S]*?<\/article>/g)].map(([card])=>card).filter(card=>card.includes('OVERGANG BEVESTIGEN'))
+  assert.equal(controls.length,count,'do not advertise a repeat or an unknown destination')
+  if(expected)assert.ok(controls[0].includes(expected))
+  assert.match(html,/data-action="break-start"/)
+  assert.match(html,/STOPUREN AANVRAGEN/)
+ }
+})

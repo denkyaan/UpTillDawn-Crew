@@ -1,5 +1,6 @@
 import {supabase} from "./supabase"
 import {isActive,parseIdentity} from "../shared/identity"
+import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
 
 export const MIGRATION_WRITES_ENABLED=import.meta.env.VITE_MIGRATION_ALLOW_WRITES==="true"
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -11,14 +12,24 @@ export function requireUuid(id:string):string{
 export async function verifyOwnSession(expectedUserId?:string):Promise<string>{
  if(!MIGRATION_WRITES_ENABLED)throw new Error("migration_writes_not_enabled")
  const db=supabase()
- const {data:{session},error}=await db.auth.getSession()
- if(error||!session)throw new Error("authentication_required")
- if(expectedUserId!==undefined&&session.user.id!==expectedUserId)throw new Error("offline_user_mismatch")
- const {data:rows,error:identityError}=await db.rpc("upt_current_session_context")
- const identity=parseIdentity(Array.isArray(rows)&&rows.length===1?rows[0]:null)
- if(identityError||!identity||!isActive(identity)||identity.id!==session.user.id)
-  throw new Error("authorization_failed")
- return identity.id
+ // The SDK session read cannot be cancelled. A late reply must not start
+ // the identity lookup, and a late identity reply must not dispatch the write.
+ try{
+  return await withRequestDeadline(3500,async signal=>{
+   const {data:{session},error}=await db.auth.getSession()
+   if(signal.aborted)throw signal.reason
+   if(error||!session)throw new Error("authentication_required")
+   if(expectedUserId!==undefined&&session.user.id!==expectedUserId)throw new Error("offline_user_mismatch")
+   const {data:rows,error:identityError}=await requestQueryOnce(db.rpc("upt_current_session_context"),signal)
+   const identity=parseIdentity(Array.isArray(rows)&&rows.length===1?rows[0]:null)
+   if(identityError||!identity||!isActive(identity)||identity.id!==session.user.id)
+    throw new Error("authorization_failed")
+   return identity.id
+  })
+ }catch(error){
+  if(error instanceof DOMException&&error.name==="TimeoutError")throw new Error("authorization_unavailable")
+  throw error
+ }
 }
 
 // These are *existing* audited, self-scoped, SECURITY DEFINER RPCs; the

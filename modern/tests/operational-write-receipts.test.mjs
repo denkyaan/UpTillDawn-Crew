@@ -40,8 +40,8 @@ test.after(()=>hooks.deregister())
 function fixture(t){
  const calls=[],active={id:person,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false}
  const state={session:{data:{session:{user:{id:person}}},error:null},identity:{data:[active],error:null},ack:{data:responseId,error:null}}
- globalThis.__receiptFixture={db:{auth:{async getUser(){return {data:{user:{id:person}}}},async getSession(){calls.push(['session']);return state.session}},async rpc(name,args){
-  calls.push([name,args]);return name==='upt_current_session_context'?state.identity:state.ack
+ globalThis.__receiptFixture={db:{auth:{async getUser(){return {data:{user:{id:person}}}},async getSession(){calls.push(['session']);return typeof state.session==='function'?state.session():state.session}},rpc(name,args){
+  calls.push([name,args]);return name==='upt_current_session_context'?(typeof state.identity==='function'?state.identity():Promise.resolve(state.identity)):Promise.resolve(state.ack)
  }}}
  t.after(()=>delete globalThis.__receiptFixture)
  return {calls,state,active}
@@ -50,7 +50,10 @@ const input={operationId:operation,channelId:channel,body:'  Fixture message  ',
 test('display-only mode never opens a work or chat write',async t=>{
  const {calls}=fixture(t)
  await assert.rejects(readonly.confirmOwnTask(assignment),/migration_writes_not_enabled/)
+ await assert.rejects(readonly.updateOwnTaskStatus(assignment,'IN PROGRESS'),/migration_writes_not_enabled/)
  await assert.rejects(readonly.sendOwnChatMessage(input),/migration_writes_not_enabled/)
+ await assert.rejects(readonly.markOwnChatRead(channel),/migration_writes_not_enabled/)
+ await assert.rejects(readonly.markOwnChatRead(''),/invalid_identifier/)
  assert.deepEqual(calls,[])
 })
 test('blank inputs and out-of-range messages stop before reading the session',async t=>{
@@ -231,4 +234,102 @@ test('task writes accept PostgreSQL canonical UUID case for the exact submitted 
   ['upt_confirm_task_assignment',{p_assignment:exact.toUpperCase()}],
   ['upt_update_task_status',{p_assignment:exact.toUpperCase(),p_status:'COMPLETED'}],
  ])
+})
+
+
+for(const blocked of ['session','identity']){
+ test('a stalled '+blocked+' check does not hold a task confirmation open or dispatch it after a timeout',async t=>{
+  const {state,calls,active}=fixture(t)
+  const entered=Promise.withResolvers(),transport=Promise.withResolvers()
+  const original=state[blocked]
+  let signal
+  state[blocked]=()=>{
+   if(blocked==='session'){entered.resolve();return transport.promise}
+   const query={
+    retry(enable){assert.equal(enable,false);return query},
+    abortSignal(value){signal=value;return query},
+    then(resolve,reject){entered.resolve();return transport.promise.then(resolve,reject)},
+   }
+   return query
+  }
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   let result
+   const pending=writes.confirmOwnTask(assignment).then(()=>{result='confirmed'},error=>{result=error.message})
+   await entered.promise
+   t.mock.timers.tick(3500)
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(result,'authorization_unavailable')
+   if(blocked==='identity')assert.equal(signal.aborted,true)
+   assert.equal(calls.some(([name])=>name==='upt_confirm_task_assignment'),false)
+   transport.resolve(original)
+   await pending
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(calls,blocked==='session'?[['session']]:[['session'],['upt_current_session_context',undefined]])
+   state[blocked]=original;state.identity={data:[active],error:null};state.ack={data:assignment,error:null}
+   await writes.confirmOwnTask(assignment)
+   assert.deepEqual(calls.filter(([name])=>name==='upt_confirm_task_assignment'),[
+    ['upt_confirm_task_assignment',{p_assignment:assignment}],
+   ])
+  }finally{state.ack={data:assignment,error:null};transport.resolve(original);t.mock.timers.reset()}
+ })
+}
+
+test('chat replay waits for recovery after a timed-out identity check, then drains the original operations in order',async t=>{
+ const {state,calls}=fixture(t)
+ for(const [key,value] of Object.entries({indexedDB:memoryDB(),navigator:{onLine:true}})){
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,key)
+  Object.defineProperty(globalThis,key,{configurable:true,value})
+  t.after(()=>descriptor?Object.defineProperty(globalThis,key,descriptor):delete globalThis[key])
+ }
+ const [first,second]=[
+  await chat.enqueueText(person,channel,'First offline note'),
+  await chat.enqueueText(person,channel,'Second offline note'),
+ ].sort((a,b)=>a.createdAt-b.createdAt)
+ const original=state.identity
+ const entered=Promise.withResolvers(),transport=Promise.withResolvers()
+ state.identity=()=>{entered.resolve();return transport.promise}
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const stalled=chat.flushOwnText(person)
+  await entered.promise
+  t.mock.timers.tick(3500)
+  assert.equal(await stalled,0)
+  assert.deepEqual((await chat.pendingText(person)).map(row=>[row.id,row.attempts,row.lastError]),[
+   [first.id,1,'retry_needed'],[second.id,0,null],
+  ])
+  const writeCalls=()=>calls.filter(([name])=>name==='upt_send_chat_message_operation_v2').map(([,args])=>[args.p_operation,args.p_body])
+  assert.deepEqual(writeCalls(),[])
+  transport.resolve(original)
+  state.identity=original
+  assert.equal(await chat.flushOwnText(person),2)
+  assert.deepEqual(await chat.pendingText(person),[])
+  assert.deepEqual(writeCalls(),[[first.id,first.body],[second.id,second.body]])
+ }finally{transport.resolve(original);t.mock.timers.reset()}
+})
+
+test('normal task progress and reopen preserve the exact status without broadening the write',async t=>{
+ const {state,calls}=fixture(t)
+ state.ack={data:assignment,error:null}
+ for(const status of ['NOT STARTED','IN PROGRESS','COMPLETED','IN PROGRESS']){
+  calls.length=0
+  await writes.updateOwnTaskStatus(assignment,status)
+  assert.deepEqual(calls,[
+   ['session'],['upt_current_session_context',undefined],
+   ['upt_update_task_status',{p_assignment:assignment,p_status:status}],
+  ])
+ }
+})
+
+test('temporary session and identity errors never accept stale data accompanied by an error',async t=>{
+ const {state,calls,active}=fixture(t)
+ const restore=state.session
+ state.session={data:restore.data,error:{message:'Offline session storage unavailable'}}
+ await assert.rejects(writes.markOwnChatRead(channel),/authentication_required/)
+ assert.deepEqual(calls,[['session']])
+ state.session=restore
+ state.identity={data:[active],error:{message:'Read interrupted'}}
+ calls.length=0
+ await assert.rejects(writes.markOwnChatRead(channel),/authorization_failed/)
+ assert.deepEqual(calls,[['session'],['upt_current_session_context',undefined]])
 })

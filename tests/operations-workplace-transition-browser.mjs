@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {build} from 'esbuild'
+import {chromium} from 'playwright'
+
+const posts=[{id:'bar',name:'Fixture Bar'},{id:'merch',name:'Fixture Merch'},{id:'outside',name:'Fixture Outside'}]
+const bundle=(await build({
+ stdin:{resolveDir:process.cwd(),loader:'tsx',contents:
+   "import {useEffect,useState} from 'react';import {createRoot} from 'react-dom/client';import Operations from './app/(app)/operations/operations-client';"+
+   "const posts="+JSON.stringify(posts)+";const query=new URLSearchParams(location.search);document.documentElement.lang=query.get('locale');"+
+   "window.fixtureWrites=[];const shift=(id,event_id,workplace_id)=>({id,event_id,workplace_id,scheduled_start:'2026-12-05T05:10:00Z',scheduled_end:'2026-12-05T06:10:00Z'});"+
+   "const rows=[shift('start','event','bar'),shift('other-bar','event','bar'),shift('merch','event','merch'),shift('other-merch','event','merch'),shift('outside','other','outside')];"+
+   "function Fixture(){const [post,setPost]=useState(query.get('unknown')?null:'bar');useEffect(()=>{window.confirmPost=setPost},[]);"+
+   "return <Operations userId='staff' manager={false} personalWork={true} isAdmin={false} summaryAsOf={0} "+
+   "activeBreak={null} checkins={[]} checkouts={[]} shifts={rows} workplaces={posts} events={[{id:'event',name:'Fixture event'},{id:'other',name:'Outside event'}]} "+
+   "liveSessions={[]} liveBreaks={[]} crewDirectory={[]} timeReviews={[]} operationalAlerts={[]} activeWorkplaceId={post} "+
+   "activeSession={{id:'work',started_at:'2026-12-05T05:10:00Z',event_id:'event',shift_id:'start'}} summary={null}/>};"+
+   "createRoot(document.querySelector('main')).render(<Fixture/>);"},
+ bundle:true,jsx:'automatic',write:false,
+ plugins:[{name:'operations-workplace-fixture',setup(b){
+  const stubs={
+   'next/link':"import {createElement} from 'react';export default props=>createElement('a',props)",
+   'next/navigation':'export function useRouter(){return {refresh(){}}}',
+   '@/lib/crew-queue':'export async function enqueue(user,type,payload){window.fixtureWrites.push([user,type,payload])}',
+   '@/lib/crew-offline-snapshot':'export async function saveOperationsSnapshot(){}',
+   '@/lib/supabase/crew-client':'export function createClient(){return {}}',
+  }
+  b.onResolve({filter:/.*/},({path})=>Object.hasOwn(stubs,path)?{path,namespace:'ops-transition'}:undefined)
+  b.onLoad({filter:/.*/,namespace:'ops-transition'},({path})=>({contents:stubs[path],resolveDir:process.cwd()}))
+ }}],
+})).outputFiles[0].contents
+const server=createServer((req,res)=>{
+ if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle)}
+ res.setHeader('content-type','text/html')
+ res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><main></main><script src="/fixture.js"></script>')
+})
+await new Promise(ok=>server.listen(0,'127.0.0.1',ok))
+const base='http://127.0.0.1:'+server.address().port
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ for(const locale of ['nl','en','fr','de'])for(const mobile of [false,true]){
+  const page=await browser.newPage({locale,isMobile:mobile,hasTouch:mobile,viewport:{width:mobile?390:1280,height:844}})
+  try{
+   await page.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort())
+   const transition=page.getByRole('button',{name:'NIEUWE WERKPLEK — OVERGANG BEVESTIGEN',exact:true})
+   const move=async(post)=>{
+    await transition.waitFor()
+    assert.equal(await transition.count(),1)
+    assert.equal(await transition.locator('xpath=ancestor::article').getByRole('heading',{name:new RegExp(post)}).count(),1)
+    if(mobile)await transition.tap();else await transition.click()
+   }
+   await page.goto(base+'/?locale='+locale)
+   await move('Fixture Merch')
+   await page.waitForFunction(()=>window.fixtureWrites.length===1)
+   await page.evaluate(()=>window.confirmPost('merch'))
+   await page.waitForFunction(()=>document.querySelector('article button')?.closest('article').textContent.includes('Fixture Bar'))
+   await move('Fixture Bar')
+   await page.waitForFunction(()=>window.fixtureWrites.length===2)
+   assert.deepEqual(await page.evaluate(()=>window.fixtureWrites),[
+    ['staff','transition',{session_id:'work',workplace_id:'merch'}],
+    ['staff','transition',{session_id:'work',workplace_id:'bar'}],
+   ])
+   await page.goto(base+'/?locale='+locale+'&unknown=1')
+   await page.getByText('WERK ACTIEF',{exact:true}).waitFor()
+   assert.equal(await transition.count(),0)
+   assert.equal(await page.locator('[data-action=break-start]').isEnabled(),true)
+   assert.equal(await page.getByRole('link',{name:'STOPUREN AANVRAGEN'}).count(),1)
+   console.log('PASS confirmed workplace transition and return with safe same-page unknown state',locale,mobile?'mobile':'desktop')
+  }finally{await page.close()}
+ }
+}finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
