@@ -63,7 +63,8 @@ function fixture({row=booking,readError=null,auditError=null,auditData=[historyR
    limit(n){
     q.then=(ok,bad)=>{
      reads.push({table,fields,filters,ordered,n})
-     return Promise.resolve({data:auditData,error:auditError}).then(ok,bad)
+     const response={data:auditData,error:auditError}
+     return Promise.resolve().then(()=>intercept?intercept('audit',readSignal,response):response).then(ok,bad)
     }
     return q
    },
@@ -406,5 +407,39 @@ for(const [runtime,handlers] of Object.entries(runtimes)){
   const valid=await handlers.GET(f.db,new Request(origin+path+'?bookingId='+bookingId))
   assert.equal(valid.status,200)
   assert.deepEqual(await valid.json(),{booking,audit:[historyRow]})
+ })
+}
+
+
+for(const [runtime,handlers] of Object.entries(runtimes)){
+ test(runtime+' keeps artist notes usable during a history timeout and restores confirmed history on a later read',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const request=()=>new Request(origin+path+'?bookingId='+bookingId)
+  let started,release,auditSignal
+  const ready=new Promise(resolve=>{started=resolve})
+  const pending=fixture({intercept(stage,signal,reply){
+   if(stage!=='audit')return reply
+   auditSignal=signal
+   return new Promise(resolve=>{release=()=>resolve(reply);started()})
+  }})
+  const response=handlers.GET(pending.db,request())
+  await ready
+  assert.ok(auditSignal instanceof AbortSignal)
+  t.mock.timers.tick(2500)
+  const timedOut=await response
+  assert.equal(timedOut.status,200)
+  assert.equal(timedOut.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(await timedOut.json(),{booking,audit:null})
+  assert.equal(auditSignal.aborted,true)
+  release()
+  await new Promise(setImmediate)
+  assert.equal(pending.reads.length,2,'no retry was queued in the background')
+  assert.deepEqual(pending.changes,[])
+  const restored=fixture()
+  const retry=await handlers.GET(restored.db,request())
+  assert.equal(retry.status,200)
+  assert.deepEqual(await retry.json(),{booking,audit:[historyRow]})
+  assert.equal(restored.reads.length,2)
+  assert.deepEqual(restored.changes,[])
  })
 }

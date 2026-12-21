@@ -752,3 +752,6 @@ test('Excel checklist booleans remain readable without turning adjacent numerica
   },locale)
  }
 })
+
+import {registerBriefingCsvPickerDecisions} from './helpers/briefing-office-decisions.mjs'
+registerBriefingCsvPickerDecisions(test,importBriefingLocally)

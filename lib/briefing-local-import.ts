@@ -430,6 +430,11 @@ export async function importBriefingLocally(file:File,locale:BriefingLocale,sign
  if(!file.type||file.type==="application/octet-stream"){
   const extension=/\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase()??""
   if(Object.hasOwn(localTypesByExtension,extension))file=new File([file],file.name,{type:localTypesByExtension[extension],lastModified:file.lastModified})
+ }else if(/\.csv$/i.test(file.name)&&
+  ["application/vnd.ms-excel","text/x-csv","text/comma-separated-values"].includes(file.type)){
+  // Spreadsheet pickers sometimes label plain CSV with a legacy Excel MIME.
+  // Limit this normalization to CSV and keep the existing strict text decode.
+  file=new File([file],file.name,{type:"text/csv",lastModified:file.lastModified})
  }
  let text=""
  let images:File[]=[]

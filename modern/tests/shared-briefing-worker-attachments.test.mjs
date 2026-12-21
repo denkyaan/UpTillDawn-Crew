@@ -70,5 +70,6 @@ test('Worker briefing PDFs use the locale, while images convert and release brow
  await assert.rejects(localImport(new File(['notes'],'crew.rtf'),'en'),/Unsupported briefing document/)
 })
 
-import {registerBriefingOfficeDecisions} from '../../tests/helpers/briefing-office-decisions.mjs'
+import {registerBriefingOfficeDecisions,registerBriefingCsvPickerDecisions} from '../../tests/helpers/briefing-office-decisions.mjs'
 registerBriefingOfficeDecisions(test,localImport)
+registerBriefingCsvPickerDecisions(test,localImport)

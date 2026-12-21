@@ -57,3 +57,20 @@ export function registerBriefingOfficeDecisions(test,importBriefing){
   assert.equal(result.instructions,'Entry <A> & B\nBrief at 17h\nDebrief X 🧰')
  })
 }
+
+export function registerBriefingCsvPickerDecisions(test,importBriefing){
+ test('briefing CSVs from spreadsheet pickers preserve the attachment without treating binary Excel workbooks as CSV',async()=>{
+  const text='Équipe,Relève\r\nEntrée,21h'
+  const nativeType='application/vnd.ms-excel'
+  for(const [name,type] of [['Relève.CSV',nativeType],['Relève.csv','text/x-csv'],['Relève.csv','text/comma-separated-values']]){
+   const file=new File([text],name,{type,lastModified:5000})
+   const result=await importBriefing(file,'fr')
+   assert.equal(result.title,'Équipe,Relève')
+   assert.equal(result.instructions,'Équipe,Relève\nEntrée,21h')
+   assert.deepEqual([result.normalizedAttachment.name,result.normalizedAttachment.type,result.normalizedAttachment.lastModified],[name,'text/csv',5000])
+   assert.equal(await result.normalizedAttachment.text(),text)
+  }
+  await assert.rejects(importBriefing(new File([text],'crew.xls',{type:nativeType}),'en'),/Unsupported briefing document/)
+  await assert.rejects(importBriefing(new File([Uint8Array.of(0xd0,0xcf,0x11,0xe0)],'crew.csv',{type:nativeType}),'en'),TypeError)
+ })
+}

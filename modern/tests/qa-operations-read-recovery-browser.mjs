@@ -25,9 +25,9 @@ const ownSession='73ebf5c1-bc60-48b3-aeb4-2a5016763c16'
 const stopCopy={nl:'Stopuren aangevraagd',fr:'Heure de fin demandée',en:'Stop time requested',de:'Endzeit angefordert'}
 const alertNotice={
  nl:'Operationele controles konden niet worden geladen. Probeer opnieuw.',
- en:'Operational checks could not be loaded. Try again.',
- fr:'Les contrôles opérationnels n’ont pas pu être chargés. Réessayez.',
- de:'Operative Kontrollen konnten nicht geladen werden. Versuche es erneut.',
+ en:'Operational alerts could not be loaded. Try again.',
+ fr:'Impossible de charger les alertes opérationnelles. Réessayez.',
+ de:'Operative Warnungen konnten nicht geladen werden. Erneut versuchen.',
 }
 const workReadsOnly=process.env.UPT_OPERATIONS_INITIAL_ONLY
 if(workReadsOnly)assert.ok(['events','scope','pauses'].includes(workReadsOnly),'choose one initial read fixture')
@@ -181,6 +181,13 @@ try{
       if(outage==='pending-hang')return
       if(outage==='pending-incomplete')return r.fulfill({status:200,json:{unexpected:true},headers})
      }
+     if(key==='upt_operational_alerts'&&outage==='alerts-unreadable')
+      return r.fulfill({status:200,json:[null],headers:{...headers,'content-range':'0-0/1','access-control-expose-headers':'Content-Range'}})
+     if(key==='upt_operational_alerts'&&liveFixture&&outage!=='alerts'){
+      const notice={id:'synthetic-stock-alert',kind:'inventory-low',event_id:two,workplace_id:workplace,shift_id:null,user_id:null,
+       detected_at:events[1].start_at,planned_start:null,planned_end:null,active_staff:null,minimum_staff:null,observed_minutes:null,threshold_minutes:null}
+      return r.fulfill({status:200,json:[notice],headers:{...headers,'content-range':'0-0/1','access-control-expose-headers':'Content-Range'}})
+     }
      if((key==='events'&&outage==='events'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('start_at'))||
        (key==='responsible_assignments'&&outage==='scope'&&loc.searchParams.get('select')==='event_id'&&loc.searchParams.has('event_id'))||
        (key==='upt_shift_handovers'&&outage==='handover')||
@@ -200,9 +207,10 @@ try{
       ((checkApprovals&&role==='staff')||liveFixture||personalPauseFixture)&&key==='shifts'?[{id:ownShift,user_id:actorId,event_id:two,workplace_id:workplace,status:'active',
        confirmed_at:events[1].start_at,scheduled_start:events[1].start_at,scheduled_end:events[1].end_at}]:
       ((checkApprovals&&role==='staff')||liveFixture||personalPauseFixture)&&key==='work_sessions'?[{id:ownSession,user_id:actorId,event_id:two,shift_id:ownShift,started_at:events[1].start_at,ended_at:null}]:
-      liveFixture&&key==='upt_operational_alerts'?[{id:'synthetic-stock-alert',kind:'inventory-low',event_id:two,workplace_id:workplace}]:
       liveFixture&&key==='upt_shift_handovers'?[{id:unavailable,event_id:two,workplace_id:workplace,status:'ready',
-       outgoing_responsible_id:staff,incoming_responsible_id:actorId,created_at:events[1].start_at,updated_at:events[1].start_at}]:
+       outgoing_responsible_id:staff,incoming_responsible_id:actorId,outgoing_name:'Synthetic colleague',incoming_name:'Fictieve medewerker',
+       open_task_ids:[],open_incident_ids:[],equipment_notes:null,notes:null,
+       created_at:events[1].start_at,updated_at:events[1].start_at,ready_at:events[1].start_at,accepted_at:null}]:
       liveFixture&&key==='upt_manager_live_sessions'?[{session_id:ownSession,event_id:two,user_id:actorId,workplace_name:'Fixture post B',started_at:events[1].start_at},
        {session_id:unavailable,event_id:one,user_id:staff,workplace_name:'Synthetic outside scope',started_at:events[0].start_at}]:
       (liveFixture||personalPauseFixture)&&key==='break_sessions'&&loc.searchParams.get('work_session_id')==='eq.'+ownSession?
@@ -517,7 +525,7 @@ try{
      const accept=page.locator('#handover-'+unavailable+' form:has(input[name="handover_id"]) button')
      const panel=page.locator('[data-operations-read-retry="alerts"]')
      const list=page.locator('[data-operations-alerts]')
-     for(const failure of (alertsBefore?['alerts']:['alerts','alerts-hang'])){
+     for(const failure of (alertsBefore?['alerts']:['alerts','alerts-unreadable','alerts-hang'])){
       outage=failure
       await Promise.all([
        page.waitForRequest(req=>req.url().endsWith('/rpc/upt_operational_alerts'),{timeout:45000}),
