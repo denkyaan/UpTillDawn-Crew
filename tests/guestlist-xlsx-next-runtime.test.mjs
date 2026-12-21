@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {createRequire,registerHooks} from 'node:module'
 import {readFile} from 'node:fs/promises'
 import ExcelJS from 'exceljs'
+import {guestlistWorkbookLiteralTextFixture} from './helpers/guestlist-workbook-chart-cases.mjs'
 
 const event='11111111-1111-4111-8111-111111111111'
 const origin='https://crew.uptilldawn.workers.dev'
@@ -568,6 +569,20 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
     {name:'Zoë & Nély',type:'artist',spots:'1',notes:'',drinks:'',hospitality_notes:''},
    ]})
   }
+  const preLiteralReceipt=receipt
+  receipt={inserted:2,duplicates:0,supplemented:0}
+  for(const named of [false,true]){
+   const literal=await guestlistWorkbookLiteralTextFixture(named)
+   const literalBytes=await literal.file.arrayBuffer()
+   for(const submit of submitters){
+    const beforeLiteral=writes.length
+    const response=await submit(request(literalBytes))
+    assert.equal(response.status,200,await response.text())
+    assert.equal(writes.length,beforeLiteral+1)
+    assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:literal.entries})
+   }
+  }
+  receipt=preLiteralReceipt
   const prior=writes.length
   const withoutSheet=new ExcelJS.Workbook()
   expectedFileName='no-sheet.xlsx'

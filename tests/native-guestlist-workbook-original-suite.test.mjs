@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
-import {guestlistDeclaredWorksheetRows,nativeGuestlistImport,nativeGuestlistXlsx} from '../modern/src/api/native-original-guestlist.ts'
+import {guestlistDeclaredWorksheetRows,guestlistLiteralWorksheetRows,nativeGuestlistImport,nativeGuestlistXlsx} from '../modern/src/api/native-original-guestlist.ts'
 
 const requireFromExcel=createRequire(createRequire(import.meta.url).resolve('exceljs'))
 const Zip=requireFromExcel('jszip')
@@ -224,5 +224,14 @@ test('Strict Excel roster follows its declared first sheet and keeps shared note
  }
 })
 
-import {registerGuestlistWorkbookChartCases} from './helpers/guestlist-workbook-chart-cases.mjs'
+import {registerGuestlistWorkbookChartCases,registerGuestlistWorkbookLiteralTextCases} from './helpers/guestlist-workbook-chart-cases.mjs'
 registerGuestlistWorkbookChartCases(test,guestlistDeclaredWorksheetRows,nativeGuestlistXlsx)
+registerGuestlistWorkbookLiteralTextCases(test,guestlistDeclaredWorksheetRows,nativeGuestlistXlsx)
+
+test('the Original app keeps its normal Excel renderer when only an exporter comment mentions CDATA',async()=>{
+ const row='<row r="2"><c r="A2" t="inlineStr"><is><t>Gast zonder notitie</t></is></c></row>'
+ const file=await workbook({sheet:worksheet('<!-- Lexer supports <![CDATA[ sections. -->'+header+row)})
+ const bytes=await file.arrayBuffer()
+ assert.equal(guestlistLiteralWorksheetRows(bytes),null)
+ assert.deepEqual(guestlistDeclaredWorksheetRows(bytes),[blankOptional])
+})

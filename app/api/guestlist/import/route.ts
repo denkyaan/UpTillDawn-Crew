@@ -8,7 +8,7 @@ import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLoca
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../../lib/events/guestlist-import-access.ts'
 import { validateUploadSecurity } from '@/lib/upload-security'
 import {withRequestDeadline} from '@/lib/request-deadline'
-import {guestlistDeclaredWorksheetRows} from '../../../../modern/src/api/native-original-guestlist.ts'
+import {guestlistDeclaredWorksheetRows,guestlistLiteralWorksheetRows} from '../../../../modern/src/api/native-original-guestlist.ts'
 
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -124,6 +124,8 @@ async function parseUpload(file:File,signal:AbortSignal){
   if(name.endsWith('.xlsx')){
     const wb=new ExcelJS.Workbook()
     const bytes=await readGuestlistLocal(()=>file.arrayBuffer(),signal)
+    const literalRows=guestlistLiteralWorksheetRows(bytes)
+    if(literalRows!==null)return literalRows
     try{await wb.xlsx.load(bytes)}
     catch(error){
       signal.throwIfAborted()

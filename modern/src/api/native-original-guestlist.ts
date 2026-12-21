@@ -78,6 +78,13 @@ function attr(s:string,key:string){
  const found=new RegExp("(?:^|\\s)"+key+"\\s*=\\s*[\"']([^\"']*)[\"']").exec(s)
  return found?xmlText(found[1]):""
 }
+// Keep Excel's literal text but remove XML-only markers before reading cells.
+const xmlTextMarkers=()=>/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>/g
+function worksheetText(xml:string){
+ const visible=xml.replace(xmlTextMarkers(),
+  (_,literal:string|undefined)=>literal===undefined?"":literal.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"))
+ return normalizeSpreadsheetElementNames(visible)
+}
 function textNodes(s:string){
  // Phonetic runs annotate the displayed text; they are not part of it.
  return [...s.matchAll(/<rPh(?:\s[^>]*?)?(?:\/>|>[\s\S]*?<\/rPh>)|<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g)]
@@ -155,20 +162,41 @@ export function guestlistDeclaredWorksheetRows(bytes:ArrayBuffer):Entry[]{
  return guestlistWorkbookRows(Buffer.from(bytes),true)
 }
 
-function guestlistWorkbookRows(bytes:Buffer,requireDeclared:boolean):Entry[]{
+// The Original app's ExcelJS reader handles styles and hyperlink labels,
+// but its SAX integration silently discards CDATA in cell and string values.
+// Use the same bounded parser as the Worker only for that workbook format.
+export function guestlistLiteralWorksheetRows(bytes:ArrayBuffer):Entry[]|null{
+ if(bytes.byteLength>MAX_FILE)throw Error("Bestand is groter dan 10 MB.")
+ let xml:{sheet:string;sharedXml:string}
+ try{xml=readWorkbookXml(Buffer.from(bytes),true)}
+ catch{return null}
+ const hasLiteral=(part:string)=>part.includes("<![CDATA[")&&[...part.matchAll(xmlTextMarkers())].some(match=>match[1]!==undefined)
+ if(!hasLiteral(xml.sheet)&&!hasLiteral(xml.sharedXml))return null
+ return guestlistRowsFromXml(xml.sheet,xml.sharedXml)
+}
+
+function readWorkbookXml(bytes:Buffer,requireDeclared:boolean){
  const parts=zipFiles(bytes)
  const sheet=firstWorksheet(bytes,parts,requireDeclared)
  if(!sheet)throw Error("Excelbestand bevat geen werkblad.")
  const sharedXml=extract(bytes,parts.get("xl/sharedStrings.xml"))||""
+ return {sheet,sharedXml}
+}
+
+function guestlistWorkbookRows(bytes:Buffer,requireDeclared:boolean):Entry[]{
+ const {sheet,sharedXml}=readWorkbookXml(bytes,requireDeclared)
+ return guestlistRowsFromXml(sheet,sharedXml)
+}
+function guestlistRowsFromXml(sheet:string,sharedXml:string):Entry[]{
  // Empty shared values still occupy their original indices. Do not let a
  // self-closing item or text run consume the following value.
- const shared=[...normalizeSpreadsheetElementNames(sharedXml).matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g)].map(x=>textNodes(x[1]??""))
+ const shared=[...worksheetText(sharedXml).matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g)].map(x=>textNodes(x[1]??""))
  if(shared.length>40000)throw Error("Excelbestand bevat te veel waarden.")
  const matrix:(string|null)[][]=[]
  // Empty Excel rows and cells use self-closing tags. Consume them
  // individually, otherwise the next populated cell can be read under
  // the empty cell's preceding column and silently drop a guest note.
- for(const found of normalizeSpreadsheetElementNames(sheet).matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)){
+ for(const found of worksheetText(sheet).matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)){
   if(matrix.length>1001)throw Error("Maximaal 1000 regels per import.")
   const cols:(string|null)[]=[]
   for(const cell of (found[1]??"").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){

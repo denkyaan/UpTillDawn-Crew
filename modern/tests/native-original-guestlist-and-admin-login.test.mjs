@@ -1086,5 +1086,6 @@ test('Worker Excel guest counts preserve numeric values and never treat checkbox
  })
 })
 
-import {registerGuestlistWorkbookChartCases} from '../../tests/helpers/guestlist-workbook-chart-cases.mjs'
+import {registerGuestlistWorkbookChartCases,registerGuestlistWorkbookLiteralTextCases} from '../../tests/helpers/guestlist-workbook-chart-cases.mjs'
 registerGuestlistWorkbookChartCases(test,guestlistDeclaredWorksheetRows,nativeGuestlistXlsx)
+registerGuestlistWorkbookLiteralTextCases(test,guestlistDeclaredWorksheetRows,nativeGuestlistXlsx)
