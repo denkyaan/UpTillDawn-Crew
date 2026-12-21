@@ -30,6 +30,8 @@ const stallBefore=process.env.UPT_PROFILE_STALL_BEFORE==='1'
 const stallOnly=stallBefore||process.env.UPT_PROFILE_STALL_ONLY==='1'
 const readOnly=process.env.UPT_PROFILE_READ_ONLY==='1'
 const completionOnly=process.env.UPT_PROFILE_COMPLETION_ONLY==='1'
+const receiptOnly=process.env.UPT_PROFILE_RECEIPT_ONLY==='1'
+const receiptBefore=process.env.UPT_PROFILE_RECEIPT_BEFORE==='1'
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mMAAQAABQABDQottAAAAABJRU5ErkJggg==','base64')
 const original=actorId+'/old.png', concurrent=actorId+'/from-another-device.png'
 let origin
@@ -58,7 +60,7 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let storedPhoto=original,mode='preference',storedName='Fixture Person',deleted=[],updates=[],uploaded=[],failedRead='',adminProfile=false
-    const media=new Set([original,concurrent]),signedReads=[],workplaceReads=[]
+    const media=new Set([original,concurrent]),signedReads=[],workplaceReads=[],preferenceWrites=[]
     let holdOptions=false
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,DELETE,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -105,10 +107,14 @@ try{
       }
       if(mode==='stall')return
       if(mode==='uncertain')return respond(503,{code:'PGRST000',message:'PRIVATE diagnostic after profile commit'})
-      return respond(200,null)
+      return respond(200,mode==='update-receipt'?{status:'processing'}:null)
      }
-     if(key==='upt_set_own_workplace_preference'&&mode==='preference-stall')return
-     if(key==='upt_set_own_workplace_preference'&&mode==='preference')return respond(400,{code:'P0001',message:'PRIVATE preference rejected'})
+     if(key==='upt_set_own_workplace_preference'){
+      preferenceWrites.push(r.request().postDataJSON())
+      if(mode==='preference-stall')return
+      if(mode==='preference')return respond(400,{code:'P0001',message:'PRIVATE preference rejected'})
+      if(mode==='preference-receipt')return respond(200,{status:'processing'})
+     }
      const profile={id:actorId,email:actor.email,full_name:storedName,home_address:'Fixture Street 42',phone_number:'0400000000',
       date_of_birth:'1994-01-01',national_register_number:'00000000000',iban:'BE00000000000000',profile_photo_url:storedPhoto}
      let json=key==='upt_current_session_context'?[{...profile,role:adminProfile?'admin':'staff',effective_role:adminProfile?'admin':'staff',approved:true,account_blocked:false,is_owner:false,verified_email:actor.email}]:
@@ -133,6 +139,46 @@ try{
     const photo=form.locator('input[name=photo]')
     const loadPhoto=()=>photo.setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:png})
     const notice=form.locator('[data-profile-save-recovery]')
+    if(receiptOnly){
+     for(const path of profilePaths)for(const [state,expected,message] of [
+      ['update-receipt','uncertain',uncertain],['preference-receipt','partial',partial],
+     ]){
+      mode=state
+      await goto(path+'?source=profile')
+      const name=form.locator('input[name=name]')
+      const submitted='Fixture '+state
+      await name.fill(submitted)
+      await loadPhoto()
+      const before=updates.length,previousPreferences=preferenceWrites.length
+      await touch(save)
+      if(receiptBefore){
+       await form.getByRole('status').last().filter({hasText:/Profiel opgeslagen|Profile saved|Profil enregistré|Profil gespeichert/i}).waitFor()
+       assert.equal(await notice.count(),0)
+       assert.equal(updates.length,before+1)
+       assert.equal(preferenceWrites.length,previousPreferences+1)
+       console.log('REPRO submitted result shown as saved without confirmation',state,path,locale,mobile?'mobile':'desktop')
+       continue
+      }
+      await notice.getByRole('alert').filter({hasText:message}).waitFor()
+      assert.equal(await notice.getAttribute('data-profile-save-recovery'),expected)
+      assert.equal(await save.isDisabled(),true)
+      const attempted=updates.at(-1).p_profile_photo_path
+      assert.equal(storedPhoto,attempted)
+      assert.ok(media.has(attempted))
+      assert.deepEqual(deleted,[])
+      assert.equal(updates.length,before+1)
+      assert.equal(preferenceWrites.length,previousPreferences+(state==='update-receipt'?0:1))
+      mode='success'
+      await touch(notice.getByRole('button',{name:reload,exact:true}))
+      await photo.waitFor()
+      assert.equal(await name.inputValue(),submitted)
+      assert.equal(updates.length,before+1)
+      assert.equal(preferenceWrites.length,previousPreferences+(state==='update-receipt'?0:1))
+      assert.equal(page.url(),origin+path+'?source=profile')
+      console.log('PASS profile verifies exact receipt without replay, unintended next write or lost photo',state,path,locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
     if(stallOnly){
      await page.clock.install()
      const evidence=profileEvidence?.get('/settings')

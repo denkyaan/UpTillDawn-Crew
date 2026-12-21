@@ -171,6 +171,9 @@ const officeLinkNamespaces=[
  "http://purl.oclc.org/ooxml/officeDocument/relationships",
 ]
 const packageLinkNamespace="http://schemas.openxmlformats.org/package/2006/relationships"
+// A slide's internal relationship identifies the part, not Office's usual
+// generated filename. Keep this importer scoped to a single XML filename.
+const declaredSlidePart=/^ppt\/slides\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.xml$/
 
 function* presentationTags(xml:string){
  type Node={tag:string;local:string;uri:string;scope:ReadonlyMap<string,string>;attrs:Map<string,string>}
@@ -237,13 +240,13 @@ async function declaredPresentationSlides(bytes:Uint8Array,entries:Entry[],signa
   if(!target||type!==relevant.get(id)+"/slide"||targets.has(id)||
      (node.attrs.has("TargetMode")&&node.attrs.get("TargetMode")!=="Internal"))throw Error("Invalid presentation slide relationship")
   const part=target.startsWith("/")?target.slice(1):"ppt/"+target.replace(/^\.\//,"")
-  if(!/^ppt\/slides\/slide\d+\.xml$/.test(part))throw Error("Unsupported presentation slide part")
+  if(!declaredSlidePart.test(part))throw Error("Unsupported presentation slide part")
   targets.set(id,part)
  }
- const numberedSlides=new Map(entries.filter(entry=>/^ppt\/slides\/slide\d+\.xml$/.test(entry.name)).map(entry=>[entry.name,entry]))
+ const slideParts=new Map(entries.filter(entry=>declaredSlidePart.test(entry.name)).map(entry=>[entry.name,entry]))
  const included=new Set<string>()
  return declared.slice(0,MAX_OFFICE_TEXT_PARTS).map(({id})=>{
-  const part=targets.get(id),entry=part?numberedSlides.get(part):null
+  const part=targets.get(id),entry=part?slideParts.get(part):null
   if(!entry||included.has(entry.name))throw Error("Presentation slide is unavailable")
   included.add(entry.name)
   return entry
@@ -269,7 +272,6 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
   format.extension==="pptx"?/^ppt\/(slides\/slide\d+|notesSlides\/notesSlide\d+)\.xml$/.test(e.name):
   /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/.test(e.name)
  ))
- if(!textEntries.length)throw Error("No readable Office content")
  // Slides are the primary briefing. Keep presenter notes after them rather
  // than treating a private reminder as the auto-generated briefing title.
  const notes=(entry:Entry)=>entry.name.startsWith("ppt/notesSlides/")?1:0
@@ -278,6 +280,7 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
   const declared=await declaredPresentationSlides(bytes,entries,signal)
   if(declared)textEntries=[...declared,...textEntries.filter(entry=>notes(entry))]
  }
+ if(!textEntries.length)throw Error("No readable Office content")
  const xmlEntries=textEntries.slice(0,MAX_OFFICE_TEXT_PARTS)
  const xmls=new Map<string,string>()
  let total=0

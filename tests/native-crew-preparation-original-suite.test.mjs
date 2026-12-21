@@ -377,7 +377,7 @@ test('Original leaving task while availability loads abandons the decision and n
 
 test('manual driver planning requires proof of a real assigned trip before presenting success',async()=>{
  const shift=key(31),guest=key(32)
- const current={id:shift,event_id:event,workplace_id:workplace,user_id:recipient,status:'assigned',
+ const current={id:shift,event_id:event,workplace_id:workplace,user_id:recipient,status:'confirmed',response_status:'accepted',
   workplaces:{name:'Driver'},events:{address:'Fixture venue'}}
  const fields={shift_id:shift,direction:'pickup',passenger_name:' Fixture passenger ',passenger_phone:' +32 fixture ',
   address:' Fixture street 1 ',scheduled_at:'2035-09-10T20:30',manual_travel_minutes:'40',manual_route_km:'35.50'}

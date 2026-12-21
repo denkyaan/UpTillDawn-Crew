@@ -4,7 +4,7 @@ import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from "../../
 import {priceListDocumentTitle,eventDocumentDescriptionPreview} from '../../../lib/crew/price-list-document-title.ts'
 import {confirmAssignedTaskCreation,confirmedTaskCleanup,saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
-import {confirmedDriverTripShift} from "../../../lib/operations/driver-trip-shift-observation.ts"
+import {driverTripShiftEligibility} from "../../../lib/operations/driver-trip-shift-observation.ts"
 import {parseDriverRouteEstimate,parseDriverRoutePoint} from "../../../lib/operations/driver-route-estimate.ts"
 import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentCountUnavailable,workAttachmentCountUnavailableResponse,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
@@ -312,7 +312,7 @@ async function routeEstimate(key:string,from:{latitude:number;longitude:number},
  return estimate
 }
 type DriverShiftReply={
- data:{id:string;event_id:string;workplace_id:string;user_id:string;status?:string;
+ data:{id:string;event_id:string;workplace_id:string;user_id:string;status?:string;response_status?:string;
   workplaces?:{name?:string};events?:{address?:unknown;latitude?:unknown;longitude?:unknown}}|null
  error:unknown
 }
@@ -333,11 +333,14 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  const manualMinutes=(checklistFormText(fd,"manual_travel_minutes")??"").trim()
  const manualKm=(checklistFormText(fd,"manual_route_km")??"").trim()
  const selectedShift=await withRequestDeadline(3500,deadline=>requestQueryOnce<DriverShiftReply>(db.from("shifts")
-  .select("id,event_id,workplace_id,user_id,status,workplaces(name),events(address,latitude,longitude)")
+  .select("id,event_id,workplace_id,user_id,status,response_status,workplaces(name),events(address,latitude,longitude)")
   .eq("id",shiftId).maybeSingle(),deadline),signal).catch(()=>null)
  if(selectedShift?.error!==null)throw new DriverShiftUnavailable()
  const {data:shift}=selectedShift
- if(!shift||!confirmedDriverTripShift(shift,shiftId)||shift.status==="cancelled"||!/driver/i.test(shift.workplaces?.name||"")||!shift.events)
+ if(!shift)throw Error("Valid Driver shift required")
+ const eligibility=driverTripShiftEligibility(shift,shiftId)
+ if(eligibility==="unavailable")throw new DriverShiftUnavailable()
+ if(eligibility!=="eligible"||!/driver/i.test(shift.workplaces?.name||"")||!shift.events)
   throw Error("Valid Driver shift required")
  let minutes:number,kilometers:number
  if(useOnline){

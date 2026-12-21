@@ -123,7 +123,7 @@ export function ProfileForm({
 
       const value = (name: string) => String(form.get(name) || '').trim()
       profileAttempted = true
-      const { error, status } = await withRequestDeadline(20000,signal=>s.rpc('upt_update_own_profile', {
+      const { data:profileReceipt, error, status } = await withRequestDeadline(20000,signal=>s.rpc('upt_update_own_profile', {
         p_full_name: value('name'),
         p_home_address: value('address') || undefined,
         p_phone_number: value('phone') || undefined,
@@ -132,11 +132,11 @@ export function ProfileForm({
         p_iban: value('iban') || undefined,
         // The server preserves its current photo when we did not upload one.
         p_profile_photo_path: uploadedPath || undefined,
-      }).abortSignal(signal))
-      if (error) {
-        // These explicit PostgreSQL validation responses rolled back the update;
-        // unlike a transport error, the user can correct the form immediately.
-        profileRejected = status===400 && ['P0001','22007','22008'].includes(error.code)
+      }).retry(false).abortSignal(signal))
+      if (error!==null||profileReceipt!==null) {
+        // The RPC returns void. Only explicit validation failures prove the
+        // write rolled back; an unexpected receipt can follow a committed write.
+        profileRejected = status===400 && error!==null && ['P0001','22007','22008'].includes(error.code)
         throw new Error(profileRejected?copy.rejected:'Profiel opslaan mislukt.')
       }
       profileSaved = true
@@ -144,11 +144,11 @@ export function ProfileForm({
       if(!isAdminProfile){
         const preferred=value('preferred_workplace')
         const preferredName=workplaceOptions.find(option=>option.id===preferred)?.name||''
-        const {error:preferenceError}=await withRequestDeadline(12000,signal=>s.rpc(
+        const {data:preferenceReceipt,error:preferenceError}=await withRequestDeadline(12000,signal=>s.rpc(
           'upt_set_own_workplace_preference',
           preferred?{p_workplace:preferred}:{},
-        ).abortSignal(signal))
-        if(preferenceError)throw new Error('Werkplekvoorkeur opslaan mislukt.')
+        ).retry(false).abortSignal(signal))
+        if(preferenceError!==null||preferenceReceipt!==null)throw new Error('Werkplekvoorkeur opslaan mislukt.')
         try {
           if(preferredName)sessionStorage.setItem('uptilldawn-training-preferred-workplace',preferredName)
           else sessionStorage.removeItem('uptilldawn-training-preferred-workplace')

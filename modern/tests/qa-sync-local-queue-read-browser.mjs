@@ -6,6 +6,20 @@ import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const db='http://127.0.0.1:54321'
+const pendingOutcome={
+ nl:'Synchronisatie geprobeerd. Onbevestigde acties en bestanden blijven in de wachtrij.',
+ fr:'Synchronisation tentée. Les actions et fichiers non confirmés restent dans la file.',
+ en:'Synchronization attempted. Unconfirmed actions and files remain in the queue.',
+ de:'Synchronisierung versucht. Unbestätigte Aktionen und Dateien bleiben in der Warteschlange.',
+}
+const confirmedOutcome={
+ nl:'Synchronisatie opnieuw uitgevoerd. Alleen serverbevestigde acties zijn verwijderd uit de wachtrij.',
+ fr:'Synchronisation relancée. Seules les actions confirmées par le serveur ont été retirées de la file.',
+ en:'Synchronization rerun. Only server-confirmed actions were removed from the queue.',
+ de:'Synchronisierung erneut ausgeführt. Nur serverbestätigte Aktionen wurden aus der Warteschlange entfernt.',
+}
+const operationId='10000000-0000-4000-8000-000000000033'
+const targetId='10000000-0000-4000-8000-000000000034'
 assert.equal(process.env.BOT_SUPABASE_URL,db,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const actorId='e14bc031-134c-4a81-a7b1-319cd46fbd37'
@@ -43,6 +57,7 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     const writes=[]
+    let confirmOperation=false
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,DELETE,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -50,6 +65,13 @@ try{
      if(loc.origin!==db)return r.fulfill({status:404,json:{}})
      const respond=(status,json)=>r.fulfill({status,json,headers})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(key==='upt_sync_operation'&&r.request().postDataJSON()?.p_id===operationId){
+      writes.push(key)
+      const args=r.request().postDataJSON()
+      assert.equal(args.p_id,operationId);assert.equal(args.p_type,'task')
+      assert.equal(args.p_payload.assignment_id,targetId)
+      return respond(200,confirmOperation?{id:targetId}:null)
+     }
      if(['PATCH','DELETE','PUT'].includes(method)||['upt_sync_operation','upt_send_chat_message_operation_v2','upt_send_chat_photo_message_operation_v2','upt_attach_incident_photo'].includes(key))writes.push(key)
      let json=key==='upt_current_session_context'?[{id:actorId,email:actor.email,full_name:'Fixture Person',role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,verified_email:actor.email}]:
       loc.pathname==='/auth/v1/user'?actor:
@@ -74,7 +96,7 @@ try{
     })
     const page=await ctx.newPage()
     await page.goto(origin+'/settings',{waitUntil:'domcontentloaded'})
-    await page.evaluate(id=>new Promise((resolve,reject)=>{
+    const seedOperation=(id,mode)=>page.evaluate(({id,mode,operationId,targetId})=>new Promise((resolve,reject)=>{
      const request=indexedDB.open('uptilldawn-operations',2)
      request.onupgradeneeded=()=>{
       for(const store of ['operations','uploads'])
@@ -84,12 +106,44 @@ try{
      request.onsuccess=()=>{
       const db=request.result
       const tx=db.transaction('operations','readwrite')
-      tx.objectStore('operations').put({id:'local-fixture-text',userId:id,type:'message',payload:{body:'local fixture only'},createdAt:Date.now(),attempts:0})
+      const operation=mode?{id:operationId,userId:id,type:'task',payload:{assignment_id:targetId,status:'done'},createdAt:Date.now(),attempts:0}
+       :{id:'local-fixture-text',userId:id,type:'message',payload:{body:'local fixture only'},createdAt:Date.now(),attempts:0}
+      tx.objectStore('operations').put(operation)
       tx.onerror=()=>reject(tx.error)
       tx.oncomplete=()=>{db.close();sessionStorage.setItem('hold-fixture-queue','blocked');resolve()}
      }
-    }),actorId)
+    }),{id,mode,operationId,targetId})
     const mode=async value=>page.evaluate(value=>sessionStorage.setItem('hold-fixture-queue',value),value)
+    for(const path of syncPaths){
+      await mode('ready')
+      await seedOperation(actorId,true)
+      confirmOperation=false
+      const start=writes.length
+      await page.goto(origin+path+'?source=profile',{waitUntil:'domcontentloaded'})
+      const panel=page.locator('[data-sync-center]')
+      const reloadButton=panel.getByRole('button',{name:reload,exact:true})
+      const click=button=>mobile?button.tap():button.click()
+      await reloadButton.waitFor()
+      await mode('ready')
+      await click(reloadButton)
+      await panel.locator('article').waitFor()
+      assert.deepEqual(writes.slice(start),[])
+      const retry=panel.getByRole('button').first()
+      await click(retry)
+      await panel.getByText(pendingOutcome[locale],{exact:true}).waitFor()
+      assert.equal(await panel.getByText(confirmedOutcome[locale],{exact:true}).count(),0)
+      assert.equal(await panel.locator('article').count(),1)
+      assert.deepEqual(writes.slice(start),['upt_sync_operation'])
+      confirmOperation=true
+      await click(retry)
+      await panel.locator('article').waitFor({state:'detached'})
+      await panel.getByText(confirmedOutcome[locale],{exact:true}).waitFor()
+      assert.deepEqual(writes.slice(start),['upt_sync_operation','upt_sync_operation'])
+      assert.equal(page.url(),origin+path+'?source=profile')
+      console.log('PASS partial sync is honest and explicit retry restores the same action',path,locale,mobile?'mobile':'desktop')
+    }
+    const outcomeWrites=writes.length
+    await seedOperation(actorId,false)
     await evidence?.start(page)
     for(const path of syncPaths){
      await mode(path==='/sync'?'blocked':'stalled')
@@ -110,7 +164,7 @@ try{
      await unavailable.waitFor()
      assert.equal(await panel.getByRole('button',{name:item,exact:true}).isDisabled(),true)
      assert.equal(await panel.getByText(empty,{exact:true}).count(),0)
-     assert.deepEqual(writes,[])
+     assert.deepEqual(writes.slice(outcomeWrites),[])
      console.log('PASS local queue read recovery without replay or removal',path,locale,mobile?'mobile':'desktop')
     }
     await evidence?.finish(page)

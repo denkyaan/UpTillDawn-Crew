@@ -38,6 +38,12 @@ const queueCopy = {
   en: ["Checking the local queue…", "The local queue could not be checked. The status of actions and files is unknown.", "Reload local queue"],
   de: ["Lokale Warteschlange wird geprüft…", "Die lokale Warteschlange konnte nicht geprüft werden. Der Status von Aktionen und Dateien ist unbekannt.", "Lokale Warteschlange neu laden"],
 } as const
+const pendingSyncCopy = {
+  nl: "Synchronisatie geprobeerd. Onbevestigde acties en bestanden blijven in de wachtrij.",
+  fr: "Synchronisation tentée. Les actions et fichiers non confirmés restent dans la file.",
+  en: "Synchronization attempted. Unconfirmed actions and files remain in the queue.",
+  de: "Synchronisierung versucht. Unbestätigte Aktionen und Dateien bleiben in der Warteschlange.",
+} as const
 
 export function SyncCenter() {
   const { user } = useAuth()
@@ -65,14 +71,15 @@ function AccountSyncCenter({userId}:{userId:string}) {
     const read = ++readSequence.current
     try {
       const [ops, uploads] = await withRequestDeadline(3_000, () => Promise.all([queued(userId), queuedUploads(userId)]))
-      if (read !== readSequence.current) return false
-      setSnapshot({available:true,ops,uploads})
-      return true
+      if (read !== readSequence.current) return null
+      const confirmedSnapshot = {available:true,ops,uploads}
+      setSnapshot(confirmedSnapshot)
+      return confirmedSnapshot
     } catch {
       if (read === readSequence.current) setSnapshot(previous => ({
         available:false,ops:previous?.ops??[],uploads:previous?.uploads??[],
       }))
-      return false
+      return null
     }
   }, [userId])
 
@@ -119,8 +126,11 @@ function AccountSyncCenter({userId}:{userId:string}) {
     if (!snapshot?.available || !beginAction()) return
     try {
       await synchronize(authenticatedUserId)
-      if (!await refresh()) return
-      setMessage('Synchronisatie opnieuw uitgevoerd. Alleen serverbevestigde acties zijn verwijderd uit de wachtrij.')
+      const confirmedSnapshot = await refresh()
+      if (!confirmedSnapshot) return
+      setMessage(confirmedSnapshot.ops.length || confirmedSnapshot.uploads.length
+        ? pendingSyncCopy[activeUiLocale()]
+        : 'Synchronisatie opnieuw uitgevoerd. Alleen serverbevestigde acties zijn verwijderd uit de wachtrij.')
     } catch (error) {
       const reason = error instanceof Error ? error.message : ''
       setMessage(reason.includes('SESSION_MISMATCH')

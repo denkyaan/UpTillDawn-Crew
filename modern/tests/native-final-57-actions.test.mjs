@@ -216,7 +216,7 @@ test('signed native roster actions refresh their current source view rather than
 
 test("Driver bookings persist the Belgian wall clock and reject DST gaps or ambiguous times before writing",async()=>{
  const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
- const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}
+ const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",response_status:"accepted",workplaces:{name:"Driver"},events:{}}
  for(const [local,scheduled,notice] of [
   ["2026-07-18T20:30","2026-07-18T18:30:00.000Z","2026-07-18T17:50:00.000Z"],
   ["2026-12-19T20:30","2026-12-19T19:30:00.000Z","2026-12-19T18:50:00.000Z"],
@@ -236,7 +236,7 @@ test("Driver bookings persist the Belgian wall clock and reject DST gaps or ambi
 
 test("Driver booking validates the optional artist reference before creating a task",async()=>{
  const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
- const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}})
+ const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",response_status:"accepted",workplaces:{name:"Driver"},events:{}}})
  const request=post(id,{shift_id:subject,direction:"pickup",passenger_name:"QA Passenger",passenger_phone:"0000",
   address:"Synthetic QA location",scheduled_at:"2026-07-18T20:30",manual_travel_minutes:"25",
   manual_route_km:"12.5",guestlist_entry_id:"outdated-selection"})
@@ -278,7 +278,7 @@ test("Online Driver trip saves verified distance and rejects incomplete or impos
     if(payload==="oversized")return Response.json({features:[{properties:{time:1481,distance:12456}}],padding:"x".repeat(1024*1024)})
     return Response.json({features:[{properties:payload}]})
    })
-   const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:source}})
+   const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",response_status:"accepted",workplaces:{name:"Driver"},events:source}})
    const response=await finalCrewActionResponse(post(id,fields),f.db,id,async()=>"fixture-only")
    assert.equal(response.status,200)
    const body=await response.json()
@@ -314,7 +314,7 @@ test("Online Driver trip rejects impossible coordinates without sending a route 
     queries.push(new URL(input).pathname)
     return Response.json({results:[destination]})
    })
-   const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:eventPoint}})
+   const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",response_status:"accepted",workplaces:{name:"Driver"},events:eventPoint}})
    const response=await finalCrewActionResponse(post(id,fields),f.db,id,async()=>{keyReads++;return "fixture-only"})
    assert.equal(response.status,200)
    assert.deepEqual((await response.json()).value,encode({code:"driver_route_unavailable"},new FormData()))
@@ -329,7 +329,7 @@ test("Driver detail confirmation never removes a potentially saved trip",async t
  const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
  const fields={shift_id:subject,direction:"pickup",passenger_name:"QA Passenger",passenger_phone:"0000",address:"Synthetic venue",
   scheduled_at:"2026-07-18T20:30",manual_travel_minutes:"25",manual_route_km:"12.5",guestlist_entry_id:subject}
- const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}
+ const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",response_status:"accepted",workplaces:{name:"Driver"},events:{}}
  for(const [label,status,shouldDelete] of [
   ["gateway lost confirmation",200,false],["transport rejected",200,false],["different details",409,false],
   ["lookup unavailable",409,false],["definitive validation rejection",422,true],
@@ -434,7 +434,7 @@ test("Main task creation verifies additional recipient receipts and localizes an
 
 test("Driver trip does not plan or save against an unrelated or incomplete shift response",async()=>{
  const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
- const known={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}
+ const known={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",response_status:"accepted",workplaces:{name:"Driver"},events:{}}
  for(const driverShift of [{...known,id:event},{...known,event_id:"pending"},{...known,workplace_id:null},{...known,user_id:""}]){
   const f=fixture({driverShift})
   const request=post(id,{shift_id:subject,direction:"pickup",passenger_name:"QA Passenger",passenger_phone:"0000",
@@ -448,7 +448,7 @@ test("interrupted driver task creation is unconfirmed and never replayed",async 
  const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
  const fields={shift_id:subject,direction:"pickup",passenger_name:"QA Passenger",passenger_phone:"0000",address:"Synthetic venue",
   scheduled_at:"2026-07-18T20:30",manual_travel_minutes:"25",manual_route_km:"12.5"}
- const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}
+ const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",response_status:"accepted",workplaces:{name:"Driver"},events:{}}
  for(const [label,taskCreate,status] of [
   ["transport lost",()=>{throw Error("Fixture transport exception")},409],
   ["service unavailable",()=>({data:null,error:{code:"FETCH_ERROR"}}),409],
@@ -515,7 +515,7 @@ test('Driver shift lookup cannot dispatch a booking after the user interrupts th
  const controller=new AbortController(),started=Promise.withResolvers(),release=Promise.withResolvers(),f=fixture()
  const manual={shift_id:subject,direction:'pickup',passenger_name:'QA Passenger',passenger_phone:'0000',
   address:'Synthetic venue',scheduled_at:'2026-07-18T20:30',manual_travel_minutes:'25',manual_route_km:'12.5'}
- const row={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',workplaces:{name:'Driver'},events:{}}
+ const row={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',response_status:'accepted',workplaces:{name:'Driver'},events:{}}
  let observed
  const db={...f.db,from(table){
   if(table!=='shifts')return f.db.from(table)
@@ -537,7 +537,7 @@ test('Driver shift lookup cannot dispatch a booking after the user interrupts th
 test('Driver online route aborts a pending address response without booking or requesting the following leg',async t=>{
  const id=finalCrewActionIds.find(x=>x.endsWith('#createDriverTransportTask'))
  const controller=new AbortController(),started=Promise.withResolvers()
- const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',workplaces:{name:'Driver'},
+ const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',response_status:'accepted',workplaces:{name:'Driver'},
   events:{address:'Synthetic event',latitude:50.8,longitude:4.4}}
  const f=fixture({driverShift})
  let outbound=0,cancelled=false
@@ -613,7 +613,7 @@ test('interrupted Administration notification writes abort without replay or pub
 test('Driver manual scheduling validates each route input and confirms an exact corrected drop-off',async t=>{
  t.mock.method(globalThis,'fetch',()=>{throw Error('Network forbidden in this manual planning fixture')})
  const id=finalCrewActionIds.find(x=>x.endsWith('#createDriverTransportTask'))
- const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',
+ const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',response_status:'accepted',
   workplaces:{name:'Driver'},events:{}}
  const fields={shift_id:subject,direction:'dropoff',passenger_name:'Fixture Passenger',passenger_phone:'0000',
   address:'Fixture venue',scheduled_at:'2026-07-18T20:30',manual_travel_minutes:'1',manual_route_km:'0.01'}
@@ -771,7 +771,7 @@ test('Driver estimates use the exact confirmed event coordinates or a separate e
   [{address:' Fictieve zaal ',latitude:null,longitude:null},['Fictieve zaal','Fictieve halte','50.8,4.4|50.9,4.6']],
  ]){
   trace=[]
-  const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',workplaces:{name:'Driver'},events}})
+  const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',response_status:'accepted',workplaces:{name:'Driver'},events}})
   const response=await finalCrewActionResponse(post(id,fields),f.db,id,async()=>'local-test-only')
   assert.equal(response.status,200)
   assert.equal((await response.json()).refresh,true)
@@ -789,7 +789,7 @@ test('incomplete online estimates do not silently book a Driver trip and allow a
  const id=finalCrewActionIds.find(x=>x.endsWith('#createDriverTransportTask'))
  const fields={shift_id:subject,direction:'pickup',passenger_name:'Fixture Passenger',passenger_phone:'0000',
   address:'Fictieve halte',scheduled_at:'2026-07-18T20:30',use_online_route:'on'}
- const base={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',workplaces:{name:'Driver'}}
+ const base={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',response_status:'accepted',workplaces:{name:'Driver'}}
  const point={latitude:50.8,longitude:4.4}
  let reply,seen
  t.mock.method(globalThis,'fetch',async(raw)=>{
@@ -892,7 +892,7 @@ test('leaving during an attachment read, upload or link never advances a Worker 
 
 for(const pause of ["create","details","verification"])test("leaving a manual Driver booking during "+pause+" never acknowledges or continues a late save",async()=>{
  const selected=finalCrewActionIds.find(id=>id.endsWith("#createDriverTransportTask"))
- const known={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}
+ const known={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",response_status:"accepted",workplaces:{name:"Driver"},events:{}}
  const fields={shift_id:subject,direction:"dropoff",passenger_name:"Fixture passenger",passenger_phone:"0000",
   address:"Fixture address",scheduled_at:"2026-07-18T20:30",manual_travel_minutes:"25",manual_route_km:"12.5"}
  const parent=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()

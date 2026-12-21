@@ -1256,7 +1256,9 @@ test('Main manual Driver booking confirms the exact trip and keeps uncertain tra
   ['invalid calendar spring clock gap',422,{scheduled_at:'2035-03-25T02:30'}],
   ['invalid calendar autumn repeated hour',422,{scheduled_at:'2035-10-28T02:30'}],
   ['invalid calendar empty',422,{scheduled_at:''}],['invalid calendar spaced',422,{scheduled_at:' 2035-09-10T20:30 '}],
-  ['shift unavailable',503,{}],['missing shift',422,{}],['wrong shift',422,{}],['cancelled shift',422,{}],
+  ['shift unavailable',503,{}],['missing shift',422,{}],['wrong shift',422,{}],['cancelled shift',422,{}],['declined shift',422,{}],
+  ['confirmed pending shift',200,{}],['missing shift response',503,{}],['unknown shift response',503,{}],
+  ['missing shift status',503,{}],['unknown shift status',503,{}],
   ['not a driver shift',422,{}],['missing event',422,{}],['online lacks event location',200,{use_online_route:'on'}],
   ['decimal time',422,{manual_travel_minutes:'40.5'}],['excess duration',422,{manual_travel_minutes:'1441'}],
   ['zero distance',422,{manual_route_km:'0'}],['excess distance',422,{manual_route_km:'2000.01'}],
@@ -1282,11 +1284,12 @@ test('Main manual Driver booking confirms the exact trip and keeps uncertain tra
     reads.push(name)
     if(name==='shifts'){
      assert.equal(url.searchParams.get('id'),'eq.'+workplace)
-     assert.match(url.searchParams.get('select'),/workplaces\(name\),events\(address,latitude,longitude\)/)
+     assert.match(url.searchParams.get('select'),/status,response_status,workplaces\(name\),events\(address,latitude,longitude\)/)
      if(mode==='shift unavailable')return Response.json({code:'57014'},{status:400})
      if(mode==='missing shift')return Response.json([])
      const shift={id:mode==='wrong shift'?other:workplace,event_id:event,workplace_id:workplace,user_id:other,
-      status:mode==='cancelled shift'?'cancelled':'scheduled',workplaces:{name:mode==='not a driver shift'?'Bar':'Driver'},
+      status:mode==='cancelled shift'?'cancelled':mode==='missing shift status'?undefined:mode==='unknown shift status'?'unconfirmed':'scheduled',
+      response_status:mode==='declined shift'?'declined':mode==='confirmed pending shift'?'pending':mode==='missing shift response'?undefined:mode==='unknown shift response'?'awaiting':'accepted',workplaces:{name:mode==='not a driver shift'?'Bar':'Driver'},
       events:mode==='missing event'?null:{address:'',latitude:null,longitude:null}}
      return Response.json([shift])
     }

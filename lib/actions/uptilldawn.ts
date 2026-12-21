@@ -23,7 +23,7 @@ import {uploadChecklistEvidence,confirmChecklistCompletion,ChecklistCompletionFa
 import {confirmAssignedTaskCreation,confirmedTaskCleanup,confirmTaskAssignmentRemoval,readTaskRemovalScope,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
 import {parseDriverRoutePoint} from '@/lib/operations/driver-route-estimate'
-import {confirmedDriverTripShift} from '@/lib/operations/driver-trip-shift-observation'
+import {driverTripShiftEligibility} from '@/lib/operations/driver-trip-shift-observation'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
 import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
@@ -1265,12 +1265,15 @@ export async function createDriverTransportTask(fd:FormData){
  const address=z.string().trim().min(1).max(500).parse(fd.get("address"))
  const scheduledAt=parseBrusselsRosterTime(String(fd.get('scheduled_at')||''))
  const selectedShift=await withRequestDeadline(3500,signal=>s.from('shifts')
-  .select('id,event_id,workplace_id,user_id,status,workplaces(name),events(address,latitude,longitude)')
+  .select('id,event_id,workplace_id,user_id,status,response_status,workplaces(name),events(address,latitude,longitude)')
   .eq('id',shiftId).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null)
  if(!selectedShift||selectedShift.error!==null)throw new Error('Driver-shift tijdelijk niet beschikbaar. Probeer opnieuw.')
  const {data:shift}=selectedShift
  // A failed shift lookup is not a rejected save.
- if(!shift||!confirmedDriverTripShift(shift,shiftId)||shift.status==='cancelled')throw new Error('Driver-shift is niet beschikbaar.')
+ if(!shift)throw new Error('Driver-shift is niet beschikbaar.')
+ const eligibility=driverTripShiftEligibility(shift,shiftId)
+ if(eligibility==='unavailable')throw new Error('Driver-shift tijdelijk niet beschikbaar. Probeer opnieuw.')
+ if(eligibility!=='eligible')throw new Error('Driver-shift is niet beschikbaar.')
  const workplace=shift.workplaces
  if(!workplace||!/driver/i.test(workplace.name))throw new Error('Deze rit kan alleen aan een Driver-shift worden gekoppeld.')
  const event=shift.events

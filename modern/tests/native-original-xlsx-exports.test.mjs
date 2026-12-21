@@ -867,3 +867,98 @@ test('hours workbook displays known crew and responsible names without treating 
   assert.doesNotMatch(sheet,/unrelated-lead/)
  }
 })
+
+test('sales XLSX distinguishes a missing float from zero and preserves a refund at the Brussels clock change',async()=>{
+ const autumnFirst='2026-10-25T02:30:00.123456+02:00'
+ const autumnSecond='2026-10-25T02:30:00.123456+01:00'
+ const receipt=(id,workplace_id,created_at,transaction_type,total_cents,payment_method='cash')=>({
+  id,event_id:eventId,workplace_id,created_at,transaction_type,total_cents,unit_price_cents:total_cents,
+  quantity:1,product_name:'Fixture item',sale_category:'merch',payment_method
+ })
+ const db=fakeDb({tables:{
+  events:[{id:eventId,name:'Autumn night',start_at:autumnFirst,end_at:autumnSecond}],
+  workplaces:[{id:'floor',name:'Floor merch'},{id:'lobby',name:'Lobby merch'},{id:'upstairs',name:'Upstairs merch'}],
+  sales_registers:[{event_id:eventId,workplace_id:'lobby',opening_cash_cents:0}],
+  sales_transactions:[receipt('a','floor',autumnFirst,'sale',800),receipt('b','floor',autumnSecond,'refund',200),
+   receipt('c','lobby',autumnSecond,'sale',350),receipt('d','upstairs',autumnSecond,'sale',750,'card')]
+ }})
+ const response=await nativeSalesXlsx(db,new Request(origin+'/api/uptilldawn/sales-export?event='+eventId),eventId)
+ assert.equal(response.status,200)
+ const workbook=parts(new Uint8Array(await response.arrayBuffer()))
+ const rows=workbook.get('xl/worksheets/sheet1.xml').content
+ const summary=workbook.get('xl/worksheets/sheet2.xml').content
+ assert.match(rows,/r="M2"[^>]*><is><t[^>]*>2026-10-25T00:30:00\.123456Z/)
+ assert.match(rows,/r="M3"[^>]*><is><t[^>]*>2026-10-25T01:30:00\.123456Z/)
+ const wallSerial=row=>rows.match(new RegExp('r="A'+row+'" s="2"><v>([\\d.]+)</v>'))?.[1]
+ assert.ok(wallSerial(2))
+ assert.equal(wallSerial(2),wallSerial(3),'the repeated local time must not obscure the separate canonical UTC values')
+ assert.match(summary,/<c r="B5" s="1"><v>17<\/v>/)
+ assert.match(summary,/<c r="B12"[^>]*><is><t[^>]*>Niet ingesteld/)
+ assert.match(summary,/<c r="C12" s="1"><v>6<\/v>/)
+ assert.match(summary,/<c r="D12"[^>]*><is><t[^>]*>Niet bevestigd/)
+ assert.match(summary,/<c r="B13" s="1"><v>0<\/v>/)
+ assert.match(summary,/<c r="D13" s="1"><v>3.5<\/v>/)
+ assert.doesNotMatch(summary,/Upstairs merch/,'a card-only transaction must not create an expected cash balance')
+})
+
+for(const [label,start,end] of [
+ ['reversed microseconds across equivalent timezone offsets','2026-11-20T21:00:00.010002+01:00','2026-11-20T20:00:00.010001Z'],
+ ['impossible event end date','2026-11-20T20:00:00Z','2026-11-31T20:00:00Z'],
+ ['missing event start',null,now],
+]){
+ test('sales XLSX refuses '+label+' before building or enriching a workbook',async()=>{
+  const db=fakeDb({tables:{events:[{id:eventId,name:'Incomplete event',start_at:start,end_at:end}]}})
+  const response=await nativeSalesXlsx(db,new Request(origin+'/api/uptilldawn/sales-export?event='+eventId),eventId)
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.ok(!db.calls.includes('upt_admin_personnel_details_v2'))
+ })
+}
+
+for(const [label,register,transaction] of [
+ ['opening balance returned for the wrong workplace','wrong',null],
+ ['receipt returned for the wrong workplace',null,'wrong'],
+ ['invalid persisted refund total',null,'amount'],
+]){
+ test('desk XLSX refuses '+label+' instead of silently publishing incomplete cash totals',async()=>{
+  const desk={id:'22222222-2222-4222-8222-222222222222',event_id:eventId,name:'Fixture desk'}
+  const db=fakeDb({desk,tables:{
+   events:[{id:eventId,name:'Fixture event',start_at:now,end_at:now}],
+   sales_transactions:[{id:'refund',event_id:eventId,workplace_id:transaction==='wrong'?'nearby':desk.id,
+    created_at:now,product_name:'Fixture item',transaction_type:'refund',sale_category:'merch',payment_method:'cash',
+    quantity:2,unit_price_cents:250,total_cents:transaction==='amount'?400:500,seller_id:eventId}],
+   sales_registers:[{event_id:eventId,workplace_id:register==='wrong'?'nearby':desk.id,opening_cash_cents:0}],
+  }})
+  const response=await nativeSalesXlsx(db,new Request(origin+'/api/uptilldawn/sales-export?event='+eventId+'&workplace='+desk.id),eventId)
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.ok(!db.calls.includes('upt_admin_personnel_details_v2'))
+ })
+}
+
+for(const [label,sellerNames,expected] of [
+ ['seller no longer in the directory',{data:[],error:null},'Personeelslid'],
+ ['seller account without a display name',{data:[{id:eventId,full_name:'   '}],error:null},'Personeelslid'],
+ ['seller directory spacing',{data:[{id:eventId,full_name:'   Fixture seller  '}],error:null},'Fixture seller'],
+ ['temporarily unavailable seller directory',{data:null,error:{code:'timeout'}},null],
+ ['seller directory repeated the same identity',{data:[{id:eventId,full_name:'Fixture A'},{id:eventId,full_name:'Fixture B'}],error:null},null],
+ ['seller directory returned a non-text name',{data:[{id:eventId,full_name:42}],error:null},null],
+]){
+ test('sales XLSX handles '+label+' without misattributing a transaction',async()=>{
+  const db=fakeDb({sellerNames,tables:{
+   events:[{id:eventId,name:'Fixture event',start_at:now,end_at:now}],
+   sales_transactions:[{id:'one',event_id:eventId,created_at:now,workplace_id:'counter',product_name:'Fixture item',
+    sale_category:'merch',transaction_type:'sale',quantity:1,unit_price_cents:500,total_cents:500,payment_method:'card',seller_id:eventId}]
+  }})
+  const response=await nativeSalesXlsx(db,new Request(origin+'/api/uptilldawn/sales-export?event='+eventId),eventId)
+  assert.equal(response.status,expected===null?503:200)
+  assert.equal(db.calls.filter(call=>call==='upt_admin_personnel_details_v2').length,1)
+  if(expected===null){
+   assert.equal(response.headers.get('content-disposition'),null)
+   return
+  }
+  const sheet=parts(new Uint8Array(await response.arrayBuffer())).get('xl/worksheets/sheet1.xml').content
+  assert.ok(sheet.includes('<c r="K2" t="inlineStr"><is><t xml:space="preserve">'+expected+'</t>'))
+  assert.match(sheet,/<c r="I2" s="1"><v>5<\/v>/)
+ })
+}

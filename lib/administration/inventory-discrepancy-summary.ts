@@ -34,3 +34,12 @@ export function readAdministrationInventorySummary(value: unknown): {
   }
   return counted === BigInt(value.total_items) ? { totalItems: value.total_items, groups } : null
 }
+
+/** The material query includes one lookahead; before that boundary a shorter
+ * confirmed page proves exactly how many rows remain. An absent page proves nothing. */
+export function inventorySummaryMatchesPage(totalItems:string,offset:number,rows:number|null,pageSize:number):boolean{
+ if(rows===null)return true
+ const remaining=BigInt(totalItems)-BigInt(offset)
+ if(rows===0)return remaining<=BigInt(0)
+ return rows===pageSize+1?remaining>=BigInt(rows):remaining===BigInt(rows)
+}

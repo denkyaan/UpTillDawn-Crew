@@ -10,7 +10,9 @@ const wrapperNames=['artists','automations','banking','contracts','documents','i
 const wrappers=Object.fromEntries(wrapperNames.map(name=>[name,new URL('app/(app)/admin/management/'+name+'/page.tsx',root).href]))
 const shared=new URL('app/(app)/portals/administration/modules/[slug]/page.tsx',root).href
 const officeDocs=new URL('app/(app)/portals/administration/modules/documents/page.tsx',root).href
-const observed=new Set([shared,officeDocs,...Object.values(wrappers)])
+const officeInventory=new URL('app/(app)/portals/administration/modules/inventory/page.tsx',root).href
+const choiceRetry=new URL('components/administration/event-choice-read-failure.tsx',root).href
+const observed=new Set([shared,officeDocs,officeInventory,choiceRetry,...Object.values(wrappers)])
 const state='globalThis[Symbol.for("upt.admin.module.entry.fixture")]'
 const slot=Symbol.for('upt.admin.module.entry.fixture')
 const react=JSON.stringify(import.meta.resolve('react/jsx-runtime'))
@@ -24,8 +26,11 @@ const mocks={
  '@/lib/actions/uptilldawn':'export const markAllNotificationsRead=()=>{throw Error("no writes")}',
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
  '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
+ '@/lib/administration/access':'export const administrationAccess=async()=>({ok:true,user:'+state+'.actor,db:'+state+'.db})',
  '@/lib/portal-access-server':'export const currentPortalAssignments=async()=>{throw Error("signed Admin fixture must not read assignments")}',
  '@/lib/administration/integration-management-access':'export const integrationManagementAccess=async()=>({ok:false})',
+ '@/components/crew/workplace-catalog-inventory':standIn('WorkplaceCatalogInventory','return jsx("output",{"data-workplace-catalog":props.items.length,children:props.workplaces.map(row=>row.name).join("|")})')+
+  ';export const CatalogReadRetry=({description})=>description',
  '@/components/crew/event-documents-panel':standIn('EventDocumentsPanel','return jsx("output",{"data-document-event":props.eventId,children:props.workplaceOptions.map(item=>item.label).join("|")})'),
  '@/components/administration/operational-work-queue':defaultStandIn('OperationalWorkQueue','return jsx("output",{"data-case":props.caseId,"data-page":props.page,"data-status":props.statusFilter,"data-admin":props.adminTool,"data-queue":props.kind})'),
  '@/components/administration/payroll-download':standIn('PayrollDownload','return jsx("a",{href:"/api/administration/payroll/export?event="+props.event,children:props.children})'),
@@ -70,7 +75,7 @@ const hook=registerHooks({
 })
 const pages={}
 try{
- for(const [name,url] of Object.entries({...wrappers,officeDocs}))pages[name]=await import(url)
+ for(const [name,url] of Object.entries({...wrappers,officeDocs,officeInventory}))pages[name]=await import(url)
 }finally{hook.deregister()}
 
 const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
@@ -82,7 +87,7 @@ const failed={data:null,count:null,error:{code:'timeout'}}
 const office={id:actor,approved:true,realIsAdmin:true,isOwner:false,role:'admin',account_blocked:false}
 
 const standard={
- events:ack([eventRow]),'events:exact':ack(eventRow),
+ events:ack([eventRow]),'events:exact':ack(eventRow),workplace_catalog:ack([]),workplace_catalog_items:ack([]),
  workplaces:ack([{id:workplace,name:'Fixture workplace',event_id:event}]),
  admin_financial_documents:ack([{id:invoice,kind:'purchase_invoice',status:'draft',gross_amount:25,document_number:'FIX-2040',currency:'EUR',issue_date:'2030-01-03',due_date:'2030-02-01'}]),
  admin_artist_bookings:ack([{id:booking,artist_name:'Fixture artist',status:'enquiry',event_id:event,performance_at:stamp,follow_up_at:stamp}]),
@@ -100,7 +105,7 @@ async function render(name,locale='en',params={},overrides={}){
   const filters=[]
   let signal
   const settle=()=>{
-   const key=single&&table==='events'?'events:exact':table
+   const key=single&&table==='events'?'events:exact':table==='events'&&Object.hasOwn(source,'events:labels')&&filters.some(([method])=>method==='in')?'events:labels':table
    assert.ok(Object.hasOwn(source,key),key)
    reads.push({key,filters,signal})
    const response=source[key]
@@ -246,5 +251,123 @@ test('Admin documents resolve a known older event separately and confirm every a
   const gone=await render(name,'en',{event},{events:ack([]),'events:exact':ack(null)})
   assert.match(gone.html,/The selected event is unavailable/)
   assert.doesNotMatch(gone.html,/data-document-event=/)
+ }
+})
+
+const summary=(total,groups)=>ack({total_items:String(total),groups})
+const group=(eventId,count,name='Fixture summary')=>({event_id:eventId,event_name:name,items:String(count),missing:'4',damaged:'2'})
+const stockRow=(n,eventId=event)=>({id:id(n),name:'Fixture stock '+n,event_id:eventId,missing_quantity:0,damaged_quantity:0})
+const manyEvents=Array.from({length:101},(_,index)=>({id:id(210+index),name:'Fixture option '+index}))
+test('confirmed selected older event is a real option in the large catalogue and stays selected after pagination',async()=>{
+ const options={events:ack(manyEvents),'events:exact':ack(eventRow),'events:labels':ack([eventRow])}
+ for(const name of ['inventory','officeInventory']){
+  const {html}=await render(name,'en',{event,page:'2'},options)
+  assert.ok(html.includes('<option value="'+event+'" selected="">Fixture event</option>'))
+  assert.match(html,/data-inventory-event-picker/)
+  assert.match(html,/Fixture option 100/)
+ }
+})
+
+test('verified lookahead cannot disappear just because aggregate inventory counts are stale',async()=>{
+ const materials=Array.from({length:101},(_,n)=>stockRow(520+n))
+ for(const name of ['inventory','officeInventory']){
+  const {html}=await render(name,'en',{event},{
+   inventory_items:ack(materials),
+   upt_administration_inventory_discrepancy_summary:summary(100,[group(event,100)]),
+  })
+  const base=name==='inventory'?'/admin/management/inventory':'/portals/administration/modules/inventory'
+  assert.ok(html.includes('href="'+base+'?page=2&amp;event='+event+'"'))
+  assert.match(html,/data-inventory-summary-unavailable/)
+  assert.match(html,/Fixture stock 619/)
+  assert.doesNotMatch(html,/Fixture stock 620|Fixture summary/)
+ }
+})
+
+test('Original inventory keeps localized, scoped navigation for the large picker and exact older event recovery',async()=>{
+ const texts={
+  nl:['Opnieuw proberen','Geen records gevonden.','Dit evenement is niet beschikbaar.'],
+  en:['Try again','No records found.','This event is unavailable.'],
+  fr:['Réessayer','Aucun enregistrement trouvé.','Cet événement n’est pas disponible.'],
+  de:['Erneut versuchen','Keine Einträge gefunden.','Diese Veranstaltung ist nicht verfügbar.'],
+ }
+ for(const name of ['inventory','officeInventory'])for(const [locale,[retry,empty,unknownEvent]] of Object.entries(texts)){
+  const base=name==='inventory'?'/admin/management/inventory':'/portals/administration/modules/inventory'
+  const inventoryEventOptions={events:ack(manyEvents),'events:exact':ack(eventRow),'events:labels':ack([eventRow])}
+  const scoped=await render(name,locale,{event,page:'3'},inventoryEventOptions)
+  assert.ok(scoped.html.includes('action="'+base+'"'))
+  assert.ok(scoped.html.includes('href="'+base+'?page=2&amp;event='+event+'"'))
+  assert.ok(scoped.html.includes('href="'+base+'?event='+event+'" aria-current="page"'))
+  assert.deepEqual(scoped.reads.filter(row=>row.key==='events:exact').map(row=>row.filters.find(([kind])=>kind==='eq')),[['eq','id',event]])
+  for(const scopeReceipt of [failed,{data:eventRow},ack(null),ack({...eventRow,name:'  '})]){
+   const missing=await render(name,locale,{event},{...inventoryEventOptions,'events:exact':scopeReceipt})
+   assert.equal(missing.html.includes(unknownEvent),scopeReceipt.data===null&&scopeReceipt.error===null)
+   if(scopeReceipt.data!==null||scopeReceipt.error!==null){
+    assert.ok(missing.html.includes(retry),locale)
+    assert.match(missing.html,/href=""/)
+   }
+   assert.doesNotMatch(missing.html,/Fixture material/)
+   assert.ok(!missing.reads.some(query=>query.key==='inventory_items'))
+  }
+  const confirmedEmpty=await render(name,locale,{event},{inventory_items:ack([]),upt_administration_inventory_discrepancy_summary:summary(0,[])})
+  assert.ok(confirmedEmpty.html.includes(empty))
+  assert.doesNotMatch(confirmedEmpty.html,/data-inventory-summary-unavailable|page=2/)
+  for(const observation of [failed,{data:[]},ack([{...stockRow(200),name:''}])]){
+   const missing=await render(name,locale,{event},{inventory_items:observation,upt_administration_inventory_discrepancy_summary:summary(1,[group(event,1)])})
+   assert.match(missing.html,/data-inventory-records-unavailable/)
+   assert.ok(!missing.html.includes(empty))
+   assert.match(missing.html,/Fixture summary/)
+  }
+ }
+})
+
+test('inventory groups, page totals, scoped labels and material rows survive independent read failures',async()=>{
+ for(const name of ['inventory','officeInventory']){
+  const base=name==='inventory'?'/admin/management/inventory':'/portals/administration/modules/inventory'
+  const foreignEvent=id(490)
+  const materials=Array.from({length:101},(_,index)=>stockRow(800+index,index===99?null:foreignEvent))
+  const options={inventory_items:ack(materials),
+   'events:labels':ack([{id:foreignEvent,name:'Fixture event label from current rows'}]),
+   upt_administration_inventory_discrepancy_summary:summary(101,[group(foreignEvent,100,null),group(null,1,null)]),
+  }
+  const good=await render(name,'en',{},options)
+  assert.match(good.html,/Discrepancies by event/)
+  assert.match(good.html,/Not linked to an event/)
+  assert.match(good.html,/Unknown event/)
+  assert.match(good.html,/Fixture event label from current rows/)
+  assert.match(good.html,/101 items/)
+  assert.ok(good.html.includes('href="'+base+'?page=2"'))
+  assert.doesNotMatch(good.html,/Fixture stock 900|data-inventory-summary-unavailable/)
+  const split=await render(name,'en',{},{
+   ...options,'events:labels':{data:[{id:foreignEvent,name:'Unconfirmed fixture label'}]},
+   upt_administration_inventory_discrepancy_summary:{data:options.upt_administration_inventory_discrepancy_summary.data},
+  })
+  assert.match(split.html,/Event details unavailable/)
+  assert.match(split.html,/Fixture stock 899/)
+  assert.ok(split.html.includes('href="'+base+'?page=2"'))
+  assert.doesNotMatch(split.html,/Unconfirmed fixture label|101 items/)
+  const unknown=await render(name,'en',{},{
+   ...options,'events:labels':ack([]),upt_administration_inventory_discrepancy_summary:summary(1,[group(foreignEvent,1)]),
+  })
+  assert.match(unknown.html,/Unknown event/)
+  assert.match(unknown.html,/data-inventory-summary-unavailable/)
+  const contradictory=await render(name,'en',{event},{
+   upt_administration_inventory_discrepancy_summary:summary(1,[group(foreignEvent,1,'Wrong summary')]),
+  })
+  assert.match(contradictory.html,/data-inventory-summary-unavailable/)
+  assert.doesNotMatch(contradictory.html,/Wrong summary/)
+ }
+})
+
+test('standard Administration catalog uses its own localized return path, including a catalog transport retry',async()=>{
+ for(const [locale,listError] of [['nl','Standaardinventaris kon niet worden geladen.'],['en','Standard inventory could not be loaded.'],
+  ['fr','Impossible de charger le stock de référence.'],['de','Das Standardinventar konnte nicht geladen werden.']]){
+  const normal=await render('officeInventory',locale,{scope:'standard'},{
+   workplace_catalog:ack([{id:workplace,name:'Fixture standard workplace'}]),workplace_catalog_items:ack([{id:material}]),
+  })
+  assert.match(normal.html,/href="\/portals\/administration\/sales\?tab=register&amp;scope=template"/)
+  assert.match(normal.html,/data-workplace-catalog="1">Fixture standard workplace/)
+  const partial=await render('officeInventory',locale,{scope:'standard'},{workplace_catalog_items:failed})
+  assert.ok(partial.html.includes(listError))
+  assert.doesNotMatch(partial.html,/data-workplace-catalog=/)
  }
 })

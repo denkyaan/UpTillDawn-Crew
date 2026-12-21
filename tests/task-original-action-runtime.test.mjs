@@ -416,7 +416,7 @@ test('Original task rejects an obsolete event selection yet derives the owning e
 test('Original manual Driver form stays editable unless the selected shift and exact trip are confirmed',async t=>{
  const id=key(41),guest=key(42)
  const schedule='2035-09-10T20:30',saved='2035-09-10T18:30:00Z',notice='2035-09-10T17:35:00Z'
- const shift={id,event_id:event,workplace_id:workplace,user_id:first,status:'assigned',
+ const shift={id,event_id:event,workplace_id:workplace,user_id:first,status:'confirmed',response_status:'accepted',
   workplaces:{name:'Driver'},events:{address:'Fixture venue'}}
  const proof={task_id:task,direction:'pickup',guestlist_entry_id:null,scheduled_at:saved,notify_at:notice,
   estimated_drive_minutes:40,expected_km:'35.50'}

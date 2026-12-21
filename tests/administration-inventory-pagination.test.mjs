@@ -9,7 +9,7 @@ test('inventory keeps selected older events accessible and labeled',()=>{
  assert.match(page,/const candidateEvent=slug==="inventory"&&typeof requestedEvent==="string"/)
  assert.match(page,/const olderEvent=candidateEvent&&!listedEvent\?await withRequestDeadline\(2_500,signal=>/)
  assert.match(page,/\.eq\("id",candidateEvent\)\.retry\(false\)\.abortSignal\(signal\)\.maybeSingle\(\)/)
- assert.match(page,/olderEvent\.data\.id!==candidateEvent\|\|typeof olderEvent\.data\.name!=="string"/)
+ assert.match(page,/olderEvent\.data\?\.id!==candidateEvent\|\|typeof olderEvent\.data\.name!=="string"/)
  assert.match(page,/const inventoryFilterEvents=slug==="inventory"\?await withRequestDeadline\(4_000,signal=>readCompleteRowPages/)
  assert.match(page,/const confirmedInventoryEvent=listedEvent\?\?\(!olderEventUnavailable&&olderEvent\?\.data\?\.id===candidateEvent\?olderEvent\.data:null\)/)
  assert.match(page,/inventoryScopeUnavailable&&!olderEventUnavailable&&<p role="status"/)

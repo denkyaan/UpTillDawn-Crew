@@ -22,7 +22,7 @@ import {NotificationDismissButton} from "@/components/notification-dismiss-butto
 import {NotificationWriteForm} from "@/components/notification-write-form"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {confirmInventoryEventLabels,confirmInventoryMaterialPage} from "@/lib/administration/inventory-material-page"
-import {readAdministrationInventorySummary} from "@/lib/administration/inventory-discrepancy-summary"
+import {readAdministrationInventorySummary,inventorySummaryMatchesPage} from "@/lib/administration/inventory-discrepancy-summary"
 import {listPage} from "@/lib/list-query"
 import {readCompleteRowPages} from "@/lib/complete-row-pages"
 import {DateInput} from "@/components/crew/date-input"
@@ -261,21 +261,26 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const inventoryPage=typeof requestedPage==="string"&&/^[1-9][0-9]{0,3}$/.test(requestedPage)&&Number.isSafeInteger(parsedPage)?parsedPage:1
  const inventoryPageSize=100
  const inventoryStart=(inventoryPage-1)*inventoryPageSize
- const inventoryFilterEvents=slug==="inventory"?await withRequestDeadline(4_000,signal=>readCompleteRowPages((from,to)=>
-  supabase.from("events").select("id,name",{count:"exact"}).order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal),
-  event=>typeof event?.name==="string"?event.id:null,"inventory_events_unavailable",signal)).catch(()=>null):null
+ const inventoryFilterEvents=slug==="inventory"?await withRequestDeadline(4_000,signal=>readCompleteRowPages(async(from,to)=>{
+  const page=await supabase.from("events").select("id,name",{count:"exact"}).order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal)
+  if(page.error!==null)throw Error("inventory_events_unavailable")
+  return page
+ },event=>typeof event?.name==="string"&&event.name.trim()?eventArtistId(event.id):null,"inventory_events_unavailable",signal)).catch(()=>null):null
  const candidateEvent=slug==="inventory"&&typeof requestedEvent==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEvent)?requestedEvent.toLowerCase():null
  const listedEvent=candidateEvent?inventoryFilterEvents?.find(event=>event.id===candidateEvent):null
  const olderEvent=candidateEvent&&!listedEvent?await withRequestDeadline(2_500,signal=>
   supabase.from("events").select("id,name").eq("id",candidateEvent).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null):null
  const olderEventUnavailable=Boolean(candidateEvent&&!listedEvent&&(
-  !olderEvent||olderEvent.error||olderEvent.data!==null&&(olderEvent.data.id!==candidateEvent||typeof olderEvent.data.name!=="string")
+  !olderEvent||olderEvent.error!==null||olderEvent.data!==null&&
+  (olderEvent.data?.id!==candidateEvent||typeof olderEvent.data.name!=="string"||!olderEvent.data.name.trim())
  ))
  const confirmedInventoryEvent=listedEvent??(!olderEventUnavailable&&olderEvent?.data?.id===candidateEvent?olderEvent.data:null)
  const selectedEvent=confirmedInventoryEvent?.id??null
  const inventoryPath=adminTool?"/admin/management/inventory":"/portals/administration/modules/inventory"
  const inventoryScopeUnavailable=slug==="inventory"&&Boolean(requestedEvent)&&!selectedEvent
  const useInventoryPicker=(inventoryFilterEvents?.length??0)>100
+ const inventoryPickerEvents=inventoryFilterEvents&&confirmedInventoryEvent&&!listedEvent
+  ?[...inventoryFilterEvents,confirmedInventoryEvent]:inventoryFilterEvents
  const inventoryShortcuts=inventoryFilterEvents?.slice(0,useInventoryPicker?20:100)??[]
  const inventoryEventChoices=[...inventoryShortcuts,...(confirmedInventoryEvent&&!inventoryShortcuts.some(event=>event.id===confirmedInventoryEvent.id)?[confirmedInventoryEvent]:[])]
  // The discrepancy totals are supplemental; start the bounded request
@@ -443,7 +448,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
     ? await withRequestDeadline(6_000,signal=>(selectedEvent?supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id").eq("event_id",selectedEvent):supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id"))
      .order("id").range(inventoryStart,inventoryStart+inventoryPageSize).retry(false).abortSignal(signal)).catch(()=>({data:null,error:true}))
     : null
- const confirmedInventoryRows=liveRecords&&!liveRecords.error
+ const confirmedInventoryRows=liveRecords?.error===null
   ?confirmInventoryMaterialPage(liveRecords.data,selectedEvent,inventoryPageSize+1):null
  const visibleInventoryRows=confirmedInventoryRows?.slice(0,inventoryPageSize)??[]
  const inventoryEventIds=[...new Set(visibleInventoryRows.flatMap(record=>record.event_id?[record.event_id]:[]))]
@@ -451,10 +456,16 @@ export default async function AdministrationModulePage({params,searchParams,admi
   ? await withRequestDeadline(2_500,signal=>supabase.from("events").select("id,name").in("id",inventoryEventIds).retry(false).abortSignal(signal))
    .catch(()=>({data:null,error:true}))
   : null
- const inventoryLabels=inventoryEvents&&!inventoryEvents.error?confirmInventoryEventLabels(inventoryEvents.data,inventoryEventIds):null
+ const inventoryLabels=inventoryEvents?.error===null?confirmInventoryEventLabels(inventoryEvents.data,inventoryEventIds):null
  const inventoryEventNames=new Map([...inventoryEventChoices,...(inventoryLabels??[])].map(event=>[event.id,event.name]))
  const inventorySummaryResponse=await inventorySummaryRequest
- const inventorySummary=inventorySummaryResponse?.error?null:readAdministrationInventorySummary(inventorySummaryResponse?.data)
+ const observedInventorySummary=inventorySummaryResponse?.error===null?readAdministrationInventorySummary(inventorySummaryResponse.data):null
+ // Independent reads can momentarily disagree. A stale total must never
+ // override a verified page boundary or claim another event's totals.
+ const inventorySummary=observedInventorySummary&&
+  (!selectedEvent||observedInventorySummary.groups.every(group=>group.eventId===selectedEvent))&&
+  inventorySummaryMatchesPage(observedInventorySummary.totalItems,inventoryStart,confirmedInventoryRows?.length??null,inventoryPageSize)
+  ?observedInventorySummary:null
  const locale=await requestUiLocale()
  const inventoryPickerCopy={
   nl:['Kies uit alle evenementen','Filter toepassen'],fr:['Choisir parmi tous les événements','Appliquer le filtre'],
@@ -690,11 +701,11 @@ export default async function AdministrationModulePage({params,searchParams,admi
   {slug==="inventory"&&<section className="rounded-2xl border bg-card p-5" data-no-translate>
    <h2 className="text-lg font-semibold">{({nl:"Filter op evenement",fr:"Filtrer par événement",en:"Filter by event",de:"Nach Veranstaltung filtern"} as const)[locale]}</h2>
    {(inventoryFilterEvents===null||olderEventUnavailable)&&<EventChoiceReadFailure locale={locale}/>}
-   {useInventoryPicker&&inventoryFilterEvents&&<form method="get" action={inventoryPath} data-inventory-event-picker className="mt-3 flex flex-wrap items-end gap-3">
+   {useInventoryPicker&&inventoryPickerEvents&&<form method="get" action={inventoryPath} data-inventory-event-picker className="mt-3 flex flex-wrap items-end gap-3">
     <label className="grid flex-1 gap-1 text-sm">{inventoryPickerCopy[0]}
      <select name="event" defaultValue={selectedEvent??""} required className="rounded-lg border bg-background p-2">
       <option value="" disabled>{inventoryPickerCopy[0]}</option>
-      {inventoryFilterEvents.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+      {inventoryPickerEvents.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
      </select>
     </label>
     <button className="rounded-lg border px-3 py-2 text-sm font-semibold">{inventoryPickerCopy[1]}</button>
@@ -724,7 +735,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
    <span>{({nl:"Pagina",fr:"Page",en:"Page",de:"Seite"} as const)[locale]} {inventoryPage}{inventorySummary?` · ${inventorySummary.totalItems} ${({nl:"materialen",fr:"articles",en:"items",de:"Artikel"} as const)[locale]}`:""}</span>
    <div className="flex gap-2">
     {inventoryPage>1&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${inventoryPage-1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Vorige",fr:"Précédente",en:"Previous",de:"Zurück"} as const)[locale]}</Link>}
-    {(inventorySummary?BigInt(inventoryPage*inventoryPageSize)<BigInt(inventorySummary.totalItems):confirmedInventoryRows.length>inventoryPageSize)&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Volgende",fr:"Suivante",en:"Next",de:"Weiter"} as const)[locale]}</Link>}
+    {confirmedInventoryRows.length>inventoryPageSize&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Volgende",fr:"Suivante",en:"Next",de:"Weiter"} as const)[locale]}</Link>}
    </div>
   </nav>}
  </main>

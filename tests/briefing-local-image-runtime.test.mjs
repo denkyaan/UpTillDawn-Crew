@@ -585,3 +585,60 @@ test('incomplete declared presentation order does not silently substitute a diff
   type:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
  }),'nl'),/Presentation slide is unavailable/)
 })
+
+test('declared PowerPoint slide parts can have descriptive export filenames',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const archive=new Zip()
+ const main='http://schemas.openxmlformats.org/presentationml/2006/main'
+ const links='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+ const draw='http://schemas.openxmlformats.org/drawingml/2006/main'
+ archive.file('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'+
+  '<Override PartName="/ppt/slides/crew-opening.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>'+
+  '<Override PartName="/ppt/slides/radio_channel.2.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>')
+ archive.file('ppt/presentation.xml','<p:presentation xmlns:p="'+main+'" xmlns:r="'+links+'"><!-- opening order -->'+
+  '<p:sldIdLst><p:sldId id="256" r:id="crew-opening"></p:sldId><p:sldId id="257" r:id="radios"/></p:sldIdLst></p:presentation>')
+ archive.file('ppt/_rels/presentation.xml.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+  '<Relationship Id="radios" Type="'+links+'/slide" Target="/ppt/slides/radio_channel.2.xml"/>'+
+  '<Relationship Id="theme" Type="'+links+'/theme" Target="theme/theme1.xml"/>'+
+  '<Relationship Id="crew-opening" Type="'+links+'/slide" TargetMode="Internal" Target="slides/crew-opening.xml"/></Relationships>')
+ for(const [name,value] of [['radio_channel.2','Channel 2'],['crew-opening','Open crew gate'],['undeclared-copy','Do not import']]){
+  archive.file('ppt/slides/'+name+'.xml','<p:sld xmlns:p="'+main+'" xmlns:d="'+draw+'">'+
+   '<p:cSld><p:spTree><p:sp><p:txBody><d:p><d:r><d:t>'+value+'</d:t></d:r></d:p>'+
+   '</p:txBody></p:sp></p:spTree></p:cSld></p:sld>')
+ }
+ const bytes=await archive.generateAsync({type:'uint8array',compression:'DEFLATE'})
+ assert.deepEqual(await importBriefingLocally(new File([bytes],'crew-export.pptx',{
+  type:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+ }),'nl'),{title:'Open crew gate',instructions:'Open crew gate\nChannel 2',images:[]})
+})
+
+test('incomplete or empty PowerPoint metadata never promotes a leftover slide to the briefing',async(t)=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const main='http://schemas.openxmlformats.org/presentationml/2006/main'
+ const links='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+ const base='<presentation xmlns="'+main+'" xmlns:r="'+links+'">'
+ const relationship='<Relationship Id="opening" Type="'+links+'/slide" Target="slides/slide2.xml"/>'
+ for(const [name,slides,list,error] of [
+  ['no relationship file','<sldIdLst><sldId id="256" r:id="opening"/></sldIdLst>',null,/Incomplete presentation metadata/],
+  ['no presentation file',null,relationship,/Incomplete presentation metadata/],
+  ['empty deck','<sldIdLst/>',relationship,/No slides declared in presentation/],
+  ['lost slide reference','<sldIdLst><sldId id="256"/></sldIdLst>',relationship,/Invalid presentation slide reference/],
+  ['only unrelated relationships','<sldIdLst><sldId id="256" r:id="opening"/></sldIdLst>',
+   '<Relationship Id="theme" Type="'+links+'/theme" Target="theme/theme1.xml"/>',/Presentation slide is unavailable/],
+  ['unexpectedly wrong relationship type','<sldIdLst><sldId id="256" r:id="opening"/></sldIdLst>',
+   relationship.replace('/slide"', '/slideLayout"'),/Invalid presentation slide relationship/],
+  ['duplicate slide choice','<sldIdLst><sldId id="256" r:id="opening"/><sldId id="257" r:id="opening"/></sldIdLst>',
+   relationship,/Presentation slide is unavailable/],
+ ]){
+  await t.test(name,async()=>{
+   const archive=new Zip()
+   if(slides!==null)archive.file('ppt/presentation.xml',base+slides+'</presentation>')
+   if(list!==null)archive.file('ppt/_rels/presentation.xml.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+list+'</Relationships>')
+   archive.file('ppt/slides/slide2.xml','<a:p><a:t>Unconfirmed opening</a:t></a:p>')
+   const bytes=await archive.generateAsync({type:'uint8array',compression:'STORE'})
+   await assert.rejects(importBriefingLocally(new File([bytes],'needs-resave.pptx',{
+    type:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+   }),'nl'),error)
+  })
+ }
+})

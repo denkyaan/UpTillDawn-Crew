@@ -20,7 +20,7 @@ const {createDriverTransportTask}=await import('../lib/actions/uptilldawn.ts').f
 
 const id=i=>'10000000-0000-4000-8000-'+String(i).padStart(12,'0')
 const [driver,shift,event,desk,task]=[1,2,3,4,5].map(id)
-const shiftRow={id:shift,event_id:event,workplace_id:desk,user_id:driver,status:'confirmed',workplaces:{name:'Driver'},events:{address:'Event fixture'}}
+const shiftRow={id:shift,event_id:event,workplace_id:desk,user_id:driver,status:'confirmed',response_status:'accepted',workplaces:{name:'Driver'},events:{address:'Event fixture'}}
 const saved={task_id:task,direction:'pickup',guestlist_entry_id:null,scheduled_at:'2034-01-02T18:45:00.000Z',
  notify_at:'2034-01-02T18:05:00.000Z',estimated_drive_minutes:25,expected_km:10.4}
 const form=()=>new FormData()
@@ -245,4 +245,17 @@ test('original driver assignment acknowledges an explicit refusal without writin
  await assert.rejects(createDriverTransportTask(input()),/rit is geweigerd/)
  assert.deepEqual(f.calls.map(([key])=>key),['shifts','upt_create_assigned_task'])
  assert.deepEqual(f.effects,[])
+})
+
+test('Original Driver booking does not create a task for a declined shift or unconfirmed response',async t=>{
+ for(const [response,error] of [
+  ['declined',/Driver-shift is niet beschikbaar/],
+  [undefined,/Driver-shift tijdelijk niet beschikbaar/],
+  ['awaiting',/Driver-shift tijdelijk niet beschikbaar/],
+ ]){
+  const f=await fixture(t,{shiftData:{...shiftRow,response_status:response}})
+  await assert.rejects(createDriverTransportTask(input()),error)
+  assert.deepEqual(f.calls,[['shifts','id',shift]])
+  assert.deepEqual(f.effects,[])
+ }
 })
