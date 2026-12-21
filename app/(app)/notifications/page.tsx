@@ -74,12 +74,12 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
     boundedInboxRead(signal=>s.rpc('upt_notification_badge_count').retry(false).abortSignal(signal)),
   ])
 
-  const inboxPage=readError?null:confirmedNotificationInboxPage(data,pageSize)
+  const inboxPage=readError===null?confirmedNotificationInboxPage(data,pageSize,selectedView):null
   const error=inboxPage===null
   const hasNext=inboxPage?.hasNext===true
   const visibleRows=inboxPage?.rows??null
   // Preserve the device badge until a successful signed count is confirmed.
-  const unreadCount=badgeError?null:confirmedPushUnreadCount(badgeCount)
+  const unreadCount=badgeError===null?confirmedPushUnreadCount(badgeCount):null
   // An empty Unread page does not mean the inbox is empty. Keep the
   // remove-all action reachable immediately after the user marks everything
   // read, and when they open an out-of-range page. RLS hides dismissed rows.
@@ -89,7 +89,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
     ? await boundedInboxRead(signal=>s.from('crew_notifications').select('read_at').eq('user_id',user.id)
       .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).retry(false).abortSignal(signal).limit(1).maybeSingle())
     : null
-  const inboxSample=inboxSampleResult&&!inboxSampleResult.error?confirmedNotificationInboxSample(inboxSampleResult.data):null
+  const inboxSample=inboxSampleResult?.error===null?confirmedNotificationInboxSample(inboxSampleResult.data):null
   const inboxStatusError=unreadCount===null||(inboxSampleResult!==null&&inboxSample===null)
   const inboxHasRows=hasVisibleRows||inboxSample?.hasRow===true
   const canMarkAllRead=(unreadCount??0)>0||visibleUnread||(inboxSample?.hasRow===true&&inboxSample.readAt===null)

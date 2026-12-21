@@ -22,6 +22,12 @@ const recoveryCopy={
  fr:{unknown:'Résultat de l’import non confirmé. Vérifiez le brouillon ou réessayez avec exactement le même fichier.',retry:'Réessayer avec le même fichier',abandon:'Choisir un autre import',confirm:'Cet import reste non confirmé. Vérifiez le brouillon avant d’importer un autre fichier.'},
  de:{unknown:'Importergebnis nicht bestätigt. Prüfe den Entwurf oder versuche es mit genau derselben Datei erneut.',retry:'Mit derselben Datei erneut versuchen',abandon:'Anderen Import wählen',confirm:'Dieser Import bleibt unbestätigt. Prüfe den Entwurf vor dem Import einer anderen Datei.'},
 } as const
+const missingDraftCopy={
+ nl:'Het gekozen concept is niet meer beschikbaar. Kies opnieuw. Je CSV-bestand blijft behouden.',
+ en:'The selected draft is no longer available. Choose again. Your CSV file is kept.',
+ fr:'Le brouillon sélectionné n’est plus disponible. Choisissez à nouveau. Votre fichier CSV est conservé.',
+ de:'Der ausgewählte Entwurf ist nicht mehr verfügbar. Wähle erneut. Deine CSV-Datei bleibt erhalten.',
+} as const
 const definitiveRejection=new Set(['forbidden','access_denied','invalid_or_too_large_upload','invalid_import_request','invalid_file_encoding','invalid_invoice_lines'])
 
 const template=invoiceCsvHeader+"\n\"Merchandising T-shirts\",10,12.50,21\n\"Venue supplies\",2,45.00,21\n"
@@ -30,13 +36,17 @@ export default function InvoiceLineCsvImport({locale,drafts}:{locale:SupportedUi
  const inputRef=useRef<HTMLInputElement|null>(null),revision=useRef(0),working=useRef(false)
  const read=useRef<AbortController|null>(null)
  useEffect(()=>()=>read.current?.abort(),[])
- const [documentId,setDocumentId]=useState("")
+ const [{id:documentId,label:documentLabel},setDraft]=useState({id:"",label:""})
  const [file,setFile]=useState<File|null>(null)
  const [csv,setCsv]=useState<string|null>(null)
  const [reading,setReading]=useState(false),[busy,setBusy]=useState(false)
  const [requestId,setRequestId]=useState("")
  const [message,setMessage]=useState("")
  const [unconfirmed,setUnconfirmed]=useState(false)
+ const listedDraft=drafts.find(draft=>draft.id===documentId)
+ const missingDraft=Boolean(documentId&&!listedDraft&&!unconfirmed)
+ const pendingDraft=unconfirmed&&!listedDraft&&documentId?{id:documentId,label:documentLabel}:null
+
  const preview=csv===null?null:validateInvoiceLinesCsv(csv)
  const money=(cents:number)=>new Intl.NumberFormat(locale==='en'?'en-BE':locale==='de'?'de-BE':locale==='fr'?'fr-BE':'nl-BE',{style:'currency',currency:'EUR'}).format(cents/100)
  async function selectedFile(event:ChangeEvent<HTMLInputElement>){
@@ -61,7 +71,7 @@ export default function InvoiceLineCsvImport({locale,drafts}:{locale:SupportedUi
   if(inputRef.current)inputRef.current.value=""
  }
  async function submit(retry=false){
-  if(!documentId||!file||!requestId||!preview?.rows.length||preview.errors.length||working.current||unconfirmed!==retry)return
+  if(!documentId||(!retry&&!listedDraft)||!file||!requestId||!preview?.rows.length||preview.errors.length||working.current||unconfirmed!==retry)return
   if(!window.confirm(t.confirm))return
   working.current=true
   setBusy(true);setMessage("")
@@ -87,13 +97,19 @@ export default function InvoiceLineCsvImport({locale,drafts}:{locale:SupportedUi
  return <section className="space-y-3 rounded-2xl border bg-card p-5" aria-label={t.title}>
   <h2 className="text-lg font-bold">{t.title}</h2>
   <p className="text-sm text-muted-foreground">{t.intro}</p>
-  {!drafts.length?<p role="status" className="text-sm">{t.empty}</p>:<>
+  {!drafts.length&&!file&&!unconfirmed?<p role="status" className="text-sm">{t.empty}</p>:<>
    <label className="grid gap-1 text-sm">{t.document}
-    <select value={documentId} disabled={busy||unconfirmed} onChange={e=>{setDocumentId(e.target.value);setRequestId(csv?crypto.randomUUID():"");setMessage("")}} className="rounded-lg border bg-background p-2">
+    <select value={listedDraft||unconfirmed?documentId:""} disabled={busy||unconfirmed} onChange={event=>{
+     const chosen=drafts.find(draft=>draft.id===event.currentTarget.value)
+     setDraft(chosen??{id:"",label:""});setRequestId(csv?crypto.randomUUID():"");setMessage("")
+    }} className="rounded-lg border bg-background p-2">
      <option value="">{t.choose}</option>
      {drafts.map(d=><option key={d.id} value={d.id}>{d.label}</option>)}
+     {pendingDraft&&<option value={pendingDraft.id}>{pendingDraft.label}</option>}
     </select>
    </label>
+   {missingDraft&&<p role="status" data-no-translate className="text-sm">{missingDraftCopy[locale]}</p>}
+   {!drafts.length&&!unconfirmed&&!missingDraft&&<p role="status" className="text-sm">{t.empty}</p>}
    <label className="grid gap-1 text-sm">{t.file}
     <input ref={inputRef} type="file" accept=".csv,text/csv" disabled={busy||unconfirmed} onChange={selectedFile} className="max-w-full rounded-lg border p-2"/>
    </label>
@@ -106,7 +122,7 @@ export default function InvoiceLineCsvImport({locale,drafts}:{locale:SupportedUi
       <tbody>{preview.rows.slice(0,5).map((row,i)=><tr key={i} className="border-t"><td className="p-2">{row.description}</td><td className="p-2">{row.quantity}</td><td className="p-2">{row.unitPrice}</td><td className="p-2">{row.vatRate}</td></tr>)}</tbody></table></div>
     </>}
    </div>}
-   <button type="button" disabled={!documentId||!file||!preview?.rows.length||Boolean(preview.errors.length)||busy||reading||unconfirmed} onClick={()=>void submit()} className="rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy?t.busy:t.submit}</button>
+   <button type="button" disabled={!listedDraft||!file||!preview?.rows.length||Boolean(preview.errors.length)||busy||reading||unconfirmed} onClick={()=>void submit()} className="rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy?t.busy:t.submit}</button>
   </>}
   {unconfirmed&&<div data-no-translate className="space-y-2 rounded-lg border p-3 text-sm">
    <p role="alert">{safe.unknown}</p>

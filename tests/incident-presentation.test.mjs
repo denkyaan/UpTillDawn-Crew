@@ -19,3 +19,13 @@ test('incident times use Brussels time through both winter and summer',()=>{
   assert.equal(format('not-a-time'),'—')
  }
 })
+
+test('incident timetable never displays an invented time from impossible or ambiguous persisted dates',()=>{
+ for(const locale of ['nl','fr','en','de']){
+  const format=incidentTimeFormatter(locale)
+  assert.equal(format('2024-02-29T18:35:12.000004Z'),format('2024-02-29T19:35:12.000004+01:00'))
+  for(const time of ['2025-02-29T18:35:00Z','2026-02-30T12:45:00Z','2026-03-29T24:00:00+02:00','2026-01-02T18:35:00','0000-01-02T18:35:00Z']){
+   assert.equal(format(time),'—',locale+' '+time)
+  }
+ }
+})

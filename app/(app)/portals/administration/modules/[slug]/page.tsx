@@ -1,3 +1,4 @@
+import {confirmedRelationshipPage} from "@/lib/administration/relationship-register-observation"
 import {confirmedBankPayments,confirmedBankReminders} from "@/lib/administration/bank-payment-observation"
 import {confirmedReportTimesheetCount,reportTimesheetSampleSize} from "@/lib/administration/report-timesheet-sample"
 import {VerifiedXlsxDownload} from '@/components/administration/verified-xlsx-download'
@@ -308,8 +309,8 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const financialRows=await financialRequest
  const relationshipPage=listPage(requestedPage,relationshipMaxPage)
  const relationshipOffset=(relationshipPage-1)*relationshipPageSize
- const counterpartyRows=slug==="sponsors"?await supabase.from("admin_counterparties").select("id,name,kind")
-  .order("name").order("id").range(relationshipOffset,relationshipOffset+relationshipPageSize):null
+ const counterpartyRows=slug==="sponsors"?await withRequestDeadline(3500,signal=>supabase.from("admin_counterparties").select("id,name,kind")
+  .order("name").order("id").range(relationshipOffset,relationshipOffset+relationshipPageSize).retry(false).abortSignal(signal)).catch(()=>null):null
  const movementRequest=slug==="logistics"?withRequestDeadline(3500,signal=>supabase.from("inventory_movements").select("id").limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
  const permitEventRequest=slug==="permits"?withRequestDeadline(3500,signal=>supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
  const taskRequest=slug==="tasks"?withRequestDeadline(3500,signal=>supabase.from("tasks").select("id,title,status").order("id",{ascending:false}).limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
@@ -564,7 +565,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
    {confirmedMovementRows===null?summaryReadAlert(({nl:"Bewegingen konden niet worden geladen.",fr:"Impossible de charger les mouvements.",en:"Unable to load movements.",de:"Bewegungen konnten nicht geladen werden."} as const)[locale]):confirmedMovementRows?.length?<p className="mt-3 text-sm">{confirmedMovementRows.length} {({nl:"recente bewegingen beschikbaar",fr:"mouvements récents disponibles",en:"recent movements available",de:"aktuelle Bewegungen verfügbar"} as const)[locale]}</p>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen inventarisbewegingen gevonden.",fr:"Aucun mouvement de stock.",en:"No inventory movements found.",de:"Keine Lagerbewegungen gefunden."} as const)[locale]}</p>}
    <Link prefetch={false} href={adminTool?"/admin/management/inventory":"/portals/administration/modules/inventory"} className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Inventaris openen",fr:"Ouvrir le stock",en:"Open inventory",de:"Inventar öffnen"} as const)[locale]}</Link>
   </section>}
-  {slug==="sponsors"&&<RelationshipRegister locale={locale} rows={counterpartyRows?.error?null:counterpartyRows?.data??[]} page={relationshipPage} adminTool={adminTool}/>}
+  {slug==="sponsors"&&<RelationshipRegister locale={locale} rows={confirmedRelationshipPage(counterpartyRows,relationshipPageSize+1)} page={relationshipPage} adminTool={adminTool}/>}
   {slug==="documents"&&<section className="space-y-4 rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Eventdocumenten en bijlagen",fr:"Documents d’événement et pièces jointes",en:"Event documents and attachments",de:"Veranstaltungsdokumente und Anhänge"} as const)[locale]}</h2>
    <p className="text-sm text-muted-foreground">{({nl:"Gebruik de bestaande beveiligde documentbibliotheek. Een bijlage wordt pas toegankelijk na de veiligheidscontrole en volgens de rol- en eventrechten.",fr:"Utilisez la bibliothèque sécurisée existante. Une pièce jointe n’est disponible qu’après contrôle de sécurité et selon les droits du rôle et de l’événement.",en:"Use the existing protected document library. Attachments are released only after security checks and within event/role permissions.",de:"Die bestehende geschützte Dokumentbibliothek verwenden. Anhänge werden erst nach der Sicherheitsprüfung und gemäß Rollen- und Veranstaltungsrechten freigegeben."} as const)[locale]}</p>

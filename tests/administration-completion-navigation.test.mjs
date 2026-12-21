@@ -66,7 +66,7 @@ test('actual administration notification route forwards pagination to inbox',()=
  assert.ok(wrapper.includes("scope:'administration'"))
  assert.ok(wrapper.includes('searchParams={Promise.resolve({page'))
  assert.ok(inbox.includes('.range(offset,offset+pageSize)'))
- assert.ok(inbox.includes("confirmedNotificationInboxPage(data,pageSize)"))
+ assert.ok(inbox.includes("confirmedNotificationInboxPage(data,pageSize,selectedView)"))
  assert.ok(inbox.includes("const visibleRows=inboxPage?.rows??null"))
  assert.ok(inbox.includes("{(page>1||hasNext)&&"))
  assert.ok(inbox.includes('href={pageHref(page+1)}'))

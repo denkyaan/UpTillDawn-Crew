@@ -163,6 +163,29 @@ test('confirmed inbox renders exact individual controls and pagination while sta
  }
 })
 
+test('inbox refuses to present a stale Unread row or an unacknowledged count as confirmed',async t=>{
+ const read=notice(1,{read_at:instant})
+ let f=inbox(t,{page:[read]})
+ let html=renderToStaticMarkup(await Page({searchParams:Promise.resolve({view:'unread',scope:'administration',page:'2'})}))
+ assert.match(html,/role="alert"/)
+ assert.match(html,/href=""/)
+ assert.doesNotMatch(html,/Notification fixture 1|<article|data-dismiss=/)
+ assert.match(html,/\/portals\/administration\/modules\/notifications\?page=1&amp;view=unread/)
+ assert.deepEqual(f.reads,['page','badge'])
+
+ f=inbox(t,{page:[notice(2)],pageError:false,badgeError:0})
+ html=renderToStaticMarkup(await Page())
+ assert.match(html,/role="alert"/)
+ assert.doesNotMatch(html,/Notification fixture 2|No unread notifications|data-badge=/)
+ assert.deepEqual(f.reads,['page','badge'])
+
+ f=inbox(t,{page:[],sample:{read_at:instant},sampleError:false})
+ html=renderToStaticMarkup(await Page())
+ assert.match(html,/Could not check the status of your entire inbox/)
+ assert.doesNotMatch(html,/data-dismiss="all"/)
+ assert.deepEqual(f.reads,['page','badge','sample'])
+})
+
 test('inbox distinguishes a failed page, failed badge, and an empty current page with prior notifications',async t=>{
  const confirmed=notice(1,{read_at:instant,link:'/notifications'})
  const shown=async(params={})=>renderToStaticMarkup(await Page({searchParams:Promise.resolve(params)}))

@@ -1,3 +1,4 @@
+import {confirmedRelationshipPage} from '../lib/administration/relationship-register-observation.ts'
 import {confirmInvoiceRegisterPage} from '../lib/administration/invoice-register-observation.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -22,9 +23,9 @@ const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.
 const roles={right:{id:'right-id',approved:true,realIsAdmin:false,isOwner:false},blocked:{id:'right-id',approved:true,account_blocked:true,realIsAdmin:false,isOwner:false},head:{id:'head-id',approved:true,role:'admin',realIsAdmin:true,isOwner:false}}
 const titles={nl:'Loonexport',fr:'Export paie',en:'Payroll export',de:'Lohnexport'}
 const headings={nl:'Payroll-export van goedgekeurde uren',fr:'Export des heures approuvées pour la paie',en:'Approved hours for payroll export',de:'Genehmigte Stunden für Lohnexport'}
-const otherTools=['reports','automations','marketing']
+const otherTools=['reports','automations','marketing','sponsors']
 
-function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:eventId(0),name:'QA event'}],adminTool=false,slug='staff',page,automation={}}={}){
+function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:eventId(0),name:'QA event'}],adminTool=false,slug='staff',page,automation={},relationships}={}){
  const calls=[]
  const redirect=path=>{throw Error('REDIRECT:'+path)}
  const query={select(fields){calls.push('select:'+fields);return query},order(col,options){calls.push('order:'+col+':'+options.ascending);return query},limit(n){calls.push('limit:'+n);return Promise.resolve({data:events})},range(from,to){calls.push('range:'+from+'-'+to);return {retry(enabled){assert.equal(enabled,false);calls.push('retry:false');return {abortSignal(signal){assert.ok(signal instanceof AbortSignal);calls.push('abort-signal:events');return Promise.resolve({data:events.slice(from,to+1)})}}}}}}
@@ -43,6 +44,20 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:eventId(
   '@/lib/server-locale':{requestUiLocale:async()=>locale},
   '@/lib/supabase/crew-server':{createClient:async()=>({from(table){
    calls.push('table:'+table)
+   if(slug==='sponsors'){
+    assert.equal(table,'admin_counterparties')
+    let requestSignal
+    const result={
+     select(fields){calls.push('select:'+fields);return this},
+     order(field){calls.push('order:'+field);return this},
+     range(from,to){calls.push('range:'+from+'-'+to);return this},
+     retry(value){calls.push('retry:'+value);return this},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);requestSignal=signal;calls.push('abort-signal:'+table);return this},
+     then(resolve,reject){return Promise.resolve().then(()=>relationships(requestSignal)).then(resolve,reject)},
+    }
+    return result
+   }
+
    assert.ok(slug==='staff'?table==='events':['reports','automations','marketing'].includes(slug)&&['events','admin_automation_runs','tasks','timesheets'].includes(table))
    return table==='events'?query:{
     select(fields){calls.push('select:'+fields);return this},
@@ -60,6 +75,7 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:eventId(
   '@/lib/administration/inventory-material-page':{confirmInventoryEventLabels:()=>null,confirmInventoryMaterialPage:()=>null},
   '@/lib/administration/payroll-event-page':{confirmedPayrollEventPage},
   '@/lib/administration/artist-register-observation':{confirmedArtistRegister},
+  '@/lib/administration/relationship-register-observation':{confirmedRelationshipPage},
   '@/lib/administration/report-timesheet-sample':{confirmedReportTimesheetCount,reportTimesheetSampleSize},
   '@/lib/list-query':{listPage},
   '@/lib/request-deadline':{withRequestDeadline},
@@ -169,4 +185,51 @@ test('Admin and Administration keep confirmed automation tasks visible when hist
   assert.match(empty,/Nog geen uitvoeringen geregistreerd/)
   assert.doesNotMatch(empty,/role="alert"/)
  }
+})
+
+const relationshipRetry={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
+const relationshipEmpty={nl:'Geen relaties op deze pagina.',fr:'Aucun contact sur cette page.',en:'No relationships on this page.',de:'Keine Kontakte auf dieser Seite.'}
+
+test('the Original relationship register retains page and portal on incomplete or failed reads, and can render a fresh confirmed result',async()=>{
+ const record={id:eventId(1),name:'Fixture relationship',kind:'supplier'}
+ for(const locale of Object.keys(relationshipRetry))for(const adminTool of [false,true]){
+  const route=adminTool?'/admin/management/sponsors':'/portals/administration/modules/sponsors'
+  let receipt={data:null,error:null}
+  const page=fixture({user:roles.head,adminTool,locale,slug:'sponsors',page:'2',relationships:()=>receipt})
+  const retryMarkup='href="'+route+'?page=2"'
+  const unavailable=await page.render()
+  assert.ok(unavailable.includes(retryMarkup),'unacknowledged results must offer the same-page retry')
+  assert.ok(unavailable.includes('>'+relationshipRetry[locale]+'</a>'))
+  assert.ok(!unavailable.includes(relationshipEmpty[locale]))
+  assert.deepEqual(page.calls,['table:admin_counterparties','select:id,name,kind','order:name','order:id','range:100-200','retry:false','abort-signal:admin_counterparties'])
+  for(const invalid of [{data:[record],error:{message:'unavailable'}},{data:[record,record],error:null},{data:[null],error:null},{data:[{...record,id:' '}],error:null},{data:[{...record,name:''}],error:null},{data:[{...record,kind:null}],error:null},{data:[record]},{data:Array.from({length:102},(_,i)=>({...record,id:eventId(i)})),error:null}]){
+   receipt=invalid
+   const failed=await page.render()
+   assert.ok(failed.includes(retryMarkup))
+   assert.ok(!failed.includes(record.name))
+  }
+  receipt={data:[record],error:null}
+  const recovered=await page.render()
+  assert.ok(recovered.includes(record.name))
+  assert.ok(!recovered.includes(retryMarkup))
+  assert.ok(recovered.includes('href="'+route+'"'),'previous page is still in the same portal')
+  receipt={data:[],error:null}
+  const empty=await page.render()
+  assert.ok(empty.includes(relationshipEmpty[locale]))
+  assert.ok(!empty.includes(retryMarkup))
+  const disconnected=fixture({user:roles.head,adminTool,locale,slug:'sponsors',page:'2',relationships:()=>{throw Error('test disconnected')}})
+  assert.ok((await disconnected.render()).includes(retryMarkup))
+ }
+})
+
+test('a stalled Original relationship read is aborted without losing the selected Admin page',{timeout:10_000},async()=>{
+ let requestSignal
+ const page=fixture({user:roles.head,adminTool:true,locale:'en',slug:'sponsors',page:'2',relationships:signal=>{
+  requestSignal=signal
+  return new Promise(()=>{})
+ }})
+ const html=await page.render()
+ assert.equal(requestSignal.aborted,true)
+ assert.match(html,/href="\/admin\/management\/sponsors\?page=2"[^>]+>Try again<\/a>/)
+ assert.doesNotMatch(html,/No relationships on this page/)
 })

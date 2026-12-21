@@ -19,3 +19,20 @@ test('absolute inbox availability distinguishes explicit empty and invalid data'
  assert.deepEqual(sample({read_at:timestamp}),{hasRow:true,readAt:timestamp})
  for(const bad of [{},undefined,[],{read_at:0},{read_at:'unknown'},false])assert.equal(sample(bad),null)
 })
+
+test('Unread refuses a read notification even in the lookahead, and a real read row remains available in All',()=>{
+ assert.deepEqual(page([row],1,'unread'),{rows:[row],hasNext:false})
+ assert.equal(page([second],1,'unread'),null)
+ assert.equal(page([row,second],1,'unread'),null)
+ assert.deepEqual(page([second],1,'all'),{rows:[second],hasNext:false})
+})
+
+test('invalid inbox dates do not roll into a valid day or supply false full-inbox evidence',()=>{
+ for(const date of ['2026-02-31T10:00:00Z','2026-03-08T10:00:00','2026-03-08T10:00:00+34:12']){
+  assert.equal(page([{...row,created_at:date}],1,'unread'),null)
+  assert.equal(page([{...second,read_at:date}],1,'all'),null)
+  assert.equal(sample({read_at:date}),null)
+ }
+ const instant='2028-02-29T10:00:00.123456+01:00'
+ assert.deepEqual(sample({read_at:instant}),{hasRow:true,readAt:instant})
+})

@@ -8,6 +8,8 @@ import {megaOperationsResponse} from '../src/api/native-mega-operations-actions.
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const verifyPayload=process.env.UPT_INBOX_INVALID_PAYLOADS_ONLY==='1'
+const verifyScopeRows=process.env.UPT_INBOX_SCOPE_ROWS_ONLY==='1'
+const scopeRowsBefore=verifyScopeRows&&process.env.UPT_INBOX_SCOPE_ROWS_BEFORE==='1'
 const verifyAdministration=process.env.UPT_INBOX_ADMINISTRATION==='1'
 const verifySingleRead=process.env.UPT_INBOX_SINGLE_READ==='1'
 const verifyBulkIncomplete=process.env.UPT_INBOX_BULK_INCOMPLETE==='1'
@@ -63,7 +65,7 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[retryLabel,emptyLabel,removeLabel]] of Object.entries(copies))for(const mobile of [false,true]){
-  if(before&&(locale!=='nl'||mobile))continue
+  if((before||scopeRowsBefore)&&(locale!=='nl'||mobile))continue
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -172,7 +174,11 @@ try{
      }
      listReads++
      assert.equal(loc.searchParams.get('limit'),'51')
-     assert.equal(loc.searchParams.get('read_at'),'is.null')
+     assert.equal(loc.searchParams.get('read_at'),stage==='scope-all-confirmed'?null:'is.null')
+     if(stage==='scope-stale-row'||stage==='scope-all-confirmed')
+      return r.fulfill({status:200,json:[{...row,read_at:'2026-03-08T10:01:00Z'}],headers})
+     if(stage==='scope-impossible-date')return r.fulfill({status:200,json:[{...row,created_at:'2026-02-31T10:00:00Z'}],headers})
+     if(stage==='scope-confirmed-row')return r.fulfill({status:200,json:[row],headers})
      if(stage==='shell-storage'||stage.startsWith('freshness-'))return r.fulfill({status:200,json:[],headers})
      if(stage==='promotion-targets')return r.fulfill({status:200,json:promotedRows,headers})
      if(stage==='list-missing')return r.fulfill({status:200,json:null,headers})
@@ -260,8 +266,46 @@ try{
     continue
    }
    const paths=verifyAdministration?['/portals/administration/modules/notifications']:['/notifications','/portals/promotion/notifications']
-   for(const path of paths){
+   for(const path of (scopeRowsBefore?paths.slice(0,1):paths)){
     const url=origin+path+'?view=unread'+(verifyBulkTimeout?'&page=2':'')
+    if(verifyScopeRows){
+     const title=inbox.getByRole('heading',{name:row.title,exact:true})
+     const firstWrites=writes
+     for(const invalid of (scopeRowsBefore?['scope-stale-row']:['scope-stale-row','scope-impossible-date'])){
+      stage=invalid
+      await evidence?.start(page)
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      if(scopeRowsBefore){
+       await title.waitFor()
+       assert.equal(await retry.count(),0)
+       assert.equal(await inbox.getByRole('button',{name:singleReadCopy[locale],exact:true}).count(),0)
+       console.log('REPRO stale read row appears under Unread without a recovery action')
+       break
+      }
+      await retry.waitFor()
+      assert.equal(await title.count(),0)
+      assert.equal(await inbox.getByText(emptyLabel,{exact:true}).count(),0)
+      assert.equal(await remove.count(),0)
+      assert.equal(await retry.getAttribute('href'),'')
+      stage='scope-confirmed-row'
+      await (mobile?retry.tap():retry.click())
+      await title.waitFor()
+      assert.equal(page.url(),url)
+      assert.equal(await retry.count(),0)
+      await inbox.getByRole('button',{name:singleReadCopy[locale],exact:true}).waitFor()
+      await evidence?.finish(page)
+     }
+     if(!scopeRowsBefore){
+      stage='scope-all-confirmed'
+      await page.goto(origin+path+'?view=all',{waitUntil:'domcontentloaded'})
+      await title.waitFor()
+      assert.equal(await retry.count(),0)
+      assert.equal(await inbox.getByRole('button',{name:singleReadCopy[locale],exact:true}).count(),0)
+      assert.equal(writes,firstWrites)
+      console.log('PASS unread inbox rejects stale read state and impossible dates, then retries in the same scope',path,locale,mobile?'mobile':'desktop')
+     }
+     continue
+    }
     if(verifySingleRead){
      stage='single-row';singleReceipt=null
      const click=locator=>mobile?locator.tap():locator.click()
@@ -510,6 +554,7 @@ try{
      assert.equal(page.url(),url)
     }
    }
+   if(verifyScopeRows){assert.ok(listReads>0);assert.equal(writes,0);continue}
    if(verifyBulkTimeout){assert.ok(listReads>0);assert.equal(bulkRequests.length,paths.length*2)}
    else assert.ok(listReads>0&&samples>0)
    assert.equal(writes,0)

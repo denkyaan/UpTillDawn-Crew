@@ -1,3 +1,5 @@
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
+
 type IncidentLocale='nl'|'fr'|'en'|'de'
 const catalogue={
  nl:{medical:'Medisch',safety:'Veiligheid',security:'Beveiliging',equipment:'Materiaal',technical:'Technisch',staff:'Personeel',general:'Algemeen',other:'Overig',normal:'Normaal',high:'Hoog',urgent:'Urgent',unknown:'Onbekend'},
@@ -13,7 +15,7 @@ export function incidentMetadataLabel(value:unknown,locale:IncidentLocale){
 export function incidentTimeFormatter(locale:IncidentLocale){
  const format=new Intl.DateTimeFormat(regional[locale],{dateStyle:'short',timeStyle:'medium',timeZone:'Europe/Brussels'})
  return (value:string)=>{
-  const timestamp=Date.parse(value)
-  return Number.isFinite(timestamp)?format.format(timestamp):'—'
+  const timestamp=postgresJsonTimestamp(value)
+  return timestamp?format.format(timestamp.instant):'—'
  }
 }
