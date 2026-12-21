@@ -460,7 +460,9 @@ test("promotion saves require exact receipts instead of returning false success"
   for(const [result,feedback] of [
    [success(null),"action_error=unconfirmed"],[success(wrong),"action_error=unconfirmed"],
    ...[{data:confirmed},{data:confirmed,error:false},{data:confirmed,error:0},{data:confirmed,error:""}].map(value=>[value,"action_error=unconfirmed"]),
-   [Error("fixture transport unavailable"),"action_error=unconfirmed"],[success(confirmed),"saved=1"],
+   [Error("fixture transport unavailable"),"action_error=unconfirmed"],
+   ...["","08006","PGRST003"].map(code=>[{data:null,error:{code,message:"Fictitious transport failure"}},"action_error=unconfirmed"]),
+   [success(confirmed),"saved=1"],
   ]){
    const {body,calls}=await peopleResult(name,{...fields,admin_view:"1",return_q:"Draft",return_scope:"general"},{rpcResults:{[rpc]:result}})
    assert.deepEqual(body,{redirect:"/admin/management/promotion-tasks?q=Draft&scope=general&"+feedback})

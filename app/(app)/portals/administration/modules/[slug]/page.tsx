@@ -288,25 +288,35 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const financialRequest=financeRelated.has(slug)?withRequestDeadline(5000,signal=>
   supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date").order("due_date",{ascending:false}).limit(50).abortSignal(signal))
   .catch(()=>({data:null,error:true})):null
- const documentEvents=slug==="documents"?await withRequestDeadline(6500,signal=>readCompleteRowPages((from,to)=>
-  supabase.from("events").select("id,name",{count:"exact"}).order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).abortSignal(signal),
-  event=>event?.id)).catch(()=>null):null
+ const documentEvents=slug==="documents"?await withRequestDeadline(6500,signal=>readCompleteRowPages(async(from,to)=>{
+  const page=await supabase.from("events").select("id,name",{count:"exact"}).order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal)
+  if(page.error!==null)throw Error("document_events_unavailable")
+  return page
+ },event=>typeof event?.name==='string'&&event.name.trim()?eventArtistId(event.id):null,"document_events_unavailable",signal)).catch(()=>null):null
  const requestedDocumentId=slug==="documents"&&typeof requestedEvent==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestedEvent)
   ?requestedEvent.toLowerCase():null
  const listedDocumentEvent=requestedDocumentId?documentEvents?.find(event=>event.id===requestedDocumentId):null
  // Even with a stalled catalogue, resolve only the requested ID through the
  // same signed event scope. A timed-out lookup never proves it is unavailable.
- const olderDocumentEvent=requestedDocumentId&&!listedDocumentEvent
-  ?await withRequestDeadline(4000,signal=>supabase.from("events").select("id,name").eq("id",requestedDocumentId).abortSignal(signal).maybeSingle())
-   .catch(()=>({data:null,error:true})):null
- const confirmedDocumentEvent=listedDocumentEvent??(!olderDocumentEvent?.error&&olderDocumentEvent?.data?.id===requestedDocumentId?olderDocumentEvent.data:null)
+ const needsExactDocumentEvent=Boolean(requestedDocumentId&&!listedDocumentEvent)
+ const olderDocumentEvent=requestedDocumentId&&needsExactDocumentEvent
+  ?await withRequestDeadline(4000,signal=>supabase.from("events").select("id,name").eq("id",requestedDocumentId).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null):null
+ const exactDocumentEvent=olderDocumentEvent?.error===null&&olderDocumentEvent.data&&olderDocumentEvent.data.id===requestedDocumentId&&
+  typeof olderDocumentEvent.data.name==='string'&&olderDocumentEvent.data.name.trim()?olderDocumentEvent.data:null
+ const documentScopeReadFailed=needsExactDocumentEvent&&(
+  !olderDocumentEvent||olderDocumentEvent.error!==null||(olderDocumentEvent.data!==null&&!exactDocumentEvent)
+ )
+ const confirmedDocumentEvent=listedDocumentEvent??exactDocumentEvent
  const documentEventId=confirmedDocumentEvent?.id??null
  const documentEventChoices=[...(documentEvents??[]),...(!listedDocumentEvent&&confirmedDocumentEvent?[confirmedDocumentEvent]:[])]
- const documentScopeReadFailed=Boolean(olderDocumentEvent?.error)
  const documentScopeUnavailable=slug==="documents"&&Boolean(requestedEvent)&&!documentScopeReadFailed&&!confirmedDocumentEvent
- const documentWorkplaceRows=documentEventId?await withRequestDeadline(4000,signal=>
-  supabase.from("workplaces").select("id,name").eq("event_id",documentEventId).order("name").abortSignal(signal))
-  .catch(()=>({data:null,error:true})):null
+ const documentWorkplaceRows=documentEventId?await withRequestDeadline(4000,signal=>readCompleteRowPages(async(from,to)=>{
+  const page=await supabase.from("workplaces").select("id,name,event_id",{count:"exact"}).eq("event_id",documentEventId)
+   .order("name").order("id").range(from,to).retry(false).abortSignal(signal)
+  if(page.error!==null)throw Error("document_workplaces_unavailable")
+  return page
+ },row=>row?.event_id===documentEventId&&typeof row.name==="string"&&row.name.trim()?eventArtistId(row.id):null,
+ "document_workplaces_unavailable",signal)).catch(()=>null):null
  const financialRows=await financialRequest
  const relationshipPage=listPage(requestedPage,relationshipMaxPage)
  const relationshipOffset=(relationshipPage-1)*relationshipPageSize
@@ -571,7 +581,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
    <h2 className="text-lg font-semibold">{({nl:"Eventdocumenten en bijlagen",fr:"Documents d’événement et pièces jointes",en:"Event documents and attachments",de:"Veranstaltungsdokumente und Anhänge"} as const)[locale]}</h2>
    <p className="text-sm text-muted-foreground">{({nl:"Gebruik de bestaande beveiligde documentbibliotheek. Een bijlage wordt pas toegankelijk na de veiligheidscontrole en volgens de rol- en eventrechten.",fr:"Utilisez la bibliothèque sécurisée existante. Une pièce jointe n’est disponible qu’après contrôle de sécurité et selon les droits du rôle et de l’événement.",en:"Use the existing protected document library. Attachments are released only after security checks and within event/role permissions.",de:"Die bestehende geschützte Dokumentbibliothek verwenden. Anhänge werden erst nach der Sicherheitsprüfung und gemäß Rollen- und Veranstaltungsrechten freigegeben."} as const)[locale]}</p>
    {documentScopeUnavailable&&<p role="alert" className="text-sm text-red-500" data-no-translate>{unavailableDocumentEvent[locale]}</p>}
-   {(documentEvents===null||documentScopeReadFailed||documentWorkplaceRows?.error)&&<div className="space-y-2" data-no-translate>
+   {(documentEvents===null||documentScopeReadFailed||documentEventId&&documentWorkplaceRows===null)&&<div className="space-y-2" data-no-translate>
     <p role="alert" className="text-sm text-red-500">{u.notAvailable}</p>
     <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{readRetryLabel}</a>
    </div>}
@@ -581,7 +591,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
     </label>
     <button className="rounded-lg border px-4 py-3 font-semibold">{({nl:"Open documenten",fr:"Ouvrir les documents",en:"Open documents",de:"Dokumente öffnen"} as const)[locale]}</button>
    </form>}
-   {documentEventId&&!documentWorkplaceRows?.error&&<EventDocumentsPanel eventId={documentEventId} canManage={Boolean(current.realIsAdmin||current.isOwner)} allowEventWide={Boolean(current.realIsAdmin||current.isOwner)} workplaceOptions={(documentWorkplaceRows?.data??[]).map(w=>({id:w.id,label:w.name}))}/>}
+   {documentEventId&&documentWorkplaceRows!==null&&<EventDocumentsPanel eventId={documentEventId} canManage={Boolean(current.realIsAdmin||current.isOwner)} allowEventWide={Boolean(current.realIsAdmin||current.isOwner)} workplaceOptions={documentWorkplaceRows.map(w=>({id:w.id,label:w.name}))}/>}
   </section>}
   {financeRelated.has(slug)&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Financieel documentenregister",fr:"Registre des documents financiers",en:"Financial document register",de:"Finanzdokumentenregister"} as const)[locale]}</h2>

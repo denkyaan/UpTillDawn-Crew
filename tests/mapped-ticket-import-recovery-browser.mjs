@@ -19,6 +19,8 @@ const server=createServer((req,res)=>{
 })
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
 const origin='http://127.0.0.1:'+server.address().port
+const mappingOnly=process.env.UPT_TICKET_MAPPINGS_ONLY==='1'
+const beforeMapping=process.env.UPT_TICKET_MAPPINGS_BEFORE==='1'
 const labels={
  nl:['Koppelingen vernieuwen','Koppelingen konden niet worden geladen.','Koppelingen en verkoopoverzicht controleren','Import niet bevestigd. Controleer het verkoopoverzicht voordat je opnieuw importeert.','Opgeslagen: 0'],
  en:['Refresh mappings','Unable to load mappings.','Check mappings and sales report','Import not confirmed. Check the sales report before importing again.','Saved: 0'],
@@ -39,7 +41,7 @@ try{
    const page=await browser.newPage({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    page.setDefaultTimeout(5000)
    const pending=[]
-   let reads=0,writes=0,externalId='LOCAL-SAMPLE'
+   let reads=0,writes=0,externalId='LOCAL-SAMPLE',mappingStage='ready'
    try{
     await page.clock.install()
     await page.route('**/*',async r=>{
@@ -47,6 +49,13 @@ try{
      if(u.origin!==origin)return r.abort()
      if(u.pathname==='/api/administration/provider-mappings'&&method==='GET'){
       reads++
+      if(mappingOnly){
+       const mapping={id,provider:'eventix',event_id:event,external_event_id:externalId,enabled:true}
+       const mappings=mappingStage==='malformed'?[null]:
+        mappingStage==='duplicate'?[mapping,{...mapping,id:id.toUpperCase(),external_event_id:'OTHER'}]:
+        mappingStage==='known-empty'?[{...mapping,enabled:false},{...mapping,id:event,provider:'eventpay'}]:[mapping]
+       return r.fulfill({json:{mappings}})
+      }
       if(reads===1){await new Promise(resolve=>pending.push(resolve));return r.fulfill({status:503}).catch(()=>{})}
       return r.fulfill({json:{mappings:[{id,provider:'eventix',event_id:event,external_event_id:externalId,enabled:true}]}})
      }
@@ -57,9 +66,10 @@ try{
       assert.equal(fields.get('source'),'eventix');assert.equal(fields.get('externalEventId'),'LOCAL-SAMPLE')
       assert.equal(await fields.get('file').text(),source)
       writes++
+      if(mappingOnly)return r.fulfill({json:{result:writes===1?{inserted:1,skipped:0}:{id,inserted:0,skipped:1}}})
       if(writes===1){await new Promise(resolve=>pending.push(resolve));return r.fulfill({status:503}).catch(()=>{})}
       assert.equal(writes,2,'only an explicit new submission sends another request')
-      return r.fulfill({json:{result:{inserted:0,skipped:1}}})
+      return r.fulfill({json:{result:{id,inserted:0,skipped:1}}})
      }
      return r.continue()
     })
@@ -68,6 +78,63 @@ try{
     const reload=page.getByRole('button',{name:refresh,exact:true})
     const activate=button=>mobile?button.tap():button.click()
     const enabled=button=>button.and(page.locator('button:not([disabled])')).waitFor()
+    if(mappingOnly){
+     const empty={
+      nl:'Geen actieve koppelingen gevonden.',fr:'Aucune association active.',
+      en:'No active mappings.',de:'Keine aktiven Zuordnungen.',
+     }[locale]
+     await file.waitFor({state:'visible'})
+     await file.setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(source)})
+     await enabled(save)
+     for(const invalid of beforeMapping?['malformed']:['malformed','duplicate']){
+      mappingStage=invalid
+      await activate(reload)
+      if(beforeMapping){
+       await page.getByText(empty,{exact:false}).waitFor()
+       assert.equal(await file.count(),0)
+       assert.equal(writes,0)
+       console.log('REPRO malformed mapped-ticket read falsely clears preview as an empty list',locale,mobile?'mobile':'desktop')
+       continue
+      }
+      await page.getByRole('alert').getByText(readFailed,{exact:true}).waitFor()
+      assert.equal(await page.getByText(empty,{exact:false}).count(),0)
+      assert.match(await file.inputValue(),/fixture\.csv$/)
+      assert.equal(await save.isDisabled(),true)
+      mappingStage='ready'
+      await activate(reload)
+      await enabled(save)
+      assert.match(await file.inputValue(),/fixture\.csv$/)
+     }
+     if(!beforeMapping){
+      mappingStage='known-empty'
+      await activate(reload)
+      await page.getByText(empty,{exact:false}).waitFor()
+      assert.equal(await file.count(),0)
+      assert.equal(await page.getByRole('alert').count(),0)
+      mappingStage='ready'
+      await activate(reload)
+      await file.waitFor({state:'visible'})
+      assert.equal(await file.inputValue(),'')
+      assert.equal(await save.isDisabled(),true)
+      assert.equal(writes,0)
+      await file.setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(source)})
+      await enabled(save)
+      await activate(save)
+      await page.getByText(unconfirmed,{exact:true}).waitFor()
+      assert.equal(await save.isDisabled(),true)
+      assert.equal(writes,1)
+      assert.equal(await page.evaluate(()=>window.fixtureRefresh),undefined)
+      await activate(page.getByRole('button',{name:checkReport,exact:true}))
+      await enabled(save)
+      assert.equal(writes,1)
+      assert.match(await file.inputValue(),/fixture\.csv$/)
+      await activate(save)
+      await page.getByRole('status').filter({hasText:saved}).waitFor()
+      assert.equal(writes,2)
+      console.log('PASS mapped ticket catalogue and unconfirmed receipt recovery',locale,mobile?'mobile':'desktop')
+     }
+     continue
+    }
     await reached(()=>reads===1)
     await page.clock.fastForward(9000)
     await page.getByText(readFailed,{exact:true}).waitFor()

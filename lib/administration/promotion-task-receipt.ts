@@ -12,7 +12,11 @@ export async function promotionTaskWriteFeedback(attempt:()=>Operation,expected?
    const error=result?.error
    if(!error)return 'unconfirmed'
    const code=typeof error==='object'&&'code' in error?error.code:undefined
-   return withVersion&&code==='40001'?'conflict':'save'
+   if(code==='40001')return withVersion?'conflict':'save'
+   if(typeof code==='string'&&['P0001','22023','22P02','23502','23503','23505','23514','42501'].includes(code))
+    return 'save'
+   // A transport error delivered as a reply still cannot establish rollback.
+   return 'unconfirmed'
   }
   const {data}=result
   return typeof data==='string'&&uuid.test(data)&&(!expected||data.toLowerCase()===expected.toLowerCase())?undefined:'unconfirmed'

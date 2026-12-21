@@ -11,7 +11,7 @@ import {confirmResponsibleAssignment,ResponsibleAssignmentFailure,responsibleAss
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {confirmShiftPlan,ShiftPlanUnconfirmed,shiftPlanUnconfirmedResponse} from '../../../lib/crew/shift-change-request-receipt.ts'
-import {confirmEventMemberWrite,eventMemberReceiptFields,eventMemberRole} from '../../../lib/crew/event-member-receipt.ts'
+import {confirmEventMemberWrite,eventMemberReceiptFields,eventMemberRole,planAvailableEventMembers} from '../../../lib/crew/event-member-receipt.ts'
 import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
 import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -86,19 +86,17 @@ async function addMember(fd:FormData,db:any,bulk:boolean,parent:AbortSignal){
   await confirmEventMemberWrite([row],signal=>requestQueryOnce(db.from("event_members")
    .upsert(row,{onConflict:"event_id,user_id"}).select(eventMemberReceiptFields),signal),parent)
  }else{
-  const [{data:available,error:avError},{data:approved,error:pError}]=await eventAvailability(signal=>Promise.all([
+  const [availability,profiles]=await eventAvailability(signal=>Promise.all([
    requestQueryOnce<{data:{user_id:string}[]|null;error:unknown}>(db.from("event_availability")
     .select("user_id").eq("event_id",event).eq("response","can").in("user_id",ids),signal),
    requestQueryOnce<{data:{id:string;role:string}[]|null;error:unknown}>(db.rpc("upt_admin_profiles")
     .select("id,role").eq("approved",true).in("id",ids),signal),
   ]),parent)
-  if(avError||pError)throw new EventAvailabilityUnavailable()
-  const allowed=new Set((available||[]).map((row:{user_id:string})=>row.user_id))
-  const roles=new Map((approved||[]).map((row:{id:string;role:string})=>[row.id,row.role]))
-  if(ids.some(id=>!allowed.has(id)||!roles.has(id)))throw Error("Staff selection stale")
-  const rows=ids.map(user_id=>({event_id:event,user_id,event_role:eventMemberRole(roles.get(user_id))}))
-  await confirmEventMemberWrite(rows,signal=>requestQueryOnce(db.from("event_members")
-   .upsert(rows,{onConflict:"event_id,user_id"}).select(eventMemberReceiptFields),signal),parent)
+  const plan=planAvailableEventMembers(event,ids,availability,profiles)
+  if(plan.status==='unavailable')throw new EventAvailabilityUnavailable()
+  if(plan.status!=='ready')throw Error("Staff selection stale")
+  await confirmEventMemberWrite(plan.rows,signal=>requestQueryOnce(db.from("event_members")
+   .upsert(plan.rows,{onConflict:"event_id,user_id"}).select(eventMemberReceiptFields),signal),parent)
  }
 }
 async function assignCrewShift(fd:FormData,db:NativeAdminActionDb,signal:AbortSignal){

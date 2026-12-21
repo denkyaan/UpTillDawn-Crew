@@ -1,4 +1,6 @@
 "use client"
+import {readProviderMappingRows,type ProviderMappingRow} from "@/lib/administration/provider-event-mapping"
+import {verifiedImportReceipt} from "@/lib/administration/import-receipt"
 import {useEffect,useRef,useState,type ChangeEvent} from "react"
 import {useRouter} from "next/navigation"
 import {readLocalCsvFile,unreadableLocalCsv} from "@/lib/administration/local-csv-file"
@@ -6,7 +8,7 @@ import {withRequestDeadline} from "@/lib/request-deadline"
 import {validateTicketSalesCsv} from "@/lib/administration/ticket-import"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 
-type Mapping={id:string;provider:"eventix"|"sumup";external_event_id:string;event_id:string;enabled:boolean}
+type Mapping=ProviderMappingRow&{provider:"eventix"|"sumup"}
 type EventChoice={id:string;name:string}
 const copy={
  nl:{title:"Gekoppelde Eventix / SumUp CSV-import",intro:"Importeer genormaliseerde CSV-verkoopregels via een geactiveerde evenementkoppeling. Het externe evenement-ID wordt gecontroleerd en automatisch gekoppeld aan het interne evenement. Dit is geen live API-synchronisatie.",mapping:"Actieve evenementkoppeling",event:"Intern evenement",file:"CSV-bestand (max. 2 MB)",template:"CSV-sjabloon voor deze koppeling",refresh:"Koppelingen vernieuwen",loading:"Koppelingen laden…",empty:"Geen actieve koppelingen gevonden. Voeg eerst een koppeling toe en activeer deze hierboven.",error:"Koppelingen konden niet worden geladen.",invalid:"Bestand ongeldig. Controleer het externe evenement-ID, de kolommen, bedragen en tijdstippen.",valid:"CSV gecontroleerd",rows:"Verkopen",tickets:"Tickets",gross:"Bruto omzet",import:"Gekoppelde verkopen importeren",busy:"Verkopen opslaan…",saved:"Opgeslagen",skipped:"Identieke verkopen overgeslagen",conflict:"De koppeling is niet meer actief of de verkoop bevat tegenstrijdige gegevens. Er is niets opgeslagen.",failed:"Import mislukt. Vernieuw de koppelingen en controleer het bestand."},
@@ -28,16 +30,10 @@ async function requestActiveMappings(signal?:AbortSignal):Promise<Mapping[]>{
  const response=await fetch("/api/administration/provider-mappings",{cache:"no-store",signal})
  if(!response.ok)throw Error("Mapping request failed")
  const body:unknown=await response.json()
- if(!body||typeof body!=="object"||!Array.isArray((body as {mappings?:unknown}).mappings))throw Error("Invalid mappings")
- return ((body as {mappings:unknown[]}).mappings).filter((value):value is Mapping=>{
-  if(!value||typeof value!=="object")return false
-  const row=value as Record<string,unknown>
-  return typeof row.id==="string"&&/^[0-9a-f-]{36}$/i.test(row.id)
-   &&(row.provider==="eventix"||row.provider==="sumup")
-   &&typeof row.external_event_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(row.external_event_id)
-   &&typeof row.event_id==="string"&&/^[0-9a-f-]{36}$/i.test(row.event_id)
-   &&row.enabled===true
- })
+ const mappings=readProviderMappingRows((body as {mappings?:unknown}|null)?.mappings)
+ if(!mappings)throw Error("Invalid mappings")
+ return mappings.filter((mapping):mapping is Mapping=>
+  mapping.enabled&&(mapping.provider==="eventix"||mapping.provider==="sumup"))
 }
 
 export default function MappedTicketImportPreview({events,locale}:{events:EventChoice[];locale:SupportedUiLocale}){
@@ -108,7 +104,7 @@ export default function MappedTicketImportPreview({events,locale}:{events:EventC
    const {status,receipt}=await withRequestDeadline(20_000,async signal=>{
     const response=await fetch("/api/administration/ticketing/import",{method:"POST",body:form,signal})
     if(!response.ok)return {status:response.status,receipt:null}
-    const body=await response.json() as {result?:{inserted?:unknown;skipped?:unknown}}|null
+    const body=await response.json() as {result?:unknown}|null
     return {status:response.status,receipt:body?.result}
    })
    if(status===408||status>=500){uncertain();return}
@@ -117,9 +113,9 @@ export default function MappedTicketImportPreview({events,locale}:{events:EventC
     setFeedback(status===409?t.conflict:t.failed)
     return
    }
-   const {inserted,skipped}=receipt??{}
-   if(typeof inserted!=="number"||typeof skipped!=="number"||!Number.isSafeInteger(inserted)||!Number.isSafeInteger(skipped)||
-      inserted<0||skipped<0||inserted+skipped!==result.rows.length){uncertain();return}
+   const confirmed=verifiedImportReceipt(receipt,result.rows.length,{kind:"ticket-sales"})
+   if(!confirmed){uncertain();return}
+   const {inserted,skipped}=confirmed
    setFeedback(t.saved+": "+inserted+" · "+t.skipped+": "+skipped)
    router.refresh()
   }catch{uncertain()}finally{submitting.current=false;setBusy(false)}

@@ -91,3 +91,24 @@ test('a driving list without its selected parent page must not report zero hours
  assert.equal(recovered[0].drivingSeconds,20)
  assert.equal(recovered[0].eventSeconds,70)
 })
+
+test('driver hours refuse rolled-over calendar values, repeated rides and overlapping work sessions',()=>{
+ const badWork={...work(),started_at:'2025-02-29T20:00:00Z',ended_at:'2025-03-01T22:00:00Z'}
+ const validWork={...work(),started_at:'2025-03-01T20:00:00Z',ended_at:'2025-03-01T22:00:00Z'}
+ const measured={...drive(),started_at:'2025-03-01T20:15:00Z',ended_at:'2025-03-01T20:30:00Z'}
+ assert.equal(compute([badWork],[measured]),null)
+ assert.equal(compute([validWork],[{...measured,started_at:'2025-02-29T20:15:00Z'}]),null)
+ assert.equal(compute([work()],[drive('repeat','w1',25,25,2),drive('repeat','w1',25,25,2)]),null)
+ assert.equal(compute([work(),work('second',30,90)],[drive()]),null)
+})
+
+test('rides differing by sub-millisecond timing must still be contained and non-overlapping',()=>{
+ const within={...work(),started_at:'2026-12-01T20:00:00.000500Z',ended_at:'2026-12-01T21:00:00.000900Z'}
+ const one={...drive(),started_at:'2026-12-01T21:00:00.000600+01:00',ended_at:'2026-12-01T20:30:00.000600Z'}
+ const next={...drive('next'),started_at:'2026-12-01T20:30:00.000600Z',ended_at:'2026-12-01T21:00:00.000900Z'}
+ assert.equal(compute([within],[{...one,started_at:'2026-12-01T20:00:00.000499Z'}]),null)
+ assert.equal(compute([within],[one,{...next,started_at:'2026-12-01T20:30:00.000599Z'}]),null)
+ const [result]=compute([within],[next,one])
+ assert.equal(result.drivingSeconds,3600.0003)
+ assert.equal(result.eventSeconds,0.0001)
+})

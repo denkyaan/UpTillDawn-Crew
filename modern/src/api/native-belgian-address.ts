@@ -44,10 +44,19 @@ export async function searchBelgianAddresses(query:string,signal:AbortSignal){
  if(!response.ok)throw Error('belgian_lookup_failed')
  const data=await readBoundedUpstreamJson(response,64*1024,signal)
  if(!Array.isArray(data)||data.length>6)throw Error('invalid_belgian_lookup_response')
- const found=new Map<string,AddressSuggestion>()
+ const found=new Map<string,AddressSuggestion>(),conflicting=new Set<string>()
  for(const raw of data){
   const parsed=suggestion(raw)
-  if(parsed&&!found.has(parsed.id))found.set(parsed.id,parsed)
+  if(!parsed||conflicting.has(parsed.id))continue
+  const previous=found.get(parsed.id)
+  if(!previous)found.set(parsed.id,parsed)
+  else if(previous.formatted!==parsed.formatted||previous.latitude!==parsed.latitude||
+   previous.longitude!==parsed.longitude){
+   // A selected address supplies both the text and the map pin. Neither is
+   // safe to autofill from a disputed identity; preserve other suggestions.
+   found.delete(parsed.id)
+   conflicting.add(parsed.id)
+  }
  }
  if(data.length&&!found.size)throw Error('invalid_belgian_lookup_results')
  return [...found.values()]

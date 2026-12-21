@@ -155,8 +155,8 @@ test('original bulk enrollment deduplicates selected staff and confirms exact ro
 for(const [label,options,selection,expectReads,error]of [
  ['empty selection',{},[],0,/Selecteer minstens één persoon/],
  ['unavailable participant',{available:ok([{user_id:first}])},[first,second],2,/niet langer beschikbaar/],
- ['missing availability rows',{available:ok(null)},[first],2,/niet langer beschikbaar/],
- ['missing approved profiles',{profiles:ok(null)},[first],2,/niet langer beschikbaar/],
+ ['unconfirmed availability rows',{available:ok(null)},[first],2,/Opslaan mislukt/],
+ ['unconfirmed approved profiles',{profiles:ok(null)},[first],2,/Opslaan mislukt/],
  ['rejected availability lookup',{available:rejected('57014')},[first],2,/Opslaan mislukt/],
  ['rejected profiles lookup',{profiles:rejected('57014')},[first],2,/Opslaan mislukt/],
 ])test('original bulk enrollment remains all-or-nothing for '+label,async t=>{
@@ -275,4 +275,17 @@ test('Original availability planning rejects ambiguous single controls before re
   ['upt_assign_available_crew_shift',{p_event:event,p_workplace:venue,p_user:first,p_role_name:'Personeel',p_start:start,p_end:end,p_overlap_allowed:false,p_shift_kind:'event'}],
   ['upt_assign_available_crew_shift',{p_event:event,p_workplace:venue,p_user:first,p_role_name:'Crew planning',p_start:start,p_end:end,p_overlap_allowed:true,p_shift_kind:'setup'}],
  ])
+})
+
+for(const [label,opts,error] of [
+ ['duplicate role observations',{profiles:ok([{id:first,role:'responsible_lead'},{id:first,role:'staff'},{id:second,role:'staff'}])},/Beschikbaarheid kon niet worden gecontroleerd/],
+ ['missing role information',{profiles:ok([{id:first,role:null},{id:second,role:'staff'}])},/Beschikbaarheid kon niet worden gecontroleerd/],
+ ['known empty availability',{available:ok([])},/niet langer beschikbaar/],
+ ['known empty approvals',{profiles:ok([])},/niet langer beschikbaar/],
+])test('Original bulk enrollment does not write or refresh after '+label,async t=>{
+ const f=fixture(t,opts)
+ await assert.rejects(api.addAvailableEventMembers(form({event_id:event,user_id:[first,second]})),error)
+ assert.deepEqual(f.reads.map(([name])=>name).sort(),['event_availability','upt_admin_profiles'])
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.refresh,[])
 })

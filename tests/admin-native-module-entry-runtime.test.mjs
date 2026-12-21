@@ -1,0 +1,250 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {existsSync,readFileSync} from 'node:fs'
+import {registerHooks} from 'node:module'
+import ts from 'typescript'
+import {renderToStaticMarkup} from 'react-dom/server'
+
+const root=new URL('../',import.meta.url)
+const wrapperNames=['artists','automations','banking','contracts','documents','inventory','invoices','logistics','marketing','payroll','permits','reports','sponsors','ticketing']
+const wrappers=Object.fromEntries(wrapperNames.map(name=>[name,new URL('app/(app)/admin/management/'+name+'/page.tsx',root).href]))
+const shared=new URL('app/(app)/portals/administration/modules/[slug]/page.tsx',root).href
+const officeDocs=new URL('app/(app)/portals/administration/modules/documents/page.tsx',root).href
+const observed=new Set([shared,officeDocs,...Object.values(wrappers)])
+const state='globalThis[Symbol.for("upt.admin.module.entry.fixture")]'
+const slot=Symbol.for('upt.admin.module.entry.fixture')
+const react=JSON.stringify(import.meta.resolve('react/jsx-runtime'))
+const standIn=(component,markup)=>'import {jsx} from '+react+';export function '+component+'(props){'+markup+'}'
+const defaultStandIn=(name,markup)=>standIn(name,markup)+';export default '+name
+const mocks={
+ 'next/link':'import {jsx} from '+react+';export default ({prefetch,...props})=>jsx("a",props)',
+ 'next/navigation':'export function redirect(path){throw Error("REDIRECT:"+path)};export function notFound(){throw Error("NOT_FOUND")}',
+ 'next/cache':'export function revalidatePath(){throw Error("no writes")}',
+ '@/lib/actions/auth':'export const getCurrentUser=async()=>'+state+'.actor',
+ '@/lib/actions/uptilldawn':'export const markAllNotificationsRead=()=>{throw Error("no writes")}',
+ '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
+ '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
+ '@/lib/portal-access-server':'export const currentPortalAssignments=async()=>{throw Error("signed Admin fixture must not read assignments")}',
+ '@/lib/administration/integration-management-access':'export const integrationManagementAccess=async()=>({ok:false})',
+ '@/components/crew/event-documents-panel':standIn('EventDocumentsPanel','return jsx("output",{"data-document-event":props.eventId,children:props.workplaceOptions.map(item=>item.label).join("|")})'),
+ '@/components/administration/operational-work-queue':defaultStandIn('OperationalWorkQueue','return jsx("output",{"data-case":props.caseId,"data-page":props.page,"data-status":props.statusFilter,"data-admin":props.adminTool,"data-queue":props.kind})'),
+ '@/components/administration/payroll-download':standIn('PayrollDownload','return jsx("a",{href:"/api/administration/payroll/export?event="+props.event,children:props.children})'),
+ '@/components/administration/verified-xlsx-download':standIn('VerifiedXlsxDownload','return jsx("a",{href:props.href,children:props.children})'),
+ '@/components/administration/artist-contract-roster':standIn('ArtistContractRoster','return jsx("nav",{"data-contract-event":props.requestedEvent,children:[jsx("a",{href:props.clearHref,children:"Fixture clear"},1),jsx("a",{href:props.createHref(props.requestedEvent),children:"Fixture create"},2),jsx("a",{href:props.agreementHref('+state+'.booking,props.requestedEvent),children:"Fixture agreement"},3)]})'),
+ '@/components/admin/external-services-readiness':standIn('ExternalServicesReadiness','return jsx("output",{"data-integration-admin":props.adminTool})'),
+}
+const hook=registerHooks({
+ resolve(id,context,next){
+  if(context.parentURL&&observed.has(decodeURI(context.parentURL))&&Object.hasOwn(mocks,id))return {
+   url:'data:text/javascript,'+encodeURIComponent(mocks[id]),shortCircuit:true,
+  }
+  if(id.startsWith('@/')){
+   const path=new URL(id.slice(2),root)
+   for(const ext of ['.ts','.tsx']){
+    const candidate=new URL(path.href+ext)
+    if(existsSync(candidate)){
+     // Real wrappers/shared render and checked calculations; suppress complex
+     // independent child widgets not under test (they have separate suites).
+     if(ext==='.tsx'&&!observed.has(decodeURI(candidate.href))&&id.startsWith('@/components/')){
+      const name=id.split('/').at(-1).split('-').map(word=>word[0].toUpperCase()+word.slice(1)).join('')
+      return {url:'data:text/javascript,'+encodeURIComponent('const '+name+'=()=>null;export {'+name+'};export default '+name),shortCircuit:true}
+     }
+     return next(candidate.href,context)
+    }
+   }
+  }
+  if(id.startsWith('../')&&!/\.[a-z]+$/i.test(id)&&context.parentURL?.startsWith(root.href)){
+   const candidate=new URL(id+'.tsx',context.parentURL)
+   if(observed.has(decodeURI(candidate.href)))return next(candidate.href,context)
+  }
+  if(id.startsWith('@/components/'))return {url:'data:text/javascript,export default ()=>null',shortCircuit:true}
+  if(id.startsWith('@/'))throw Error('Missing fixture import: '+id)
+  return next(id,context)
+ },
+ load(url,context,next){
+  if(!observed.has(decodeURI(url)))return next(url,context)
+  return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{
+   jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,inlineSources:true,inlineSourceMap:true,
+  }}).outputText}
+ },
+})
+const pages={}
+try{
+ for(const [name,url] of Object.entries({...wrappers,officeDocs}))pages[name]=await import(url)
+}finally{hook.deregister()}
+
+const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [actor,event,workplace,invoice,material,booking,caseId,contact]=[1,2,3,4,5,6,7,8].map(id)
+const stamp='2030-01-03T19:00:00Z'
+const eventRow={id:event,name:'Fixture event',status:'published',start_at:stamp}
+const ack=(data,count=Array.isArray(data)?data.length:null)=>({data,count,error:null})
+const failed={data:null,count:null,error:{code:'timeout'}}
+const office={id:actor,approved:true,realIsAdmin:true,isOwner:false,role:'admin',account_blocked:false}
+
+const standard={
+ events:ack([eventRow]),'events:exact':ack(eventRow),
+ workplaces:ack([{id:workplace,name:'Fixture workplace',event_id:event}]),
+ admin_financial_documents:ack([{id:invoice,kind:'purchase_invoice',status:'draft',gross_amount:25,document_number:'FIX-2040',currency:'EUR',issue_date:'2030-01-03',due_date:'2030-02-01'}]),
+ admin_artist_bookings:ack([{id:booking,artist_name:'Fixture artist',status:'enquiry',event_id:event,performance_at:stamp,follow_up_at:stamp}]),
+ admin_counterparties:ack([{id:contact,name:'Fixture supplier',kind:'supplier'}]),
+ admin_financial_payments:ack([]),admin_payment_reminders:ack([]),upt_administration_inventory_discrepancy_summary:ack([]),
+ inventory_items:ack([{id:material,name:'Fixture material',event_id:event,missing_quantity:0,damaged_quantity:0}]),
+ inventory_movements:ack([{id:id(60),created_at:stamp}]),
+ admin_automation_runs:ack([]),timesheets:ack([]),tasks:ack([]),
+}
+async function render(name,locale='en',params={},overrides={}){
+ const reads=[]
+ const source={...standard,...overrides}
+ const db={from(table){
+  let single=false
+  const filters=[]
+  let signal
+  const settle=()=>{
+   const key=single&&table==='events'?'events:exact':table
+   assert.ok(Object.hasOwn(source,key),key)
+   reads.push({key,filters,signal})
+   const response=source[key]
+   return Promise.resolve(typeof response==='function'?response(filters):response)
+  }
+  const q={
+   select(...args){filters.push(['select',...args]);return q},
+   eq(...args){filters.push(['eq',...args]);return q},
+   not(...args){filters.push(['not',...args]);return q},
+   in(...args){filters.push(['in',...args]);return q},
+   ilike(...args){filters.push(['ilike',...args]);return q},
+   gte(...args){filters.push(['gte',...args]);return q},
+   lte(...args){filters.push(['lte',...args]);return q},
+   order(...args){filters.push(['order',...args]);return q},
+   range(...args){filters.push(['range',...args]);return q},
+   limit(...args){filters.push(['limit',...args]);return q},
+   retry(value){assert.equal(value,false);return q},
+   abortSignal(value){assert.ok(value instanceof AbortSignal);signal=value;return q},
+   maybeSingle(){single=true;return q},
+   then(resolve,reject){return settle().then(resolve,reject)},
+  }
+  return q
+ },rpc(table){return this.from(table)}}
+ globalThis[slot]={locale,actor:office,booking,db}
+ try {
+  const view=await pages[name].default({searchParams:Promise.resolve(params)})
+  return {html:renderToStaticMarkup(view),reads}
+ }finally{delete globalThis[slot]}
+}
+
+test('document entry shows its existing localized same-page retry until the workplace collection is confirmed',async()=>{
+ for(const locale of ['nl','en','fr','de'])for(const name of ['documents','officeDocs']){
+  for(const observation of [failed,{data:[]},{data:null,error:null},ack([{id:workplace,name:'Fixture workplace',event_id:id(90)}])]){
+   const {html}=await render(name,locale,{event},{workplaces:observation})
+   assert.match(html,/href=""/,name)
+   assert.doesNotMatch(html,/data-document-event=/,name)
+  }
+  const confirmed=await render(name,locale,{event})
+  assert.match(confirmed.html,new RegExp('data-document-event="'+event+'">Fixture workplace'))
+  const knownEmpty=await render(name,locale,{event},{workplaces:ack([])})
+  assert.match(knownEmpty.html,new RegExp('data-document-event="'+event+'"></output>'))
+ }
+})
+
+test('all 14 Original Admin-native module entries render actual localized content and keep the Admin back link',async t=>{
+ const textByTool={
+  artists:['DJ-boekingsregister','DJ booking register','Registre des réservations DJ','DJ-Buchungsregister'],
+  automations:['Automatische deadlineopvolging','Automatic deadline tracking','Suivi automatique des échéances','Automatische Fristüberwachung'],
+  banking:['Betalingen en herinneringen','Payments and reminders','Paiements et rappels','Zahlungen und Mahnungen'],
+  documents:['Eventdocumenten en bijlagen','Event documents and attachments','Documents d’événement et pièces jointes','Veranstaltungsdokumente und Anhänge'],
+  inventory:['Filter op evenement','Filter by event','Filtrer par événement','Nach Veranstaltung filtern'],
+  invoices:['Facturenregister','Invoice register','Registre des factures','Rechnungsregister'],
+  logistics:['Inventarisbewegingen','Inventory movements','Mouvements de stock','Lagerbewegungen'],
+  marketing:['Promotiebeheer','Promotion management','Gestion de la promotion','Promotion verwalten'],
+  payroll:['Payroll-export van goedgekeurde uren','Approved hours for payroll export','Export des heures approuvées pour la paie','Genehmigte Stunden für Lohnexport'],
+  permits:['Evenementen voor vergunningen','Events for permits','Événements pour les permis','Veranstaltungen für Genehmigungen'],
+  reports:['werkstaten in deze steekproef','timesheets in this sample','feuilles dans cet échantillon','Arbeitszeitnachweise in dieser Stichprobe'],
+  sponsors:['Relatieregister','Relationship register','Registre des relations','Kontaktregister'],
+  ticketing:['Recente evenementen voor ticketopvolging','Recent events for ticket tracking','Événements récents pour le suivi des billets','Aktuelle Veranstaltungen zur Ticketverfolgung'],
+ }
+ const requiredReads={
+  artists:'admin_artist_bookings',automations:'admin_automation_runs',banking:'admin_financial_payments',
+  documents:'workplaces',inventory:'inventory_items',invoices:'admin_financial_documents',logistics:'inventory_movements',
+  marketing:'events',payroll:'events',permits:'events',reports:'timesheets',sponsors:'admin_counterparties',ticketing:'events',
+ }
+ for(const name of wrapperNames)await t.test(name,async()=>{
+  for(const [index,locale] of ['nl','en','fr','de'].entries()){
+   const {html,reads}=await render(name,locale,{event})
+   assert.equal(pages[name].dynamic,'force-dynamic')
+   assert.match(html,/href="\/admin"/,locale)
+   assert.doesNotMatch(html,/href="\/portals\/administration/,locale)
+   assert.ok(html.includes(name==='contracts'?'Fixture agreement':textByTool[name][index]),name+' '+locale)
+   if(requiredReads[name])assert.ok(reads.some(row=>row.key===requiredReads[name]),name+' '+locale)
+  }
+ })
+})
+
+test('Admin contract callbacks, case filters and document finance links preserve their native workspaces',async()=>{
+ for(const locale of ['nl','en','fr','de']){
+  const contracts=await render('contracts',locale,{event})
+  assert.match(contracts.html,/href="\/admin\/management\/contracts"/)
+  assert.ok(contracts.html.includes('/admin/management/artists/new?contract=1&amp;event='+event))
+  assert.ok(contracts.html.includes('artists=agreement&amp;booking='+booking))
+  assert.ok(contracts.html.includes('data-contract-event="'+event+'"'))
+  for(const [name,target] of [['logistics','/admin/management/inventory'],['permits',null]]){
+   const {html}=await render(name,locale,{page:'3',case:caseId,status:'open'})
+   assert.ok(html.includes('data-case="'+caseId+'" data-page="3" data-status="open" data-admin="true" data-queue="'+name+'"'))
+   if(target)assert.ok(html.includes('href="'+target+'"'))
+  }
+  for(const [name,target] of [['documents','/admin/management/finance'],['officeDocs','/portals/administration/finance']]){
+   const {html}=await render(name,locale,{event})
+   assert.ok(html.includes('href="'+target+'"'))
+  }
+ }
+})
+
+test('Admin invoice, inventory and banking keep filters and sibling data when a read needs retry',async()=>{
+ for(const locale of ['nl','en','fr','de']){
+  const invoiceQuery={invoiceKind:'purchase_invoice',invoiceNumber:'FIX-2040',invoicePage:'2',invoiceSort:'amount_desc'}
+  const latest=await render('invoices',locale,{}, {})
+  assert.ok(latest.html.includes('href="/admin/management/invoices/'+invoice+'"'))
+  assert.match(latest.html,/FIX-2040/)
+  const invoiceMissing=await render('invoices',locale,invoiceQuery,{admin_financial_documents:failed})
+  assert.ok(invoiceMissing.html.includes('href="/admin/management/invoices?invoiceKind=purchase_invoice&amp;invoiceNumber=FIX-2040&amp;invoiceSort=amount_desc&amp;invoicePage=2"'))
+  assert.ok(invoiceMissing.reads[0].filters.some(([method,from,to])=>method==='range'&&from===50&&to===99))
+  const stock=await render('inventory',locale,{event,page:'2'})
+  assert.ok(stock.html.includes('href="/admin/management/inventory?page=1&amp;event='+event+'"'))
+  assert.match(stock.html,/Fixture material/)
+  assert.match(stock.html,/data-inventory-summary-unavailable/)
+  const unknown=await render('inventory',locale,{event},{inventory_items:failed})
+  assert.match(unknown.html,/data-inventory-records-unavailable/)
+  assert.doesNotMatch(unknown.html,/Fixture material/)
+  const payment=await render('banking',locale,{},{
+   admin_financial_payments:failed,
+   admin_payment_reminders:ack([{id:id(70),status:'draft',subject:'Fixture reminder',recipient_email:'fixture@example.invalid'}]),
+  })
+  assert.match(payment.html,/href="\/admin\/management\/finance"/)
+  assert.match(payment.html,/data-payment-summary-count="payments"[^>]*>—</)
+  assert.match(payment.html,/data-payment-summary-count="reminders"[^>]*>1</)
+  assert.match(payment.html,/href=""/)
+ }
+})
+
+test('Admin documents resolve a known older event separately and confirm every assigned workplace page',async()=>{
+ const others=Array.from({length:501},(_,n)=>({id:id(200+n),name:'Fixture workplace '+n,event_id:event}))
+ for(const name of ['documents','officeDocs']){
+  const older=await render(name,'en',{event},{
+   events:ack([]),workplaces:filters=>{
+    const [,from,to]=filters.find(([method])=>method==='range')
+    return ack(others.slice(from,to+1),501)
+   },
+  })
+  assert.match(older.html,/Fixture workplace 500/)
+  const captured=older.reads.filter(row=>row.key==='workplaces')
+  assert.deepEqual(captured.map(row=>row.filters.find(([method])=>method==='range')),[['range',0,499],['range',500,999]])
+  assert.ok(older.reads.some(row=>row.key==='events:exact'))
+  for(const receipt of [failed,{data:eventRow},ack({...eventRow,id:id(90)}),ack({...eventRow,name:''})]){
+   const unknown=await render(name,'en',{event},{events:ack([]),'events:exact':receipt})
+   assert.match(unknown.html,/href=""[^>]*>Try again</)
+   assert.doesNotMatch(unknown.html,/The selected event is unavailable/)
+   assert.ok(!unknown.reads.some(row=>row.key==='workplaces'))
+  }
+  const gone=await render(name,'en',{event},{events:ack([]),'events:exact':ack(null)})
+  assert.match(gone.html,/The selected event is unavailable/)
+  assert.doesNotMatch(gone.html,/data-document-event=/)
+ }
+})

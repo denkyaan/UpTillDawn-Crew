@@ -94,8 +94,8 @@ test('crew membership requires both approved profile and current availability, a
   [bulk,{user_id:[]},{},422],
   [bulk,{user_id:[staff,lead]},{availability:offline()},503],
   [bulk,{user_id:[staff,lead]},{profiles:offline()},503],
-  [bulk,{user_id:[staff,lead]},{availability:ok(null)},422],
-  [bulk,{user_id:[staff,lead]},{profiles:ok(null)},422],
+  [bulk,{user_id:[staff,lead]},{availability:ok(null)},503],
+  [bulk,{user_id:[staff,lead]},{profiles:ok(null)},503],
   [bulk,{user_id:[staff,lead]},{profiles:ok([{id:staff,role:'staff'}])},422],
  ]
  for(const [action,values,setup,status] of tests){
@@ -291,4 +291,45 @@ test('localized archive and restore controls never refresh or repeat after inter
   assert.deepEqual(decode(success.value,new FormData()),{error:null})
   assert.deepEqual(refreshed.calls.filter(row=>row.table===rpc).map(row=>row.data),[args])
  }
+})
+
+test('crew planning does not silently assign a role from a contradictory approval list',async()=>{
+ const conflicted=fixture({profiles:ok([
+  {id:staff,role:'staff'},{id:lead,role:'responsible_lead'},{id:lead,role:'staff'},
+ ])})
+ const r=await invoke(bulk,conflicted,{event_id:event,user_id:[staff,lead]},'en')
+ assert.equal(r.status,503)
+ assert.equal((await r.json()).code,'action_unavailable')
+ assert.deepEqual(conflicted.writes,[])
+})
+
+const selectedProfiles=[{id:staff,role:'staff'},{id:lead,role:'responsible_lead'}]
+const selectedAvailable=[{user_id:staff},{user_id:lead}]
+for(const [description,availability,profiles,state] of [
+ ['known empty availability',ok([]),ok(selectedProfiles),422],
+ ['known empty approvals',ok(selectedAvailable),ok([]),422],
+ ['partial availability after a decline',ok(selectedAvailable.slice(0,1)),ok(selectedProfiles),422],
+ ['partial approvals after a role update',ok(selectedAvailable),ok(selectedProfiles.slice(0,1)),422],
+ ['duplicate availability',ok([...selectedAvailable,selectedAvailable[0]]),ok(selectedProfiles),503],
+ ['foreign availability',ok([...selectedAvailable,{user_id:desk}]),ok(selectedProfiles),503],
+ ['incomplete availability row',ok([null]),ok(selectedProfiles),503],
+ ['incomplete approved profile',ok(selectedAvailable),ok([{role:'staff'}]),503],
+ ['unexpected profile',ok(selectedAvailable),ok([...selectedProfiles,{id:desk,role:'staff'}]),503],
+ ['unrecognized profile role',ok(selectedAvailable),ok([{id:staff,role:'former'},{id:lead,role:'responsible_lead'}]),503],
+ ['missing affirmative error channel',ok(selectedAvailable),{data:selectedProfiles},503],
+])test('bulk planning preserves selection for '+description,async()=>{
+ const selection={event_id:event,user_id:[staff,lead]}
+ const options={availability,profiles}
+ const f=fixture(options)
+ const response=await invoke(bulk,f,selection,'en')
+ assert.equal(response.status,state)
+ const result=await response.json()
+ assert.equal(result.code,state===503?'action_unavailable':'action_failed')
+ assert.equal(result.refresh,undefined)
+ assert.deepEqual(f.writes,[])
+ options.availability=ok(selectedAvailable);options.profiles=ok([...selectedProfiles].reverse())
+ const retry=await invoke(bulk,f,selection,'en')
+ assert.equal(retry.status,200)
+ assert.equal((await retry.json()).refresh,true)
+ assert.deepEqual(f.writes.map(row=>row.data),[members])
 })

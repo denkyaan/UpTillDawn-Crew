@@ -232,3 +232,34 @@ test('Belgian map search retains real place suggestions without treating centroi
  assert.deepEqual(await empty.json(),{source:'ngi-be',results:[]})
  assert.equal(calls.mock.callCount(),3)
 })
+
+test('Belgian map lookup never picks an arbitrary address for inconsistent duplicate identities',async t=>{
+ const first=row('Fixtureplein 5, 1000 Brussel','addressId','disputed')
+ const differentLabel=row('Fixtureplein 6, 1000 Brussel','addressId','disputed')
+ const differentPoint=row('Fixtureplein 5, 1000 Brussel','addressId','disputed',[4.4,50.9])
+ const differentLatitude=row('Fixtureplein 5, 1000 Brussel','addressId','disputed',[4.39215291,50.9])
+ const differentLongitude=row('Fixtureplein 5, 1000 Brussel','addressId','disputed',[4.4,50.84586241])
+ const known=row('Fixtureplein 7, 1000 Brussel','addressId','known')
+ let payload=[]
+ const transport=t.mock.method(globalThis,'fetch',async()=>response(payload))
+ for(const language of ['nl','fr','en','de']){
+  const page=new URL(request('Fixtureplein').url)
+  page.searchParams.set('lang',language)
+  const lookup=()=>nativeGeoapifyAutocompleteResponse(signed(),new Request(page),'',true)
+  for(const duplicate of [differentLabel,differentLatitude,differentLongitude]){
+   payload=[first,duplicate,known,differentPoint,first,known]
+   const recovered=await lookup()
+   assert.equal(recovered.status,200)
+   assert.deepEqual((await recovered.json()).results.map(x=>[x.id,x.streetAddress]),[['ngi:addressId:known','Fixtureplein 7']])
+  }
+  payload=[differentPoint,first,differentLabel]
+  const unavailable=await lookup()
+  assert.equal(unavailable.status,502)
+  assert.equal(unavailable.headers.get('cache-control'),'no-store')
+  payload=[first,first]
+  const identified=await lookup()
+  assert.equal(identified.status,200)
+  assert.deepEqual((await identified.json()).results.map(x=>x.streetAddress),['Fixtureplein 5'])
+ }
+ assert.equal(transport.mock.callCount(),20)
+})

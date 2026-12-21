@@ -24,6 +24,15 @@ function boundedDossierRead<T>(build:(signal:AbortSignal)=>PromiseLike<T>){
 
 const money=(cents:number)=>new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR'}).format(Number(cents||0)/100)
 
+function canPresentEventAlert(alert:{kind:unknown;detected_at:unknown;workplace_id:unknown;
+ active_staff:unknown;minimum_staff:unknown;observed_minutes:unknown;threshold_minutes:unknown}){
+ const optionalCount=(value:unknown)=>value===null||typeof value==='number'&&Number.isSafeInteger(value)&&value>=0
+ return typeof alert.kind==='string'&&Boolean(alert.kind.trim())&&
+  typeof alert.detected_at==='string'&&Number.isFinite(Date.parse(alert.detected_at))&&
+  (alert.workplace_id===null||typeof alert.workplace_id==='string'&&Boolean(alert.workplace_id.trim()))&&
+  [alert.active_staff,alert.minimum_staff,alert.observed_minutes,alert.threshold_minutes].every(optionalCount)
+}
+
 function Requirement({label,ok,detail,href}:{label:string;ok:boolean;detail:string;href:string|null}){
  const className="flex items-center justify-between gap-3 rounded-xl border p-3"
  const content=<>
@@ -48,7 +57,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
    data:Partial<Record<EventStep,ManualConfirmation>>|null;error:unknown
   }>
  }
- const [{data,error},{data:detailData,error:detailError},alertRead,{data:workplaceRows},manual,locale]=await Promise.all([
+ const [{data,error},{data:detailData,error:detailError},alertRead,workplaceRead,manual,locale]=await Promise.all([
   boundedDossierRead(signal=>s.rpc('upt_event_command_snapshot',{p_event:id}).abortSignal(signal)),
   boundedDossierRead(signal=>s.rpc('upt_event_readiness_details',{p_event:id}).abortSignal(signal)),
   readsAlerts?boundedDossierRead(signal=>s.rpc('upt_operational_alerts',undefined,{get:true,count:'exact'}).eq('event_id',id).abortSignal(signal)):null,
@@ -57,7 +66,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
   requestUiLocale(),
  ])
  if(error&&!mayRetryEventDossier(error))redirect(events)
- const snapshot=error?null:parseEventCommandSnapshot(data,id)
+ const snapshot=error===null?parseEventCommandSnapshot(data,id):null
  const [unavailable,unavailableDetail,retry,detailsUnavailable]=dossierRetryCopy[locale]
  const dossierPath=eventCommandPath(workspace,id)
  if(!snapshot)return workspace==='administration'?<AdministrationUnavailable locale={locale}/>:
@@ -68,16 +77,18 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
    </div>
   </main>
  const reportCopy=endReportCopy[locale]
- const details=detailError?null:parseEventReadinessDetails(detailData)
- const alerts=alertRead?exactOperationalAlerts(alertRead,id):null
+ const details=detailError===null?parseEventReadinessDetails(detailData):null
+ const alertRows=alertRead?exactOperationalAlerts(alertRead,id):null
+ const alerts=alertRows?.every(canPresentEventAlert)?alertRows:null
  const alertCopy=eventAlertCopy[locale]
- const workplaceNames=new Map((workplaceRows||[]).map(row=>[row.id,row.name]))
+ const workplaceRows=workplaceRead.error===null&&Array.isArray(workplaceRead.data)?workplaceRead.data:[]
+ const workplaceNames=new Map(workplaceRows.filter(row=>row&&typeof row.id==='string'&&typeof row.name==='string'&&row.name.trim()).map(row=>[row.id,row.name]))
  const r=snapshot.readiness
  const readiness=[r.responsiblesReady,r.staffingReady,r.briefingReady,r.openingReady,r.inventoryReady,r.noOpenIncidents]
  const readyCount=readiness.filter(Boolean).length
  const percent=Math.round(readyCount/readiness.length*100)
  const archived=snapshot.event.status==='archived'
- const confirmations=manual?.error?null:parseEventConfirmations(manual?.data)
+ const confirmations=manual?.error===null?parseEventConfirmations(manual.data):null
  const closing=isAdmin&&snapshot.event.ended===true?await Promise.all([
   boundedDossierRead(signal=>s.from('workplaces').select('id',{count:'exact'}).eq('event_id',id).eq('is_active',true).abortSignal(signal)),
   boundedDossierRead(signal=>s.from('operational_checklists').select('id,workplace_id,status',{count:'exact'}).eq('event_id',id).eq('kind','closing').abortSignal(signal)),
@@ -96,9 +107,9 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
    boundedDossierRead(signal=>s.from('incidents').select('id',{count:'exact',head:true}).eq('event_id',id).abortSignal(signal)),
    archived||snapshot.event.id!==id?null:boundedDossierRead(signal=>s.rpc('upt_own_register_admin_report',{p_event:id}).abortSignal(signal)),
   ])
-  register=archived?'archived':registerResult&&!registerResult.error?parseOwnRegisterAdminReport(registerResult.data,id,null):null
+  register=archived?'archived':registerResult?.error===null?parseOwnRegisterAdminReport(registerResult.data,id,null):null
   const worked=exactWorkedCrewSummary(sessionsRead,id)
-  const incidentCount=incidentsRead.error||!Number.isSafeInteger(incidentsRead.count)||incidentsRead.count===null||incidentsRead.count<0?null:incidentsRead.count
+  const incidentCount=incidentsRead.error!==null||!Number.isSafeInteger(incidentsRead.count)||incidentsRead.count===null||incidentsRead.count<0?null:incidentsRead.count
   postEvent={plannedCrew:exactPlannedCrewCount(plannedRead,id),attendedCrew:worked?.attendedCrew??null,
    grossMinutes:worked?.grossMinutes??null,hasOpenSession:worked?.hasOpenSession??false,incidentCount}
  }

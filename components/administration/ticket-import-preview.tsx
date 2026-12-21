@@ -18,6 +18,12 @@ const recovery={
  en:{unknown:'Ticket import was not confirmed. Check the overview or retry with exactly the same details.',retry:'Retry with the same details',confirm:'Submit exactly the same ticket sales again?',reset:'Choose another import',check:'Check the overview before importing different sales.'},
  de:{unknown:'Der Ticketimport ist nicht bestätigt. Prüfe die Übersicht oder versuche es mit genau denselben Angaben erneut.',retry:'Mit denselben Angaben erneut versuchen',confirm:'Genau dieselben Ticketverkäufe erneut übermitteln?',reset:'Anderen Import wählen',check:'Prüfe die Übersicht, bevor du andere Verkäufe importierst.'},
 } as const
+const missingEvent={
+ nl:'Kies een beschikbaar evenement om te importeren.',
+ fr:'Choisissez un événement disponible pour importer les ventes.',
+ en:'Choose an available event to import sales.',
+ de:'Wähle eine verfügbare Veranstaltung für den Import aus.',
+} as const
 const definitiveRejection=new Set(['forbidden','invalid_file','file_too_large','invalid_target','invalid_rows','access_denied'])
 
 export default function TicketImportPreview({events,locale}:{events:{id:string;name:string}[];locale:SupportedUiLocale}){
@@ -25,9 +31,16 @@ export default function TicketImportPreview({events,locale}:{events:{id:string;n
  const [eventId,setEventId]=useState(events[0]?.id??""),[source,setSource]=useState("eventix")
  const [csv,setCsv]=useState<string|null>(null),[file,setFile]=useState<File|null>(null)
  const [feedback,setFeedback]=useState(""),[busy,setBusy]=useState(false),[unconfirmed,setUnconfirmed]=useState(false)
- const result=csv!==null&&eventId?validateTicketSalesCsv(csv,eventId):null
+ const eventAvailable=events.some(event=>event.id===eventId)
+ const firstEvent=events[0]?.id??""
+ const result=csv!==null&&eventAvailable?validateTicketSalesCsv(csv,eventId):null
  const reading=useRef<AbortController|null>(null)
- useEffect(()=>()=>{reading.current?.abort()},[])
+ // The old input is remounted for a confirmed catalogue change. Do not
+ // repurpose a draft for another event or lose an unconfirmed request.
+ if(!eventAvailable&&!busy&&!unconfirmed&&eventId!==firstEvent){
+  setEventId(firstEvent);setFile(null);setCsv(null);setFeedback("")
+ }
+ useEffect(()=>()=>{reading.current?.abort()},[eventId])
  function clearFile(){
   revision.current++;reading.current?.abort()
   setFile(null);setCsv(null);setFeedback("")
@@ -49,7 +62,7 @@ export default function TicketImportPreview({events,locale}:{events:{id:string;n
   }finally{if(reading.current===controller)reading.current=null}
  }
  async function save(retry=false){
-  if(working.current||unconfirmed!==retry||!file||!result||result.errors.length||!result.rows.length||!events.some(event=>event.id===eventId))return
+  if(working.current||unconfirmed!==retry||!file||!result||result.errors.length||!result.rows.length||!eventAvailable)return
   if(retry&&!window.confirm(safe.confirm))return
   working.current=true;setBusy(true);setFeedback("")
   const form=new FormData();form.set("eventId",eventId);form.set("source",source);form.set("file",file)
@@ -73,17 +86,18 @@ export default function TicketImportPreview({events,locale}:{events:{id:string;n
  return <section className="rounded-2xl border bg-card p-5" aria-label={t.title}>
   <h2 className="text-lg font-semibold">{t.title}</h2><p className="mt-2 text-sm text-muted-foreground">{t.intro}</p>
   <div className="mt-4 grid gap-4 sm:grid-cols-2">
-   <label className="grid gap-2 text-sm">{t.event}<select disabled={busy||unconfirmed} className="rounded-lg border bg-background p-2" value={eventId} onChange={e=>{clearFile();setEventId(e.target.value)}}>{events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select></label>
+   <label className="grid gap-2 text-sm">{t.event}<select disabled={busy||unconfirmed||!events.length} className="rounded-lg border bg-background p-2" value={eventId} onChange={e=>{clearFile();setEventId(e.target.value)}}>{!eventAvailable&&<option value={eventId} disabled>{missingEvent[locale]}</option>}{events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select></label>
    <label className="grid gap-2 text-sm">{t.source}<input disabled={busy||unconfirmed} maxLength={40} className="rounded-lg border bg-background p-2" value={source} onChange={e=>{setSource(e.target.value);setFeedback("")}}/></label>
-   <label className="grid gap-2 text-sm">{t.file}<input ref={inputRef} key={eventId} disabled={busy||!eventId||unconfirmed} type="file" accept=".csv,text/csv" onChange={onFileChange} className="max-w-full rounded-lg border p-2"/></label>
+   <label className="grid gap-2 text-sm">{t.file}<input ref={inputRef} key={eventId} disabled={busy||!eventAvailable||unconfirmed} type="file" accept=".csv,text/csv" onChange={onFileChange} className="max-w-full rounded-lg border p-2"/></label>
   </div>
-  {eventId&&<a className="mt-3 inline-block text-sm text-violet-400 underline" href={'data:text/csv;charset=utf-8,'+encodeURIComponent(example)} download="ticket-sales-example.csv">{t.template}</a>}
+  {eventAvailable&&<a className="mt-3 inline-block text-sm text-violet-400 underline" href={'data:text/csv;charset=utf-8,'+encodeURIComponent(example)} download="ticket-sales-example.csv">{t.template}</a>}
+  {!eventAvailable&&<p role="status" className="mt-3 text-sm text-muted-foreground">{missingEvent[locale]}</p>}
   {result?<div className="mt-4" role="status">{result.errors.length?<p>{t.invalid} ({result.errors.slice(0,20).map(e=>e.line).join(', ')})</p>:<><p className="font-semibold">{t.valid}</p><p className="mt-2 text-sm">{t.sales}: {result.rows.length} · {t.tickets}: {result.quantity} · {t.gross}: {(result.grossCents/100).toLocaleString(locale,{style:"currency",currency:"EUR"})}</p></>}</div>:<p className="mt-3 text-sm text-muted-foreground">{t.empty}</p>}
   <button type="button" onClick={()=>void save()} disabled={busy||unconfirmed||!file||!result||Boolean(result.errors.length)||!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(source)} className="mt-4 rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy?t.busy:t.save}</button>
   {unconfirmed&&<div data-no-translate className="mt-3 space-y-2 rounded-lg border p-3 text-sm">
    <p role="alert">{safe.unknown}</p>
    <div className="flex flex-wrap gap-2">
-    <button type="button" disabled={busy} onClick={()=>void save(true)} className="rounded-lg border px-3 py-2">{safe.retry}</button>
+    <button type="button" disabled={busy||!eventAvailable} onClick={()=>void save(true)} className="rounded-lg border px-3 py-2">{safe.retry}</button>
     <button type="button" disabled={busy} onClick={()=>{if(window.confirm(safe.check)){clearFile();setUnconfirmed(false)}}} className="rounded-lg border px-3 py-2">{safe.reset}</button>
    </div>
   </div>}
