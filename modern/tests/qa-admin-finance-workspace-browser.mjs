@@ -99,7 +99,8 @@ const fixtureId=(prefix,i)=>prefix+'000000-0000-4000-8000-'+String(i).padStart(1
 const eventChoices=Array.from({length:501},(_,i)=>({id:fixtureId('a8',i),name:'Fixture event '+i}))
 const partyChoices=Array.from({length:501},(_,i)=>({id:fixtureId('a9',i),name:'Fixture counterparty '+i,kind:'customer'}))
 const olderEvent=eventChoices.at(-1),olderParty=partyChoices.at(-1)
-const relatedOnly=process.env.UPT_FINANCE_RELATED_ONLY==='1'
+const paymentRowsOnly=process.env.UPT_FINANCE_PAYMENT_ROWS_ONLY==='1'
+const relatedOnly=paymentRowsOnly||process.env.UPT_FINANCE_RELATED_ONLY==='1'
 const downloadOnly=process.env.UPT_FINANCE_DOWNLOAD_ONLY==='1'
 const downloadBefore=downloadOnly&&process.env.UPT_FINANCE_DOWNLOAD_BEFORE==='1'
 const approvedDownload='https://storage.example.invalid/storage/v1/object/sign/admin-financial-attachments/private.pdf?token=fixture-only'
@@ -112,7 +113,7 @@ const downloadFailure={
 
 const relatedRows={
  admin_financial_payments:['payments',1000,{document_id:id,amount:2,paid_on:'2026-03-08',bank_reference:'Fixture retained payment'},'Fixture retained payment'],
- admin_payment_reminders:['reminders',500,{document_id:id,reminder_number:1,subject:'Fixture retained reminder',recipient_email:'qa@example.invalid',status:'draft',body:'Only synthetic.',revision:1,created_at:'2026-03-08'},'Fixture retained reminder'],
+ admin_payment_reminders:['reminders',500,{document_id:id,reminder_number:1,subject:'Fixture retained reminder',recipient_email:'qa@example.invalid',status:'draft',body:'Only synthetic.',revision:1,created_at:'2026-03-08T10:00:00+00:00'},'Fixture retained reminder'],
  admin_financial_attachments:['attachments',200,{document_id:id,storage_path:'synthetic/visible.pdf',original_name:'Fixture retained attachment.pdf',sha256:'0'.repeat(64),created_at:'2026-03-08'},'Fixture retained attachment.pdf'],
 }
 const reloadRelated={nl:'Opnieuw laden',en:'Reload',fr:'Recharger',de:'Neu laden'}
@@ -158,7 +159,7 @@ try{
   let brokenLedger=false,financeListReads=0
   let holdLedger=false,ledgerStarted=0,releaseLedger=()=>{}
   let draftSaves=0,unexpectedWrites=0,lineFixture=cataloguesOnly,incompleteLines=false,ledgerOutage=false
-  let relatedFixture=false,failedRelated='',failedScan=false,expandedAttachments=false,originalFixture=''
+  let relatedFixture=false,failedRelated='',brokenPayment=null,brokenReminder=null,failedScan=false,expandedAttachments=false,originalFixture=''
   const draftAttempts=[],draftRows=new Map()
   let draftGatewayFailures=0,draftReceiptReads=0,draftAccepted=0
   let lineDocumentReads=0
@@ -394,7 +395,7 @@ try{
      const offset=Number(loc.searchParams.get('offset')||0)
      relatedReads.push([kind,scope,offset,loc.searchParams.get('order')])
      const rows=[...Array.from({length:scope?0:foreignCount},(_,i)=>({...row,id:fixtureId('b0',i),document_id:eventId})),
-      {...row,id:fixtureId('b1',1)}]
+      {...row,id:fixtureId('b1',1),...(kind==='payments'?brokenPayment:kind==='reminders'?brokenReminder:{})}]
      if(expandedAttachments&&kind==='attachments')for(let i=1;i<=420;i++)rows.push({...row,id:fixtureId('b2',i),
       storage_path:'synthetic/batch-'+i+'.pdf',original_name:'Fixture bulk attachment '+i+'.pdf'})
      const part=kind===failedRelated?[]:rows.slice(offset,offset+limit)
@@ -929,6 +930,40 @@ try{
      for(const [kind,,,label] of Object.values(relatedRows)){
       await record.getByText(label,{exact:false}).first().waitFor()
       assert.deepEqual(relatedReads.filter(e=>e[0]===kind),[[kind,'in.('+id+')',0,'created_at.desc,id.asc']])
+     }
+     if(paymentRowsOnly){
+      for(const field of [{amount:'2.001'},{paid_on:'2026-02-30'},{bank_reference:123}]){
+       brokenPayment=field
+       await page.reload({waitUntil:'domcontentloaded'})
+       const warning=record.locator('[data-finance-related-unavailable="payments"]')
+       await warning.getByRole('alert').waitFor()
+       assert.equal(await record.getByText('Fixture retained payment',{exact:false}).count(),0)
+       assert.equal(await record.locator('form input[name="payment_id"]').count(),0)
+       await record.getByText('Fixture retained reminder',{exact:false}).first().waitFor()
+       await attachment.waitFor()
+       brokenPayment=null
+       await tap(warning.getByRole('link',{name:reloadRelated[locale],exact:true}))
+       await record.getByText('Fixture retained payment',{exact:false}).waitFor()
+       assert.equal(new URL(page.url()).pathname+new URL(page.url()).search,target+'?fixture=finance&related=1')
+      }
+      for(const field of [{revision:0},{recipient_email:'missing-recipient'}]){
+       brokenReminder=field
+       await page.reload({waitUntil:'domcontentloaded'})
+       const warning=record.locator('[data-finance-related-unavailable="reminders"]')
+       await warning.getByRole('alert').waitFor()
+       assert.equal(await record.getByText('Fixture retained reminder',{exact:false}).count(),0)
+       assert.equal(await record.locator('form input[name="reminder_id"]').count(),0)
+       await record.getByText('Fixture retained payment',{exact:false}).first().waitFor()
+       await attachment.waitFor()
+       brokenReminder=null
+       await tap(warning.getByRole('link',{name:reloadRelated[locale],exact:true}))
+       await record.getByText('Fixture retained reminder',{exact:false}).first().waitFor()
+       assert.equal(new URL(page.url()).pathname+new URL(page.url()).search,target+'?fixture=finance&related=1')
+      }
+      assert.equal(draftSaves+unexpectedWrites,0)
+      await financeEvidence?.finish(page)
+      console.log('PASS invalid finance payment and reminder histories recover in the same portal',target,locale,mobile?'mobile':'desktop')
+      continue
      }
      for(const [kind,,,label] of Object.values(relatedRows)){
       failedRelated=kind

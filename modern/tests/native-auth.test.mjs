@@ -556,6 +556,65 @@ test('native recovery reports a password change only on a matching user receipt'
  })
 })
 
+test('ordinary password recovery separates verification, validation and logout receipts without repeating a change',async t=>{
+ const password='Synthetic-Password-Only!42'
+ const member={id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}}
+ const session={access_token:jwt,token_type:'bearer',refresh_token:'synthetic-refresh',
+  expires_at:Math.floor(Date.now()/1000)+3600,user:member}
+ const base={verification:200,update:200,global:204,local:204,
+  steps:['verify','update','logout:global'],expected:{success:true}}
+ const scenarios=[
+  ['different confirmation',{fields:{confirm_password:'Other-Fixture-Password!42'},steps:[],expected:{error:/niet overeen/}}],
+  ['invalid local password',{fields:{password:'Short!9Aa',confirm_password:'Short!9Aa'},steps:[],expected:{error:/minstens/}}],
+  ['temporary verification outage',{verification:503,steps:['verify'],expected:{error:/kon niet worden gecontroleerd/}}],
+  ['expired recovery link',{verification:401,steps:['verify'],expected:{error:/ongeldig of verlopen/}}],
+  ['same password',{update:422,code:'same_password',steps:['verify','update'],expected:{error:/moet verschillen/}}],
+  ['same password legacy text',{update:422,message:'New password must be different from the old password.',steps:['verify','update'],expected:{error:/moet verschillen/}}],
+  ['password rejected by provider policy',{update:422,code:'weak_password',steps:['verify','update'],expected:{error:/sterker en uniek/}}],
+  ['unconfirmed provider update',{update:503,code:'service_unavailable',steps:['verify','update'],expected:{error:/kon niet worden bevestigd/,code:'password_update_unconfirmed'}}],
+  ['account changed with other-device logout unconfirmed',{global:503,steps:['verify','update','logout:global','logout:local'],expected:{success:true,sessionWarning:'other_devices'}}],
+  ['account changed with logout unconfirmed on this device',{global:503,local:503,steps:['verify','update','logout:global','logout:local'],expected:{success:true,sessionWarning:'this_device'}}],
+ ]
+ for(const [name,overrides] of scenarios)await t.test(name,async t=>{
+  const fixture={...base,...overrides}
+  const calls=[]
+  const rejected=(status,code='ordinary_fixture_failure',msg='Temporary fixture failure')=>
+   Response.json({code,msg},{status,headers:{'x-supabase-api-version':'2024-01-01'}})
+  t.mock.method(globalThis,'fetch',async(input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,MAIN_QA_PROJECT)
+   if(url.pathname==='/auth/v1/user'&&req.method==='GET'){
+    calls.push('verify')
+    return fixture.verification===200?Response.json(member):rejected(fixture.verification)
+   }
+   if(url.pathname==='/auth/v1/user'&&req.method==='PUT'){
+    calls.push('update')
+    assert.equal((await req.json()).password,password)
+    return fixture.update===200?Response.json({user:member}):rejected(fixture.update,fixture.code,fixture.message)
+   }
+   if(url.pathname==='/auth/v1/logout'&&req.method==='POST'){
+    const scope=url.searchParams.get('scope')
+    assert.ok(['global','local'].includes(scope))
+    calls.push('logout:'+scope)
+    const status=fixture[scope]
+    return status===204?new Response(null,{status}):rejected(status)
+   }
+   assert.fail('Unexpected ordinary recovery fixture call')
+  })
+  const req=request('/api/auth/account-action',{_action:'updatePassword',password,confirm_password:password,...fixture.fields})
+  req.headers.set('Cookie','sb-npbjrtiolqperdgljnhi-auth-token=base64-'+Buffer.from(JSON.stringify(session)).toString('base64url'))
+  const response=await nativeOriginalAuth(req,binding,key)
+  assert.equal(response.status,200)
+  const result=await response.json()
+  for(const [key,value] of Object.entries(fixture.expected)){
+   if(value instanceof RegExp)assert.match(result[key],value)
+   else assert.equal(result[key],value)
+  }
+  assert.equal(result.success,fixture.expected.success)
+  assert.deepEqual(calls,fixture.steps)
+ })
+})
+
 test('signup validates each form field before creating an account',async t=>{
  const email='new-fixture@example.invalid',password='Only-Fixture-Password!59'
  const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('an invalid signup must not call the auth service'))

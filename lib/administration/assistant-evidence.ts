@@ -83,6 +83,7 @@ function withoutAmbiguousObservations<T>(rows:readonly T[],keyOf:(row:T)=>string
 }
 
 const eventIdentity=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+const canonicalOperationalId=(value:unknown)=>typeof value==="string"&&eventIdentity.test(value)?value.toLowerCase():null
 
 /** A row with unknown scope is incomplete, not evidence that the event has
  * nothing to report. Only incidents support explicit organisation-wide rows. */
@@ -102,17 +103,20 @@ export function operationalEventScopedRows<T extends {event_id?:unknown}>(
 }
 
 export function operationalEventEvidence<T extends {id?:unknown}>(rows:readonly T[],eventId?:string){
- const inScope=eventId?rows.filter(row=>typeof row.id!=='string'||!row.id.trim()||row.id.toLowerCase()===eventId):rows
- return withoutAmbiguousObservations(inScope,row=>typeof row.id==='string'&&row.id.trim()?row.id.toLowerCase():null)
+ const wanted=eventId?.toLowerCase()
+ const inScope=wanted?rows.filter(row=>{
+  const id=canonicalOperationalId(row.id)
+  return id===null||id===wanted
+ }):rows
+ return withoutAmbiguousObservations(inScope,row=>canonicalOperationalId(row.id))
 }
 
 export function withoutAmbiguousOperationalIdentities<T extends {event_id?:unknown}>(
  rows:readonly T[],identity:(row:T)=>unknown,
 ){
  return withoutAmbiguousObservations(rows,row=>{
-  const id=identity(row)
-  return typeof row.event_id==='string'&&row.event_id&&typeof id==='string'&&id
-   ?JSON.stringify([row.event_id,id]):null
+  const id=canonicalOperationalId(identity(row)),event=canonicalOperationalId(row.event_id)
+  return event&&id?JSON.stringify([event,id]):null
  })
 }
 
@@ -132,7 +136,11 @@ const wholeNumber=(value:unknown):value is number=>typeof value==='number'&&Numb
 export function operationalArtistSample(artists:readonly CandidateArtist[]|null,backstage:readonly CandidateBackstage[],eventId?:string){
  const items:Array<{eventId:string;name:string;present:boolean;checkedIn:number;totalSpots:number;backstage:boolean|null}>=[]
  if(!artists)return {items,metadata:null}
- const scoped=artists.filter(row=>!eventId||typeof row.event_id!=='string'||!row.event_id||row.event_id===eventId)
+ const wanted=eventId?.toLowerCase()
+ const scoped=wanted?artists.filter(row=>{
+  const event=canonicalOperationalId(row.event_id)
+  return event===null||event===wanted
+ }):artists
  const candidates=withoutAmbiguousOperationalIdentities(scoped,row=>row.id)
  let incomplete=candidates.incomplete
  for(const {id,event_id,name,entry_type,spots_total,spots_checked_in} of candidates.rows){
@@ -143,7 +151,8 @@ export function operationalArtistSample(artists:readonly CandidateArtist[]|null,
    incomplete=true;continue
   }
   if(items.length>=artistSampleLimit)continue
-  const received=backstage.find(row=>row.event_id===event_id&&row.guestlist_entry_id===id)?.artist_received
+  const received=backstage.find(row=>canonicalOperationalId(row.event_id)===event_id.toLowerCase()&&
+    canonicalOperationalId(row.guestlist_entry_id)===id.toLowerCase())?.artist_received
   items.push({eventId:event_id,name,present:spots_checked_in>0,checkedIn:spots_checked_in,totalSpots:spots_total,
    backstage:typeof received==='boolean'?received:null})
  }

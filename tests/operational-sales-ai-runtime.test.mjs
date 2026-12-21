@@ -6,6 +6,7 @@ import {operationalBackstageEvidence,withoutAmbiguousOperationalIdentities} from
 
 const current='a1111111-1111-4111-8111-111111111111'
 const newer='22222222-2222-4222-8222-222222222222'
+const observationId=(kind,index)=>`a0${kind}0000-0000-4000-8000-${String(index).padStart(12,'0')}`
 const sale=(id,event_id,values={})=>({id,event_id,workplace_id:'till',created_at:'2026-12-05T12:00:00Z',
  sale_category:'token',quantity:1,unit_price_cents:200,total_cents:200,payment_method:'cash',transaction_type:'sale',...values})
 
@@ -34,7 +35,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
   const selectedEvent={id:current,name:'Selected event'}
   const selectedIncident={event_id:current,category:'test incident'}
   const selectedInventory={event_id:current,name:'Needs replenishing',available_quantity:0,reorder_threshold:2,missing_quantity:0,damaged_quantity:0}
-  const selectedArtist={id:'artist-a',event_id:current,name:'Sample Artist',entry_type:'artist',spots_total:1,spots_checked_in:1}
+  const selectedArtist={id:observationId('01',1),event_id:current,name:'Sample Artist',entry_type:'artist',spots_total:1,spots_checked_in:1}
   const selectedBackstage={event_id:current,guestlist_entry_id:selectedArtist.id,artist_received:true}
   const contextRows={
    events:[20,selectedEvent],incidents:[50,selectedIncident],inventory_items:[100,selectedInventory],
@@ -57,10 +58,10 @@ test('Admin AI scopes operations and validates legacy financial samples before m
       const selling=table==='sales_transactions',register=table==='sales_registers'
       const error=failedSource===table||(failedSource==='artist-only'&&entryType==='artist')||(selling&&saleError)||(register&&registerError)
       const scopedSource=contextRows[table]
-      const fixture=table==='events'&&eventsOverride?[...eventsOverride]:manyArtists&&table==='event_guestlist_entries'?Array.from({length:101},(_,i)=>({...selectedArtist,id:'artist-'+i})):crowdedGuestlist&&table==='event_guestlist_entries'?[...Array.from({length:500},(_,i)=>({id:'guest-'+i,event_id:current,name:'Regular guest',entry_type:'guest',spots_total:1,spots_checked_in:0})),selectedArtist]:selling?[...other,...sales]:register?[...otherRegisters,...rows]:scopedSource?
+      const fixture=table==='events'&&eventsOverride?[...eventsOverride]:manyArtists&&table==='event_guestlist_entries'?Array.from({length:101},(_,i)=>({...selectedArtist,id:observationId('02',i)})):crowdedGuestlist&&table==='event_guestlist_entries'?[...Array.from({length:500},(_,i)=>({id:observationId('03',i),event_id:current,name:'Regular guest',entry_type:'guest',spots_total:1,spots_checked_in:0})),selectedArtist]:selling?[...other,...sales]:register?[...otherRegisters,...rows]:scopedSource?
        [...Array.from({length:scopedSource[0]},(_,i)=>({
-        id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer,
-        ...(table==='artist_backstage_checklists'?{guestlist_entry_id:'unrelated-'+i,artist_received:false}:{}),
+        id:observationId(table==='events'?'04':'05',i),event_id:newer,
+        ...(table==='artist_backstage_checklists'?{guestlist_entry_id:observationId('06',i),artist_received:false}:{}),
         ...(table==='inventory_items'?{name:'Fixture reserve '+i,available_quantity:12,reorder_threshold:3,missing_quantity:0,damaged_quantity:0}:{})
        })),scopedSource[1]]:[]
       calls.push({table,event,limit,orders,fields,entryType})
@@ -109,7 +110,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
     assert.deepEqual(withIncompleteScope.inventoryExceptions,[selectedInventory])
     assert.deepEqual(withIncompleteScope.guestlist,[selectedArtist])
     assert.deepEqual(withIncompleteScope.backstageHospitality,[selectedBackstage])
-    assert.deepEqual(withIncompleteScope.unavailableSources,['operationalAlerts','incidents','inventory','guestlist','backstage'])
+    assert.deepEqual(withIncompleteScope.unavailableSources,['operationalAlerts','incidents','inventory','guestlist','artistPresence','backstage'])
     const globalScope=await read(locale,false)
     assert.ok(globalScope.openIncidents.some(row=>row.category==='confirmed general incident'))
     assert.ok(!globalScope.openIncidents.some(row=>row.category==='unscoped incident'))
@@ -220,7 +221,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
     assert.ok(malformed.unavailableSources.includes('artistPresence'))
    }
    contextRows.event_guestlist_entries=[0,selectedArtist]
-   extraArtist={...selectedArtist,id:'unreadable-artist',name:'Unconfirmed fixture artist',spots_checked_in:null}
+   extraArtist={...selectedArtist,id:observationId('01',2),name:'Unconfirmed fixture artist',spots_checked_in:null}
    const partial=await read()
    assert.deepEqual(partial.artistPresence,[{eventId:current,name:selectedArtist.name,present:true,checkedIn:1,totalSpots:1,backstage:true}])
    assert.ok(partial.unavailableSources.includes('artistPresence'))
@@ -249,7 +250,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    }
    extraBackstage=null
    contextRows.artist_backstage_checklists=[500,selectedBackstage]
-   extraArtist={...selectedArtist,id:'other-event-artist',event_id:newer,name:'Other event fixture artist'}
+   extraArtist={...selectedArtist,id:observationId('01',3),event_id:newer,name:'Other event fixture artist'}
    ignoreArtistScope=true
    const verifiedScope=await read()
    assert.deepEqual(verifiedScope.artistPresence.map(row=>row.eventId),[current])
@@ -504,9 +505,9 @@ test('Admin AI rejects unreadable and oversized drafts before event reads or mod
 })
 
 test('ambiguous operational observations do not remove a confirmed row from another event',()=>{
- const expected={id:'performer',event_id:current,status:'present'}
+ const expected={id:observationId('01',4),event_id:current,status:'present'}
  const unrelated={...expected,event_id:newer}
- const malformed={id:'unscoped',status:'present'}
+ const malformed={id:observationId('01',5),status:'present'}
  const sample=withoutAmbiguousOperationalIdentities([expected,malformed,unrelated,
   {...expected,status:'absent'},{...expected,status:'pending'}],row=>row.id)
  assert.deepEqual(sample,{rows:[unrelated],incomplete:true})
@@ -516,8 +517,8 @@ test('ambiguous operational observations do not remove a confirmed row from anot
 })
 
 test('backstage proof distinguishes a confirmed empty list, partial status, and duplicate identity',()=>{
- const received={event_id:current,guestlist_entry_id:'artist-1',artist_received:true}
- const waiting={...received,guestlist_entry_id:'artist-2',artist_received:false}
+ const received={event_id:current,guestlist_entry_id:observationId('01',6),artist_received:true}
+ const waiting={...received,guestlist_entry_id:observationId('01',7),artist_received:false}
  const other={...received,event_id:newer}
  assert.deepEqual(operationalBackstageEvidence([]),{rows:[],incomplete:false})
  assert.deepEqual(operationalBackstageEvidence([received,waiting,other]),{rows:[received,waiting,other],incomplete:false})

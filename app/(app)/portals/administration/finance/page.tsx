@@ -28,6 +28,7 @@ import {creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,c
 import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from '@/lib/request-deadline'
 import {financeContactFields,financeContactId} from '@/lib/administration/finance-contact-form'
 import {financeDueDate,isFinanceCalendarDate,readFinanceDraftLinks} from '@/lib/administration/finance-draft-links'
+import {confirmedFinancePaymentHistory,confirmedFinanceReminderHistory} from '@/lib/administration/finance-history-rows'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import { revalidatePath } from 'next/cache'
@@ -678,12 +679,12 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
    .in('document_id',documentScope).order('created_at',{ascending:false}).order('id').range(from,to).overrideTypes<T[],{merge:false}>(),
    row=>row&&documentIds.has(row.document_id)&&valid(row)?row.id:null)
  })
- type Payment={id:string;document_id:string;amount:number;paid_on:string;bank_reference:string|null}
+ type Payment={id:string;document_id:string;amount:number|string;paid_on:string;bank_reference:string|null}
  type Reminder={id:string;document_id:string;reminder_number:number;status:string;recipient_email:string;subject:string;body:string;created_at:string;revision:number}
  type Attachment={id:string;document_id:string;storage_path:string;original_name:string;sha256:string|null}
  const [payments,reminders,attachments]=await boundedQueries([
-  readRelated<Payment>('admin_financial_payments','id,document_id,amount,paid_on,bank_reference'),
-  readRelated<Reminder>('admin_payment_reminders','id,document_id,reminder_number,status,recipient_email,subject,body,created_at,revision'),
+  readRelated<Payment>('admin_financial_payments','id,document_id,amount,paid_on,bank_reference',confirmedFinancePaymentHistory),
+  readRelated<Reminder>('admin_payment_reminders','id,document_id,reminder_number,status,recipient_email,subject,body,created_at,revision',confirmedFinanceReminderHistory),
   readRelated<Attachment>('admin_financial_attachments','id,document_id,storage_path,original_name,sha256',
    row=>typeof row.storage_path==='string'&&row.storage_path.length>0&&row.storage_path.length<=128&&typeof row.original_name==='string'),
  ],3)
