@@ -117,7 +117,18 @@ function confirmedResponsibleRows<T>(data:unknown,error:unknown,scope:"user_id"|
 export async function responsibleAssignments(uid:string,signal:AbortSignal):Promise<ResponsibleAssignment[]>{
  const {data,error}=await supabase().from("responsible_assignments").select("id,event_id,workplace_id,user_id")
   .eq("user_id",uid).limit(90).abortSignal(signal)
- return confirmedResponsibleRows<ResponsibleAssignment>(data,error,"user_id",uid,"responsible_assignments_unavailable")
+ const code="responsible_assignments_unavailable"
+ const rows=confirmedResponsibleRows<ResponsibleAssignment>(data,error,"user_id",uid,code)
+ const pairs=new Map<string,Set<string>>()
+ for(const row of rows){
+  if(typeof row.event_id!=="string"||!row.event_id.trim()||
+     typeof row.workplace_id!=="string"||!row.workplace_id.trim())throw new Error(code)
+  const workplaces=pairs.get(row.event_id)??new Set<string>()
+  if(workplaces.has(row.workplace_id))throw new Error(code)
+  workplaces.add(row.workplace_id)
+  pairs.set(row.event_id,workplaces)
+ }
+ return rows
 }
 export async function responsibleShifts(eventId:string,signal:AbortSignal):Promise<Shift[]>{
  // Event ID is selected from the verified responsibility assignments; RLS

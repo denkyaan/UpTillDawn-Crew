@@ -30,6 +30,7 @@ const alertNotice={
  de:'Operative Warnungen konnten nicht geladen werden. Erneut versuchen.',
 }
 const workReadsOnly=process.env.UPT_OPERATIONS_INITIAL_ONLY
+const scopeRowsOnly=process.env.UPT_OPERATIONS_SCOPE_ROWS_ONLY==='1'
 if(workReadsOnly)assert.ok(['events','scope','pauses'].includes(workReadsOnly),'choose one initial read fixture')
 const initialBefore=process.env.UPT_OPERATIONS_INITIAL_BEFORE==='1'
 const dashboardOnly=process.env.UPT_OPERATIONS_DASHBOARD_ONLY==='1'
@@ -140,6 +141,11 @@ try{
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(scopeRowsOnly&&(
+       (outage==='bad-event-row'&&key==='events'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('start_at'))||
+       (outage==='bad-workplace-row'&&key==='workplaces'&&loc.searchParams.get('select')==='*')||
+       (outage==='bad-responsible-row'&&key==='responsible_assignments'&&loc.searchParams.get('select')==='event_id,workplace_id'&&loc.searchParams.has('event_id'))
+     ))return r.fulfill({status:200,json:[null],headers})
      if(workReadsOnly&&(
       (outage==='initial-events'&&key==='events'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('start_at'))||
       (outage==='initial-scope'&&key==='responsible_assignments'&&loc.searchParams.get('select')==='event_id'&&loc.searchParams.has('event_id'))||
@@ -318,6 +324,29 @@ try{
      await evidence?.start(page)
      await checkEarly()
      await evidence?.finish(page)
+     return
+    }
+    if(scopeRowsOnly){
+     for(const [failure,kind,path,actorRole] of [
+      ['bad-event-row','operations',office,'admin'],
+      ['bad-workplace-row','operations',office,'admin'],
+      ['bad-responsible-row','scope',target,'responsible_lead'],
+     ]){
+      outage=failure
+      role=actorRole
+      await start(path)
+      const block=page.locator('[data-operations-read-retry="'+kind+'"]')
+      await block.getByText(failed,{exact:true}).waitFor()
+      assert.equal(page.url(),path)
+      outage=''
+      await touch(block.getByRole('link',{name:retry,exact:true}))
+      await page.locator('main h1').first().waitFor()
+      await block.waitFor({state:'hidden'})
+      assert.equal(page.url(),path)
+      assert.deepEqual(changes,[])
+      await evidence?.finish(page)
+      console.log('PASS unusable Operations directory row recovers on the same screen',failure,locale,mobile?'mobile':'desktop')
+     }
      return
     }
     if(workReadsOnly){

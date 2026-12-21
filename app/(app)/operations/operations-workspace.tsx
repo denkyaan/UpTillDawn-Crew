@@ -39,6 +39,17 @@ function observedDriverDashboard(receipt:{data:DriverDashboardRow[]|null;error:u
  return receipt.data
 }
 
+type DirectoryRow={id:string;name:string}
+function confirmedOperationsDirectory<Row extends DirectoryRow>(rows:readonly Row[],withinScope?:(row:Row)=>boolean){
+ const distinct=new Set<string>()
+ return rows.every(row=>{
+  if(!row||typeof row.id!=='string'||!row.id.trim()||typeof row.name!=='string'||distinct.has(row.id)||
+     (withinScope&&!withinScope(row)))return false
+  distinct.add(row.id)
+  return true
+ })
+}
+
 export async function OperationsWorkspace({searchParams,workspace='crew'}:{searchParams?:OperationsSearch;workspace?:OperationsWorkspaceKind}){
   const params=searchParams?await searchParams:{}
   const current=await getCurrentUser()
@@ -75,7 +86,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     isAdmin?{data:null,error:null}:readWork(signal=>s.from('work_sessions').select('*')
       .eq('user_id',current.id).is('ended_at',null).retry(false).abortSignal(signal).maybeSingle()),
   ])
-  if(eventRead?.error!==null||!Array.isArray(eventRead.data)||!session||session.error!==null||!isOpenWorkSessionReceipt(session.data,current.id))
+  if(eventRead?.error!==null||!Array.isArray(eventRead.data)||!confirmedOperationsDirectory(eventRead.data)||!session||session.error!==null||!isOpenWorkSessionReceipt(session.data,current.id))
     return readRetry('operations',workReadFailure)
 
   const candidateEvents=eventRead.data
@@ -93,7 +104,8 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       :{data:[],error:null},
   ])
   if(shifts?.error!==null||!Array.isArray(shifts.data))return readRetry('operations',workReadFailure)
-  if(responsibility?.error!==null||!Array.isArray(responsibility.data))return readRetry('scope',workReadFailure)
+  if(responsibility?.error!==null||!Array.isArray(responsibility.data)||
+    !responsibility.data.every(row=>row&&candidateEventIds.includes(row.event_id)))return readRetry('scope',workReadFailure)
   const responsibleEventRows=responsibility.data||[]
   let operationalEventIds=isAdmin
     ? candidateEventIds
@@ -129,7 +141,8 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       .retry(false).abortSignal(signal)):{data:[],error:null},
   ])
 
-  if(workplaces?.error!==null||!Array.isArray(workplaces.data)||pause?.error!==null||
+  if(workplaces?.error!==null||!Array.isArray(workplaces.data)||
+    !confirmedOperationsDirectory(workplaces.data,row=>typeof row.event_id==='string'&&Boolean(row.event_id.trim()))||pause?.error!==null||
     (session.data&&!isOpenWorkPauseReceipt(pause.data,session.data))||
     ownCheckins?.error!==null||!Array.isArray(ownCheckins.data)||
     ownCheckouts?.error!==null||!Array.isArray(ownCheckouts.data)||
@@ -161,7 +174,10 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const contextRow=workContext?.error===null&&Array.isArray(workContext.data)&&workContext.data.length===1?workContext.data[0]:null
   const activeWorkplaceId=showTransitions&&openSession&&contextRow&&contextRow.session_id===openSession.id&&contextRow.event_id===openSession.event_id&&
     workplaces.data.some(post=>post.id===contextRow.workplace_id&&post.event_id===openSession.event_id)?contextRow.workplace_id:null
-  if(scopedAssignments?.error!==null||!Array.isArray(scopedAssignments.data))
+  const knownWorkplacePairs=new Set(workplaces.data.map(row=>`${row.event_id}:${row.id}`))
+  if(scopedAssignments?.error!==null||!Array.isArray(scopedAssignments.data)||
+    !scopedAssignments.data.every(row=>row&&operationalEventIds.includes(row.event_id)&&
+      knownWorkplacePairs.has(`${row.event_id}:${row.workplace_id}`)))
     return readRetry('scope',workReadFailure)
   const verifiedShift=verifiedSessionShift?.data
   if(!sessionShift&&expectedShift&&(!verifiedSessionShift||verifiedSessionShift.error!==null||

@@ -271,3 +271,24 @@ test('incident shift labels come from the same signed shift rows and do not wide
   assert.equal(call.params.get('limit'),'80')
  }
 })
+
+test('Worker responsible roster retains only acknowledged event and workplace assignments',async t=>{
+ const first={id:'assignment-current',event_id:'show-day',workplace_id:'bar-east',user_id:uid}
+ const second={...first,id:'assignment-other-post',workplace_id:'bar-west'}
+ const third={...first,id:'assignment-other-date',event_id:'next-show'}
+ let receipt
+ const calls=fixture(t,()=>reply(receipt))
+ const requestSignal=signal()
+ for(const rows of [
+  [{...first,event_id:null}],[{...first,event_id:'  '}],[{...first,workplace_id:null}],
+  [{...first,workplace_id:'   '}],[{...first,workplace_id:17}],
+  [first,{...first,id:'assignment-copy'}],[second,{...third,workplace_id:''}],
+ ]){
+  receipt=rows
+  await assert.rejects(operational.responsibleAssignments(uid,requestSignal),{message:'responsible_assignments_unavailable'})
+ }
+ receipt=[first,second,third]
+ assert.deepEqual(await operational.responsibleAssignments(uid,requestSignal),receipt)
+ assert.equal(calls.length,8)
+ assert.ok(calls.every(call=>call.signal===requestSignal&&call.method==='GET'))
+})

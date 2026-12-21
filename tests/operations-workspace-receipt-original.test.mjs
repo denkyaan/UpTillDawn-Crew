@@ -750,3 +750,26 @@ test('Original personal pause controls distinguish a confirmed open pause from s
   assert.equal(advance.operational.activeBreak.started_at,'2034-01-03T19:01:00Z')
  }
 })
+
+test('Operations keeps its own retry screen when event or workplace directories contain incomplete rows',async()=>{
+ for(const locale of ['nl','en','fr','de']){
+  for(const [name,data,part] of [
+   ['events',[null],'operations'],
+   ['events',[...ops.events,{...ops.events[0],name:'Contradictory duplicate'}],'operations'],
+   ['workplaces',[null],'operations'],
+   ['responsible_assignments:event_id',[null],'scope'],
+   ['responsible_assignments:event_id',[{event_id:id(777)}],'scope'],
+   ['responsible_assignments:event_id,workplace_id',[null],'scope'],
+   ['responsible_assignments:event_id,workplace_id',[{event_id:event,workplace_id:id(888)}],'scope'],
+  ]){
+   const f=await render({[name]:acknowledged(data)},'responsible_lead',locale)
+   assert.match(f.html,new RegExp('data-operations-read-retry="'+part+'"'),name)
+   assert.match(f.html,/href=""/,name)
+   assert.equal(f.operational,null,name)
+   assert.ok(!f.reads.includes('upt_shift_handovers'),name)
+  }
+  const verified=await render({'responsible_assignments:event_id':acknowledged([{event_id:event},{event_id:event}])},'responsible_lead',locale)
+  assert.equal(verified.operational.workplaces[0].id,workplace)
+  assert.doesNotMatch(verified.html,/data-operations-read-retry=/)
+ }
+})
