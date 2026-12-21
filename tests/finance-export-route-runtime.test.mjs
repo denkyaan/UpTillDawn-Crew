@@ -132,7 +132,23 @@ for(const runtime of ['Main','Next']){
   assert.equal((await res.text()).trimEnd().split('\r\n').length,502)
   assert.deepEqual(calls,['upt_my_portal_assignments',[docsTable,0,499],[docsTable,500,999],[paymentsTable,0,499]])
  })
+ test(runtime+' stops immediately once an exact row count exceeds the export policy',async()=>{
+  for(const [target,total,label] of [[docsTable,10001,'documents'],[paymentsTable,50001,'payments']]){
+   const rows=Array.from({length:500},(_,index)=>({...((target===docsTable)?invoice:payment),id:String(index).padStart(6,'0')}))
+   const {res,calls}=await request(runtime,{read:(table,start)=>table===target?
+    start===0?result(rows,total):result(null,0,{message:'later page unavailable'}):undefined})
+   const limit=total-1
+   await rejected(res,413,'Export exceeds '+limit+' '+label+'; narrow the dataset before exporting')
+   assert.deepEqual(calls,target===docsTable?['upt_my_portal_assignments',[docsTable,0,499]]:
+    ['upt_my_portal_assignments',[docsTable,0,499],[paymentsTable,0,499]])
+  }
+ })
  test(runtime+' never reports an empty register for a missing invoice or payment list',async()=>{
+  for(const [table,subject] of [[docsTable,'Document'],[paymentsTable,'Payment']]){
+   const {res,calls}=await request(runtime,{read:name=>name===table?result([],-1):undefined})
+   await rejected(res,503,subject+' count unavailable')
+   assert.equal(calls.filter(item=>item[0]===table).length,1)
+  }
   for(const [table,message] of [[docsTable,'Financial documents unavailable'],[paymentsTable,'Payments unavailable']]){
    for(const malformed of [null,{}]){
     const {res,calls}=await request(runtime,{read:name=>name===table?result(malformed,0):undefined})

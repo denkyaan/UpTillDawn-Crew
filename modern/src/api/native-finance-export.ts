@@ -43,8 +43,9 @@ export async function nativeFinanceExportResponse(
   const {data,error,count}=await read(db.from('admin_financial_documents').select('id,kind,document_number,status,currency,gross_amount,due_date,issue_date,original_invoice_id',{count:'exact'}).order('id').range(offset,offset+499))
   signal?.throwIfAborted()
   if(error||!Array.isArray(data))return Response.json({error:'Financial documents unavailable'},{status:503})
-  if(count===null||!Number.isSafeInteger(count))return Response.json({error:'Document count unavailable'},{status:503})
+  if(count===null||!Number.isSafeInteger(count)||count<0)return Response.json({error:'Document count unavailable'},{status:503})
   if(documentTotal!==null&&documentTotal!==count)return Response.json({error:'Document count changed during export'},{status:409})
+  if(count>10000)return Response.json({error:'Export exceeds 10000 documents; narrow the dataset before exporting'},{status:413})
   documentTotal=count
   for(const doc of data){
    if(typeof doc?.id!=='string'||!doc.id.trim())return Response.json({error:'Financial documents unavailable'},{status:503})
@@ -55,14 +56,14 @@ export async function nativeFinanceExportResponse(
   }
   if(data.length<500)break
  }
- if(documentTotal!==null&&documentTotal>10000)return Response.json({error:'Export exceeds 10000 documents; narrow the dataset before exporting'},{status:413})
  if(documentTotal===null||documents.length!==documentTotal)return Response.json({error:'Incomplete document export'},{status:503})
  for(let offset=0;offset<50000;offset+=500){
   const {data,error,count}=await read(db.from('admin_financial_payments').select('id,document_id,amount',{count:'exact'}).order('document_id').order('id').range(offset,offset+499))
   signal?.throwIfAborted()
   if(error||!Array.isArray(data))return Response.json({error:'Payments unavailable'},{status:503})
-  if(count===null||!Number.isSafeInteger(count))return Response.json({error:'Payment count unavailable'},{status:503})
+  if(count===null||!Number.isSafeInteger(count)||count<0)return Response.json({error:'Payment count unavailable'},{status:503})
   if(paymentTotal!==null&&paymentTotal!==count)return Response.json({error:'Payment count changed during export'},{status:409})
+  if(count>50000)return Response.json({error:'Export exceeds 50000 payments; narrow the dataset before exporting'},{status:413})
   paymentTotal=count
   for(const payment of data){
    if(typeof payment?.id!=='string'||!payment.id.trim()||typeof payment.document_id!=='string'||!payment.document_id.trim())
@@ -75,7 +76,6 @@ export async function nativeFinanceExportResponse(
   }
   if(data.length<500)break
  }
- if(paymentTotal!==null&&paymentTotal>50000)return Response.json({error:'Export exceeds 50000 payments; narrow the dataset before exporting'},{status:413})
  if(paymentTotal===null||payments.length!==paymentTotal)return Response.json({error:'Incomplete payment export'},{status:503})
  const byDocument=new Map<string,number>()
  const documentById=new Map(documents.map(doc=>[doc.id,doc] as const))

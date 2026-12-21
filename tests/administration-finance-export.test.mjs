@@ -61,8 +61,8 @@ test('finance export rejects incomplete paginated snapshots and distinguishes ex
  assert.match(api,/paymentTotal=count/)
  assert.match(api,/documents\.length!==documentTotal/)
  assert.match(api,/payments\.length!==paymentTotal/)
- assert.match(api,/documentTotal>10000/)
- assert.match(api,/paymentTotal>50000/)
+ assert.match(api,/if\(count>10000\)return[^\n]*status:413/)
+ assert.match(api,/if\(count>50000\)return[^\n]*status:413/)
  assert.match(api,/count:'exact'/)
 })
 

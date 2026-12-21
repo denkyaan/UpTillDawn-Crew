@@ -199,8 +199,7 @@ export default function OperationsClient(p:Props){
  },[p.focusKind,p.focusUserId,p.focusWorkplaceId,approvals.length,sortedAlerts.length])
  return <main className="mx-auto max-w-4xl space-y-6 p-4 pb-28 md:p-8"><div><h1 className="text-3xl font-black">{p.personalWork?'Mijn werkuren':'Werkuren'}</h1>{p.isAdmin&&<p className="text-sm text-muted-foreground">Beheer live werkuren, pauzes, check-in/out, afwijkingen en goedkeuringen. Tijdcorrecties en Excel-export horen bij dezelfde tijdregistratieworkflow.</p>}{!p.isAdmin&&p.manager&&<p className="text-sm text-muted-foreground">Volg je werkplekteam, keur start- en stopuren goed en handel operationele waarschuwingen af.</p>}</div>{msg&&<p role="status" className="rounded-xl border p-4">{msg}</p>}
  {p.personalWork&&p.activeSession&&<section className="space-y-4 rounded-2xl border border-violet-500 bg-card p-5"><h2 className="text-xl font-bold">WERK ACTIEF</h2><p>Gestart: <time dateTime={p.activeSession.started_at}>{operationalClock(p.activeSession.started_at,followupLocale)}</time></p>
- {p.summary&&<LiveWorkSummary summary={p.summary} activeBreak={p.activeBreak} summaryAsOf={p.summaryAsOf}/>} 
- {p.activeBreak&&p.summary&&p.summary.break_balance_seconds<=300&&<p role="alert" className="text-amber-300">Pauzetegoed bijna of volledig opgebruikt.</p>}
+ {p.summary&&<LiveWorkSummary summary={p.summary} activeBreak={p.activeBreak} summaryAsOf={p.summaryAsOf} locale={followupLocale}/>}
  {p.isDriverSession&&<DriverControls key={p.activeSession.id} s={s} busy={busy} run={runDriver} activeSessionId={p.activeSession.id} eventId={p.activeSession.event_id} userId={p.userId} activeDriving={p.activeDriverSession||null} endedRides={p.endedDriverRides||[]} unavailable={p.driverLoadFailed===true} summary={p.driverSummary||null} tasks={p.driverTasks||[]} eventPoint={p.driverEventPoint||null}/>}
  <button data-action={p.activeBreak?'break-stop':'break-start'} disabled={busy||Boolean(p.activeDriverSession)||p.driverLoadFailed===true} className="w-full rounded-xl border p-4 font-bold" onClick={()=>run(()=>p.activeBreak?work('stop_break',{break_id:p.activeBreak.id}):work('start_break',{session_id:p.activeSession!.id}))}>{p.activeBreak?'PAUZE STOPPEN':'PAUZE STARTEN'}</button>
  {p.driverLoadFailed?null:p.activeDriverSession?<DriverDrivingLockNotice/>:pendingStop
@@ -372,7 +371,14 @@ function formatDigital(totalSeconds:number){
  return [hours,minutes,secs].map(value=>String(value).padStart(2,'0')).join(':')
 }
 
-function LiveWorkSummary({summary,activeBreak,summaryAsOf}:{summary:Summary;activeBreak:Tables<'break_sessions'>|null;summaryAsOf:number}){
+const breakAllowanceWarning={
+ nl:'Pauzetegoed bijna of volledig opgebruikt.',
+ en:'Your break allowance is nearly or entirely used.',
+ fr:'Votre temps de pause est presque ou entièrement épuisé.',
+ de:'Dein Pausenguthaben ist fast oder ganz aufgebraucht.',
+} as const
+
+function LiveWorkSummary({summary,activeBreak,summaryAsOf,locale}:{summary:Summary;activeBreak:Tables<'break_sessions'>|null;summaryAsOf:number;locale:SupportedUiLocale}){
  const [now,setNow]=useState(summaryAsOf)
  useEffect(()=>{
   const first=window.setTimeout(()=>setNow(Date.now()),0)
@@ -388,6 +394,7 @@ function LiveWorkSummary({summary,activeBreak,summaryAsOf}:{summary:Summary;acti
   <div className="rounded-xl border p-3"><p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Werk</p><p className="font-mono text-xl font-black tabular-nums">{formatDigital(work)}</p></div>
   <div className="rounded-xl border p-3"><p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Pauze</p><p className="font-mono text-xl font-black tabular-nums">{formatDigital(pause)}</p></div>
   <div className="rounded-xl border p-3"><p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Pauze over</p><p className="font-mono text-xl font-black tabular-nums">{formatDigital(remaining)}</p></div>
+  {activeBreak&&remaining<=300&&<p role="alert" data-no-translate className="text-amber-300 sm:col-span-3">{breakAllowanceWarning[locale]}</p>}
  </div>
 }
 
