@@ -43,6 +43,26 @@ export function registerBriefingOfficeDecisions(test,importBriefing){
   const result=await importBriefing(file,'fr')
   assert.equal(result.instructions,'Entrée équipe | FAUX | VRAI')
  })
+ test('shared worksheet values keep empty formatted cells but flags incomplete referenced briefing text',async t=>{
+  const sheet=(cells, shared)=>{
+   const zip=new BriefingZipFixture().file('xl/worksheets/sheet1.xml',
+    `<worksheet xmlns="${sheetSpace}"><sheetData><row><c t="inlineStr"><is><t>Opening crew</t></is></c>${cells}</row></sheetData></worksheet>`)
+   if(shared!==null)zip.file('xl/sharedStrings.xml',`<sst xmlns="${sheetSpace}">${shared}</sst>`)
+   return office(zip,'crew.xlsx',sheetMime)
+  }
+  const dictionary='<si><t>Check badges</t></si><si/><si><t>Close doors</t></si>'
+  for(const [locale,positive,negative] of [['nl','WAAR','ONWAAR'],['fr','VRAI','FAUX'],['en','TRUE','FALSE'],['de','WAHR','FALSCH']]){
+   const file=await sheet('<c t="s"/><c t="s"><v> </v></c><c t="s"><v>0</v></c><c t="s"><v>1</v></c><c t="s"><v>2</v></c><c t="b"><v>1</v></c><c t="b"><v>0</v></c>',dictionary)
+   const result=await importBriefing(file,locale)
+   assert.equal(result.instructions,`Opening crew | Check badges | Close doors | ${positive} | ${negative}`)
+  }
+  for(const [label,index,strings] of [['missing dictionary','0',null],['invalid index','1.5',dictionary],['missing entry','3',dictionary]]){
+   await t.test(label,async()=>{
+    const file=await sheet(`<c t="s"><v>${index}</v></c>`,strings)
+    assert.deepEqual(await importBriefing(file,'en'),{title:'Opening crew',instructions:'Opening crew',images:[],missingWorksheetText:true})
+   })
+  }
+ })
  test('briefing presentation recovers declared slide order, literal text and paired soft breaks',async()=>{
   const deck=`<p:presentation xmlns:p="${slidesSpace}" xmlns:link="${relSpace}"><p:sldIdLst>
    <p:sldId link:id="second"/><p:sldId link:id="first"/></p:sldIdLst></p:presentation>`

@@ -180,9 +180,9 @@ const payrollPageCopy={
  de:{nav:'Seiten für den Lohnexport',previous:'Zurück',next:'Weiter',empty:'Keine Veranstaltungen auf dieser Seite.'},
 } as const
 
-function payrollSection(locale:keyof typeof ui,events:readonly {id:string;name:string}[]|null,page:number,route:string){
+function payrollSection(locale:keyof typeof ui,events:readonly {id:string;name:string}[]|null,page:number,route:string,previousPage:number){
  return <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Payroll-export van goedgekeurde uren",fr:"Export des heures approuvées pour la paie",en:"Approved hours for payroll export",de:"Genehmigte Stunden für Lohnexport"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Alleen afgesloten sessies van goedgekeurde of vergrendelde werkstaten. De export bevat geregistreerde tijd en pauzes; loon en wettelijke overuren worden niet berekend.",fr:"Uniquement les sessions closes des feuilles approuvées ou verrouillées. Temps et pauses enregistrés, sans calcul salarial ni heures supplémentaires légales.",en:"Closed sessions from approved or locked timesheets only. Exports recorded time and breaks; wages and statutory overtime are not calculated.",de:"Nur abgeschlossene Sitzungen genehmigter oder gesperrter Zeitnachweise. Erfasste Zeit und Pausen; keine Lohn- oder gesetzliche Überstundenberechnung."} as const)[locale]}</p>{events===null?<EventChoiceReadFailure locale={locale}/>:events.length?<div className="flex flex-wrap gap-2">{events.slice(0,payrollPageSize).map(event=><PayrollDownload key={event.id} event={event.id} locale={locale} className="rounded-lg border px-3 py-2 text-sm">{event.name} · CSV</PayrollDownload>)}</div>:<p data-no-translate className="text-sm">{page>1?payrollPageCopy[locale].empty:({nl:'Geen evenementen beschikbaar voor loonexport.',fr:'Aucun événement disponible pour l’export de paie.',en:'No events are available for payroll export.',de:'Keine Veranstaltungen für den Lohnexport verfügbar.'} as const)[locale]}</p>}{events!==null&&(page>1||events.length>payrollPageSize)&&<nav data-no-translate aria-label={payrollPageCopy[locale].nav} className="flex flex-wrap gap-2">
-  {page>1&&<Link prefetch={false} href={route+'?page='+(page-1)} className="rounded-lg border px-3 py-2 text-sm">{payrollPageCopy[locale].previous}</Link>}
+  {page>1&&<Link prefetch={false} href={route+'?page='+previousPage} className="rounded-lg border px-3 py-2 text-sm">{payrollPageCopy[locale].previous}</Link>}
   {page<payrollMaxPage&&events.length>payrollPageSize&&<Link prefetch={false} href={route+'?page='+(page+1)} className="rounded-lg border px-3 py-2 text-sm">{payrollPageCopy[locale].next}</Link>}
  </nav>}</section>
 }
@@ -268,11 +268,25 @@ export default async function AdministrationModulePage({params,searchParams,admi
   const route=adminTool?'/admin/management/payroll':'/portals/administration/modules/staff'
   const [locale,payrollEvents]=await Promise.all([
    requestUiLocale(),
-   withRequestDeadline(6500,signal=>supabase.from("events").select("id,name").order("start_at",{ascending:false,nullsFirst:false}).order("id",{ascending:true}).range(offset,offset+payrollPageSize).retry(false).abortSignal(signal)).catch(()=>null),
+   withRequestDeadline(6500,async signal=>{
+    const window=await supabase.from("events").select("id,name",{count:"exact"})
+     .order("start_at",{ascending:false,nullsFirst:false}).order("id",{ascending:true})
+     .range(offset,offset+payrollPageSize).retry(false).abortSignal(signal)
+    if(offset===0||window.status!==416||window.error?.code!=="PGRST103")return window
+    // PostgREST rejects a vanished offset; the SDK only reads counts
+    // from successful responses. Confirm via HEAD without replaying the GET.
+    signal.throwIfAborted()
+    const total=await supabase.from("events").select("id",{count:"exact",head:true}).retry(false).abortSignal(signal)
+    signal.throwIfAborted()
+    const count=total.count
+    return total.error===null&&count!==null&&Number.isSafeInteger(count)&&count>=0&&count<=offset
+     ?{data:[],count,error:null}:window
+   }).catch(()=>null),
   ])
   return <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
    {moduleHeading(adminModule.title[locale],intro[locale],locale,adminTool)}
-   {payrollSection(locale,confirmedPayrollEventPage(payrollEvents,payrollPageSize+1),page,route)}
+   {payrollSection(locale,confirmedPayrollEventPage(payrollEvents,payrollPageSize+1,offset),page,route,
+    Math.min(page-1,Math.max(1,Math.ceil((payrollEvents?.count??0)/payrollPageSize))))}
    {canUseAdminTools&&<VerifiedXlsxDownload href="/api/uptilldawn/export" filename="uptilldawn-uren.xlsx" locale={locale} className="rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:'Uren exporteren (Excel)',fr:'Exporter les heures (Excel)',en:'Export work hours (Excel)',de:'Arbeitsstunden exportieren (Excel)'} as const)[locale]}</VerifiedXlsxDownload>}
   </main>
  }

@@ -32,6 +32,7 @@ const feedback={nl:'Loonexport tijdelijk niet beschikbaar.',fr:'Export de paie t
 const pageControls={
  nl:['Volgende','Vorige'],fr:['Suivant','Précédent'],en:['Next','Previous'],de:['Weiter','Zurück'],
 }
+const emptyPage={nl:'Geen evenementen op deze pagina.',fr:'Aucun événement sur cette page.',en:'No events on this page.',de:'Keine Veranstaltungen auf dieser Seite.'}
 const oldEventId='41c1d478-d738-4648-8824-f9ccf21ca900'
 const pagedEvents=[...Array.from({length:100},(_,i)=>({
  id:'41c1d478-d738-4648-8824-f9ccf21cb'+String(i).padStart(3,'0'),name:'Fictional recent fixture '+i,
@@ -57,6 +58,7 @@ try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(sess),url:origin},{name:'uptilldawn-language',value:lang,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let adminMode=false,state='error',reads=0,unexpectedWrites=0,downloads=0,downloadState='blocked'
+   let rangeMisses=0,countReads=0
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(downloadOnly&&loc.origin===origin&&loc.pathname==='/api/administration/payroll/export'){
@@ -75,6 +77,19 @@ try{
     if(['PATCH','DELETE','PUT'].includes(method)||(method==='POST'&&!loc.pathname.includes('/rpc/')))unexpectedWrites++
     if(key==='events'){
      reads++
+     if(pagedOnly&&state==='paged'&&method==='HEAD'&&loc.searchParams.get('select')==='id'){
+      countReads++
+      assert.equal(r.request().headers().prefer,'count=exact')
+      return r.fulfill({status:200,body:'',headers:{...headers,'content-range':'*/'+pagedEvents.length,'access-control-expose-headers':'Content-Range'}})
+     }
+     if(pagedOnly&&state==='paged'&&method==='GET'&&loc.searchParams.get('select')==='id,name'&&
+        Number(loc.searchParams.get('offset'))>=pagedEvents.length){
+      rangeMisses++
+      assert.equal(r.request().headers().prefer,'count=exact')
+      return r.fulfill({status:416,json:{code:'PGRST103',message:'Requested range not satisfiable',details:'Fixture range does not exist'},
+       headers:{...headers,'content-range':'*/'+pagedEvents.length,'access-control-expose-headers':'Content-Range'}})
+     }
+
      if(malformedOnly&&loc.searchParams.get('select')==='id,name'){
       if(state==='stalled')return
       if(state==='malformed')return r.fulfill({json:{partial:true},headers})
@@ -90,11 +105,12 @@ try{
      ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
      key==='events'&&state==='ready'?[{id:eventId,name:'Fictional selected event',status:'draft',start_at:'2026-01-02T00:00:00Z'}]:
+     key==='events'&&state==='partial-paged'?[pagedEvents[0]]:
      key==='events'&&state==='paged'?pagedEvents.slice(Number(loc.searchParams.get('offset')||0),Number(loc.searchParams.get('offset')||0)+Number(loc.searchParams.get('limit')||101)):
      key==='admin_operational_obligations'?[{id:caseId,title:'Fictional existing case',status:'open',details:'Fixture note',due_at:'2026-01-04T00:00:00Z',review_note:null,created_by:id,updated_at:'2026-01-02T00:00:00Z'}]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     if(key==='events'&&Array.isArray(json)){
-     const offset=Number(loc.searchParams.get('offset')||0),total=state==='paged'?pagedEvents.length:json.length
+     const offset=Number(loc.searchParams.get('offset')||0),total=['paged','partial-paged'].includes(state)?pagedEvents.length:json.length
      const range=(json.length?`${offset}-${offset+json.length-1}`:'*')+'/'+total
      return r.fulfill({json,headers:{...headers,'content-range':range,'access-control-expose-headers':'Content-Range'}})
     }
@@ -223,7 +239,31 @@ try{
       assert.equal(p.url(),origin+path+'?page=1')
       await evidence?.finish(p)
       console.log('PASS older payroll event pagination',lang,mobile?'mobile':'desktop',role)
-      if(pagedOnly)continue
+      if(pagedOnly){
+       state='partial-paged'
+       await p.goto(origin+path+'?page=1',{waitUntil:'domcontentloaded'})
+       await scope.getByRole('alert').filter({hasText:failure}).waitFor()
+       assert.equal(await exportLink.count(),0)
+       assert.equal(await paging.getByRole('link',{name:next,exact:true}).count(),0)
+       state='paged'
+       await tap(retryLink)
+       await exportLink.first().waitFor()
+       assert.equal(await exportLink.count(),100)
+       const previousCalls=[rangeMisses,countReads]
+       await p.goto(origin+path+'?page=9999',{waitUntil:'domcontentloaded'})
+       await scope.getByText(emptyPage[lang],{exact:true}).waitFor()
+       const back=paging.getByRole('link',{name:previous,exact:true})
+       assert.equal(await back.getAttribute('href'),path+'?page=2')
+       assert.deepEqual([rangeMisses,countReads],previousCalls.map(count=>count+1))
+       assert.equal(await exportLink.count(),0)
+       await tap(back)
+       await exportLink.filter({hasText:'Fictional older payroll event'}).waitFor()
+       assert.equal(p.url(),origin+path+'?page=2')
+       assert.equal(unexpectedWrites,0)
+       console.log('PASS payroll confirmation and vanished-page recovery',lang,mobile?'mobile':'desktop',role)
+       continue
+      }
+
      }
      state='error'
      const before=reads

@@ -12,7 +12,7 @@ const shared=new URL('app/(app)/portals/administration/modules/[slug]/page.tsx',
 const officeDocs=new URL('app/(app)/portals/administration/modules/documents/page.tsx',root).href
 const officeInventory=new URL('app/(app)/portals/administration/modules/inventory/page.tsx',root).href
 const officeAutomations=new URL('app/(app)/portals/administration/modules/automations/page.tsx',root).href
-const officeEventModules=Object.fromEntries(['marketing','permits','ticketing','events','invoices','banking','logistics','sponsors','reports','artists','settings'].map(name=>['office-'+name,new URL('app/(app)/portals/administration/modules/'+name+'/page.tsx',root).href]))
+const officeEventModules=Object.fromEntries(['marketing','permits','ticketing','events','invoices','banking','logistics','sponsors','reports','artists','settings','staff'].map(name=>['office-'+name,new URL('app/(app)/portals/administration/modules/'+name+'/page.tsx',root).href]))
 const choiceRetry=new URL('components/administration/event-choice-read-failure.tsx',root).href
 const observed=new Set([shared,officeDocs,officeInventory,officeAutomations,choiceRetry,...Object.values(wrappers),...Object.values(officeEventModules)])
 const state='globalThis[Symbol.for("upt.admin.module.entry.fixture")]'
@@ -117,7 +117,8 @@ async function render(name,locale='en',params={},overrides={}){
   const filters=[]
   let signal
   const settle=()=>{
-   const key=single&&table==='events'?'events:exact':table==='events'&&Object.hasOwn(source,'events:labels')&&filters.some(([method])=>method==='in')?'events:labels':table
+   const head=filters.some(([method,,options])=>method==='select'&&options?.head===true)
+   const key=head&&table==='events'?'events:head':single&&table==='events'?'events:exact':table==='events'&&Object.hasOwn(source,'events:labels')&&filters.some(([method])=>method==='in')?'events:labels':table
    assert.ok(Object.hasOwn(source,key),key)
    reads.push({key,filters,signal})
    const response=source[key]
@@ -434,7 +435,7 @@ test('payroll event export keeps exact 100-row navigation in the Admin portal',a
   assert.doesNotMatch(first.html,/Payroll event 101|href="\/portals\/administration/)
   assert.equal((first.html.match(/Payroll event \d+ · CSV/g)||[]).length,100)
   assert.deepEqual(first.reads[0].filters.find(([method])=>method==='range'),['range',0,100])
-  const second=await render('payroll',locale,{page:'2'},{events:ack([events.at(-1)])})
+  const second=await render('payroll',locale,{page:'2'},{events:ack([events.at(-1)],101)})
   assert.match(second.html,/Payroll event 101 · CSV/)
   assert.match(second.html,/href="\/admin\/management\/payroll\?page=1"/)
   assert.doesNotMatch(second.html,/\?page=3/)
@@ -903,5 +904,71 @@ test('Original Inventory uses confirmed catalogue labels beyond visible shortcut
    upt_administration_inventory_discrepancy_summary:summary(1,[group(listed.id,1,listed.name)]),'events:labels':failed})
   assert.match(confirmed.html,new RegExp('Catalogue-labelled material.*?'+listed.name+'</span>'))
   assert.ok(!confirmed.reads.some(r=>r.key==='events:labels'))
+ }
+})
+
+test('Original payroll refuses short event windows and returns from a vanished page to the last verified page',async()=>{
+ const events=Array.from({length:101},(_,index)=>({id:id(index+1900),name:'Payroll scope '+(index+1)}))
+ for(const [name,route] of [['payroll','/admin/management/payroll'],['office-staff','/portals/administration/modules/staff']]){
+  for(const [locale,emptyText] of [['nl','Geen evenementen op deze pagina.'],['fr','Aucun événement sur cette page.'],['en','No events on this page.'],['de','Keine Veranstaltungen auf dieser Seite.']]){
+   const page=async (receipt,value)=>render(name,locale,{page:value},{events:receipt})
+   for(const receipt of [{data:[],count:0},{data:[],count:null,error:null},ack([],102),ack(events.slice(0,100),101),
+    ack([events[0],{...events[0],id:events[0].id.toUpperCase()}],2)]){
+    const interrupted=await page(receipt,'1')
+    assert.match(interrupted.html,/role="alert"/)
+    assert.match(interrupted.html,/href=""/)
+    assert.doesNotMatch(interrupted.html,/Payroll scope|page=2|payroll\/export/)
+   }
+   const first=await page(ack(events),'1')
+   assert.ok(first.html.includes('href="'+route+'?page=2"'),locale)
+   assert.doesNotMatch(first.html,/Payroll scope 101/)
+   assert.match(first.html,/Payroll scope 100/)
+   assert.ok(first.reads[0].filters.some(([method,columns,options])=>method==='select'&&columns==='id,name'&&options?.count==='exact'))
+   const tail=await page(ack([events.at(-1)],101),'2')
+   assert.match(tail.html,/Payroll scope 101/)
+   assert.doesNotMatch(tail.html,/role="alert"|page=3/)
+   const vanished=await page(ack([],101),'9999')
+   assert.ok(vanished.html.includes(emptyText),locale)
+   assert.ok(vanished.html.includes('href="'+route+'?page=2"'),locale)
+   assert.doesNotMatch(vanished.html,/page=9998|role="alert"|payroll\/export/)
+  }
+ }
+})
+
+test('Original payroll handles the actual 416 vanished offset through one bounded exact HEAD confirmation',async()=>{
+ const outOfRange={data:null,count:null,status:416,error:{code:'PGRST103',message:'Requested range not satisfiable'}}
+ const head=count=>({data:null,error:null,status:200,count})
+ for(const [name,route] of [['payroll','/admin/management/payroll'],['office-staff','/portals/administration/modules/staff']]){
+  for(const [locale,emptyText] of [['nl','Geen evenementen op deze pagina.'],['fr','Aucun événement sur cette page.'],['en','No events on this page.'],['de','Keine Veranstaltungen auf dieser Seite.']]){
+   const page=(receipt,headReceipt,value='2')=>render(name,locale,{page:value},{events:receipt,'events:head':headReceipt})
+   const restored=await page(outOfRange,head(101),'9999')
+   assert.ok(restored.html.includes(emptyText),locale)
+   assert.ok(restored.html.includes('href="'+route+'?page=2"'),locale)
+   assert.doesNotMatch(restored.html,/role="alert"|page=9998|payroll\/export/)
+   assert.deepEqual(restored.reads.map(row=>row.key),['events','events:head'])
+   const [get,confirmation]=restored.reads
+   assert.equal(get.signal,confirmation.signal,'Use one bounded read budget')
+   assert.ok(confirmation.filters.some(([method,,options])=>method==='select'&&options?.head===true&&options?.count==='exact'))
+   assert.ok(!confirmation.filters.some(([method])=>method==='range'))
+   for(const count of [0,100]){
+    const empty=await page(outOfRange,head(count))
+    assert.ok(empty.html.includes(emptyText),locale)
+    assert.ok(empty.html.includes('href="'+route+'?page=1"'),locale)
+   }
+   for(const receipt of [head(101),head(null),head(-1),head(1.5),{data:null,count:10},
+    {...head(10),error:{code:'connection'}},()=>Promise.reject(Error('Fixture interrupted count'))]){
+    const unresolved=await page(outOfRange,receipt)
+    assert.match(unresolved.html,/role="alert"/)
+    assert.match(unresolved.html,/href=""/)
+    assert.doesNotMatch(unresolved.html,/page=1|payroll\/export/)
+    assert.deepEqual(unresolved.reads.map(row=>row.key),['events','events:head'])
+   }
+   for(const [receipt,value] of [[outOfRange,'1'],[{...outOfRange,status:400},'2'],
+    [{...outOfRange,error:{code:'other'}},'2'],[{...outOfRange,status:undefined},'2']]){
+    const unresolved=await page(receipt,()=>assert.fail('Only exact out-of-range responses may do a HEAD confirmation'),value)
+    assert.match(unresolved.html,/role="alert"/)
+    assert.deepEqual(unresolved.reads.map(row=>row.key),['events'])
+   }
+  }
  }
 })

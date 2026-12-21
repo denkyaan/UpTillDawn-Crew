@@ -11,6 +11,12 @@ const templateLabels={
  en:{button:'Use crew briefing template',confirm:'Replace the existing title and text with the crew briefing template?',success:'Template inserted. Replace all fields in [ ] with the correct event information before publishing.',review:'Fields requiring review',ready:'Briefing ready for review',titleMissing:'Title missing',bodyMissing:'Instructions missing',importTitle:'title',importBody:'instructions',importJoin:' and ',importDone:'imported. Review the briefing before saving.',importImages:'embedded images will be automatically saved as attachments. Review everything before saving.',importEmpty:'No readable briefing text found. Check the file or complete the briefing manually.',importReading:'Reading file…',importFailed:'Analysis failed.',importHeading:'Import briefing',importDescription:'Import locally on your device, offline and without an external AI API. Always review the title and instructions before saving.',importFormats:'PDF, DOCX, PPTX, XLSX, TXT, CSV, JPG, PNG or WEBP · maximum 20 MB. Images in DOCX, PPTX and XLSX files are attached automatically when possible.',titlePlaceholder:'Title'},
  de:{button:'Crewbriefing-Vorlage verwenden',confirm:'Vorhandenen Titel und Text durch die Crewbriefing-Vorlage ersetzen?',success:'Vorlage eingefügt. Ersetzen Sie vor der Veröffentlichung alle Felder in [ ] durch die korrekten Eventinformationen.',review:'Zu prüfende Felder',ready:'Briefing bereit zur Prüfung',titleMissing:'Titel fehlt',bodyMissing:'Anweisungen fehlen',importTitle:'Titel',importBody:'Anweisungen',importJoin:' und ',importDone:'importiert. Prüfen Sie das Briefing vor dem Speichern.',importImages:'eingebettete Bilder werden automatisch als Anhänge gespeichert. Prüfen Sie alles vor dem Speichern.',importEmpty:'Kein lesbarer Briefingtext gefunden. Prüfen Sie die Datei oder füllen Sie das Briefing manuell aus.',importReading:'Datei wird gelesen…',importFailed:'Analyse fehlgeschlagen.',importHeading:'Briefing importieren',importDescription:'Auf diesem Gerät offline und ohne externe KI-API importieren. Titel und Anweisungen vor dem Speichern prüfen.',importFormats:'PDF, DOCX, PPTX, XLSX, TXT, CSV, JPG, PNG oder WEBP · maximal 20 MB. Bilder aus DOCX-, PPTX- und XLSX-Dateien werden nach Möglichkeit automatisch angehängt.',titlePlaceholder:'Titel'}
 } as const
+const missingWorksheetText={
+ nl:'In het Excel-bestand ontbreekt tekst waarnaar een cel verwijst. Je invoer is behouden. Kies een hersteld bestand of vul de briefing handmatig in.',
+ fr:'Dans le fichier Excel, il manque du texte référencé par une cellule. Votre saisie a été conservée. Choisissez un fichier corrigé ou complétez le briefing manuellement.',
+ en:'The Excel file is missing text referenced by a cell. Your edits were kept. Choose a corrected file or complete the briefing manually.',
+ de:'In der Excel-Datei fehlt Text, auf den eine Zelle verweist. Deine Eingaben wurden beibehalten. Wähle eine korrigierte Datei oder fülle das Briefing manuell aus.',
+} as const
 const recoveryCopy={
  nl:{cancel:'Import annuleren',timeout:'Het lezen duurt te lang. Probeer opnieuw of vul de briefing handmatig in.',remove:'Importbijlagen losmaken (tekst behouden)',retry:'Dit bestand opnieuw lezen',tooLong:'Tekst te lang. Kort de instructies in tot maximaal {limit} tekens om op te slaan. De tekst is niet automatisch ingekort tot die limiet.'},
  fr:{cancel:'Annuler l’importation',timeout:'La lecture prend trop de temps. Réessayez ou remplissez le briefing manuellement.',remove:'Retirer les pièces jointes importées (garder le texte)',retry:'Relire ce fichier',tooLong:'Texte trop long. Réduisez les instructions à {limit} caractères maximum pour enregistrer. Le texte n’a pas été raccourci automatiquement à cette limite.'},
@@ -81,6 +87,10 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
    if(activeImport.current!==current)return
    if(editRevision.current!==initialRevision){
     setMessage(preservedEdit[locale]);setImportFailed(true)
+    return
+   }
+   if(result.missingWorksheetText){
+    setMessage(missingWorksheetText[locale]);setImportFailed(true)
     return
    }
    if(!result.title?.trim()&&!result.instructions?.trim()&&!result.images.length)throw new Error(t.importEmpty)

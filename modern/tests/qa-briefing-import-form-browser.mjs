@@ -67,6 +67,15 @@ const sharedSpreadsheet={name:'crew-shared-text.xlsx',mimeType:'application/octe
   ['xl/sharedStrings.xml','<x:sst xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:si/><x:si><x:t>Opening steps</x:t></x:si><x:si><x:t>Unlock staff entrance</x:t></x:si><x:si><x:t>Pick up the radios</x:t></x:si></x:sst>'],
   ['xl/worksheets/sheet1.xml','<s:worksheet xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><s:sheetData><s:row r="1"/><s:row r="2"><s:c r="A2" t="s"><s:v>0</s:v></s:c><s:c r="B2" t="s"><s:v>1</s:v></s:c><s:c r="C2" t="s"><s:v>2</s:v></s:c></s:row><s:row r="3"><s:c r="A3" t="s"><s:v>3</s:v></s:c></s:row></s:sheetData></s:worksheet>'],
  ])}
+const incompleteSpreadsheetOnly=process.env.QA_INCOMPLETE_WORKSHEET_ONLY==='1'
+const incompleteSpreadsheet={name:'crew-missing-text.xlsx',mimeType:'application/octet-stream',
+ buffer:makeZip([['xl/worksheets/sheet1.xml','<worksheet><sheetData><row><c t="inlineStr"><is><t>Opening steps</t></is></c><c t="s"><v>0</v></c></row></sheetData></worksheet>']])}
+const incompleteCopy={
+ nl:'In het Excel-bestand ontbreekt tekst waarnaar een cel verwijst.',
+ fr:'Dans le fichier Excel, il manque du texte référencé par une cellule.',
+ en:'The Excel file is missing text referenced by a cell.',
+ de:'In der Excel-Datei fehlt Text, auf den eine Zelle verweist.',
+}
 const manual={name:'manual.png',mimeType:'image/png',buffer:png}
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39599',bundleUrl=origin+'/bundle.js'
@@ -175,6 +184,24 @@ try{
    assert.equal(await page.getByText(bodyLabel,{exact:true}).isVisible(),true)
    assert.match(await input.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent),/20/)
    assert.ok((await body.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent)).length>20)
+   if(incompleteSpreadsheetOnly){
+    await input.setInputFiles(incompleteSpreadsheet)
+    const issue=page.getByRole('status').filter({hasText:incompleteCopy[locale]})
+    await issue.waitFor()
+    assert.equal(await page.getByRole('textbox',{name:titleLabel,exact:true}).inputValue(),'Existing title')
+    assert.equal(await body.inputValue(),'Existing instructions')
+    assert.equal(await page.getByRole('button',{name:retry,exact:true}).isEnabled(),true)
+    assert.deepEqual(await page.evaluate(()=>window.submitted),[])
+    await input.setInputFiles(sharedSpreadsheet)
+    await issue.waitFor({state:'hidden'})
+    await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Opening steps | Unlock staff entrance')
+    assert.equal(await body.inputValue(),'Opening steps | Unlock staff entrance\nPick up the radios')
+    assert.deepEqual(await page.evaluate(()=>window.ocr),[])
+    assert.deepEqual(unexpected,[])
+    await evidence?.finish(page)
+    console.log(JSON.stringify({locale,mobile,worksheetRecovery:true,externalRequests:0}))
+    continue
+   }
    if(checklistSpreadsheetOnly){
     await verifyChecklistSpreadsheet(page,input,body,page.getByRole('button',{name:'Save fixture',exact:true}),mobile,locale,[])
     assert.deepEqual(await page.evaluate(()=>window.ocr),[])

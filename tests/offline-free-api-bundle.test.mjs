@@ -80,7 +80,7 @@ test("XLSX briefing skips empty or non-integer shared cells without inventing ro
   ["xl/worksheets/sheet1.xml",'<worksheet><sheetData><row><c t="s"><v> 0 </v></c><c t="s"><v> </v></c><c t="s"/><c t="s"><v>0.0</v></c><c t="s"><v>9</v></c><c t="s"><v>1</v></c><c t="inlineStr"><is><t>19:00</t></is></c><c><v>0</v></c></row></sheetData></worksheet>']
  ])
  assert.deepEqual(await importBriefingLocally(xlsx,"nl"),{
-  title:"Inkom | Backstage | 19:00 | 0",instructions:"Inkom | Backstage | 19:00 | 0",images:[]
+  title:"Inkom | Backstage | 19:00 | 0",instructions:"Inkom | Backstage | 19:00 | 0",images:[],missingWorksheetText:true
  })
 })
 
@@ -163,6 +163,7 @@ test("offline workbook preserves inline text and still extracts other cells when
  const r=await importBriefingLocally(file,"de")
  assert.equal(r.title,"First shift")
  assert.equal(r.instructions,"First shift\nLast shift | 20")
+ assert.equal(r.missingWorksheetText,true)
 })
 
 test("a plain-text briefing cleans line breaks and uses a readable title when the first row is too short",async()=>{

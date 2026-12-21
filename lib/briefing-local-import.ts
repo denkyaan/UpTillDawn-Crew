@@ -9,7 +9,7 @@ import {withRequestDeadline} from "./request-deadline.ts"
 import {normalizeSpreadsheetElementNames,spreadsheetNamespaces} from "./spreadsheet-element-names.ts"
 
 type BriefingLocale="nl"|"fr"|"en"|"de"
-export type BriefingImportResult={title:string;instructions:string;images:File[];normalizedAttachment?:File}
+export type BriefingImportResult={title:string;instructions:string;images:File[];normalizedAttachment?:File;missingWorksheetText?:true}
 const MAX_FILE=20*1024*1024
 const MAX_OFFICE_ENTRY=8*1024*1024
 const MAX_OFFICE_TOTAL=24*1024*1024
@@ -102,7 +102,15 @@ const spreadsheetBooleanLabels={
  en:{'1':'TRUE','0':'FALSE'},
  de:{'1':'WAHR','0':'FALSCH'},
 } as const
-function spreadsheetLines(xml:string,strings:string[],locale:BriefingLocale){
+function sharedWorksheetText(index:string,strings:string[],missing:()=>void){
+ // Empty formatted cells are allowed. A present reference must resolve, or
+ // the imported briefing would silently omit an operational instruction.
+ if(!index)return ""
+ const value=/^[0-9]+$/.test(index)?strings[Number(index)]:undefined
+ if(value===undefined){missing();return ""}
+ return value
+}
+function spreadsheetLines(xml:string,strings:string[],locale:BriefingLocale,missing:()=>void){
  const rows=xml.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)
  const output:string[]=[]
  for(const [,row] of rows){
@@ -118,7 +126,7 @@ function spreadsheetLines(xml:string,strings:string[],locale:BriefingLocale){
    const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(content)?.[1]
    const index=value?.trim()??""
    const text=type==="s"
-    ?(/^[0-9]+$/.test(index)?strings[Number(index)]??"":"")
+    ?sharedWorksheetText(index,strings,missing)
     :type==="inlineStr"?spreadsheetTextNodes(content)
     :type==="b"&&(index==="1"||index==="0")?spreadsheetBooleanLabels[locale][index]
     :value?decodedXml(value):""
@@ -316,7 +324,7 @@ function imageType(name:string,bytes:Uint8Array){
  if(ext==="webp"&&validUtf8(bytes.subarray(0,4))==="RIFF"&&validUtf8(bytes.subarray(8,12))==="WEBP")return "image/webp"
  return null
 }
-async function officeTextAndImages(file:File,locale:BriefingLocale,signal:AbortSignal):Promise<{text:string;images:File[]}>{
+async function officeTextAndImages(file:File,locale:BriefingLocale,signal:AbortSignal):Promise<{text:string;images:File[];missingWorksheetText:boolean}>{
  const format=officeTypes[file.type]
  if(!format||!file.name.toLowerCase().endsWith("."+format.extension))throw Error("Unsupported Office file")
  const bytes=new Uint8Array(await file.arrayBuffer())
@@ -352,9 +360,10 @@ async function officeTextAndImages(file:File,locale:BriefingLocale,signal:AbortS
  // Every shared-string entry occupies one index, even when it is empty.
  const strings=Array.from((xmls.get("xl/sharedStrings.xml")||"").matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g),match=>spreadsheetTextNodes(match[1]??""))
  let text=""
+ let missingWorksheetText=false
  for(const [name,xml] of xmls){
   if(name==="xl/sharedStrings.xml")continue
-  text+=(format.extension==="xlsx"?spreadsheetLines(xml,strings,locale):documentLines(xml))+"\n"
+  text+=(format.extension==="xlsx"?spreadsheetLines(xml,strings,locale,()=>{missingWorksheetText=true}):documentLines(xml))+"\n"
   if(text.length>MAX_TEXT)break
  }
  const images:File[]=[]
@@ -371,7 +380,7 @@ async function officeTextAndImages(file:File,locale:BriefingLocale,signal:AbortS
    mediaTotal+=data.length
   }catch{signal.throwIfAborted() /* A damaged Office image must not discard readable text. */}
  }
- return {text,images}
+ return {text,images,missingWorksheetText}
 }
 function imageAsBoundedPng(file:File,parent?:AbortSignal){return withRequestDeadline(15_000,signal=>convertBriefingImage(file,signal),parent)}
 async function convertBriefingImage(file:File,signal:AbortSignal){
@@ -438,9 +447,10 @@ export async function importBriefingLocally(file:File,locale:BriefingLocale,sign
  }
  let text=""
  let images:File[]=[]
+ let missingWorksheetText=false
  if(officeTypes[file.type]){
   const result=await withRequestDeadline(15_000,deadline=>officeTextAndImages(file,locale,deadline),signal)
-  text=result.text;images=result.images
+  text=result.text;images=result.images;missingWorksheetText=result.missingWorksheetText
  }else if(file.type==="text/plain"||file.type==="text/csv"){
   if(!/\.(txt|csv)$/i.test(file.name))throw Error("Invalid text extension")
   const decoded=await withRequestDeadline(15_000,async deadline=>{
@@ -466,6 +476,6 @@ export async function importBriefingLocally(file:File,locale:BriefingLocale,sign
  }else throw Error("Unsupported briefing document")
  signal?.throwIfAborted()
  const draft=briefingDraftFromText(text,file.name)
- if(!draft.instructions&&!images.length)throw Error("No readable briefing text found")
- return {...draft,images,...(file===original?{}:{normalizedAttachment:file})}
+ if(!draft.instructions&&!images.length&&!missingWorksheetText)throw Error("No readable briefing text found")
+ return {...draft,images,...(missingWorksheetText?{missingWorksheetText:true as const}:{}),...(file===original?{}:{normalizedAttachment:file})}
 }
