@@ -77,3 +77,22 @@ test('on an uncertain write, only the same eligible bank and transaction scope c
   assert.equal(reviewProviderSettlement(scope,input),'changed')
  }
 })
+
+test('settlement recovery does not unlock an ambiguous snapshot of the displayed bank or payments',()=>{
+ const bank={id:'bank',booked_on:'2026-11-01',amount_cents:3875,transaction_id:'ledger-row',payment_reference:'reference'}
+ const scope={bank,transactions:[a,b]}
+ const open={bankStatements:[bank],transactions:[b,a],settlements:[],canApprove:true}
+ assert.equal(reviewProviderSettlement(scope,{...open,transactions:[{...a,id:'unrelated'},b,a]}),'review')
+ for(const snapshot of [
+  {...open,bankStatements:[bank,{...bank,amount_cents:4500}]},
+  {...open,bankStatements:[{...bank,amount_cents:4500},bank]},
+  {...open,transactions:[{...a,amount_cents:800},b,a]},
+  {...open,transactions:[a,b,{...a,amount_cents:800}]},
+  {...open,transactions:[a,b,a]},
+ ]){
+  assert.equal(reviewProviderSettlement(scope,snapshot),'changed')
+ }
+ const settled={bank_statement_id:bank.id}
+ assert.equal(reviewProviderSettlement(scope,{...open,settlements:[settled]}),'matched')
+ assert.equal(reviewProviderSettlement(scope,{...open,settlements:[settled,settled]}),'changed')
+})

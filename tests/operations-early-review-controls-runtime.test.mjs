@@ -416,3 +416,121 @@ test('actual Original driver controls follow assigned trip phase, show unavailab
   assert.equal(button('RIT STARTEN').props.disabled,false)
  })
 })
+
+async function attendanceFixture(kind,check){
+ const {draw,state}=componentState()
+ const rootSlots=[]
+ const userId='fixture-supervisor'
+ const request={id:'fixture-'+kind,user_id:'fixture-crew',event_id:'fixture-event',status:'pending',
+  workplace_id:kind==='in'?'fixture-workplace':null,shift_id:kind==='in'?'fixture-shift':null,requested_at:'2034-01-03T19:00:00Z',reviewer_kind:'responsible',remote:true,
+  ...(kind==='in'?{early_reason:'Fixture sound check'}:{})}
+ const ctx={write:{status:503,data:null,error:{message:'fixture connection lost'}},read:ok(request),refreshes:0}
+ const writes=[],reads=[]
+ globalThis[slot]={hooks:{state},router:{refresh(){ctx.refreshes++}},db:{
+  rpc(name,args){return {retry(value){assert.equal(value,false);return this},abortSignal(signal){
+   assert.ok(signal instanceof AbortSignal)
+   writes.push([name,args])
+   return Promise.resolve(ctx.write)
+  }}},
+  from(table){
+   const filters=[]
+   const q={select(fields){assert.equal(fields,'id,user_id,event_id,workplace_id,shift_id,requested_at,status');return q},
+    eq(k,v){filters.push(['eq',k,v]);return q},is(k,v){filters.push(['is',k,v]);return q},
+    retry(value){assert.equal(value,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    async maybeSingle(){reads.push([table,filters]);return typeof ctx.read==='function'?ctx.read():ctx.read},
+   }
+   return q
+  },
+ }}
+ const view=()=>draw(rootSlots,Operations,{
+  workspace:'crew',userId,isAdmin:false,manager:true,personalWork:false,
+  summary:null,summaryAsOf:0,activeSession:null,activeBreak:null,timeReviews:[],
+  crewDirectory:[{id:request.user_id,full_name:'Fixture crew'}],
+  shifts:[],events:[],workplaces:[{id:'fixture-workplace',name:'Fixture Bar'}],
+  checkins:kind==='in'?[request]:[],checkouts:kind==='out'?[request]:[],liveSessions:[],liveBreaks:[],
+  operationalAlerts:[{id:'fixture-alert',event_id:request.event_id,workplace_id:request.workplace_id,user_id:request.user_id,
+   kind:kind==='in'?'no-show':'missing-checkout',planned_start:'2034-01-03T18:45:00Z',planned_end:'2034-01-03T18:45:00Z',observed_minutes:15}],
+ })
+ const article=()=>control(view(),'article',props=>props.id==='operations-approval-'+request.id)
+ const button=action=>control(article(),'button',props=>props['data-action']===action)
+ const input=()=>control(article(),'input',()=>true)
+ const feedback=()=>control(article(),'p',props=>Boolean(props['data-attendance-feedback']))?.props['data-attendance-feedback']
+ const click=async action=>{button(action).props.onClick();await new Promise(resolve=>setImmediate(resolve))}
+ try{await check({request,ctx,button,input,feedback,click,writes,reads,view})}
+ finally{delete globalThis[slot]}
+}
+
+test('actual Original attendance confirms each pending status separately and retains the rejection draft during uncertain recovery',async t=>{
+ for(const kind of ['in','out'])await t.test(kind,()=>attendanceFixture(kind,async f=>{
+  const {request,ctx,input,button,feedback,click,writes,reads,view}=f
+  const reject=kind+'-reject',approve=kind+'-approve',recheck='attendance-recheck'
+  const note=text=>input().props.onChange({target:{value:text}})
+  assert.equal(button(reject).props.disabled,true)
+  note('  ')
+  await click(reject)
+  assert.deepEqual(writes,[])
+  note('  Fixture correction  ')
+  assert.equal(button(reject).props.disabled,false)
+  const pendingWrite=click(reject)
+  assert.equal(button(approve).props.disabled,true)
+  await click(approve)
+  await pendingWrite
+  assert.equal(feedback(),'unknown')
+  assert.equal(ctx.refreshes,0)
+  assert.deepEqual(reads,[])
+  const write=['upt_decide_check_'+kind,{['p_check_'+kind]:request.id,p_approve:false,p_notes:'Fixture correction'}]
+  assert.deepEqual(writes,[write])
+  assert.equal(input().props.value,'  Fixture correction  ')
+  for(const receipt of [{data:request},{data:null,error:{message:'fixture unavailable'}},
+   ()=>{throw Error('fixture dropped read')},ok({...request,status:'withdrawn'}),
+   ok({...request,shift_id:'different-shift'}),ok({...request,requested_at:'2034-01-03T19:00:00.000001Z'})]){
+   ctx.read=receipt
+   await click(recheck)
+   assert.equal(feedback(),'unknown')
+   assert.equal(button(recheck).props.disabled,false)
+   assert.equal(button(approve).props.disabled,true)
+   assert.equal(input().props.value,'  Fixture correction  ')
+   assert.deepEqual(writes,[write])
+  }
+  ctx.read=ok(request)
+  await click(recheck)
+  assert.equal(feedback(),'pending')
+  assert.equal(button(recheck),undefined)
+  assert.equal(button(reject).props.disabled,false)
+  assert.deepEqual(reads.at(-1),['check_'+kind+'s',[
+   ['eq','id',request.id],['eq','user_id',request.user_id],['eq','event_id',request.event_id],
+   [request.workplace_id?'eq':'is','workplace_id',request.workplace_id],
+  ]])
+  ctx.write={status:400,data:null,error:{code:'P0001',message:'fixture confirmed refusal'}}
+  await click(reject)
+  assert.equal(feedback(),'failed')
+  assert.equal(button(reject).props.disabled,false)
+  assert.equal(ctx.refreshes,0)
+  assert.deepEqual(writes,[write,write])
+  ctx.write={status:200,data:request.id,error:null}
+  await click(reject)
+  assert.equal(feedback(),'rejected')
+  assert.equal(input().props.value,'')
+  assert.equal(button(approve).props.disabled,true)
+  assert.equal(button(recheck),undefined)
+  assert.equal(ctx.refreshes,1)
+  assert.deepEqual(writes,[write,write,write])
+  assert.equal(walk(view(),element=>element.props?.['data-attendance-feedback']==='rejected').length,1)
+ }))
+})
+
+test('actual Original attendance accepts already completed reads without repeating the decision',async t=>{
+ for(const [kind,result] of [['in','approved'],['out','rejected']])await t.test(kind,()=>attendanceFixture(kind,async f=>{
+  const {request,ctx,button,feedback,click,writes,reads}=f
+  await click(kind+'-approve')
+  assert.equal(feedback(),'unknown')
+  ctx.read=ok({...request,status:result})
+  await click('attendance-recheck')
+  assert.equal(feedback(),result)
+  assert.equal(button(kind+'-approve').props.disabled,true)
+  assert.equal(button('attendance-recheck'),undefined)
+  assert.equal(ctx.refreshes,1)
+  assert.equal(reads.length,1)
+  assert.equal(writes.length,1)
+ }))
+})

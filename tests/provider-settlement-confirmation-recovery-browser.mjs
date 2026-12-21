@@ -13,6 +13,12 @@ const copy={
  en:['Refresh data','Approve final match (Admin)','Check match status','Saving was not confirmed. Check the match status; nothing will be sent again automatically.','The bank credit is still available. Review the selection before confirming again.','This bank credit is already matched. Check the history.','Settlement recorded without duplicate posting.'],
  de:['Aktualisieren','Endgültig abgleichen (Admin)','Abgleichstatus prüfen','Speichern nicht bestätigt. Prüfe den Abgleichstatus; nichts wird automatisch erneut gesendet.','Die Bankgutschrift ist noch verfügbar. Prüfe die Auswahl vor einer erneuten Freigabe.','Diese Bankgutschrift ist bereits abgeglichen. Prüfe den Verlauf.','Auszahlung ohne Doppelbuchung abgeglichen.'],
 }
+const changedCopy={
+ nl:'De selectie of je rechten zijn gewijzigd. Controleer het actuele register.',
+ fr:'La sélection ou vos droits ont changé. Vérifiez le registre à jour.',
+ en:'The selection or your permissions have changed. Check the current register.',
+ de:'Die Auswahl oder deine Berechtigung hat sich geändert. Prüfe das aktuelle Register.',
+}
 let javascript
 const server=createServer((req,res)=>{
  if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(javascript)}
@@ -51,11 +57,12 @@ try{
      reads++
      if(mode==='error')return r.fulfill({status:503})
      return r.fulfill({json:{canApprove:true,bankStatements:mode==='matched'?[]:[row],
-      transactions:mode==='matched'?[]:[transaction],settlements:mode==='matched'?[history]:[]}})
+      transactions:mode==='matched'?[]:mode==='ambiguous'?[{...transaction,amount_cents:900},transaction]:[transaction],settlements:mode==='matched'?[history]:[]}})
     }
     assert.equal(method,'POST')
     assert.deepEqual(r.request().postDataJSON(),{statementId:bank,transactionIds:[entry],feeCents:0,note})
     attempts++
+    if(mode==='retry-fixture')return r.fulfill({status:503,json:{error:'unexpected_settlement_result'}})
     if(attempts===1){
      if(mobile)return r.fulfill({status:503,json:{error:'unexpected_settlement_result'}})
      await new Promise(resolve=>pending.push(resolve));return r.abort().catch(()=>{})
@@ -112,6 +119,25 @@ try{
    }
    assert.equal(attempts,2);assert.equal(dialogs,2);assert.equal(reads,4)
    assert.equal(await approveButton.count(),0)
+   // A second isolated form receives two rows for its selected payment
+   // after an uncertain write. It must not be offered as a verified retry.
+   mode='retry-fixture'
+   await page.reload()
+   await dropdowns.first().selectOption(bank)
+   await dropdowns.nth(1).selectOption('eventix|'+event)
+   await page.getByLabel(/Fixture line/).check()
+   await memo.fill(note)
+   await activate(approveButton)
+   await notice(unknown).waitFor()
+   mode='ambiguous'
+   await activate(button(check))
+   await notice(changedCopy[locale]).waitFor()
+   assert.equal(await notice(review).count(),0)
+   assert.equal(await memo.inputValue(),'')
+   assert.equal(await approveButton.isDisabled(),true)
+   assert.equal(attempts,3)
+   assert.equal(dialogs,3)
+   assert.equal(reads,6)
    await evidence?.finish(page)
    console.log('PASS provider settlement recovery, exact receipt and no automatic write',locale,mobile?'mobile':'desktop')
   }finally{for(const resolve of pending)resolve();await page.close()}

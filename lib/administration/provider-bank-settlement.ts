@@ -81,11 +81,19 @@ export function reviewProviderSettlement(scope:SettlementReviewScope,register:{
  bankStatements:readonly SettlementBankCredit[];transactions:readonly SettlementTransaction[];
  settlements:readonly {bank_statement_id?:string}[];canApprove:boolean
 }):'matched'|'review'|'changed'{
- if(register.settlements.some(row=>row?.bank_statement_id===scope.bank.id))return 'matched'
- const bank=register.bankStatements.find(row=>row?.id===scope.bank.id)
- if(!register.canApprove||!bank||bank.amount_cents!==scope.bank.amount_cents||bank.booked_on!==scope.bank.booked_on||
+ const settled=register.settlements.filter(row=>row?.bank_statement_id===scope.bank.id)
+ if(settled.length)return settled.length===1?'matched':'changed'
+ const banks=register.bankStatements.filter(row=>row?.id===scope.bank.id)
+ const [bank]=banks
+ if(!register.canApprove||banks.length!==1||bank.amount_cents!==scope.bank.amount_cents||bank.booked_on!==scope.bank.booked_on||
   bank.transaction_id!==scope.bank.transaction_id||bank.payment_reference!==scope.bank.payment_reference)return 'changed'
- const current=new Map(register.transactions.filter(Boolean).map(row=>[row.id,row]))
+ const selected=new Set(scope.transactions.map(row=>row.id))
+ const current=new Map<string,SettlementTransaction>()
+ for(const row of register.transactions){
+  if(!row||!selected.has(row.id))continue
+  if(current.has(row.id))return 'changed'
+  current.set(row.id,row)
+ }
  return scope.transactions.every(previous=>{
   const row=current.get(previous.id)
   return row&&row.provider===previous.provider&&row.event_id===previous.event_id&&row.status===previous.status&&
