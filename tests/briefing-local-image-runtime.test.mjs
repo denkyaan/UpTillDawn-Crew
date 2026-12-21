@@ -658,3 +658,72 @@ test('Office briefing suggestions skip editorial comments and keep literal CDATA
   assert.equal(result.instructions,'Gate A & B <route>\nMeet at stage')
  })
 })
+
+test('offline XLSX briefing uses actual workbook tab order and skips chart-only or undeclared parts',async t=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+ for(const [namespace,office,compression] of [
+  ['http://schemas.openxmlformats.org/spreadsheetml/2006/main','http://schemas.openxmlformats.org/officeDocument/2006/relationships','STORE'],
+  ['http://purl.oclc.org/ooxml/spreadsheetml/main','http://purl.oclc.org/ooxml/officeDocument/relationships','DEFLATE'],
+ ])await t.test(compression,async()=>{
+  const archive=new Zip()
+  archive.file('xl/workbook.xml','<book:workbook xmlns:book="'+namespace+'" xmlns:wire="'+office+'"><book:sheets>'+
+   '<book:sheet name="Charts" sheetId="2" wire:id="chart"/><book:sheet name="First shift" sheetId="5" wire:id="opening"/>'+
+   '<book:sheet name="Second shift" sheetId="1" wire:id="second"/></book:sheets></book:workbook>')
+  archive.file('xl/_rels/workbook.xml.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+   '<Relationship Id="second" Type="'+office+'/worksheet" Target="worksheets/sheet1.xml"/>'+
+   '<Relationship Id="opening" Type="'+office+'/worksheet" TargetMode="Internal" Target="/xl/worksheets/crew-opening.xml"/>'+
+   '<Relationship Id="chart" Type="'+office+'/chartsheet" Target="chartsheets/sheet2.xml"/>'+
+   '<Relationship Id="settings" Type="'+office+'/styles" Target="styles.xml"/></Relationships>')
+  archive.file('xl/sharedStrings.xml','<sst xmlns="'+namespace+'"><si><t>Opening crew briefing</t></si></sst>')
+  const sheet=value=>'<worksheet xmlns="'+namespace+'"><sheetData><row>'+value+'</row></sheetData></worksheet>'
+  archive.file('xl/worksheets/crew-opening.xml',sheet('<c t="s"><v>0</v></c>'))
+  archive.file('xl/worksheets/sheet1.xml',sheet('<c t="inlineStr"><is><t>Verify radios second</t></is></c>'))
+  archive.file('xl/worksheets/sheet4.xml',sheet('<c t="inlineStr"><is><t>Undeclared reserve copy</t></is></c>'))
+  archive.file('xl/chartsheets/sheet2.xml','<chartsheet xmlns="'+namespace+'"/>')
+  const bytes=await archive.generateAsync({type:'uint8array',compression})
+  assert.deepEqual(await importBriefingLocally(new File([bytes],'crew-workbook.xlsx',{type:mime}),'en'),{
+   title:'Opening crew briefing',instructions:'Opening crew briefing\nVerify radios second',images:[],
+  })
+ })
+})
+
+test('incomplete XLSX workbook order cannot silently import an undeclared worksheet as a title',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+ const office='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+ const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+ for(const mode of ['missing metadata','missing worksheet','chart only']){
+  const archive=new Zip()
+  archive.file('xl/workbook.xml','<workbook xmlns="'+ns+'" xmlns:r="'+office+'"><sheets><sheet name="Opening" sheetId="3" r:id="primary"/></sheets></workbook>')
+  if(mode!=='missing metadata')archive.file('xl/_rels/workbook.xml.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+   '<Relationship Id="primary" Type="'+office+(mode==='chart only'?'/chartsheet" Target="chartsheets/sheet3.xml':'/worksheet" Target="worksheets/sheet3.xml')+'"/></Relationships>')
+  archive.file('xl/worksheets/sheet1.xml','<worksheet><sheetData><row><c t="inlineStr"><is><t>Undeclared draft</t></is></c></row></sheetData></worksheet>')
+  const bytes=await archive.generateAsync({type:'uint8array',compression:'STORE'})
+  const result=importBriefingLocally(new File([bytes],'crew-workbook.xlsx',{type:mime}),'en')
+  await assert.rejects(result,mode==='missing metadata'?/Incomplete workbook metadata/:mode==='chart only'?/No worksheets declared/:/Workbook worksheet is unavailable/)
+ }
+})
+
+test('XLSX declared order still respects the 100 XML part budget including shared text',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const archive=new Zip()
+ const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+ const office='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+ const ids=Array.from({length:101},(_,index)=>101-index)
+ archive.file('xl/workbook.xml','<workbook xmlns="'+ns+'" xmlns:r="'+office+'"><sheets>'+
+  ids.map(n=>'<sheet name="Day '+n+'" sheetId="'+n+'" r:id="rId'+n+'"/>').join('')+'</sheets></workbook>')
+ archive.file('xl/_rels/workbook.xml.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+  ids.map(n=>'<Relationship Id="rId'+n+'" Type="'+office+'/worksheet" Target="worksheets/sheet'+n+'.xml"/>').join('')+'</Relationships>')
+ archive.file('xl/sharedStrings.xml','<sst><si><t>Opening crew briefing</t></si></sst>')
+ for(const n of ids)archive.file('xl/worksheets/sheet'+n+'.xml','<worksheet><sheetData><row>'+
+  (n===101?'<c t="s"><v>0</v></c>':'<c t="inlineStr"><is><t>Instruction '+n+'</t></is></c>')+'</row></sheetData></worksheet>')
+ const bytes=await archive.generateAsync({type:'uint8array',compression:'STORE'})
+ const result=await importBriefingLocally(new File([bytes],'bounded.xlsx',{
+  type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+ }),'nl')
+ const lines=result.instructions.split('\n')
+ assert.equal(result.title,'Opening crew briefing')
+ assert.equal(lines.length,99)
+ assert.equal(lines.at(-1),'Instruction 3')
+})

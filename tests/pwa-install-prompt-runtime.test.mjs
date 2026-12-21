@@ -204,3 +204,35 @@ test('the real install prompt keeps push eligibility when iOS or display-mode de
  assert.equal(pwa.isInstalledPwa(),true)
  assert.deepEqual(events,[],'detection must not request installation')
 })
+
+test('A later blocked storage read preserves the previously confirmed install and dismissal choices',async t=>{
+ const pwa=await import('../lib/pwa-install-prompt.ts')
+ const preceding=Object.getOwnPropertyDescriptor(globalThis,'window'), values=new Map(), events=[]
+ let readsAvailable=true, writesAvailable=true
+ const storage={
+  getItem(key){if(!readsAvailable)throw new DOMException('Storage suspended','SecurityError');return values.get(key)??null},
+  setItem(key,value){if(!writesAvailable)throw new DOMException('Storage suspended','SecurityError');values.set(key,value)},
+  removeItem(key){if(!writesAvailable)throw new DOMException('Storage suspended','SecurityError');values.delete(key)},
+ }
+ Object.defineProperty(globalThis,'window',{configurable:true,value:{localStorage:storage,dispatchEvent:event=>events.push(event.type)}})
+ t.after(()=>{readsAvailable=writesAvailable=true;pwa.clearQueuedPwaInstallPrompt(true)
+  if(preceding)Object.defineProperty(globalThis,'window',preceding);else delete globalThis.window
+ })
+ pwa.queuePwaInstallPrompt()
+ readsAvailable=false
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ pwa.dismissPwaInstallPrompt(219)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:219})
+ readsAvailable=true
+ // A confirmed change from another tab remains authoritative once available.
+ values.set('upt-pwa-install-dismissed','220')
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:220})
+ readsAvailable=false
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:220})
+ writesAvailable=false
+ pwa.queuePwaInstallPrompt()
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ readsAvailable=writesAvailable=true
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ assert.deepEqual(events,[pwa.PWA_INSTALL_PROMPT_EVENT,pwa.PWA_INSTALL_PROMPT_EVENT])
+})

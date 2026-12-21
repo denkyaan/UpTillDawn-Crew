@@ -6,14 +6,14 @@
 import {recognizeLocally,type LocalOcrLang} from "./administration/local-document-ocr.ts"
 
 import {withRequestDeadline} from "./request-deadline.ts"
-import {normalizeSpreadsheetElementNames} from "./spreadsheet-element-names.ts"
+import {normalizeSpreadsheetElementNames,spreadsheetNamespaces} from "./spreadsheet-element-names.ts"
 
 export type BriefingImportResult={title:string;instructions:string;images:File[];normalizedAttachment?:File}
 const MAX_FILE=20*1024*1024
 const MAX_OFFICE_ENTRY=8*1024*1024
 const MAX_OFFICE_TOTAL=24*1024*1024
 const MAX_OFFICE_TEXT_PARTS=100
-const MAX_PRESENTATION_METADATA=256_000
+const MAX_OFFICE_METADATA=256_000
 const MAX_TEXT=25000
 const MAX_IMAGES=5
 const MAX_MEDIA_BYTES=10*1024*1024
@@ -182,7 +182,7 @@ const packageLinkNamespace="http://schemas.openxmlformats.org/package/2006/relat
 // generated filename. Keep this importer scoped to a single XML filename.
 const declaredSlidePart=/^ppt\/slides\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.xml$/
 
-function* presentationTags(xml:string){
+function* officeMetadataTags(xml:string,invalid:string){
  type Node={tag:string;local:string;uri:string;scope:ReadonlyMap<string,string>;attrs:Map<string,string>}
  const stack:Node[]=[]
  const empty=new Map<string,string>()
@@ -190,7 +190,7 @@ function* presentationTags(xml:string){
  for(const [,close,tag,raw] of xml.matchAll(tags)){
   if(!tag)continue
   if(close){
-   if(stack.pop()?.tag!==tag)throw Error("Invalid presentation metadata")
+   if(stack.pop()?.tag!==tag)throw Error(invalid)
    continue
   }
   const attrs=new Map<string,string>()
@@ -207,57 +207,86 @@ function* presentationTags(xml:string){
   yield {node,parents:stack}
   if(!raw.endsWith("/"))stack.push(node)
  }
- if(stack.length)throw Error("Invalid presentation metadata")
+ if(stack.length)throw Error(invalid)
 }
 
-async function declaredPresentationSlides(bytes:Uint8Array,entries:Entry[],signal:AbortSignal){
- const manifest=entries.find(entry=>entry.name==="ppt/presentation.xml")
- const links=entries.find(entry=>entry.name==="ppt/_rels/presentation.xml.rels")
- // Minimal legacy exports contained only numbered slide parts.
+type OfficeDeclaration={
+ directory:string;manifestName:string;namespaces:string[];root:string;list:string;member:string;relationship:string;
+ partPattern:RegExp;skipRelationships?:readonly string[]
+ invalid:string;incomplete:string;referenceError:string;relationshipError:string;partError:string;unavailable:string;empty:string
+}
+const presentationDeclaration:OfficeDeclaration={
+ directory:"ppt",manifestName:"presentation",namespaces:presentationNamespaces,root:"presentation",list:"sldIdLst",member:"sldId",
+ relationship:"slide",partPattern:declaredSlidePart,invalid:"Invalid presentation metadata",incomplete:"Incomplete presentation metadata",
+ referenceError:"Invalid presentation slide reference",relationshipError:"Invalid presentation slide relationship",
+ partError:"Unsupported presentation slide part",unavailable:"Presentation slide is unavailable",empty:"No slides declared in presentation",
+}
+const workbookDeclaration:OfficeDeclaration={
+ directory:"xl",manifestName:"workbook",namespaces:spreadsheetNamespaces,root:"workbook",list:"sheets",member:"sheet",
+ relationship:"worksheet",partPattern:/^xl\/worksheets\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.xml$/,
+ skipRelationships:["chartsheet","dialogsheet"],invalid:"Invalid workbook metadata",incomplete:"Incomplete workbook metadata",
+ referenceError:"Invalid workbook worksheet reference",relationshipError:"Invalid workbook worksheet relationship",
+ partError:"Unsupported workbook worksheet part",unavailable:"Workbook worksheet is unavailable",empty:"No worksheets declared in workbook",
+}
+
+async function declaredOfficeParts(bytes:Uint8Array,entries:Entry[],signal:AbortSignal,spec:OfficeDeclaration){
+ const manifest=entries.find(entry=>entry.name===spec.directory+"/"+spec.manifestName+".xml")
+ const links=entries.find(entry=>entry.name===spec.directory+"/_rels/"+spec.manifestName+".xml.rels")
+ // Minimal legacy exports contained only numbered content parts.
  if(!manifest&&!links)return null
- if(!manifest||!links)throw Error("Incomplete presentation metadata")
- const [presentation,relationships]=await Promise.all([manifest,links].map(async entry=>
-  validUtf8(await unpack(bytes,entry,MAX_PRESENTATION_METADATA,signal))))
+ if(!manifest||!links)throw Error(spec.incomplete)
+ const [document,relationships]=await Promise.all([manifest,links].map(async entry=>
+  validUtf8(await unpack(bytes,entry,MAX_OFFICE_METADATA,signal))))
  const declared:{id:string;namespace:string}[]=[]
  let foundList=false
- for(const {node,parents} of presentationTags(presentation)){
-  if(!presentationNamespaces.includes(parents[0]?.uri??"")||parents[0]?.local!=="presentation")continue
-  if(parents.length===1&&node.local==="sldIdLst"&&node.uri===parents[0].uri){
-   if(foundList)throw Error("Invalid presentation metadata")
+ for(const {node,parents} of officeMetadataTags(document,spec.invalid)){
+  if(!spec.namespaces.includes(parents[0]?.uri??"")||parents[0]?.local!==spec.root)continue
+  if(parents.length===1&&node.local===spec.list&&node.uri===parents[0].uri){
+   if(foundList)throw Error(spec.invalid)
    foundList=true
   }
-  if(parents.length!==2||parents[1].local!=="sldIdLst"||parents[1].uri!==parents[0].uri||
-     node.local!=="sldId"||node.uri!==parents[0].uri)continue
+  if(parents.length!==2||parents[1].local!==spec.list||parents[1].uri!==parents[0].uri||
+     node.local!==spec.member||node.uri!==parents[0].uri)continue
   const refs=[...node.attrs].flatMap(([key,id])=>{
    const [prefix,field]=key.split(":")
    const namespace=node.scope.get(prefix)
    return field==="id"&&id&&namespace&&officeLinkNamespaces.includes(namespace)?[{id,namespace}]:[]
   })
-  if(refs.length!==1)throw Error("Invalid presentation slide reference")
+  if(refs.length!==1)throw Error(spec.referenceError)
   declared.push(refs[0])
  }
- if(!foundList||!declared.length)throw Error("No slides declared in presentation")
- const targets=new Map<string,string>()
- const relevant=new Map(declared.slice(0,MAX_OFFICE_TEXT_PARTS).map(link=>[link.id,link.namespace]))
- for(const {node,parents} of presentationTags(relationships)){
+ if(!foundList||!declared.length)throw Error(spec.empty)
+ const targets=new Map<string,string|null>()
+ const limited=declared.slice(0,MAX_OFFICE_TEXT_PARTS)
+ const relevant=new Map(limited.map(link=>[link.id,link.namespace]))
+ if(relevant.size!==limited.length)throw Error(spec.unavailable)
+ for(const {node,parents} of officeMetadataTags(relationships,spec.invalid)){
   if(parents.length!==1||parents[0].local!=="Relationships"||parents[0].uri!==packageLinkNamespace||
      node.local!=="Relationship"||node.uri!==packageLinkNamespace)continue
   const id=node.attrs.get("Id"),target=node.attrs.get("Target"),type=node.attrs.get("Type")
   if(!id||!relevant.has(id))continue
-  if(!target||type!==relevant.get(id)+"/slide"||targets.has(id)||
-     (node.attrs.has("TargetMode")&&node.attrs.get("TargetMode")!=="Internal"))throw Error("Invalid presentation slide relationship")
-  const part=target.startsWith("/")?target.slice(1):"ppt/"+target.replace(/^\.\//,"")
-  if(!declaredSlidePart.test(part))throw Error("Unsupported presentation slide part")
+  if(!target||targets.has(id)||(node.attrs.has("TargetMode")&&node.attrs.get("TargetMode")!=="Internal"))
+   throw Error(spec.relationshipError)
+  if(spec.skipRelationships?.some(kind=>type===relevant.get(id)+"/"+kind)){
+   targets.set(id,null)
+   continue
+  }
+  if(type!==relevant.get(id)+"/"+spec.relationship)throw Error(spec.relationshipError)
+  const part=target.startsWith("/")?target.slice(1):spec.directory+"/"+target.replace(/^\.\//,"")
+  if(!spec.partPattern.test(part))throw Error(spec.partError)
   targets.set(id,part)
  }
- const slideParts=new Map(entries.filter(entry=>declaredSlidePart.test(entry.name)).map(entry=>[entry.name,entry]))
+ const documentParts=new Map(entries.filter(entry=>spec.partPattern.test(entry.name)).map(entry=>[entry.name,entry]))
  const included=new Set<string>()
- return declared.slice(0,MAX_OFFICE_TEXT_PARTS).map(({id})=>{
-  const part=targets.get(id),entry=part?slideParts.get(part):null
-  if(!entry||included.has(entry.name))throw Error("Presentation slide is unavailable")
+ const readable=limited.flatMap(({id})=>{
+  const part=targets.get(id),entry=part?documentParts.get(part):null
+  if(part===null)return []
+  if(!entry||included.has(entry.name))throw Error(spec.unavailable)
   included.add(entry.name)
-  return entry
+  return [entry]
  })
+ if(!readable.length)throw Error(spec.empty)
+ return readable
 }
 
 function imageType(name:string,bytes:Uint8Array){
@@ -284,8 +313,11 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
  const notes=(entry:Entry)=>entry.name.startsWith("ppt/notesSlides/")?1:0
  textEntries.sort((a,b)=>notes(a)-notes(b)||a.name.localeCompare(b.name,"en",{numeric:true}))
  if(format.extension==="pptx"){
-  const declared=await declaredPresentationSlides(bytes,entries,signal)
+  const declared=await declaredOfficeParts(bytes,entries,signal,presentationDeclaration)
   if(declared)textEntries=[...declared,...textEntries.filter(entry=>notes(entry))]
+ }else if(format.extension==="xlsx"){
+  const declared=await declaredOfficeParts(bytes,entries,signal,workbookDeclaration)
+  if(declared)textEntries=[...textEntries.filter(entry=>entry.name==="xl/sharedStrings.xml"),...declared]
  }
  if(!textEntries.length)throw Error("No readable Office content")
  const xmlEntries=textEntries.slice(0,MAX_OFFICE_TEXT_PARTS)
