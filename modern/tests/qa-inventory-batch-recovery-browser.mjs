@@ -9,7 +9,9 @@ import {inventoryBatchRowRequest} from '../../lib/administration/inventory-batch
 import {megaPeopleResponse} from '../src/api/native-mega-people-actions.ts'
 
 const purchaseOnly=process.env.UPT_INVENTORY_PURCHASE_CONFIRMATION_ONLY==='1'
-const port=purchaseOnly?55468:55463, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const linePaging=process.env.UPT_INVENTORY_LINE_PAGING_ONLY==='1'
+const beforePaging=process.env.UPT_INVENTORY_LINE_PAGING_BEFORE==='1'
+const port=linePaging?55469:purchaseOnly?55468:55463, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const id=n=>`11111111-1111-4111-8111-${String(n).padStart(12,'0')}`
@@ -23,6 +25,8 @@ const to64=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
 const expires_at=Math.floor(Date.now()/1000)+3600
 const session={access_token:to64({alg:'HS256'})+'.'+to64({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const lines=[{id:lineA,document_id:doc,description:'Fixture cola',quantity:2},{id:lineB,document_id:doc,description:'Fixture water',quantity:3}]
+const olderLine={...lines[1],id:id(999),description:'Fixture later invoice line'}
+const manyLines=[...Array.from({length:500},(_,n)=>({id:id(100+n),document_id:doc,description:'Fixture earlier line '+n,quantity:1})),olderLine]
 const stock=[{id:itemA,event_id:eventId,name:'Fixture cola',is_active:true,available_quantity:0,missing_quantity:0,damaged_quantity:0},{id:itemB,event_id:eventId,name:'Fixture water',is_active:true,available_quantity:0,missing_quantity:0,damaged_quantity:0}]
 const invoice={id:doc,document_number:'BULK-A',event_id:eventId,kind:'purchase_invoice',status:'approved'}
 const server=createServer(async(req,res)=>{
@@ -59,7 +63,7 @@ try{
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+to64(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await context.routeWebSocket('**/*',ws=>ws.close())
-   let stage='post',manualRead='',stalls=0,writes=0,reads=0,committed=[],original=null
+   let stage='post',manualRead='',stalls=0,writes=0,reads=0,committed=[],original=null,brokenTail=true,tailReads=0
    let purchaseCalls=0,purchaseArgs=null
    const pending=[]
    const missingFirst=locale==='en'||locale==='de'
@@ -121,7 +125,7 @@ try{
    const isManualRead=req=>{
     const url=new URL(req.url()),key=url.pathname.split('/').at(-1),select=url.searchParams.get('select')
     return url.origin===database&&req.method()==='GET'&&(
-     manualRead==='lines'&&key==='admin_financial_lines'&&select==='id,document_id,description,quantity'&&!req.headers().prefer?.includes('count=exact')||
+     manualRead==='lines'&&key==='admin_financial_lines'&&select==='id,document_id,description,quantity'&&(url.searchParams.has('offset')||!req.headers().prefer?.includes('count=exact'))||
      manualRead==='history'&&key==='admin_inventory_receipts'&&select==='request_id,line_id,quantity')
    }
    await context.route('**/*',async r=>{
@@ -145,6 +149,19 @@ try{
     }
     if(url.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(linePaging&&key==='admin_financial_lines'){
+     const offset=Number(url.searchParams.get('offset')||0)
+     const limit=Number(url.searchParams.get('limit'))
+     assert.equal(limit,500)
+     assert.equal(url.searchParams.get('order'),'id.asc')
+     if(offset>0){
+      assert.equal(offset,500)
+      tailReads++
+      if(brokenTail)return r.fulfill({status:503,headers,json:{message:'unavailable'}})
+     }
+     const data=manyLines.slice(offset,offset+limit)
+     return r.fulfill({status:200,json:data,headers:{...headers,'content-range':`${offset}-${offset+data.length-1}/${manyLines.length}`}})
+    }
     if(isManualRead(req)){
      assert.equal(method,'GET')
      stalls++
@@ -167,6 +184,34 @@ try{
    const manual=page.locator('#inventory-receipts')
    const bulk=page.locator('#inventory-bulk-receipts')
    const manualForm=manual.getByRole('button',{name:recordReceipt,exact:true})
+   if(linePaging){
+    await page.goto(origin+route,{waitUntil:'domcontentloaded'})
+    const summary=manual.locator('summary').filter({hasText:/^BULK-A$/})
+    if(beforePaging){
+     await tap(summary)
+     await manual.getByText('Fixture earlier line 0 · 1',{exact:true}).waitFor()
+     assert.equal(await manual.getByText('Fixture later invoice line · 3',{exact:true}).count(),0)
+     assert.equal(await manualForm.count(),500)
+     assert.equal(tailReads,0)
+     console.log('REPRO manual receiving offers a partial invoice without its later line',locale,mobile?'mobile':'desktop')
+     continue
+    }
+    await manual.getByRole('alert').getByText(loadError,{exact:true}).waitFor()
+    assert.equal(tailReads,1)
+    assert.equal(await summary.count(),0)
+    assert.equal(await manualForm.count(),0)
+    brokenTail=false
+    await tap(manual.getByRole('link',{name:readRetry,exact:true}))
+    await tap(summary)
+    await manual.getByText('Fixture later invoice line · 3',{exact:true}).waitFor()
+    assert.equal(await manualForm.count(),501)
+    assert.equal(await manual.locator('input[name=quantity]').last().getAttribute('max'),'3')
+    assert.equal(tailReads,2)
+    assert.equal(writes+purchaseCalls,0)
+    assert.equal(page.url(),origin+route)
+    console.log('PASS full manual invoice receiving after a second-page failure',locale,mobile?'mobile':'desktop')
+    continue
+   }
    if(purchaseOnly){
     const [notConfirmed,reconfirm,completed]=purchaseLabels[locale]
     await page.goto(origin+route,{waitUntil:'domcontentloaded'})

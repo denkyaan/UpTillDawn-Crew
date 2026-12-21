@@ -13,10 +13,10 @@ import {countInventoryReceiptUnits,inventoryReceiptRemaining} from '@/lib/admini
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
 const copy={
- nl:{title:'Aankopen ontvangen in de inventaris',intro:'Koppel een goedgekeurde aankoopfactuur aan materiaal van hetzelfde evenement. Alleen Admin kan voorraad bijboeken. De hoeveelheid wordt gecontroleerd en de ontvangst wordt gelogd.',empty:'Geen goedgekeurde aankopen met een evenement gevonden.',item:'Materiaal',quantity:'Ontvangen hoeveelheid',receive:'Ontvangst boeken',error:'Aankoopgegevens konden niet worden geladen.',recent:'Recente goedgekeurde aankopen (max. 100 facturen, 500 regels).',noItems:'Maak eerst materiaal aan voor dit evenement.',complete:'Volledig ontvangen.',fractional:'Geen hele eenheid meer te ontvangen.',historyError:'Ontvangsten konden niet worden gecontroleerd.',retry:'Opnieuw proberen'},
- fr:{title:'Réceptionner les achats dans le stock',intro:'Associez une facture d’achat approuvée au matériel du même événement. Seul l’Admin peut augmenter le stock. La quantité est vérifiée et la réception est journalisée.',empty:'Aucun achat approuvé associé à un événement.',item:'Matériel',quantity:'Quantité reçue',receive:'Enregistrer la réception',error:'Impossible de charger les achats.',recent:'Achats approuvés récents (100 factures, 500 lignes maximum).',noItems:'Créez d’abord le matériel pour cet événement.',complete:'Réception complète.',fractional:'Il ne reste aucune unité entière à réceptionner.',historyError:'Impossible de vérifier les réceptions.',retry:'Réessayer'},
- en:{title:'Receive purchases into inventory',intro:'Link an approved purchase invoice to equipment at the same event. Only Admin can add stock. Quantities are checked and receipts are audited.',empty:'No approved purchases linked to an event.',item:'Equipment',quantity:'Quantity received',receive:'Record receipt',error:'Unable to load purchase records.',recent:'Recent approved purchases (up to 100 invoices and 500 lines).',noItems:'Create equipment for this event first.',complete:'Fully received.',fractional:'No whole unit remains to receive.',historyError:'Unable to verify receipts.',retry:'Try again'},
- de:{title:'Einkäufe in den Bestand übernehmen',intro:'Genehmigte Einkaufsrechnungen mit Material derselben Veranstaltung verknüpfen. Nur Admin kann Bestände erhöhen. Mengen werden geprüft und Eingänge protokolliert.',empty:'Keine genehmigten Einkäufe mit Veranstaltung.',item:'Material',quantity:'Empfangene Menge',receive:'Eingang buchen',error:'Einkäufe konnten nicht geladen werden.',recent:'Aktuelle genehmigte Einkäufe (max. 100 Rechnungen und 500 Positionen).',noItems:'Zuerst Material für diese Veranstaltung erstellen.',complete:'Vollständig erhalten.',fractional:'Keine ganze Einheit mehr offen.',historyError:'Wareneingänge konnten nicht geprüft werden.',retry:'Erneut versuchen'},
+ nl:{title:'Aankopen ontvangen in de inventaris',intro:'Koppel een goedgekeurde aankoopfactuur aan materiaal van hetzelfde evenement. Alleen Admin kan voorraad bijboeken. De hoeveelheid wordt gecontroleerd en de ontvangst wordt gelogd.',empty:'Geen goedgekeurde aankopen met een evenement gevonden.',item:'Materiaal',quantity:'Ontvangen hoeveelheid',receive:'Ontvangst boeken',error:'Aankoopgegevens konden niet worden geladen.',recent:'Recente goedgekeurde aankopen (max. 100 facturen).',noItems:'Maak eerst materiaal aan voor dit evenement.',complete:'Volledig ontvangen.',fractional:'Geen hele eenheid meer te ontvangen.',historyError:'Ontvangsten konden niet worden gecontroleerd.',retry:'Opnieuw proberen'},
+ fr:{title:'Réceptionner les achats dans le stock',intro:'Associez une facture d’achat approuvée au matériel du même événement. Seul l’Admin peut augmenter le stock. La quantité est vérifiée et la réception est journalisée.',empty:'Aucun achat approuvé associé à un événement.',item:'Matériel',quantity:'Quantité reçue',receive:'Enregistrer la réception',error:'Impossible de charger les achats.',recent:'Achats approuvés récents (100 factures maximum).',noItems:'Créez d’abord le matériel pour cet événement.',complete:'Réception complète.',fractional:'Il ne reste aucune unité entière à réceptionner.',historyError:'Impossible de vérifier les réceptions.',retry:'Réessayer'},
+ en:{title:'Receive purchases into inventory',intro:'Link an approved purchase invoice to equipment at the same event. Only Admin can add stock. Quantities are checked and receipts are audited.',empty:'No approved purchases linked to an event.',item:'Equipment',quantity:'Quantity received',receive:'Record receipt',error:'Unable to load purchase records.',recent:'Recent approved purchases (up to 100 invoices).',noItems:'Create equipment for this event first.',complete:'Fully received.',fractional:'No whole unit remains to receive.',historyError:'Unable to verify receipts.',retry:'Try again'},
+ de:{title:'Einkäufe in den Bestand übernehmen',intro:'Genehmigte Einkaufsrechnungen mit Material derselben Veranstaltung verknüpfen. Nur Admin kann Bestände erhöhen. Mengen werden geprüft und Eingänge protokolliert.',empty:'Keine genehmigten Einkäufe mit Veranstaltung.',item:'Material',quantity:'Empfangene Menge',receive:'Eingang buchen',error:'Einkäufe konnten nicht geladen werden.',recent:'Aktuelle genehmigte Einkäufe (max. 100 Rechnungen).',noItems:'Zuerst Material für diese Veranstaltung erstellen.',complete:'Vollständig erhalten.',fractional:'Keine ganze Einheit mehr offen.',historyError:'Wareneingänge konnten nicht geprüft werden.',retry:'Erneut versuchen'},
 } as const
 async function receive(form:FormData){
  'use server'
@@ -34,18 +34,19 @@ export default async function InventoryReceipts({locale}:{locale:SupportedUiLoca
  const t=copy[locale],db=access.db as unknown as SupabaseClient
  // The dossier must remain reachable even if purchase data or its stock catalogue stalls.
  const inputs=await withRequestDeadline(3400,async signal=>{
-  const invoices=await db.from('admin_financial_documents').select('id,document_number,event_id').eq('kind','purchase_invoice').in('status',['approved','issued','paid']).not('event_id','is',null).order('created_at',{ascending:false}).limit(100).retry(false).abortSignal(signal)
-  if(signal.aborted||invoices.error||!Array.isArray(invoices.data))return null
+  const invoices=await db.from('admin_financial_documents').select('id,document_number,event_id').eq('kind','purchase_invoice').in('status',['approved','issued','paid']).not('event_id','is',null).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100).retry(false).abortSignal(signal)
+  if(signal.aborted||invoices.error!==null||!Array.isArray(invoices.data))return null
   const invoiceRows=invoices.data
   const ids=invoiceRows.map(row=>row.id), events=[...new Set(invoiceRows.map(row=>row.event_id))]
-  const [lines,items]=ids.length?await Promise.all([
-   db.from('admin_financial_lines').select('id,document_id,description,quantity').in('document_id',ids).order('id').limit(500).retry(false).abortSignal(signal),
+  const [lineRows,items]=ids.length?await Promise.all([
+   readCompleteRowPages((start,end)=>db.from('admin_financial_lines').select('id,document_id,description,quantity',{count:'exact'})
+    .in('document_id',ids).order('id').range(start,end).retry(false).abortSignal(signal),row=>row?.id,'inventory_invoice_lines_unavailable',signal),
    readCompleteRowPages((start,end)=>db.from('inventory_items').select('id,event_id,name',{count:'exact'})
     .in('event_id',events).eq('is_active',true).order('id').range(start,end).retry(false).abortSignal(signal),row=>row?.id,'inventory_catalogue_unavailable',signal),
-  ]):[{data:[],error:null},[]]
-  if(lines.error||!Array.isArray(lines.data)||lines.data.some(row=>!ids.includes(row.document_id))||
+  ]):[[],[]]
+  if(lineRows.some(row=>!ids.includes(row.document_id)||typeof row.description!=='string')||
     !items.every(row=>events.includes(row.event_id)&&typeof row.name==='string'))return null
-  return {invoiceRows,lineRows:lines.data,items}
+  return {invoiceRows,lineRows,items}
  }).catch(()=>null)
  const {invoiceRows,lineRows,items}=inputs??{invoiceRows:[],lineRows:[],items:[]}
  const catalogue=new Map<string,typeof items>()

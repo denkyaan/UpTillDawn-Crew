@@ -9,7 +9,7 @@ const url='http://127.0.0.1:39591'
 const evidencePlan=browserEvidencePlan({root,fixture:'pwa-install-fallback',
  tracked:['components/first-use-install-prompt.tsx','components/first-use-install-dialog.tsx','lib/pwa-install-prompt.ts'],bundleUrl:url+'/bundle.js'})
 const stubs={
- '@/lib/supabase/crew-client':'export const createClient=()=>({auth:{updateUser:async x=>{window.proof.updates.push(x);return {error:null}}}})',
+ '@/lib/supabase/crew-client':'export const createClient=()=>({auth:{updateUser:async x=>{window.proof.updates.push(x);return {error:window.fixtureInstallReceiptPending?{message:"Fixture receipt unavailable"}:null}}}})',
  '@/lib/providers':`import {useSyncExternalStore} from 'react'
   const subscribe=listener=>{window.addEventListener('fixture-auth',listener);return ()=>window.removeEventListener('fixture-auth',listener)}
   export const useAuth=()=>({loading:false,user:useSyncExternalStore(subscribe,()=>window.proof.authUser)})`,
@@ -21,7 +21,7 @@ const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWor
   import {FirstUseInstallPrompt} from './components/first-use-install-prompt'
   import {queuePwaInstallPrompt} from './lib/pwa-install-prompt'
   import {useAuth} from '@/lib/providers'
-  const alpha={id:'fixture-account-alpha',user_metadata:{}}
+  const alpha={id:'fixture-account-alpha',user_metadata:window.fixtureInstallReceiptPending?{pwa_install_prompt_pending:true}:{}}
   window.proof={calls:0,updates:[],errors:[],queue:queuePwaInstallPrompt,authUser:alpha,
    auth:active=>{window.proof.authUser=active?alpha:null;window.dispatchEvent(new Event('fixture-auth'))}}
   window.addEventListener('unhandledrejection',event=>window.proof.errors.push(event.reason?.name))
@@ -49,7 +49,7 @@ const copy={
 }
 async function run(lang,mode){
  const localeOnly=mode.startsWith('late-mount')
- const ios=mode==='choice-error'||mode==='choice-stall'||mode==='late-mount-mobile'
+ const ios=mode==='choice-error'||mode==='choice-stall'||mode==='late-mount-mobile'||mode==='installed-receipt-mobile'
  const ctx=await browser.newContext({locale:lang,viewport:ios?{width:390,height:844}:{width:1280,height:800},
   ...(ios?{isMobile:true,hasTouch:true,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'}:{})})
  try{
@@ -63,7 +63,8 @@ async function run(lang,mode){
     :{contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+(localeOnly?lang:'nl')+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script>'})
   })
   await page.addInitScript(mode=>{
-   if(mode!=='storage-resume'||!sessionStorage.getItem('seeded-install')){
+   if(mode.startsWith('installed-receipt'))window.fixtureInstallReceiptPending=true
+   if(!['storage-resume','installed-receipt','installed-receipt-mobile'].includes(mode)||!sessionStorage.getItem('seeded-install')){
     localStorage.setItem('upt-pwa-install-prompt-pending','1')
     sessionStorage.setItem('seeded-install','1')
    }
@@ -73,6 +74,23 @@ async function run(lang,mode){
   await page.goto(url)
   const dialog=page.getByRole('dialog')
   await dialog.waitFor()
+  if(mode.startsWith('installed-receipt')){
+   await page.evaluate(()=>window.dispatchEvent(new Event('appinstalled')))
+   await dialog.waitFor({state:'hidden',timeout:3000})
+   assert.equal(await page.evaluate(()=>window.proof.updates.length),1)
+   await page.evaluate(async()=>{
+    window.dispatchEvent(new Event('focus'))
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+   })
+   assert.equal(await dialog.count(),0,'stale pending account metadata must not reopen an already completed installation')
+   assert.equal(await page.evaluate(()=>localStorage.getItem('upt-pwa-install-prompt-pending')),null)
+   assert.ok(await page.evaluate(()=>Number(localStorage.getItem('upt-pwa-install-dismissed'))>0))
+   await evidence?.finish(page)
+   await page.reload()
+   await page.waitForFunction(()=>window.proof)
+   await dialog.waitFor({state:'visible',timeout:350}).then(()=>assert.fail('stale account metadata reopened installation after reload'),error=>assert.equal(error.name,'TimeoutError'))
+   return
+  }
   if(localeOnly){
    await dialog.getByRole('button',{name:copy[lang][0],exact:true}).waitFor({timeout:1500})
    await page.evaluate(()=>{
@@ -173,7 +191,10 @@ async function run(lang,mode){
  }finally{await ctx.close()}
 }
 try{
- if(process.env.UPT_PWA_ACCOUNT_RECOVERY_ONLY==='1'){
+ if(process.env.UPT_PWA_INSTALL_RECEIPT_ONLY==='1'){
+  for(const lang of Object.keys(copy))for(const mode of ['installed-receipt','installed-receipt-mobile'])await run(lang,mode)
+  console.log('PASS: 8 offline installation-receipt scenarios')
+ }else if(process.env.UPT_PWA_ACCOUNT_RECOVERY_ONLY==='1'){
   for(const lang of Object.keys(copy))await run(lang,'signout-while-pending')
   console.log('PASS: 4 account-return install scenarios')
  }else{
@@ -190,8 +211,9 @@ try{
  await run('en','dismiss-while-pending')
  await run('en','storage-resume')
  for(const lang of Object.keys(copy))await run(lang,'signout-while-pending')
+ for(const lang of Object.keys(copy))for(const mode of ['installed-receipt','installed-receipt-mobile'])await run(lang,mode)
  }
- console.log('PASS: '+(process.env.UPT_PWA_LATE_MOUNT_ONLY==='1'?8:32)+' local install scenarios across NL/EN/FR/DE')
+ console.log('PASS: '+(process.env.UPT_PWA_LATE_MOUNT_ONLY==='1'?8:40)+' local install scenarios across NL/EN/FR/DE')
  }
  evidence?.write()
 }finally{await browser.close()}

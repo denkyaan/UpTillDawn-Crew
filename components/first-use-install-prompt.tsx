@@ -106,7 +106,9 @@ export function FirstUseInstallPrompt(){
     setBusyFor(null)
     setVisible(false)
     setMessage("")
-    clearQueuedPwaInstallPrompt(true)
+    // The browser tab can stay open outside standalone mode after installation.
+    // Remember completion locally while the account update is pending or unavailable.
+    dismissPwaInstallPrompt()
     if(user)void createClient().auth.updateUser({data:{pwa_install_prompt_pending:false}}).catch(()=>{})
   },[cancelAttempt,user])
 

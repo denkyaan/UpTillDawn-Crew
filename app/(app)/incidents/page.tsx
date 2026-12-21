@@ -232,8 +232,8 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     {!isAdmin&&!dossier&&<IncidentForm
       locale={locale}
       userId={user.id}
-      events={(events||[]).filter(event=>activeShifts.some(shift=>shift.event_id===event.id)||
-        promotionHelp&&event.id===currentContext?.event_id)}
+      events={knownEvents.filter(event=>activeShifts.some(shift=>shift.event_id===event.id)||
+        event.id===currentContext?.event_id)}
       contexts={contexts}
       defaultEventId={currentContext?.event_id||activeShift?.event_id}
       defaultWorkplaceId={currentContext?.workplace_id||activeShift?.workplace_id}

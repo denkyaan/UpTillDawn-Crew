@@ -8,15 +8,16 @@ import {renderToStaticMarkup} from 'react-dom/server'
 const file=new URL('../app/(app)/incidents/page.tsx',import.meta.url)
 const slot=Symbol.for('upt.older.incident.fixture')
 const state='globalThis[Symbol.for("upt.older.incident.fixture")]'
+const jsxRuntime=JSON.stringify(import.meta.resolve('react/jsx-runtime'))
 const fixtures={
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
  '@/lib/actions/auth':'export const getCurrentUser=async()=>'+state+'.actor',
- '@/lib/server-locale':'export const requestUiLocale=async()=>"fr"',
+ '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
  'next/navigation':'export const redirect=path=>{throw Error("REDIRECT:"+path)}',
- '@/components/responsible/responsible-notification-focus':'export function ResponsibleNotificationFocus(){return null}',
- '@/components/crew/incident-form':'export function IncidentForm(){return null}',
- '@/components/crew/incident-controls':'export function IncidentControls(){return null}',
- '@/components/crew/emergency-information-panel':'export function EmergencyInformationPanel(){return null}',
+ '@/components/responsible/responsible-notification-focus':'import {jsx} from '+jsxRuntime+';export function ResponsibleNotificationFocus({anchor}){return jsx("output",{"data-fixture-incident-focus":anchor})}',
+ '@/components/crew/incident-form':'import {jsx} from '+jsxRuntime+';export function IncidentForm({events,defaultEventId,defaultWorkplaceId}){return jsx("select",{disabled:!events.length,defaultValue:defaultEventId,"data-fixture-report-workplace":defaultWorkplaceId,children:events.map(event=>jsx("option",{value:event.id,children:event.name},event.id))})}',
+ '@/components/crew/incident-controls':'import {jsx} from '+jsxRuntime+';export function IncidentControls({id,resolved}){return jsx("output",{"data-fixture-incident-control":id,"data-fixture-incident-resolved":resolved})}',
+ '@/components/crew/emergency-information-panel':'import {jsx} from '+jsxRuntime+';export function EmergencyInformationPanel({info}){return jsx("output",{"data-fixture-emergency-event":info.eventId,children:info.eventName})}',
 }
 const hooks=registerHooks({
  resolve(id,context,next){
@@ -66,7 +67,7 @@ function render(hold){
    return q
   },
  }
- globalThis[slot]={db,actor:{id:actor,role:'admin'}}
+ globalThis[slot]={db,actor:{id:actor,role:'admin'},locale:'fr'}
  const output=IncidentPage({searchParams:Promise.resolve({event,workplace,scope:'dossier',incident:older})})
   .then(renderToStaticMarkup).finally(()=>delete globalThis[slot])
  return {output,pages}
@@ -98,4 +99,161 @@ test('older incident recovery aborts its held second page, renders the recent re
   assert.match(fresh,/Synthetic older report/)
   assert.doesNotMatch(fresh,/data-incident-target-retry/)
  }finally{transport.resolve(reply([selected],501));t.mock.timers.reset()}
+})
+
+const ownShift={id:id(6),event_id:event,workplace_id:workplace,events:{name:'Synthetic event'},workplaces:{name:'Bar'}}
+const liveContext={shift_id:ownShift.id,event_id:event,workplace_id:workplace,event_name:'Synthetic event',workplace_name:'Bar'}
+const otherEvent=id(7),otherWorkplace=id(8)
+const otherShift={...ownShift,id:id(9),event_id:otherEvent,workplace_id:otherWorkplace}
+const members=[{id:event,name:'Synthetic event',address:'Fixture street'},{id:otherEvent,name:'Next workspace'}]
+const ownReport={...recent,reporter_id:actor}
+const unavailable={data:null,error:{code:'timeout'},count:null}
+function scenario({role='staff',locale='en',params={},officeHelp=false,promotionHelp=false,result={},signed=[]}={}){
+ const reads=[],media=[]
+ const tableRows={
+  events:reply(members),shifts:reply([ownShift]),incidents:reply([ownReport],1),
+  event_emergency_information:reply([]),upt_current_work_context:reply([]),
+  responsible_assignments:reply([{event_id:event,workplace_id:workplace}]),...result,
+ }
+ function read(table){
+  assert.ok(Object.hasOwn(tableRows,table),table)
+  const filters=[]
+  let signal
+  const q={select(...args){filters.push(['select',...args]);return q},
+   eq(...args){filters.push(['eq',...args]);return q},
+   in(...args){filters.push(['in',...args]);return q},
+   or(...args){filters.push(['or',...args]);return q},
+   neq(...args){filters.push(['neq',...args]);return q},
+   limit(){return q},order(){return q},lte(){return q},gte(){return q},
+   abortSignal(value){signal=value;return q},
+   then(resolve,reject){
+    assert.ok(signal instanceof AbortSignal)
+    reads.push({table,filters})
+    return Promise.resolve(tableRows[table]).then(resolve,reject)
+   },
+  }
+  return q
+ }
+ const db={from:read,rpc:read,storage:{from(bucket){assert.equal(bucket,'incident-photos');return {
+  async createSignedUrls(paths,seconds){media.push(paths);assert.equal(seconds,300);return reply(signed)},
+ }}}}
+ globalThis[slot]={db,actor:role?{id:actor,role}:null,locale}
+ const output=IncidentPage({searchParams:Promise.resolve(params),officeHelp,promotionHelp})
+  .then(renderToStaticMarkup).finally(()=>delete globalThis[slot])
+ return {output,reads,media}
+}
+
+test('live work keeps the active event selectable when no scheduled shift choice is available',async()=>{
+ for(const locale of ['nl','en','fr','de'])for(const officeHelp of [false,true])for(const shifts of [reply([]),unavailable]){
+  const view=scenario({locale,officeHelp,result:{shifts,upt_current_work_context:reply([liveContext])}})
+  const html=await view.output
+  assert.match(html,new RegExp('<select data-fixture-report-workplace="'+workplace+'"><option value="'+event+'" selected="">Synthetic event</option>'))
+  assert.doesNotMatch(html,/Next workspace|data-incident-read-retry="context"/)
+ }
+})
+
+test('Original Help distinguishes known empty, incident outage and emergency information outage across all locales',async()=>{
+ const copies={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
+ for(const [locale,retry] of Object.entries(copies)){
+  const empty=await scenario({locale,officeHelp:true,result:{incidents:reply([])}}).output
+  assert.match(empty,/Geen help oproepen/)
+  assert.doesNotMatch(empty,/data-incident-read-retry/)
+  const incomplete=await scenario({locale,officeHelp:true,result:{incidents:unavailable,event_emergency_information:unavailable}}).output
+  for(const kind of ['list','emergency'])assert.match(incomplete,new RegExp('data-incident-read-retry="'+kind+'"[^>]*>.*?href=""[^>]*>'+retry+'<'))
+  assert.match(incomplete,/data-fixture-report-workplace/)
+  assert.doesNotMatch(incomplete,/Geen help oproepen|data-fixture-emergency-event/)
+  const recovered=await scenario({locale,officeHelp:true,params:{event,workplace,user:actor,incident:ownReport.id}}).output
+  assert.match(recovered,new RegExp('data-fixture-incident-focus="incident-'+ownReport.id+'"'))
+  assert.match(recovered,new RegExp('id="incident-'+ownReport.id+'" tabindex="-1"'))
+  assert.doesNotMatch(recovered,/data-incident-read-retry/)
+ }
+})
+
+test('personal Help presents a known no-shift result without falling back to other screens or loading records',async()=>{
+ for(const mode of [{officeHelp:true},{promotionHelp:true}]){
+  const noShift=scenario({...mode,result:{shifts:reply([])}})
+  assert.match(await noShift.output,/No active shift/)
+  if(mode.promotionHelp)assert.deepEqual(noShift.reads.map(row=>row.table).sort(),['shifts','upt_current_work_context'])
+  const failed=scenario({...mode,result:{shifts:unavailable}})
+  assert.match(await failed.output,/data-incident-read-retry="context"/)
+  if(mode.promotionHelp)assert.deepEqual(failed.reads.map(row=>row.table).sort(),['shifts','upt_current_work_context'])
+ }
+ assert.equal(await scenario({role:null}).output,'')
+ const staffWithoutShift=scenario({result:{shifts:reply([])}})
+ await assert.rejects(staffWithoutShift.output,/REDIRECT:\/events/)
+ const noEvent=await scenario({role:'admin',result:{events:reply([])}}).output
+ assert.match(noEvent,/Incidenten zijn beschikbaar vanaf de start/)
+})
+
+test('Promotion Help keeps its current assigned event and workplace in its personal reporting view',async()=>{
+ const scoped=scenario({role:'responsible_lead',promotionHelp:true,params:{event:otherEvent,scope:'dossier'},result:{
+  shifts:reply([]),upt_current_work_context:reply([liveContext]),
+  incidents:reply([ownReport,{...selected,reporter_id:actor,event_id:otherEvent,workplace_id:otherWorkplace}]),
+ }})
+ const html=await scoped.output
+ assert.match(html,/Synthetic recent report/)
+ assert.match(html,new RegExp('<option value="'+event+'" selected="">'))
+ assert.doesNotMatch(html,/data-incident-dossier|Synthetic older report|data-fixture-incident-control/)
+ for(const table of ['events','incidents','event_emergency_information']){
+  assert.ok(scoped.reads.find(read=>read.table===table).filters.some(([method,,ids])=>method==='in'&&JSON.stringify(ids)===JSON.stringify([event])))
+ }
+})
+
+test('Original dossier labels missing and unconfirmed results separately before offering the same-dossier retry',async()=>{
+ const title='data-incident-dossier-unavailable'
+ const options={role:'admin',params:{scope:'dossier',event}}
+ for(const [params,result,failed] of [
+  [{scope:'dossier'},{},false],[{scope:'dossier',event},{events:reply([])},false],
+  [{scope:'dossier',event},{events:unavailable},true],[{scope:'dossier',event},{incidents:unavailable},true],
+  [{scope:'dossier',event},{incidents:reply([ownReport],null)},true],
+  [{scope:'dossier',event},{incidents:reply([ownReport],Infinity)},true],
+  [{scope:'dossier',event},{incidents:reply([ownReport],0)},true],
+ ]){
+  const view=scenario({...options,params,result})
+  const html=await view.output
+  assert.match(html,new RegExp(title))
+  assert.match(html,failed?/href=""[^>]*>Try again</:/href="\?"/)
+  assert.doesNotMatch(html,/data-fixture-report-workplace|Synthetic recent report/)
+ }
+ const empty=await scenario({...options,result:{incidents:reply([],0)}}).output
+ assert.match(empty,/data-incident-dossier="true"/)
+ assert.match(empty,/Geen help oproepen/)
+ assert.doesNotMatch(empty,/data-incident-read-retry|data-fixture-emergency-event/)
+})
+
+test('confirmed manager reports preserve live incident text during partial media recovery',async()=>{
+ const video={...ownReport,photo_path:'fixture/clip.MOV?preview=1',escalated_at:'2034-01-02T18:40:00Z',people_involved:'Fixture people',action_taken:'Fixture action'}
+ const photo={...selected,photo_path:'fixture/picture.png',status:'resolved',escalated_at:'2034-01-02T18:40:00Z',
+  acknowledged_at:'2034-01-02T18:39:00Z',resolved_at:'2034-01-02T18:42:00Z'}
+ const options={role:'admin',locale:'de',params:{event,workplace},result:{incidents:reply([video,photo],2)}}
+ const partial=scenario({...options,signed:[{path:video.photo_path,signedUrl:'/fixture-video'}]})
+ const html=await partial.output
+ assert.deepEqual(partial.media,[[video.photo_path,photo.photo_path]])
+ assert.match(html,/data-incident-media-retry/)
+ assert.match(html,/href=""[^>]*>Erneut versuchen/)
+ assert.match(html,/<video src="\/fixture-video"/)
+ assert.match(html,/Vorfallmedium wird geprüft oder ist nicht verfügbar/)
+ assert.match(html,/Fixture people/)
+ assert.match(html,/Fixture action/)
+ assert.match(html,/GEËSCALEERD/)
+ assert.match(html,/Erkend:/)
+ assert.match(html,/Opgelost:/)
+ assert.match(html,/id="help-focus"/)
+ const green=await scenario({...options,signed:[{path:video.photo_path,signedUrl:'/fixture-video'},{path:photo.photo_path,signedUrl:'/fixture-image'}]}).output
+ assert.match(green,/<img src="\/fixture-image"/)
+ assert.match(green,/data-fixture-incident-resolved="true"/)
+ assert.doesNotMatch(green,/data-incident-media-retry/)
+})
+
+test('responsible incident workspace retains known report context when its workplace directory read recovers',async()=>{
+ const unreachable=scenario({role:'responsible_lead',result:{responsible_assignments:unavailable}})
+ assert.match(await unreachable.output,/data-incident-read-retry="list"/)
+ const restored=scenario({role:'responsible_lead',params:{event,workplace},result:{shifts:reply([ownShift,otherShift]),incidents:reply([ownReport])}})
+ const fresh=await restored.output
+ assert.match(fresh,/Synthetic recent report/)
+ assert.match(fresh,/data-fixture-incident-control/)
+ assert.doesNotMatch(fresh,/data-incident-read-retry/)
+ const fromDossier={role:'responsible_lead',params:{scope:'dossier',event}}
+ assert.match(await scenario({...fromDossier,result:{responsible_assignments:unavailable}}).output,/data-incident-dossier-unavailable/)
+ assert.match(await scenario(fromDossier).output,/data-incident-dossier="true"/)
 })
