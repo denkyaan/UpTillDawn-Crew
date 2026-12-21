@@ -15,11 +15,11 @@ const bundle=(await build({
    " replacementCandidatesByShift={query.has('candidate')?new Map([[row.id,[{userId:'fixture-cover',fullName:'Fixture cover'}]]]):new Map()} swapCandidatesByShift={new Map()} openRequestShiftIds={query.has('openRequest')?[row.id]:[]}/>);"},
  bundle:true,jsx:'automatic',write:false,
  plugins:[{name:'local-workplace-edit',setup(b){
-  b.onResolve({filter:/^@\/(?:lib\/actions\/uptilldawn|components\/crew\/driver-transport-form)$/},({path})=>({path,namespace:'fixture'}))
+  b.onResolve({filter:/^@\/lib\/actions\/uptilldawn$/},({path})=>({path,namespace:'fixture'}))
   b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:path.endsWith('uptilldawn')
    ? 'export async function updateShift(data){window.fixtureWrites.push(Object.fromEntries(data));return {saved:true}};'+
      ['assignAvailableCrewShift','cancelShift','confirmShift','declineShift','reassignShift','cancelShiftChange','claimOpenShift','decideShiftChange',
-      'requestShiftReplacement','requestShiftSwap','respondShiftChange'].map(name=>'export const '+name+'=()=>{throw Error("unexpected fixture change")}').join(';')
+      'requestShiftReplacement','requestShiftSwap','respondShiftChange','createDriverTransportTask'].map(name=>'export const '+name+'=()=>{throw Error("unexpected fixture change")}').join(';')
    :'export const DriverTransportForm=()=>null'}))
  }}],
 })).outputFiles[0].contents
@@ -90,6 +90,18 @@ try{
    assert.equal(await page.getByText(openCopy[locale],{exact:true}).count(),1)
    assert.equal(await page.locator('select[name=replacement_user_id]').count(),0)
    console.log('PASS exact shift acknowledgement, decline and historical controls',locale,mobile?'mobile':'desktop')
+   const driverLabel={nl:'Driver-rit toevoegen',en:'Add driver trip',fr:'Ajouter un trajet chauffeur',de:'Fahrerfahrt hinzufügen'}[locale]
+   for(const [parameters,visible] of [
+    [{workplace:'DRIVER',response:'accepted'},true], [{workplace:'Driver'},true],
+    [{workplace:'Driver support'},false], [{workplace:'Non-driver'},false],
+    [{workplace:'Driver',response:'declined'},false], [{workplace:'Driver',status:'cancelled'},false],
+   ]){
+    await page.goto(base+'/?'+new URLSearchParams({locale,...parameters}))
+    await page.getByText('Planning & diensten',{exact:true}).waitFor()
+    if(visible)await page.getByText(driverLabel,{exact:true}).waitFor({timeout:3000})
+    else assert.equal(await page.locator('form input[name=shift_id]').and(page.locator('form:has(select[name=direction]) input')).count(),0)
+   }
+   console.log('PASS correct Driver workplace and eligible response',locale,mobile?'mobile':'desktop')
 
   }finally{await page.close()}
  }

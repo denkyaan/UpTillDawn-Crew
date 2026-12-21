@@ -1,6 +1,7 @@
 
 import {shiftResponseWindow} from '@/lib/crew/shift-response-window'
 import {RosterReasonTextarea} from '@/components/crew/roster-reason-textarea'
+import {driverTripShiftState,isDriverWorkplaceName} from '@/lib/operations/driver-trip-shift-observation'
 import {operationalClock} from '@/lib/events/operational-clock'
 import type { SupportedUiLocale } from '@/lib/locale-preferences'
 import {shiftPlanCopy} from '@/lib/crew/shift-plan-copy'
@@ -202,7 +203,7 @@ export function WorkplaceShiftPlanner({
       hasOpenRequest={hasOpenRequest}
     />}
 
-    {canManageShifts&&shift.status!=='cancelled'&&/driver/i.test(workplaceName)&&<DriverTransportForm shiftId={shift.id} artists={driverArtists} artistsUnavailable={driverArtistsUnavailable}/>}
+    {canManageShifts&&isDriverWorkplaceName(workplaceName)&&driverTripShiftState(shift.status,shift.responseStatus)==='eligible'&&<DriverTransportForm shiftId={shift.id} artists={driverArtists} artistsUnavailable={driverArtistsUnavailable}/>}
 
     {canManageShifts&&shift.status!=='cancelled'&&<details className="mt-3 rounded-lg border p-3">
      <summary className="cursor-pointer text-sm font-semibold">Dienst bewerken</summary>

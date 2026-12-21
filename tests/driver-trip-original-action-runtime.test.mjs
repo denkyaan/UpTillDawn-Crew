@@ -206,6 +206,9 @@ test('original trip rejects invalid time, route and workspace combinations witho
   [{},null,/Driver-shift is niet beschikbaar/,true],
   [{},{...shiftRow,status:'cancelled'},/Driver-shift is niet beschikbaar/,true],
   [{},{...shiftRow,workplaces:{name:'Bar'}},/alleen aan een Driver-shift/,true],
+  [{},{...shiftRow,workplaces:{name:'Driver support'}},/alleen aan een Driver-shift/,true],
+  [{},{...shiftRow,workplaces:{name:'Non-driver'}},/alleen aan een Driver-shift/,true],
+  [{},{...shiftRow,workplaces:{name:'Driver '}},/alleen aan een Driver-shift/,true],
   [{},{...shiftRow,workplaces:null},/alleen aan een Driver-shift/,true],
   [{},{...shiftRow,events:null},/Evenement niet gevonden/,true],
  ]){
@@ -258,4 +261,14 @@ test('Original Driver booking does not create a task for a declined shift or unc
   assert.deepEqual(f.calls,[['shifts','id',shift]])
   assert.deepEqual(f.effects,[])
  }
+})
+
+
+test('Original Driver trip keeps a canonical case-insensitive workplace and accepts both manual limits',async t=>{
+ const f=await fixture(t,{shiftData:{...shiftRow,workplaces:{name:'DRIVER'}}})
+ await createDriverTransportTask(input({manual_travel_minutes:'1440',manual_route_km:'2000.00'}))
+ const write=f.calls.find(([name])=>name==='upt_set_driver_task_details')
+ assert.equal(write[1].p_estimated_drive_minutes,1440)
+ assert.equal(write[1].p_expected_km,2000)
+ assert.equal(write[1].p_notify_at,'2034-01-01T18:30:00.000Z')
 })

@@ -393,6 +393,13 @@ test('manual driver planning requires proof of a real assigned trip before prese
   {name:'event shift removed',status:422,shift:null,calls:['shift']},
   {name:'shift lookup temporarily offline',status:503,shift:'offline',calls:['shift']},
   {name:'workplace not driver',status:422,shift:{...current,workplaces:{name:'Bar'}},calls:['shift']},
+  {name:'Driver support is not the Driver workplace',status:422,shift:{...current,workplaces:{name:'Driver support'}},calls:['shift']},
+  {name:'Non-driver is not the Driver workplace',status:422,shift:{...current,workplaces:{name:'Non-driver'}},calls:['shift']},
+  {name:'stored Driver name with trailing space is not canonical',status:422,shift:{...current,workplaces:{name:'Driver '}},calls:['shift']},
+  {name:'uppercase canonical workplace',status:200,shift:{...current,workplaces:{name:'DRIVER'}}},
+  {name:'online trip with no location can switch to manual without hitting a provider',status:200,
+   fields:{use_online_route:'on'},shift:{...current,events:{address:' ',latitude:null,longitude:null}},
+   calls:['shift'],code:'driver_route_unavailable'},
   {name:'cancelled shift',status:422,shift:{...current,status:'cancelled'},calls:['shift']},
   {name:'missing event info',status:422,shift:{...current,events:null},calls:['shift']},
   {name:'missing staff member',status:422,shift:{...current,user_id:null},calls:['shift']},
@@ -460,9 +467,12 @@ test('manual driver planning requires proof of a real assigned trip before prese
    from:p.from.bind(p),
   }
   const input=action('createDriverTransportTask',{...fields,...row.fields})
-  const result=await finalCrewActionResponse(input.request,db,input.id,()=>assert.fail('manual route must not use a provider'))
+  let providerLookups=0
+  const result=await finalCrewActionResponse(input.request,db,input.id,()=>{providerLookups++;return ''})
+  assert.equal(providerLookups,0,row.name)
   assert.equal(result.status,row.status,row.name)
   assert.deepEqual(calls,row.calls??['shift','create','write'],row.name)
+  if(row.code)assert.deepEqual(await result.json(),{value:encode({code:row.code},new FormData()),refresh:false},row.name)
   if(row.status===503)assert.equal((await result.json()).code,'action_unavailable',row.name)
   if(row.status===409){
    assert.deepEqual(await result.json(),{code:'driver_trip_unconfirmed',error:'Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.'},row.name)

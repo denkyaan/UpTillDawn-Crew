@@ -8,6 +8,7 @@ import {operationsDestination,type OperationsWorkspaceKind} from '@/lib/operatio
 import {pendingShiftReviewPair} from '@/lib/operations/pending-shift-review'
 import {observeHandoverCandidates,observeHandoverInventory,observeShiftHandovers} from '@/lib/operations/handover-observation'
 import {observeActiveDriverRide,observeDriverAssignments,observeDriverTasks,observeEndedDriverRides} from '@/lib/operations/driver-observation'
+import {isDriverWorkplaceName} from '@/lib/operations/driver-trip-shift-observation'
 import {confirmedEarlyStartReviews} from '@/lib/operations/early-start-review-list'
 import {findScheduledActiveShift,isExactActiveShift,isOpenWorkPauseReceipt,isOpenWorkSessionReceipt} from '@/lib/operations/active-shift-receipt'
 import {isPendingCheckoutList} from '@/lib/operations/attendance-decision-receipt'
@@ -232,7 +233,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     ? withRequestDeadline(3400,signal=>s.rpc('upt_work_session_time_summary',{p_work_session:workSessionId}).abortSignal(signal)).catch(()=>null)
     : null
   const activeWorkplace=activeShift?workplaces.data.find(row=>row.id===activeShift.workplace_id&&row.event_id===activeShift.event_id):null
-  const isDriverSession=Boolean(session.data&&activeWorkplace&&/driver/i.test(activeWorkplace.name))
+  const isDriverSession=Boolean(session.data&&isDriverWorkplaceName(activeWorkplace?.name))
   const driverEvent=isDriverSession&&session.data?(candidateEvents||[]).find(event=>event.id===session.data?.event_id):null
   const rideColumns='id,task_id,user_id,work_session_id,event_id,ended_at,started_at' as const
   // Backstage transport status must not hold up the work and handover page.

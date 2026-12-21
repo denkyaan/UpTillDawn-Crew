@@ -4,7 +4,7 @@ import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from "../../
 import {priceListDocumentTitle,eventDocumentDescriptionPreview} from '../../../lib/crew/price-list-document-title.ts'
 import {confirmAssignedTaskCreation,confirmedTaskCleanup,saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
-import {driverTripShiftEligibility} from "../../../lib/operations/driver-trip-shift-observation.ts"
+import {driverTripShiftEligibility,isDriverWorkplaceName} from "../../../lib/operations/driver-trip-shift-observation.ts"
 import {parseDriverRouteEstimate,parseDriverRoutePoint} from "../../../lib/operations/driver-route-estimate.ts"
 import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,rollbackAcknowledgedWorkAttachments,requireWorkAttachmentCapacity,WorkAttachmentCountUnavailable,workAttachmentCountUnavailableResponse,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
@@ -342,7 +342,7 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  if(!shift)throw Error("Valid Driver shift required")
  const eligibility=driverTripShiftEligibility(shift,shiftId)
  if(eligibility==="unavailable")throw new DriverShiftUnavailable()
- if(eligibility!=="eligible"||!/driver/i.test(shift.workplaces?.name||"")||!shift.events)
+ if(eligibility!=="eligible"||!isDriverWorkplaceName(shift.workplaces?.name)||!shift.events)
   throw Error("Valid Driver shift required")
  let minutes:number,kilometers:number
  if(useOnline){

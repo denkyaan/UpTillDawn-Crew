@@ -23,7 +23,7 @@ import {uploadChecklistEvidence,confirmChecklistCompletion,ChecklistCompletionFa
 import {confirmAssignedTaskCreation,confirmedTaskCleanup,confirmTaskAssignmentRemoval,readTaskRemovalScope,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
 import {parseDriverRoutePoint} from '@/lib/operations/driver-route-estimate'
-import {driverTripShiftEligibility} from '@/lib/operations/driver-trip-shift-observation'
+import {driverTripShiftEligibility,isDriverWorkplaceName} from '@/lib/operations/driver-trip-shift-observation'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
 import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
@@ -1267,7 +1267,7 @@ export async function createDriverTransportTask(fd:FormData){
  if(eligibility==='unavailable')throw new Error('Driver-shift tijdelijk niet beschikbaar. Probeer opnieuw.')
  if(eligibility!=='eligible')throw new Error('Driver-shift is niet beschikbaar.')
  const workplace=shift.workplaces
- if(!workplace||!/driver/i.test(workplace.name))throw new Error('Deze rit kan alleen aan een Driver-shift worden gekoppeld.')
+ if(!isDriverWorkplaceName(workplace?.name))throw new Error('Deze rit kan alleen aan een Driver-shift worden gekoppeld.')
  const event=shift.events
  if(!event)throw new Error('Evenement niet gevonden.')
  // Local-first default: an administrator may supply a verified estimate
