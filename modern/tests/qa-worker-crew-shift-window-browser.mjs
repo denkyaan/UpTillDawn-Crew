@@ -22,8 +22,8 @@ const {outputFiles}=await build({
   p.onLoad({filter:/.*/,namespace:'crew-shift-fixture'},({path})=>({loader:'ts',contents:
    path.endsWith('/session')?"export const useSession=()=>({identity:{id:'fixture-crew'}})":
    path.endsWith('/operational-reads')?
-    'export const ownShifts=async()=>{if(window.unavailable)throw Error("temporary fixture read");return window.shifts};export const ownCheckIns=async()=>[];export const ownCheckOuts=async()=>[];export const ownHours=async()=>[]':
-    "export const writesAvailable=()=>true;export const confirmOwnShift=async id=>window.writes.push(['confirm',id]);export const declineOwnShift=async(id,reason)=>window.writes.push(['decline',id,reason])"}))
+    'export const ownShifts=async()=>{if(window.unavailable)throw Error("temporary fixture read");return window.shifts.map(row=>({...row}))};export const ownCheckIns=async()=>[];export const ownCheckOuts=async()=>[];export const ownHours=async()=>[]':
+    "export const writesAvailable=()=>true;async function write(...args){window.writes.push(args);if(window.holdShiftWrites)await new Promise((resolve,reject)=>{window.completeShiftWrite=resolve;window.failShiftWrite=()=>reject(Error('connection lost'))})};export const confirmOwnShift=id=>write('confirm',id);export const declineOwnShift=(id,reason)=>write('decline',id,reason)"}))
  }}],
  stdin:{resolveDir:root,loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
@@ -112,8 +112,23 @@ try{
      scheduled_start:'2026-12-21T21:00:00Z',scheduled_end:'2026-12-21T22:00:00Z',
     }]})
     await refresh.click()
-    await button('Recovered',t.confirmShift).click()
-    assert.deepEqual(await page.evaluate(()=>window.writes),[['confirm','recovered']])
+    await page.evaluate(()=>{window.holdShiftWrites=true})
+    await button('Recovered',t.confirmShift).evaluate(el=>{el.click();el.click()})
+    assert.deepEqual(await page.evaluate(()=>window.writes),[['confirm','recovered']],'rapid confirmation must submit once')
+    await page.evaluate(()=>{window.shifts[0].confirmed_at='2026-12-21T20:00:00Z';window.completeShiftWrite()})
+    await row('Recovered').getByRole('button',{name:t.declineShift,exact:true}).waitFor()
+    assert.equal(await button('Recovered',t.confirmShift).count(),0)
+    await button('Recovered',t.declineShift).click()
+    const form=row('Recovered').locator('form')
+    await form.locator('textarea').fill('Transport unavailable')
+    await form.getByRole('button',{name:t.confirmDecline,exact:true}).evaluate(el=>{el.click();el.click()})
+    assert.deepEqual(await page.evaluate(()=>window.writes),[['confirm','recovered'],['decline','recovered','Transport unavailable']],'rapid decline must submit once')
+    await page.evaluate(()=>{window.failShiftWrite()})
+    await page.getByRole('alert').filter({hasText:t.shiftUpdateFailed}).waitFor()
+    const retryDecline=form.getByRole('button',{name:t.confirmDecline,exact:true})
+    await form.locator('button[type=submit]:enabled').waitFor()
+    assert.equal(await form.locator('textarea').inputValue(),'Transport unavailable')
+    assert.equal(await retryDecline.isEnabled(),true)
     await evidence?.finish(page)
     assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[])
     console.log('PASS actual Worker crew decision window and recovery',locale,mobile?'mobile':'desktop')

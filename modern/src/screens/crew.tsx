@@ -1,4 +1,4 @@
-import {Suspense,lazy,useEffect,useState} from "react"
+import {Suspense,lazy,useEffect,useRef,useState} from "react"
 const HistoryPanel=lazy(()=>import("../components/history-panel"))
 const TimesheetWorkspace=lazy(()=>import("./timesheet-workspace"))
 const BreakTracker=lazy(()=>import("../components/break-tracker"))
@@ -32,6 +32,10 @@ function Shifts({uid}:{uid:string}){
  const {locale,t}=useLocale(),ui=crewWorkspaceCopy(locale)
  const r=usePrivateQuery<Shift[]>(uid,"own-shifts",signal=>ownShifts(uid,signal))
  const [busy,setBusy]=useState<string|null>(null)
+ const writing=useRef(false)
+ const [lastSubmittedRows,setLastSubmittedRows]=useState<Shift[]|null>(null)
+ const waitingForShifts=lastSubmittedRows!==null&&r.data===lastSubmittedRows
+ const changing=busy!==null||waitingForShifts
  const [error,setError]=useState(false)
  const [declining,setDeclining]=useState<string|null>(null)
  const [declineReason,setDeclineReason]=useState("")
@@ -56,25 +60,28 @@ function Shifts({uid}:{uid:string}){
   window.addEventListener("focus",update)
   return ()=>{clearTimeout(timer);window.removeEventListener("focus",update)}
  },[r.data,clock])
+ async function saveDecision(id:string,rows:Shift[],mutation:()=>Promise<void>){
+  writing.current=true;setLastSubmittedRows(rows);setBusy(id);setError(false)
+  try{await mutation()}
+  catch{setError(true)}
+  finally{r.refresh();writing.current=false;setBusy(null)}
+ }
  async function decline(id:string){
-  if(!writesAvailable()||busy||r.loading||r.error||declining!==id)return
-  const shift=r.data?.find(row=>row.id===id),now=Date.now()
+  const rows=r.data
+  if(!writesAvailable()||writing.current||changing||r.loading||r.error||!rows||declining!==id||declineReason.trim().length<3)return
+  const shift=rows.find(row=>row.id===id),now=Date.now()
   if(!shift||shift.response_status==="declined"||!responseWindow(shift,now).canChange){setClock(now);return}
-  setBusy(id);setError(false)
-  try{
+  await saveDecision(id,rows,async()=>{
    await declineOwnShift(id,declineReason)
    setDeclining(null);setDeclineReason("")
-   r.refresh()
-  }catch{setError(true)}
-  finally{setBusy(null)}
+  })
  }
  async function confirm(id:string){
-  if(!writesAvailable()||busy||r.loading||r.error)return
-  const shift=r.data?.find(row=>row.id===id),now=Date.now()
+  const rows=r.data
+  if(!writesAvailable()||writing.current||changing||r.loading||r.error||!rows)return
+  const shift=rows.find(row=>row.id===id),now=Date.now()
   if(!shift||shift.confirmed_at||!responseWindow(shift,now).canConfirm){setClock(now);return}
-  setBusy(id);setError(false)
-  try{await confirmOwnShift(id);r.refresh()}catch{setError(true)}
-  finally{setBusy(null)}
+  await saveDecision(id,rows,()=>confirmOwnShift(id))
  }
  return <section className="card"><div className="row"><h2>{ui.shifts}</h2><div className="row"><Refresh onClick={r.refresh}/>
   <LocalCsvExport kind="shifts" rows={r.loading||r.error?null:r.data?.map(x=>[x.role_name,x.scheduled_start,x.scheduled_end,x.response_status||x.status])??null}/></div></div>
@@ -87,7 +94,7 @@ function Shifts({uid}:{uid:string}){
     <p>{ui.from} <Timestamp value={shift.scheduled_start}/> {ui.to} <Timestamp value={shift.scheduled_end}/></p>
     <p className="muted">{ui.event} {shift.event_id.slice(0,8)}</p>
     {writesAvailable()&&decision.canConfirm&&!shift.confirmed_at&&
-     <button className="primary" disabled={busy!==null} onClick={()=>void confirm(shift.id)}>{t.confirmShift}</button>}
+     <button className="primary" disabled={changing} onClick={()=>void confirm(shift.id)}>{t.confirmShift}</button>}
     {writesAvailable()&&decision.canChange&&shift.response_status!=="declined"&&
      (declining===shift.id?
        <form onSubmit={event=>{event.preventDefault();void decline(shift.id)}}>
@@ -96,11 +103,11 @@ function Shifts({uid}:{uid:string}){
           onChange={event=>setDeclineReason(event.target.value)}/>
         </label>
         <div className="row">
-         <button className="primary" type="submit" disabled={busy!==null||declineReason.trim().length<3}>{t.confirmDecline}</button>
-         <button type="button" disabled={busy!==null} onClick={()=>{setDeclining(null);setDeclineReason("")}}>{t.cancelDecline}</button>
+         <button className="primary" type="submit" disabled={changing||declineReason.trim().length<3}>{t.confirmDecline}</button>
+         <button type="button" disabled={changing} onClick={()=>{setDeclining(null);setDeclineReason("")}}>{t.cancelDecline}</button>
         </div>
        </form>:
-       <button type="button" disabled={busy!==null}
+       <button type="button" disabled={changing}
         onClick={()=>{setDeclining(shift.id);setDeclineReason("");setError(false)}}>{t.declineShift}</button>)}
    </li>})}</DataList>
   </WhenLoading>

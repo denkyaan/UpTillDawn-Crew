@@ -3307,7 +3307,7 @@
 {"file":"lib/administration/roster-read-rows.ts","line":40,"kind":"functie","label":"rosterStaffRow","handler":"rosterStaffRow"},
 {"file":"lib/administration/roster-read-rows.ts","line":43,"kind":"functie","label":"rosterWorkplaceRow","handler":"rosterWorkplaceRow"},
 {"file":"lib/administration/roster-read-rows.ts","line":47,"kind":"functie","label":"confirmedRosterRows","handler":"confirmedRosterRows"},
-{"file":"lib/administration/roster-read-rows.ts","line":56,"kind":"functie","label":"confirmedRosterProposalPage","handler":"confirmedRosterProposalPage"},
+{"file":"lib/administration/roster-read-rows.ts","line":58,"kind":"functie","label":"confirmedRosterProposalPage","handler":"confirmedRosterProposalPage"},
 {"file":"lib/administration/sales-channel-reconciliation.ts","line":18,"kind":"functie","label":"reconcileExternalSales","handler":"reconcileExternalSales"},
 {"file":"lib/administration/sales-reconciliation-report.ts","line":21,"kind":"functie","label":"buildSalesReconciliationReport","handler":"buildSalesReconciliationReport"},
 {"file":"lib/administration/sales-reconciliation-report.ts","line":74,"kind":"functie","label":"salesReconciliationCsv","handler":"salesReconciliationCsv"},

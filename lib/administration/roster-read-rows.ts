@@ -47,9 +47,11 @@ export function rosterWorkplaceRow(row:unknown):row is RosterWorkplace{
 export function confirmedRosterRows<T>(
  {data,error}:{data:unknown;error:unknown},
  accepts:(row:unknown)=>row is T,
+ identify?:(row:T)=>string,
 ):T[]|null{
  // An incomplete batch cannot safely stand in for "no shift" or "no candidate".
- return error===null&&Array.isArray(data)&&data.every(accepts)?data:null
+ if(error!==null||!Array.isArray(data)||!data.every(accepts))return null
+ return identify&&new Set(data.map(identify)).size!==data.length?null:data
 }
 
 /** A short or duplicate response must not be presented as an empty roster page. */

@@ -159,9 +159,9 @@ export default async function RostersPage({workspace="administration",searchPara
  const rosterProposals=confirmedPage?.rows??null
  const previousPage=confirmedPage?Math.min(page-1,Math.max(1,Math.ceil(confirmedPage.count/proposalPageSize))):1
  const hasNext=page<maxPage&&confirmedPage!==null&&first+proposalPageSize<confirmedPage.count
- const confirmedShifts=confirmedRosterRows(shifts,rosterShiftRow)
- const confirmedStaff=confirmedRosterRows(staff,rosterStaffRow)
- const confirmedWorkplaces=confirmedRosterRows(workplaces,rosterWorkplaceRow)
+ const confirmedShifts=confirmedRosterRows(shifts,rosterShiftRow,row=>row.id)
+ const confirmedStaff=confirmedRosterRows(staff,rosterStaffRow,row=>JSON.stringify([row.event_id,row.user_id]))
+ const confirmedWorkplaces=confirmedRosterRows(workplaces,rosterWorkplaceRow,row=>JSON.stringify([row.event_id,row.workplace_id]))
  const shiftsFailed=confirmedShifts===null
  const candidatesFailed=confirmedStaff===null||confirmedWorkplaces===null
  const rosterShifts=confirmedShifts??[]

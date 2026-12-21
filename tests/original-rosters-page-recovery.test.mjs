@@ -156,3 +156,31 @@ test('actual Original staffing forms retain confirmed proposal rows while indepe
  const clerk=await render({clerk:true,overrides:operators})
  assert.deepEqual(articles(clerk.tree).map(actionNames),[['target','submit'],['target','submit'],['target'],[],[],[]])
 })
+
+test('Original roster option duplicates never become ambiguous draft choices or hide independent review work',async()=>{
+ const creating={plan_kind:'create',target_shift_id:null,planned_user_id:crew,planned_workplace_id:work,planned_role_name:'Fixture role',planned_shift_kind:'setup'}
+ for(const admin of [false,true])for(const locale of ['nl','fr','en','de']){
+  const overrides={admin_roster_proposals:ok([row(1),row(2,creating),row(3,{status:'submitted'})])}
+  const show=async(table,rows)=>(await render({admin,locale,overrides:{...overrides,[table]:ok(rows)}})).tree
+  const stopCases=[
+   ['upt_admin_roster_shift_options',{scheduled_start:'2034-01-03T19:45:00Z'},[[],['submit'],['approve','reject']]],
+   ['upt_admin_roster_staff_options',{full_name:'Conflicting crew'},[['target','submit'],['target'],['approve','reject']]],
+   ['upt_admin_roster_workplace_options',{name:'Conflicting workplace'},[['target','submit'],['target'],['approve','reject']]],
+  ]
+  for(const [table,conflict,buttons] of stopCases){
+   const [valid]=standard[table].data
+   const uncertain=await show(table,[valid,{...valid,...conflict}])
+   assert.deepEqual(articles(uncertain).map(actionNames),buttons,table)
+   assert.ok(links(uncertain).includes(''),locale)
+   assert.doesNotMatch(JSON.stringify(uncertain),/Conflicting crew|Conflicting workplace/)
+   const recovered=await show(table,[valid])
+   assert.deepEqual(articles(recovered).map(actionNames),[['target','submit'],['target','submit'],['approve','reject']])
+   assert.ok(!links(recovered).includes(''),locale)
+   if(table==='upt_admin_roster_staff_options'){
+    const legitimate=await show(table,[valid,{...valid,event_id:otherEvent,full_name:'Other event crew'}])
+    assert.deepEqual(articles(legitimate).map(actionNames),articles(recovered).map(actionNames))
+    assert.doesNotMatch(JSON.stringify(legitimate),/Other event crew/)
+   }
+  }
+ }
+})
